@@ -52,8 +52,14 @@ const (
 	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only.
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
-	OpBuildCache        = "build_cache"
 	OpImageDistribution = "image_distribution"
+	// Plan 0019: the disk-use read of Housekeeping (one /system/df). Local-only.
+	OpDiskUsage = "disk_usage"
+	// Plan 0022: the Docker page. Local-only: they read Docker widely or change it.
+	OpDockerInventory    = "docker_inventory"
+	OpDockerVolumeSizes  = "docker_volume_sizes"
+	OpDockerPrunePreview = "docker_prune_preview"
+	OpDockerRemove       = "docker_remove_foreign"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -121,8 +127,19 @@ var opSpecs = []OpSpec{
 	// digest check read it widely.
 	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
 	{Name: OpImageRemove, Timeout: shortOpTimeout},
-	{Name: OpBuildCache, Timeout: volumeRemoveOpTimeout}, // a prune of a large cache: up to 5 min
 	{Name: OpImageDistribution, Timeout: shortOpTimeout},
+	// Plan 0019 D8: at most 2,000 images at about 200 bytes each plus fixed aggregates fit
+	// in 1 MiB. Docker measures every volume, so the call may take up to a minute.
+	{Name: OpDiskUsage, MaxResult: 1 << 20, Timeout: diskUsageOpTimeout},
+	// Plan 0022 D4: four streamed lists (each bounded at 30 s by the Docker client). The
+	// worst case at the caps is measured (SD_MEASURE) to fit.
+	{Name: OpDockerInventory, MaxResult: 4 << 20, Timeout: 2 * time.Minute},
+	// One /system/df?type=volume (its own 2 minute deadline) plus margin.
+	{Name: OpDockerVolumeSizes, MaxResult: 512 << 10, Timeout: 150 * time.Second},
+	// The stopped containers with sizes, the build cache records, or the per-item user reads.
+	{Name: OpDockerPrunePreview, MaxResult: 4 << 20, Timeout: 150 * time.Second},
+	// One object per call: its inspect and filtered list, and a volume removal of up to 5 min.
+	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
 }
 
 const (
@@ -136,6 +153,8 @@ const (
 	MaxPullProgressLines = 20000
 	// certOpTimeout bounds the certificate ops (parsing at most 48 KiB of PEM).
 	certOpTimeout = 10 * time.Second
+	// diskUsageOpTimeout covers one /system/df (dockerapi.DiskUsageTimeout).
+	diskUsageOpTimeout = 60 * time.Second
 	// shortOpTimeout covers an op that makes a few short Docker calls (each is
 	// bounded at 30 s by the Docker client).
 	shortOpTimeout = 45 * time.Second

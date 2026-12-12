@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // Transaction-level helpers for step 6 and 7's actions: each one is the real code of
@@ -18,19 +16,10 @@ func (s *Store) AddTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	return s.addTx(ctx, tx, in)
 }
 
-// PutCertificateTx is PutCertificate inside the caller's write transaction.
-func (s *Store) PutCertificateTx(ctx context.Context, tx *sql.Tx, name string, v *domains.Validated, who Actor) error {
-	return s.putTx(ctx, tx, name, v, who)
-}
-
-// DeleteCertificateTx is DeleteCertificate inside the caller's write transaction.
-func (s *Store) DeleteCertificateTx(ctx context.Context, tx *sql.Tx, name string) error {
-	return s.deleteCertTx(ctx, tx, name)
-}
-
-// ErrNeedsGate: the domain has an uploaded certificate and the caller did not say the
-// inside-the-action check (fresh two-factor, no token) passed. The store refuses to
-// delete a key for a caller that never asked (plan 0006 Revision 8, review fix 14).
+// ErrNeedsGate: the domain has a leftover row of the old domain_certificates table and
+// the caller did not say the inside-the-action check (fresh two-factor, no token) passed.
+// The store refuses to delete a key for a caller that never asked (plan 0006 Revision 8,
+// review fix 14).
 var ErrNeedsGate = errors.New("domainstore: deleting an uploaded certificate needs the fresh two-factor check")
 
 func (s *Store) certExists(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
@@ -39,9 +28,11 @@ func (s *Store) certExists(ctx context.Context, tx *sql.Tx, key string) (bool, e
 	return n, err
 }
 
-// RemoveTx deletes the domain row (and, by cascade, its certificate) in tx. The
-// restart log is never touched. gated says the caller ran the upload gate; without it
-// a domain that has a certificate is refused (ErrNeedsGate).
+// RemoveTx deletes the domain row in tx; a leftover row of the old table goes with it, by
+// cascade. A stored certificate the domain used stays (plan 0027): only the choice goes, and
+// the certificate can be deleted on its own. The restart log is never touched. gated says
+// the caller ran the upload gate; without it a domain that has a certificate or a leftover
+// key is refused (ErrNeedsGate).
 func (s *Store) RemoveTx(ctx context.Context, tx *sql.Tx, name string, gated bool) error {
 	key, err := dbName(name)
 	if err != nil {
@@ -97,10 +88,12 @@ func (s *Store) SwitchToUploadTx(ctx context.Context, tx *sql.Tx, name string) e
 	return nil
 }
 
-// SwitchToAutomaticTx makes an upload domain automatic: the certificate row is
-// deleted FIRST, then the source switched (a trigger refuses the switch while a row
-// exists), in the caller's transaction. A missing row is fine (waiting for upload, or
-// forgotten). The Setting-up clock starts now and the upload flags are cleared.
+// SwitchToAutomaticTx makes an upload domain automatic, in the caller's transaction, in
+// this order: (1) until the old table is dropped, the domain's leftover
+// domain_certificates row is deleted (the trigger domains_source_needs_no_certificate
+// refuses the switch while one exists); (2) certificate_id is cleared and (3) the source
+// switched, in one UPDATE. The stored certificate itself is kept (plan 0027, D9). A
+// missing row is fine. The Setting-up clock starts now and the upload flags are cleared.
 func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string, gated bool) error {
 	key, err := dbName(name)
 	if err != nil {
@@ -113,10 +106,10 @@ func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string
 			return ErrNeedsGate
 		}
 	}
-	if err := s.deleteCertTx(ctx, tx, key); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := s.deleteLegacyTx(ctx, tx, key); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE domains SET cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
+	res, err := tx.ExecContext(ctx, `UPDATE domains SET certificate_id = NULL, cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
 		cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL, cert_retry_after = NULL, cert_fail_times = '[]'
 		WHERE name = ? AND kind = 'app' AND cert_source = 'upload'`, fmtT(s.Now()), key)
 	if err != nil {
@@ -194,20 +187,23 @@ func (s *Store) SetRouteError(ctx context.Context, name, msg string) error {
 	})
 }
 
-// UploadSummary is the public part of a stored certificate, read without opening the key.
+// UploadSummary is the public part of the stored certificate an upload domain uses, read
+// without opening the key.
 type UploadSummary struct {
-	Name     string
+	Name     string // the domain
+	CertID   int64
+	CertName string
 	SHA256   string
 	NotAfter time.Time
 	Issuer   string
 	Origin   bool
 }
 
-// Uploads returns the stored certificate of every upload domain, by name, without
-// opening any key.
+// Uploads returns the stored certificate of every upload domain that has one, by domain
+// name, without opening any key.
 func (s *Store) Uploads(ctx context.Context) (map[string]UploadSummary, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, c.sha256, c.not_after, c.issuer, c.cloudflare_origin FROM domain_certificates c
-		JOIN domains d ON d.id = c.domain_id WHERE d.kind = 'app' AND d.cert_source = 'upload'`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, c.id, c.name, c.sha256, c.not_after, c.issuer, c.cloudflare_origin FROM certificates c
+		JOIN domains d ON d.certificate_id = c.id WHERE d.kind = 'app' AND d.cert_source = 'upload'`)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +213,7 @@ func (s *Store) Uploads(ctx context.Context) (map[string]UploadSummary, error) {
 		var u UploadSummary
 		var na string
 		var origin int
-		if err := rows.Scan(&u.Name, &u.SHA256, &na, &u.Issuer, &origin); err != nil {
+		if err := rows.Scan(&u.Name, &u.CertID, &u.CertName, &u.SHA256, &na, &u.Issuer, &origin); err != nil {
 			return nil, err
 		}
 		u.NotAfter, u.Origin = parseT(na), origin == 1
@@ -275,4 +271,17 @@ func (s *Store) SetDNSCheck(ctx context.Context, name, resultJSON string) (bool,
 		return nil
 	})
 	return found, err
+}
+
+// HasUpload reports whether a domain holds a certificate key: a stored certificate, or a
+// leftover row of the old table. It is the question the upload gate asks.
+func (s *Store) HasUpload(ctx context.Context, name string) (bool, error) {
+	key, err := dbName(name)
+	if err != nil {
+		return false, nil
+	}
+	var has bool
+	err = s.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains d WHERE d.name = ? AND (d.certificate_id IS NOT NULL
+		OR EXISTS(SELECT 1 FROM domain_certificates c WHERE c.domain_id = d.id)))`, key).Scan(&has)
+	return has, err
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	// One database (plan 0008): how to connect, the backup schedule, the backups and restores. A restore is
 	// destructive: it needs the typed <project>/<service> and a fresh authenticator code, and a verified backup is
 	// taken first. States are a glyph and a word; a size that was not recorded says unknown.
@@ -13,9 +14,10 @@
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
-	import { backupState, engineLabel, kindWord, listDatabases, size, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
+	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, size, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
 	import { loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
+	import { takeDbCreated } from '../../../../../lib/flow.svelte';
 
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
@@ -30,6 +32,8 @@
 	let ctrl: AbortController | undefined;
 
 	let cron = $state('');
+	let choice = $state('off');
+	let links: { id: string; text: string }[] = $state([]);
 	let tz = $state('UTC');
 	let keep = $state('7');
 	let schedErrors: Record<string, string> = $state({});
@@ -46,6 +50,7 @@
 			loadError = null;
 			if (!busy) {
 				cron = l.schedule ?? '';
+				choice = presetOf(cron);
 				tz = l.timezone || 'UTC';
 				keep = String(l.keep);
 			}
@@ -58,6 +63,8 @@
 	}
 	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Restore'));
+		const made = takeDbCreated(ref);
+		if (made) status = `${ref} created. ${made}`;
 		void load();
 	});
 	onDestroy(() => {
@@ -71,19 +78,22 @@
 		const errs: Record<string, string> = {};
 		const k = Number(keep);
 		if (!/^\d+$/.test(keep.trim()) || k < 1 || k > 90) errs.keep = 'A whole number from 1 to 90.';
-		if (cron.trim() !== '' && cron.trim().split(/\s+/).length !== 5 && !cron.trim().startsWith('@')) errs.cron = 'Five fields: minute hour day-of-month month day-of-week, for example 30 3 * * * (03:30 every day).';
+		const want = choice === 'custom' ? cron.trim() : (PRESETS.find((p) => p.id === choice)?.cron ?? '');
+		if (choice === 'custom' && cron.trim() !== '' && cron.trim().split(/\s+/).length !== 5 && !cron.trim().startsWith('@')) errs.cron = 'Five fields: minute hour day-of-month month day-of-week, for example 30 3 * * * (03:30 every day).';
 		schedErrors = errs;
 		if (Object.keys(errs).length) {
 			alert = 'The schedule was not saved. Check the fields marked below.';
+			links = Object.keys(errs).map((k) => ({ id: `sch-${k}`, text: `${k === 'cron' ? 'Custom schedule' : 'Backups to keep'}: ${errs[k]}` }));
 			await tick();
 			alerts?.focus();
 			return;
 		}
 		busy = true;
 		alert = null;
+		links = [];
 		status = 'Saving…';
 		try {
-			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: cron.trim(), timezone: tz.trim() || 'UTC', keep: k });
+			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: want, timezone: tz.trim() || 'UTC', keep: k });
 			status = out.schedule ? `Saved. The next backup runs at ${absolute(out.next_run)}.` : 'Saved. Scheduled backups are off.';
 			busy = false;
 			await load();
@@ -169,10 +179,10 @@
 	</div>
 </div>
 
-<Alerts error={alert ?? loadError} {status} bind:this={alerts} />
+<Alerts error={alert ?? loadError} {links} {status} bind:this={alerts} />
 
 {#if list?.attention === 'restore_interrupted'}
-	<p class="banner" role="note"><span aria-hidden="true">▲</span> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
+	<p class="banner" role="note"><StatusIcon name="error" /> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
 {/if}
 
 <div class="stack">
@@ -195,11 +205,22 @@
 
 	<Card id="schedule" title="Backup schedule">
 		{#if list && !list.target}
-			<p><span aria-hidden="true">▲</span> No S3 target is saved, so backups cannot run. <a href="/settings/backups">Set one in Settings › Database backups</a>.</p>
+			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. <a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.</p>
 		{/if}
 		<form onsubmit={saveSchedule} novalidate>
-			<Field id="sch-cron" label="Schedule (cron)" bind:value={cron} error={schedErrors.cron} hint="Five fields, for example 30 3 * * * for 03:30 every day, or @daily. Leave empty for no scheduled backups." autocomplete="off" />
-			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="An IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
+			<fieldset class="when">
+				<legend>When to back up</legend>
+				{#each PRESETS as p (p.id)}
+					<label class="opt"><input type="radio" name="when" value={p.id} bind:group={choice} /> <span>{p.label}{#if p.hint}<span class="oh">{' '}({p.hint})</span>{/if}</span></label>
+				{/each}
+				<label class="opt"><input type="radio" name="when" value="custom" bind:group={choice} aria-controls="sch-custom" /> <span>Custom (cron)</span></label>
+			</fieldset>
+			<div id="sch-custom">
+			{#if choice === 'custom'}
+				<Field id="sch-cron" label="Custom schedule (cron)" bind:value={cron} error={schedErrors.cron} hint="Five fields, for example 30 3 * * * for 03:30 every day, or @daily." autocomplete="off" />
+			{/if}
+			</div>
+			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="The times above are in this timezone: an IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
 			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the bucket after each backup." />
 			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)}.</p>{/if}
 			<div class="actions">
@@ -232,7 +253,14 @@
 						{b.id}
 					{:else if key === 'state'}
 						{@const s = backupState(b.state)}
-						<Badge symbol={s.symbol} word={s.word} tone={s.tone} />
+						{#if b.state === 'missing'}
+							<span class="gone"
+								><svg class="goneicon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.75" /><path d="M3.3 12.7 12.7 3.3" /></svg>{s.word}</span
+							>
+							<p class="small">Removed outside ServerDock, or the target changed.</p>
+						{:else}
+							<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} />
+						{/if}
 						{#if b.error}<p class="small">{b.error}</p>{/if}
 					{:else if key === 'kind'}
 						{kindWord(b.kind)}
@@ -243,7 +271,7 @@
 					{:else if b.state === 'verified'}
 						<button type="button" onclick={() => restore(b)}>Restore<span class="sr"> backup {b.id}</span></button>
 					{:else}
-						<span class="small">none</span>
+						<span class="small">{b.state === 'missing' ? 'No restore' : 'none'}</span>
 					{/if}
 				{/snippet}
 			</ResponsiveTable>
@@ -258,7 +286,7 @@
 				{#each list.restores as r (r.id)}
 					{@const s = backupState(r.state)}
 					<li>
-						<Badge symbol={s.symbol} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
+						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
 						{#if r.error}<p class="small">{r.error}</p>{/if}
 					</li>
 				{/each}
@@ -271,8 +299,48 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
+	.when {
+		border: 0;
+		margin: 0 0 1rem;
+		padding: 0;
+	}
+	.when legend {
+		font-weight: 600;
+		padding: 0;
+		margin-bottom: 0.25rem;
+	}
+	.opt {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-height: var(--target);
+	}
+	.opt input {
+		width: 1.25rem;
+		height: 1.25rem;
+		margin: 0;
+	}
+	.oh {
+		color: var(--muted);
+	}
 	.wrap {
 		overflow-wrap: anywhere;
+	}
+	/* "Gone from the bucket": a circle with a slash (decoration) and the words (plan 0026 C mockup). */
+	.gone {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		font-weight: 600;
+	}
+	.goneicon {
+		width: 1rem;
+		height: 1rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
 	}
 	/* A restore is one sentence led by its state badge, not the symbol-column grid of .rows. */
 	.restores > li {

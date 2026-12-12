@@ -128,7 +128,7 @@ func TestUploadedKeysCountForTheWrongKeyRefusalAtStart(t *testing.T) {
 		}
 		err := startRefused(t, a.data)
 		if err == nil || !strings.Contains(err.Error(), "is missing") || !strings.Contains(err.Error(), "--forget-app-secrets") ||
-			!strings.Contains(err.Error(), "uploaded certificate keys") {
+			!strings.Contains(err.Error(), "stored certificate keys") {
 			t.Fatalf("only the uploaded key=%v: %v", onlyUploaded, err)
 		}
 		if onlyUploaded && !strings.Contains(err.Error(), "encrypted data exists") {
@@ -187,7 +187,7 @@ func TestAdminResetRefusesWithUploadedKeysAndAWrongKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, out, errOut := runReset(t, a.data, "--yes")
-		if code != 1 || !strings.Contains(errOut, "--forget-app-secrets") || !strings.Contains(errOut, "uploaded certificate keys") {
+		if code != 1 || !strings.Contains(errOut, "--forget-app-secrets") || !strings.Contains(errOut, "stored certificate keys") {
 			t.Fatalf("%s: exit %d\n%s%s", mode, code, out, errOut)
 		}
 		if mode == "missing" {
@@ -308,5 +308,122 @@ func TestAdminResetWithTheKeyKeepsUploadedKeys(t *testing.T) {
 			t.Errorf("%v: the output does not say the app secrets were kept:\n%s", extra, out)
 		}
 		noCertKeyIn(t, out, errOut)
+	}
+}
+
+// seedStoredCert is what plan 0027 stores: a certificates row (key sealed under certificates/<id>/key)
+// that one upload domain uses.
+func seedStoredCert(t *testing.T, data string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key, err := os.ReadFile(secretbox.KeyPath(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secretbox.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := box.Seal("certificates/5/key", []byte(certKeySentinel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO projects(id, name, created_at) VALUES (1, 'demo', ?)`, []any{appTS}},
+		{`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (1, 1, 'web', 'nginx:1', 'running', 60, 3, 'blue_green', 10, 10, ?, ?)`, []any{appTS, appTS}},
+		{`INSERT INTO certificates(id, name, chain_pem, key_ciphertext, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, actor_kind, actor_id, uploaded_at)
+			VALUES (5, 'files-cert', 'chain-text', ?, 'aa', 'Test CA', '[]', ?, '2036-01-01T00:00:00.000Z', 0, 'user', '1', ?)`, []any{ct, appTS, appTS}},
+		{`INSERT INTO domains(id, name, kind, service_id, cert_source, certificate_id, created_at) VALUES (1, ?, 'app', 1, 'upload', 5, ?)`, []any{certDomain, appTS}},
+		{`INSERT INTO domains(id, name, kind, service_id, cert_source, created_at) VALUES (2, 'auto.example.com', 'app', 1, 'acme', ?)`, []any{appTS}},
+	} {
+		if _, err := st.W.ExecContext(ctx, q.q, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.q, err)
+		}
+	}
+}
+
+// A stored certificate's key alone makes a start without the key file refuse, with the
+// hint naming stored certificate keys (plan 0027, D6).
+func TestStoredCertificateKeysCountForTheMissingKeyRefusalAtStart(t *testing.T) {
+	a := seedAdmin(t)
+	seedStoredCert(t, a.data)
+	st, err := store.Open(context.Background(), a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`UPDATE users SET totp_seed = NULL, totp_pending_seed = NULL`, `DELETE FROM setup_state`, `DELETE FROM meta WHERE key = 'secretbox_key_id'`} {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	before := dbString(t, a.data, `SELECT hex(key_ciphertext) FROM certificates`)
+	if err := os.Remove(secretbox.KeyPath(a.data)); err != nil {
+		t.Fatal(err)
+	}
+	err = startRefused(t, a.data)
+	if err == nil || !strings.Contains(err.Error(), "is missing") || !strings.Contains(err.Error(), "stored certificate keys") || !strings.Contains(err.Error(), "--forget-app-secrets") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := os.Stat(secretbox.KeyPath(a.data)); err == nil {
+		t.Error("a new key was created next to a stored certificate key")
+	}
+	if dbString(t, a.data, `SELECT hex(key_ciphertext) FROM certificates`) != before {
+		t.Error("the stored key changed")
+	}
+	noCertKeyIn(t, err.Error())
+}
+
+// --forget-app-secrets clears both tables in one go: the stored certificates and the leftover
+// old rows, detaches and flags the domains, and lists the names first.
+func TestForgetAppSecretsDeletesStoredCertificatesAndOldRows(t *testing.T) {
+	a := seedAdmin(t)
+	seedStoredCert(t, a.data)
+	st, err := store.Open(context.Background(), a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := os.ReadFile(secretbox.KeyPath(a.data))
+	box, _ := secretbox.New(key)
+	ct, _ := box.Seal("domain_certificates/other.example.com/key", []byte(certKeySentinel))
+	for _, q := range []string{
+		`INSERT INTO domains(id, name, kind, service_id, cert_source, created_at) VALUES (3, 'other.example.com', 'app', 1, 'upload', '` + appTS + `')`,
+	} {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.W.Exec(`INSERT INTO domain_certificates(domain_id, chain_pem, key_ciphertext, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, actor_kind, actor_id, uploaded_at)
+		VALUES (3, 'chain-text', ?, 'bb', 'Test CA', '[]', ?, '2036-01-01T00:00:00.000Z', 0, 'user', '1', ?)`, ct, appTS, appTS); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if err := os.Remove(secretbox.KeyPath(a.data)); err != nil {
+		t.Fatal(err)
+	}
+	var o, e bytes.Buffer
+	if code := adminReset([]string{"reset", "--data", a.data, "--forget-app-secrets"}, strings.NewReader("reset\nforget\n"), true, os.Geteuid(), &o, &e); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, o.String(), e.String())
+	}
+	out := o.String()
+	if !strings.Contains(out, "files-cert") || !strings.Contains(out, "other.example.com") {
+		t.Errorf("the list lacks a certificate name:\n%s", out)
+	}
+	noCertKeyIn(t, out, e.String())
+	if dbCount(t, a.data, `SELECT count(*) FROM certificates`) != 0 || dbCount(t, a.data, `SELECT count(*) FROM domain_certificates`) != 0 {
+		t.Error("certificates left")
+	}
+	if got := dbString(t, a.data, `SELECT group_concat(name || '/' || cert_source || '/' || cert_key_lost || '/' || COALESCE(certificate_id, 'null'), ',') FROM (SELECT * FROM domains ORDER BY id)`); got !=
+		certDomain+"/upload/1/null,auto.example.com/acme/0/null,other.example.com/upload/1/null" {
+		t.Errorf("domains after the forget: %q", got)
 	}
 }

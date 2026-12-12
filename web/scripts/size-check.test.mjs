@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, JS_TRACKS } from './size-limits.mjs';
 
 const script = new URL('./size-check.mjs', import.meta.url).pathname;
 
@@ -31,6 +31,11 @@ function run(jsBytes, cssBytes) {
 	}
 }
 
+test('the baseline plus the allowance fits the hard budget, and the budget is a multiple of 500 (plan 0019)', () => {
+	assert.ok(JS_BASELINE + JS_ALLOWANCE <= BUDGET, `${JS_BASELINE} + ${JS_ALLOWANCE} is over ${BUDGET}`);
+	assert.equal(BUDGET % 500, 0);
+});
+
 test('a build inside both allowances passes', () => {
 	const r = run(JS_BASELINE, CSS_BASELINE);
 	assert.equal(r.code, 0, r.out);
@@ -49,7 +54,16 @@ test('a build over the CSS baseline allowance fails', () => {
 });
 
 test('a build over the JS budget fails', () => {
-	const r = run(252 * 1000, CSS_BASELINE);
+	const r = run(BUDGET + 1000, CSS_BASELINE);
 	assert.equal(r.code, 1, r.out);
 	assert.match(r.out, /over the budget/);
+});
+
+test('every recent track is a multiple of 100, and the hard budget (a ceiling the maintainer set, 2026-12-12) holds all tracks', () => {
+	// Tracks from plan 0019 on are rounded up to 100 B (the older ones keep their measured figures).
+	for (const name of ['versionsAndDisk', 'dockerPage', 'uxPolish', 'hostUpdates', 'autoUpdate', 'signInSetupIcons', 'smallItems'])
+		assert.equal(JS_TRACKS[name] % 100, 0, name);
+	assert.ok(JS_TRACKS.uxPolish > 0);
+	assert.ok(BUDGET >= JS_BASELINE + JS_ALLOWANCE, 'the tracks fit under the hard budget');
+	assert.ok(BUDGET <= 350_000, 'the hard budget is not raised past the maintainer\'s 350 KB without a new written approval');
 });

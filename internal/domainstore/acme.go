@@ -55,6 +55,19 @@ func parseT(s string) time.Time {
 	return t.UTC()
 }
 
+// parseStrictT is parseT that says when a non-empty value is malformed, for the places
+// where a zero time would be read as a real date (an expired certificate).
+func parseStrictT(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, errors.New("domainstore: empty date")
+	}
+	t, err := time.Parse(TimeLayout, s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
+}
+
 func fmtT(t time.Time) string { return t.UTC().Format(TimeLayout) }
 
 func roundUp(t time.Time) time.Time {

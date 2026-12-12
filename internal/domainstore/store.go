@@ -1,5 +1,5 @@
 // Package domainstore is the control plane's database layer for domains and their
-// uploaded certificates (plan 0006, steps 2 and 3). It validates names with
+// stored certificates (plan 0006, steps 2 and 3; plan 0027). It validates names with
 // internal/domains, enforces the caps of D16, and seals uploaded private keys with
 // secretbox.AppColumns().
 //
@@ -109,6 +109,7 @@ type Domain struct {
 	PausedUntil     string
 	CertKeyLost     bool
 	CertPutRefused  bool
+	CertificateID   int64 // the stored certificate an upload domain uses; 0 for none (plan 0027)
 	DNSCheckJSON    string
 	DNSCheckedAt    string
 	CreatedAt       string
@@ -116,21 +117,21 @@ type Domain struct {
 
 const domainCols = `id, name, kind, service_id, cert_source, test_certs, route_error, acme_started_at, cert_error_code, cert_error_detail,
 	cert_error_at, cert_retry_after, cert_obtained_at, cert_fail_times, acme_paused, acme_pause_streak, acme_le_paused, paused_until,
-	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at`
+	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDomain(r rowScanner) (Domain, error) {
 	var d Domain
-	var svc sql.NullInt64
+	var svc, certID sql.NullInt64
 	var routeErr, started, code, detail, errAt, retry, obtained, until, dns, dnsAt sql.NullString
 	var test, paused, le, lost, refused int
 	err := r.Scan(&d.ID, &d.Name, &d.Kind, &svc, &d.CertSource, &test, &routeErr, &started, &code, &detail, &errAt, &retry, &obtained,
-		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt)
+		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID)
 	if err != nil {
 		return Domain{}, err
 	}
-	d.ServiceID = svc.Int64
+	d.ServiceID, d.CertificateID = svc.Int64, certID.Int64
 	d.TestCerts, d.AcmePaused, d.AcmeLEPaused, d.CertKeyLost, d.CertPutRefused = test == 1, paused == 1, le == 1, lost == 1, refused == 1
 	d.RouteError, d.AcmeStartedAt, d.CertErrorCode, d.CertErrorDetail = routeErr.String, started.String, code.String, detail.String
 	d.CertErrorAt, d.CertRetryAfter, d.CertObtainedAt, d.PausedUntil = errAt.String, retry.String, obtained.String, until.String

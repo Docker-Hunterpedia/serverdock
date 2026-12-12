@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, letTheAccountAge, nextCode, signIn, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, isPhone, letTheAccountAge, nextCode, signIn, test } from './fixtures';
 import { mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -287,7 +287,7 @@ test.describe('Settings > Builds', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/builds`);
 		await expect(page.getByRole('heading', { name: 'Builds', level: 1 })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Builds' })).toHaveAttribute('aria-current', 'page');
+		await expectSettingsCrumb(page, 'Builds');
 		await expect(page.getByTestId('builder-image')).toContainText('buildkit');
 		await expect(page.getByLabel('Memory (MB)')).toHaveValue('1024');
 		await expect(page.getByLabel('CPU (CPUs)')).toHaveValue('1');

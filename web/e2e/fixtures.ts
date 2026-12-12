@@ -19,13 +19,17 @@ export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-prac
 
 /** Zero axe violations under the A5 tags, with a readable failure message. */
 export async function expectNoAxeViolations(page: Page, what: string) {
+	// Audited from the top of the page: a control that a test scrolled half under the sticky phone top bar is "partially
+	// obscured" by the bar's Menu button, and where that happens depends on the system font. Nothing is hidden by this:
+	// every rule still runs on the whole page.
+	await page.evaluate(() => window.scrollTo(0, 0));
 	const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
 	const summary = violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
 	expect(summary, `axe violations on ${what}`).toEqual([]);
 }
 
 // Every test also fails on a CSP violation, a page error or a console error.
-type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void };
+type Fixtures = { problems: string[]; server: TestServer; admin: Admin; allow5xx: () => void; quietMaintenance: void; quietSetup: void; quietVersions: void };
 
 /** The M7b answer with nothing to say (passphrase set, an archive, no update): the default of every test. */
 export const QUIET_MAINTENANCE = {
@@ -33,6 +37,8 @@ export const QUIET_MAINTENANCE = {
 	update: { current: 'test', check_on: true, newer: false, stale_file: false, releases_url: 'https://github.com/Docker-Hunterpedia/serverdock/releases', self_update: false },
 	attention: []
 };
+/** The services.versions answer with nothing on the server (plan 0019): the default of every test, because a server without Docker answers 503. */
+export const QUIET_VERSIONS = { service: '', keep_versions: 10, note: 'Sizes include layers shared with other images, so deleting frees at most this much.', total_bytes: 0, versions: [] };
 /** Lets a test reach the real system.maintenance again (the Backups and updates tests). */
 export const realMaintenance = (page: Page) => page.unroute('**/api/v1/actions/system.maintenance');
 
@@ -59,6 +65,28 @@ export const test = base.extend<Fixtures>({
 		async ({ page }, use) => {
 			await page.route('**/api/v1/actions/system.maintenance', (route) =>
 				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: QUIET_MAINTENANCE }) })
+			);
+			await use();
+		},
+		{ auto: true }
+	],
+	// The Overview's Getting started card (plan 0020 D8) reads overview.setup. Every test sees it hidden so no extra card or
+	// link appears; e2e/overview.spec.ts and the Settings tests mock their own, and a later page.route wins.
+	quietSetup: [
+		async ({ page }, use) => {
+			await page.route('**/api/v1/actions/overview.setup', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { hidden: true, steps: [] } }) })
+			);
+			await use();
+		},
+		{ auto: true }
+	],
+	// The service page's Kept versions card reads services.versions when it opens (plan 0019). A fresh test server has no
+	// Docker images, so every test sees an empty list; e2e/versions-disk.spec.ts mocks its own.
+	quietVersions: [
+		async ({ page }, use) => {
+			await page.route('**/api/v1/actions/services.versions', (route) =>
+				route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: QUIET_VERSIONS }) })
 			);
 			await use();
 		},
@@ -208,4 +236,14 @@ export async function expectKeyboardScrollableTable(page: Page, group: ReturnTyp
 		)
 		.toBeGreaterThan(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+}
+
+/** A Settings section page names where you are: the breadcrumb ending at `name` on wide screens, the Back to Settings link and the section name on a phone. */
+export async function expectSettingsCrumb(page: Page, name: string) {
+	if (isPhone(page)) {
+		await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible();
+		await expect(page.locator('.pname')).toHaveText(name);
+	} else {
+		await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).getByText(name, { exact: true })).toHaveAttribute('aria-current', 'page');
+	}
 }

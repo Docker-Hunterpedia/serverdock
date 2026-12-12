@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings › Security with sub-pages (mockup)</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--code-bg:#141414;--code-text:#F4F4F2;--red:#B42318;--amber:#A15C00;--info:#1D4ED8;--ok:#137333;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--code-bg:#0A0A0A;--code-text:#F2F2F0;--red:#FF7B72;--amber:#F5B83D;--info:#8AB4F8;--ok:#4ADE80;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible,.is-focus{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1280px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:100ch}
+.sec{max-width:1280px;margin:30px auto 8px;font-size:17px}
+.tag{max-width:1280px;margin:0 auto 6px;font-weight:600;font-size:13px;color:#3A3A3A}
+.note{max-width:1280px;margin:8px auto 28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note li+li{margin-top:4px}.note code{font-family:var(--mono);font-size:12.5px}
+.frame{position:relative;max-width:1280px;margin:0 auto 24px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.t-error{color:var(--red)}.t-warn{color:var(--amber)}.t-info{color:var(--info)}.t-ok{color:var(--ok)}
+.ni{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:720px}
+.side{background:var(--soft);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;padding:4px 10px 18px}
+.brand svg{width:24px;height:24px}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:9px;text-decoration:none;color:var(--muted);font:500 15px var(--sans)}
+.nav a[aria-current="page"]{background:var(--s2);color:var(--text);font-weight:600}
+.self{margin-top:auto;border-top:1px solid var(--line);padding:12px 10px 0;font-size:12.5px;color:var(--faint)}
+.self b{display:block;font:500 13px var(--mono);color:var(--text)}
+main.m{padding:18px 32px 40px;min-width:0}
+/* section page */
+.crumb{display:flex;align-items:center;gap:4px;font-size:14px;color:var(--muted)}
+.crumb ol{list-style:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.crumb a{display:inline-flex;align-items:center;gap:4px;min-height:44px;font-weight:600;color:var(--text)}
+.crumb .back{width:16px;height:16px}
+.crumb .sep{color:var(--faint)}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.h1{font-size:26px;letter-spacing:-.02em}
+.desc{color:var(--muted);font-size:14px;margin-top:2px;max-width:72ch}
+.tabs{list-style:none;display:flex;gap:2px;border-bottom:1px solid var(--line2);margin:16px 0 20px;overflow-x:auto}
+.tabs a{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;text-decoration:none;color:var(--muted);font-weight:500;font-size:14.5px;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a:hover{color:var(--text)}
+.tabs a[aria-current="page"]{color:var(--text);font-weight:700;border-bottom-color:var(--text)}
+.tabs .count{font-size:12px;font-weight:600;padding:0 7px;border:1px solid var(--field);border-radius:999px;color:var(--muted)}
+.h2{font-size:18px;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:14px;margin-top:2px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;text-decoration:none;font:600 14.5px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.danger{border-width:2px}
+.btn.sm{min-height:44px;padding:0 12px;font-size:13.5px}
+.btn.inv{border-color:var(--code-text);color:var(--code-text)}
+.linkbtn{display:inline-flex;align-items:center;min-height:44px;border:0;background:none;color:var(--text);font:600 14px var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.panel{background:var(--surface);border:1px solid var(--line2);border-radius:14px}
+/* overview cards */
+.ov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.ov .panel{padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.ov h3{font-size:15px}
+.ov .st{display:flex;gap:6px;align-items:flex-start;font-size:13.5px;font-weight:600}
+.ov .st .i{margin-top:2px}
+.ov p{font-size:13.5px;color:var(--muted)}
+.ov a.more{margin-top:auto;display:inline-flex;align-items:center;min-height:44px;font-weight:600;font-size:14px}
+.strip{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:2px solid var(--amber);border-radius:12px;background:var(--surface);font-size:14px;margin-bottom:16px}
+.strip .i{margin-top:3px}
+.strip ul{margin:4px 0 0 18px}
+/* table */
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+caption{text-align:left;padding:12px 16px 0;font-size:13px;color:var(--faint)}
+th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap;background:var(--soft)}
+th:first-child,td:first-child{padding-left:16px}
+td,tbody th{padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:middle;text-align:left}
+tbody th{font-weight:600}
+tr:last-child td,tr:last-child th{border-bottom:0}
+tr.me{background:var(--soft)}
+.small{display:block;font-size:12.5px;color:var(--faint);font-weight:400}
+.mono{font-family:var(--mono);font-size:13px}
+.state{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;padding:1px 9px;border:1px solid var(--text);border-radius:999px;white-space:nowrap}
+.tfoot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--faint)}
+.hint{color:var(--faint);font-size:13px}
+/* dialog (drawn over the page) */
+.scrim{position:absolute;inset:0;background:rgba(10,10,10,.5);display:flex;align-items:center;justify-content:center;padding:24px}
+.dialog{width:100%;max-width:520px;background:var(--surface);color:var(--text);border:1px solid var(--line2);border-radius:16px;padding:22px 24px 20px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.dialog h2{font-size:19px}
+.dialog .lead{color:var(--muted);font-size:14px;margin-top:4px}
+.field{display:grid;gap:6px;margin-top:14px}
+.field>label,.lbl,legend{font-weight:600;font-size:14px}
+.input,select{height:44px;width:100%;font:15px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:10px;padding:0 12px}
+fieldset{border:0;margin-top:14px}
+.choice{display:grid;grid-template-columns:22px 1fr;gap:2px 10px;padding:10px 12px;border:1px solid var(--line2);border-radius:12px;margin-top:6px;cursor:pointer;min-height:44px}
+.choice.on{border:2px solid var(--text);padding:9px 11px}
+.choice input{width:18px;height:18px;margin-top:2px;accent-color:var(--text)}
+.choice b{font-size:14px}.choice .hint{grid-column:2}
+.dacts{display:flex;justify-content:flex-end;gap:10px;margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.codeblock{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--code-bg);color:var(--code-text);border-radius:10px;padding:8px 8px 8px 14px;margin-top:12px}
+.codeblock code{font:14px var(--mono);overflow-wrap:anywhere;flex:1;min-width:0}
+.warnline{display:flex;gap:8px;align-items:flex-start;font-weight:600;font-size:14px;margin-top:12px}
+.warnline .i{margin-top:3px}
+.kv{display:grid;grid-template-columns:200px 1fr;gap:0;font-size:14px}
+.kv dt,.kv dd{padding:10px 16px;border-bottom:1px solid var(--line)}
+.kv dt{color:var(--muted);font-weight:600}
+.kv dd{min-width:0;overflow-wrap:anywhere}
+.stack{display:grid;gap:12px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 16px}
+.row h3{font-size:15px}
+.row p{font-size:13.5px;color:var(--muted)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 4.6v4.1"/><circle cx="8" cy="11.3" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.9 14.9 14H1.1Z"/><path d="M8 6.2v3.6"/><circle cx="8" cy="12" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="M8 7.3v4.2"/><circle cx="8" cy="4.8" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.75"/><path d="m5.2 8.3 1.9 1.9 3.7-4"/></symbol>
+  <symbol id="n-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="n-box" viewBox="0 0 24 24"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/></symbol>
+  <symbol id="n-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13"/><path d="M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></symbol>
+  <symbol id="n-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/></symbol>
+  <symbol id="n-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
+  <symbol id="n-back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+</svg>
+
+<div class="page-h">
+  <h1>Settings › Security, split into sub-pages</h1>
+  <p>Today the Security page stacks eight sections in one scroll. Here it is one section with six short sub-pages, each with its own URL: <b>Overview</b>, <b>Sessions</b>, <b>API tokens</b>, <b>Passkeys</b>, <b>Password and 2FA</b> and <b>This server</b>. Create token opens a dialog instead of a form at the bottom of the page. The sidebar is variant A from 01. Static HTML, no scripts, sample data only.</p>
+</div>
+
+<h2 class="sec">Security › Overview (light) · <code>/settings/security</code></h2>
+<div class="frame light"><div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Security</li></ol></nav>
+    <h1 class="h1">Security</h1>
+    <p class="desc">How you sign in, where you are signed in, and who else can call ServerDock.</p>
+    <nav aria-label="Security pages"><ul class="tabs">
+      <li><a href="#" aria-current="page">Overview</a></li><li><a href="#">Sessions <span class="count">20</span></a></li><li><a href="#">API tokens <span class="count">2</span></a></li><li><a href="#">Passkeys <span class="count">1</span></a></li><li><a href="#">Password and 2FA</a></li><li><a href="#">This server</a></li>
+    </ul></nav>
+    <div class="strip" role="note"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg><div><b>Make your sign-in safe again.</b> Your sign-in was set up over a self-signed connection. At https://panel.example.com:
+      <ul><li><a href="#">Replace the authenticator</a></li><li><a href="#">Make new recovery codes</a></li></ul></div></div>
+    <div class="ov">
+      <section class="panel" aria-labelledby="o1"><h3 id="o1">Sign-in</h3><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Password and authenticator app</p><p>10 recovery codes left. Password changed 9 days ago.</p><a class="more" href="#">Password and 2FA</a></section>
+      <section class="panel" aria-labelledby="o2"><h3 id="o2">Passkeys</h3><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>1 passkey for panel.example.com</p><p>Passkeys sign you in without the password or the code.</p><a class="more" href="#">Manage passkeys</a></section>
+      <section class="panel" aria-labelledby="o3"><h3 id="o3">Sessions</h3><p class="st"><svg class="i t-info" aria-hidden="true"><use href="#i-info"/></svg>20 sessions, 3 active today</p><p>Signed out after 12 hours idle, or 7 days at most.</p><a class="more" href="#">See sessions</a></section>
+      <section class="panel" aria-labelledby="o4"><h3 id="o4">API tokens</h3><p class="st"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>2 active · ci-deploy expires in 6 days</p><p>Tokens never change credentials or run destructive actions.</p><a class="more" href="#">See API tokens</a></section>
+      <section class="panel" aria-labelledby="o5"><h3 id="o5">This server</h3><p class="st"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Panel certificate valid until 2027-12-10</p><p>Its fingerprint, and when the admin was created.</p><a class="more" href="#">See this server</a></section>
+    </div>
+  </main>
+</div></div>
+
+<h2 class="sec">Security › Sessions (dark) · <code>/settings/security/sessions</code></h2>
+<div class="frame dark"><div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li><a href="#">Security</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Sessions</li></ol></nav>
+    <h1 class="h1">Security</h1>
+    <nav aria-label="Security pages"><ul class="tabs">
+      <li><a href="#">Overview</a></li><li><a href="#" aria-current="page">Sessions <span class="count">20</span></a></li><li><a href="#">API tokens <span class="count">2</span></a></li><li><a href="#">Passkeys <span class="count">1</span></a></li><li><a href="#">Password and 2FA</a></li><li><a href="#">This server</a></li>
+    </ul></nav>
+    <div class="bar">
+      <div><h2 class="h2">Sessions</h2><p class="sub">Every browser signed in as admin. Newest activity first; this device is always on top.</p></div>
+      <button class="btn danger" type="button">Sign out all other sessions (19)</button>
+    </div>
+    <div class="panel tw">
+      <table>
+        <caption class="sr">Signed-in sessions, 20 in all</caption>
+        <thead><tr><th scope="col">Device</th><th scope="col">Address</th><th scope="col">Signed in</th><th scope="col">Last active</th><th scope="col">Status</th><th scope="col"><span class="sr">Action</span></th></tr></thead>
+        <tbody>
+          <tr class="me"><th scope="row">Firefox on macOS<span class="small">This device</span></th><td class="mono">203.0.113.24</td><td>Today 08:02</td><td>Now</td><td><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>This device</span></td><td><button class="btn sm" type="button">Sign out</button></td></tr>
+          <tr><th scope="row">Safari on iPhone</th><td class="mono">198.51.100.7</td><td>Yesterday 21:40</td><td>Today 07:55</td><td><span class="state">Active</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Safari on iPhone, 198.51.100.7</span></button></td></tr>
+          <tr><th scope="row">Chrome on Windows</th><td class="mono">203.0.113.80</td><td>Dec 9 14:12</td><td>Today 06:30</td><td><span class="state">Active</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Chrome on Windows, 203.0.113.80</span></button></td></tr>
+          <tr><th scope="row">Firefox on Linux</th><td class="mono">192.0.2.15</td><td>Dec 8 10:01</td><td>Dec 10 18:22</td><td><span class="state">Idle 14 h</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Firefox on Linux, 192.0.2.15</span></button></td></tr>
+          <tr><th scope="row">Safari on macOS</th><td class="mono">203.0.113.24</td><td>Dec 7 09:15</td><td>Dec 10 09:40</td><td><span class="state">Idle 23 h</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Safari on macOS, 203.0.113.24</span></button></td></tr>
+          <tr><th scope="row">Chrome on Android</th><td class="mono">198.51.100.31</td><td>Dec 6 19:03</td><td>Dec 9 12:11</td><td><span class="state">Idle 2 days</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Chrome on Android, 198.51.100.31</span></button></td></tr>
+          <tr><th scope="row">Edge on Windows</th><td class="mono">192.0.2.44</td><td>Dec 5 08:20</td><td>Dec 8 16:45</td><td><span class="state">Idle 2 days</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Edge on Windows, 192.0.2.44</span></button></td></tr>
+          <tr><th scope="row">Firefox on macOS</th><td class="mono">198.51.100.7</td><td>Dec 5 07:59</td><td>Dec 7 22:10</td><td><span class="state">Idle 3 days</span></td><td><button class="btn sm" type="button">Sign out<span class="sr"> Firefox on macOS, 198.51.100.7</span></button></td></tr>
+        </tbody>
+      </table>
+      <div class="tfoot"><span>Showing 8 of 20</span><button class="linkbtn" type="button">Show all 20 sessions</button></div>
+    </div>
+    <p class="hint" style="margin-top:10px">A session ends by itself after 12 hours without activity, or 7 days after sign-in.</p>
+  </main>
+</div>
+<div class="scrim" style="display:none"></div>
+</div>
+
+<p class="tag">"Sign out all other sessions" confirm (light), using the existing ConfirmDialog</p>
+<div class="frame light" style="min-height:330px">
+  <div class="scrim" style="position:static;min-height:330px;background:var(--s2)">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="cd-h" aria-describedby="cd-d">
+      <h2 id="cd-h">Sign out 19 other sessions?</h2>
+      <p class="lead" id="cd-d">Every browser except this one is signed out now and must sign in again with the password and a code.</p>
+      <p class="warnline"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>API tokens keep working. Revoke them under API tokens if a device was lost.</p>
+      <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Sign out 19 sessions</button></div>
+    </div>
+  </div>
+</div>
+
+<h2 class="sec">Security › API tokens (light) · <code>/settings/security/tokens</code></h2>
+<div class="frame light"><div class="app" style="min-height:560px">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li><a href="#">Security</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">API tokens</li></ol></nav>
+    <h1 class="h1">Security</h1>
+    <nav aria-label="Security pages"><ul class="tabs">
+      <li><a href="#">Overview</a></li><li><a href="#">Sessions <span class="count">20</span></a></li><li><a href="#" aria-current="page">API tokens <span class="count">2</span></a></li><li><a href="#">Passkeys <span class="count">1</span></a></li><li><a href="#">Password and 2FA</a></li><li><a href="#">This server</a></li>
+    </ul></nav>
+    <div class="bar">
+      <div><h2 class="h2">API tokens</h2><p class="sub">A token lets a script or an AI client call ServerDock without your password. It can never change credentials or run destructive actions. For an AI client, create a Read token and use <code>/mcp</code>. <a href="#">How to connect an AI client (opens GitHub)</a></p></div>
+      <button class="btn primary" type="button">Create token</button>
+    </div>
+    <div class="panel tw">
+      <table>
+        <caption class="sr">API tokens</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Access</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col">Status</th><th scope="col"><span class="sr">Action</span></th></tr></thead>
+        <tbody>
+          <tr><th scope="row">backup-script<span class="small mono">sd_ab12…</span></th><td>Read</td><td>2027-03-10</td><td>Today 03:00</td><td><span class="state"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Active</span></td><td><button class="btn sm" type="button">Revoke<span class="sr"> backup-script</span></button></td></tr>
+          <tr><th scope="row">ci-deploy<span class="small mono">sd_cd34…</span></th><td>Write</td><td>2026-12-17</td><td>Yesterday 17:20</td><td><span class="state"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Expires in 6 days</span></td><td><button class="btn sm" type="button">Revoke<span class="sr"> ci-deploy</span></button></td></tr>
+          <tr><th scope="row">old-laptop<span class="small mono">sd_ef56…</span></th><td>Admin</td><td>2026-11-02</td><td>Oct 30</td><td><span class="state">Revoked</span></td><td><span class="hint">None</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+</div></div>
+
+<div class="pair" style="max-width:1280px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:20px">
+  <div><p class="tag" style="margin:0 0 6px">Create token dialog, step 1 (dark)</p>
+  <div class="frame dark" style="margin:0 0 24px">
+    <div class="scrim" style="position:static;min-height:620px">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ct-h">
+        <h2 id="ct-h">Create an API token</h2>
+        <p class="lead">You see the token once, right after it is created.</p>
+        <form novalidate>
+          <div class="field"><label for="ct-n">Name</label><input class="input" id="ct-n" autocomplete="off" aria-describedby="ct-nh" value="nightly-report"><p class="hint" id="ct-nh">What it is for, for example "backup script".</p></div>
+          <fieldset><legend>Access</legend>
+            <label class="choice on"><input type="radio" name="sc" checked><b>Read</b><span class="hint">Can only look. Use this for AI clients and reports.</span></label>
+            <label class="choice"><input type="radio" name="sc"><b>Write</b><span class="hint">Can also deploy and change non-sensitive settings.</span></label>
+            <label class="choice"><input type="radio" name="sc"><b>Admin</b><span class="hint">Everything an API token may do. Never credentials or destructive actions.</span></label>
+          </fieldset>
+          <div class="field"><label for="ct-e">Expires</label><select id="ct-e" aria-describedby="ct-eh"><option>In 30 days</option><option selected>In 90 days</option><option>In 180 days</option><option>In 365 days</option><option>Custom…</option></select><p class="hint" id="ct-eh">Every token expires. 1 to 365 days.</p></div>
+          <div class="dacts"><button class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Create token</button></div>
+        </form>
+      </div>
+    </div>
+  </div></div>
+  <div><p class="tag" style="margin:0 0 6px">Create token dialog, step 2: shown once (light)</p>
+  <div class="frame light" style="margin:0 0 24px">
+    <div class="scrim" style="position:static;min-height:620px;background:var(--s2)">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="nt-h">
+        <h2 id="nt-h" tabindex="-1">Your new token</h2>
+        <p class="lead">nightly-report · Read · expires 2027-03-11</p>
+        <div class="codeblock"><code>sd_EXAMPLE-NOT-A-REAL-TOKEN-0000</code><button class="btn sm inv" type="button">Copy<span class="sr"> token</span></button></div>
+        <p class="warnline"><svg class="i t-warn" aria-hidden="true"><use href="#i-warn"/></svg>Copy it now. It is shown only once and can't be looked up later.</p>
+        <p class="hint" style="margin-top:6px">Clipboard history apps may keep a copy.</p>
+        <div class="dacts"><button class="btn primary" type="button">I have copied it</button></div>
+      </div>
+    </div>
+  </div></div>
+</div>
+
+<h2 class="sec">Security › Password and 2FA (dark) · <code>/settings/security/sign-in</code></h2>
+<div class="frame dark"><div class="app" style="min-height:520px">
+  <nav class="side" aria-label="Main">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true" focusable="false"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</div>
+    <ul class="nav"><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-grid"/></svg>Overview</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-box"/></svg>Services</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-db"/></svg>Databases</a></li><li><a href="#"><svg class="ni" aria-hidden="true"><use href="#n-shield"/></svg>ShieldDock</a></li><li><a href="#" aria-current="page"><svg class="ni" aria-hidden="true"><use href="#n-gear"/></svg>Settings</a></li></ul>
+    <div class="self">Signed in as<b>admin</b>demo-server · v0.1.0</div>
+  </nav>
+  <main class="m">
+    <nav class="crumb" aria-label="Breadcrumb"><ol><li><a href="#"><svg class="ni back" aria-hidden="true"><use href="#n-back"/></svg>Settings</a></li><li class="sep" aria-hidden="true">›</li><li><a href="#">Security</a></li><li class="sep" aria-hidden="true">›</li><li aria-current="page">Password and 2FA</li></ol></nav>
+    <h1 class="h1">Security</h1>
+    <nav aria-label="Security pages"><ul class="tabs">
+      <li><a href="#">Overview</a></li><li><a href="#">Sessions <span class="count">20</span></a></li><li><a href="#">API tokens <span class="count">2</span></a></li><li><a href="#">Passkeys <span class="count">1</span></a></li><li><a href="#" aria-current="page">Password and 2FA</a></li><li><a href="#">This server</a></li>
+    </ul></nav>
+    <div class="stack">
+      <section class="panel row" aria-labelledby="p1"><div><h3 id="p1">Password</h3><p>Changed 9 days ago. Changing it signs out every other session.</p></div><button class="btn" type="button">Change password…</button></section>
+      <section class="panel row" aria-labelledby="p2"><div><h3 id="p2">Authenticator app</h3><p class="state" style="margin-top:2px"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>Set up</p><p>Replace it after changing phones.</p></div><button class="btn" type="button">Replace authenticator…</button></section>
+      <section class="panel row" aria-labelledby="p3"><div><h3 id="p3">Recovery codes</h3><p class="state" style="margin-top:2px"><svg class="i t-ok" aria-hidden="true"><use href="#i-ok"/></svg>10 of 10 left</p><p>Each signs you in once if you lose the authenticator.</p></div><button class="btn" type="button">Make new codes…</button></section>
+    </div>
+  </main>
+</div></div>
+
+<div class="note"><b>Notes for review</b>
+  <ul>
+    <li><b>Sub-pages are links, not ARIA tabs.</b> Each one is its own URL with its own <code>&lt;title&gt;</code> ("Sessions · Security · Settings · ServerDock"), so Back, bookmarks and deep links work. The bar is a <code>&lt;nav aria-label="Security pages"&gt;</code> with <code>aria-current="page"</code> on the current link. The current tab is shown by a 3 px underline <i>and</i> bold text. Counts are written out ("Sessions 20"). On arrival focus goes to the <code>h1</code>, as on every page today.</li>
+    <li><b>Breadcrumb.</b> It reads "Settings › Security › Sessions", and its first link has a back chevron. On a phone it shrinks to a back arrow (04).</li>
+    <li><b>Sessions.</b> This device is pinned first and marked in words. The other sessions are sorted by last activity, with idle time in words. Every Sign out button has a hidden device and address for screen readers, as today. "Sign out all other sessions (19)" sits above the table, so it is found before scrolling. It uses the existing ConfirmDialog and is described with its consequence. The list shows 8 rows, and "Show all 20 sessions" expands it in place with no new request.</li>
+    <li><b>API tokens.</b> The inline "Create a token" form becomes a two-step dialog. Step 1 has the name, Access as described radio choices (the descriptions are today's <code>select</code> hint, split per choice), and Expires as presets with Custom (1 to 365, the server rule). Step 2 shows the token once with Copy and "I have copied it". Closing the dialog clears the token from memory, as hiding it does today. "Scope" becomes "Access" in the UI only; the API still says <code>scope</code>.</li>
+    <li><b>Password and 2FA.</b> These are three short rows. Change password and Replace authenticator open their existing flows in a dialog: the forms, the step-up, and "Keep API tokens" don't change. Make new codes opens the existing RecoveryCodes flow in a dialog, with its leave guard.</li>
+    <li><b>Not drawn here.</b> The <b>Passkeys</b> tab is today's PasskeysSection unchanged, with "Add a passkey" as a button opening its existing flow. <b>This server</b> holds today's four facts (fingerprint, created, expires, admin created) as a list.</li>
+    <li><b>The "Make your sign-in safe again" checklist</b> moves to the Overview tab. Its links point to the new sub-page URLs. Old links in the form <code>/settings/security#totp-heading</code> keep working through a hash redirect (see the URL map in index.html). This matters because the checklist builds cross-domain links.</li>
+  </ul>
+</div>
+</body>
+</html>

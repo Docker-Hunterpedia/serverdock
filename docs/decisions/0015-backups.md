@@ -14,7 +14,7 @@
 6. **Scheduling** uses the existing job scheduler's one timer: the next scheduled backup is a queued job; when it ends the following one is queued. No new timer.
 
 **Consequences.**
-- Losing the master key loses every backup. The master key must be kept off the server (the M7b state backup and the docs say how).
+- Losing the master key loses every backup. The master key must be kept off the server (the M7b state backup and the docs say how). For ServerDock's own state, [ADR 0023](0023-state-archives-off-site.md) copies the archive, unchanged, to this same target, so the passphrase (not the master key) is the root of recovery.
 - Verification doubles the transfer of each backup. That is the price of "each backup is verified"; a later setting could verify a sample instead.
 - Remote agents (Phase 2) will need their own copy of this op behind per-agent identity; until then the op is local-only like every write op.
 - A backup cut off by a restart leaves an incomplete multipart upload whose parts stay stored (and billed). At the next start, once an update trial has passed, ServerDock lists the uploads under each interrupted backup's object key and aborts them (best effort; integration fix round). As a backstop, set a lifecycle rule on the bucket that aborts incomplete multipart uploads after a few days (on AWS S3: `AbortIncompleteMultipartUpload` with `DaysAfterInitiation: 3`; other services: see their lifecycle documentation, some clean stale uploads on their own).

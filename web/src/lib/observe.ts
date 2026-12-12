@@ -1,5 +1,6 @@
 // Plan 0011 (M8): types and words for notifications, alerts, housekeeping, logs and "update available".
 import type { components } from './api-types';
+import type { IconName, Mark } from './mark';
 
 type Schemas = components['schemas'];
 
@@ -24,7 +25,10 @@ export const ALERT_WORDS: Record<string, string> = {
 	cert_expiring: 'Certificate expiring',
 	cleanup_failed: 'Cleanup failed',
 	update_available: 'Update available',
-	shield: 'ShieldDock'
+	auto_update: 'Auto-update',
+	auto_update_policy: 'Auto-update changed',
+	shield: 'ShieldDock',
+	host_restart: 'Restart check'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */
@@ -52,9 +56,9 @@ export function sizeText(b: number | null | undefined): string {
 
 export const shortImage = (id: string) => id.replace(/^sha256:/, '').slice(0, 12);
 
-export const UPDATE_WORDS: Record<string, { symbol: string; word: string }> = {
+export const UPDATE_WORDS: Record<string, Mark> = {
 	up_to_date: { symbol: '●', word: 'Up to date' },
-	available: { symbol: '▲', word: 'Update available' },
+	available: { icon: 'info', word: 'Update available' },
 	pinned: { symbol: '◆', word: 'Pinned to a digest' },
 	unknown: { symbol: '◌', word: 'Unknown' }
 };

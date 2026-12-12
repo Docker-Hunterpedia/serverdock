@@ -65,6 +65,12 @@ type maintenance struct {
 	announce housekeeping.Announcer
 	// box seals the state archives' MAC key.
 	box *secretbox.Box
+	// offsite is the S3 target for copies of the state archives (plan 0020 D9); nil: none.
+	offsite offsiteSource
+	// firstService names the first service and its state word (overview.setup); nil in
+	// tests that have no registry. panelDomain is the panel's domain ("" none).
+	firstService func(ctx context.Context) (service, state string, ok bool)
+	panelDomain  func() string
 }
 
 func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
@@ -133,7 +139,8 @@ func (m *maintenance) tasks() []housekeeping.Task {
 		t = append(t,
 			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
 			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
-			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask})
+			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask},
+			housekeeping.Task{Name: housekeeping.TaskAutoUpdate, Run: m.daily.AutoUpdateTask})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})
@@ -229,11 +236,19 @@ func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	msg := fmt.Sprintf("Archive %s written and verified (%s), stored on this server only.", c.Name, humanBytes(c.Size))
+	msg := fmt.Sprintf("Archive %s written and verified on this server.", c.Name)
 	if len(c.Pruned) > 0 {
 		msg += fmt.Sprintf(" %d older %s removed (the newest %d are kept).", len(c.Pruned), plural(len(c.Pruned), "archive", "archives"), statebackup.Keep)
 	}
-	return msg, nil
+	kj, _, _ := m.getMeta(ctx, metaBackupKey)
+	more, uerr := m.uploadState(ctx, c.Name, kj)
+	if uerr != nil {
+		// The honest result: the local archive is fine, the copy is not. The error makes
+		// the task "failed"; the message says both.
+		// The reason (it can name the S3 host) stays in metaRemoteErr, which only admin or session readers see.
+		return msg + " Upload to S3 failed; see Settings › Backups.", uerr
+	}
+	return msg + " " + more, nil
 }
 
 // ---- boot-time update steps (after the database is open) ----
@@ -366,8 +381,30 @@ func resultOut(r housekeeping.Result, ok bool, err error) *housekeeping.TaskResu
 	return &housekeeping.TaskResultOut{At: r.At, Outcome: r.Outcome, Message: r.Message}
 }
 
-// status builds system.maintenance.
-func (m *maintenance) status(ctx context.Context) (housekeeping.MaintenanceOut, error) {
+// status builds system.maintenance for who: dismissed notices are left out, and what only
+// an admin or a session may see (the S3 location, the last error, the key fingerprints) is
+// left out for everyone else.
+func (m *maintenance) status(ctx context.Context, who actions.Actor) (housekeeping.MaintenanceOut, error) {
+	out, err := m.statusRaw(ctx)
+	if err != nil {
+		return out, err
+	}
+	if set := m.dismissedSet(ctx); len(set) > 0 {
+		kept := out.Attention[:0:0]
+		for _, a := range out.Attention {
+			if a.DismissKey != "" && set[a.DismissKey] {
+				continue // only a notice has a key, so a problem is never hidden
+			}
+			kept = append(kept, a)
+		}
+		out.Attention = kept
+	}
+	stripRemote(&out, who)
+	return out, nil
+}
+
+// statusRaw is the whole status, nothing dismissed or left out.
+func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOut, error) {
 	var out housekeeping.MaintenanceOut
 	now := m.now()
 	// Backups.
@@ -375,6 +412,7 @@ func (m *maintenance) status(ctx context.Context) (housekeeping.MaintenanceOut, 
 	if err != nil {
 		return out, actions.Unavailable("the backup settings could not be read")
 	}
+	keyJSON, _, _ := m.getMeta(ctx, metaBackupKey)
 	b := &out.Backup
 	b.PassphraseSet, b.LocalOnly, b.Directory = keySet, true, filepath.Join(m.data, statebackup.StateDir)
 	b.DailyOn, _ = housekeeping.Enabled(ctx, m.st.R, housekeeping.TaskStateBackup)
@@ -391,6 +429,7 @@ func (m *maintenance) status(ctx context.Context) (housekeeping.MaintenanceOut, 
 		b.Newest = &t
 		b.Stale = now.Sub(t) > staleArchiveAge
 	}
+	m.remoteStatus(ctx, b, keyJSON)
 	b.Last = resultOut(housekeeping.Last(ctx, m.st.R, housekeeping.TaskStateBackup))
 	if at, ok, err := m.jobs.QueuedSystem(ctx, jobs.KindHousekeeping); err == nil && ok {
 		b.NextRun = &at
@@ -469,8 +508,7 @@ func attention(o housekeeping.MaintenanceOut, now time.Time) []housekeeping.Atte
 			Text: "The newest state backup is from " + b.Newest.UTC().Format("2006-01-02 15:04 UTC") + ", more than 48 hours ago. The daily task failed or is turned off."})
 	}
 	if len(b.Archives) > 0 {
-		items = append(items, housekeeping.AttentionOut{Code: "state_backup_local_only", Severity: "info", Link: "/settings/maintenance#backups",
-			Text: "State backups are stored only on this server. Copy them off it by hand."})
+		items = append(items, offsiteAttention(b, now)...)
 	}
 	u := o.Update
 	if u.DeferredSince != nil {
@@ -478,8 +516,11 @@ func attention(o housekeeping.MaintenanceOut, now time.Time) []housekeeping.Atte
 			Text: "Update deferred since " + u.DeferredSince.UTC().Format("2006-01-02 15:04 UTC") + ", blocked by " + u.BlockedBy + "."})
 	}
 	if u.Last != nil && u.Last.Outcome == "rolled_back" {
-		items = append(items, housekeeping.AttentionOut{Code: "update_rolled_back", Severity: "warning", Link: "/settings/maintenance#updates",
-			Text: "The update to " + u.Last.To + " was rolled back. " + u.Last.From + " is serving again; changes made during the trial were discarded."})
+		// A notice: the previous version came back on its own, so nothing has to be fixed. The
+		// key names this instance (the update's time to the second, UTC), so a new rollback shows again.
+		items = append(items, housekeeping.AttentionOut{Code: "update_rolled_back", Severity: "info", Link: "/settings/maintenance#updates",
+			DismissKey: "update_rolled_back:" + u.Last.To + ":" + u.Last.At.UTC().Format(time.RFC3339),
+			Text:       "The update to " + u.Last.To + " was rolled back. " + u.Last.From + " is serving again; changes made during the trial were discarded."})
 	}
 	if u.StaleFile {
 		items = append(items, housekeeping.AttentionOut{Code: "update_stale_file", Severity: "warning", Link: "/settings/maintenance#updates",
@@ -492,6 +533,8 @@ func attention(o housekeeping.MaintenanceOut, now time.Time) []housekeeping.Atte
 func (m *maintenance) register(reg *actions.Registry) {
 	housekeeping.RegisterActions(reg, housekeeping.ActionDeps{
 		Status:        m.status,
+		Dismiss:       m.dismiss,
+		Setup:         m.setup,
 		SetPassphrase: m.setPassphrase,
 		SetTask: func(ctx context.Context, task string, on bool) error {
 			return housekeeping.SetTask(ctx, m.st, task, on, m.announce)
@@ -544,9 +587,14 @@ func (m *maintenance) setPassphrase(ctx context.Context, in housekeeping.SetPass
 		return housekeeping.SetPassphraseOut{}, err
 	}
 	b, _ := json.Marshal(k)
-	// The public key and the sealed MAC key are written together.
+	// The public key, the sealed MAC key and the passphrase's strength are written together:
+	// off-site copies are only made for a passphrase recorded as strong (plan 0020 QUX-1).
+	strength := strengthStrong
+	if len(warn) > 0 {
+		strength = strengthWeak
+	}
 	err = m.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		for key, val := range map[string]string{metaBackupKey: string(b), metaBackupMAC: base64.StdEncoding.EncodeToString(sealed)} {
+		for key, val := range map[string]string{metaBackupKey: string(b), metaBackupMAC: base64.StdEncoding.EncodeToString(sealed), metaKeyStrength: strength} {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, val); err != nil {
 				return err
 			}
@@ -586,4 +634,30 @@ func (m *maintenance) noteDeferred(since time.Time, blocking string) {
 		}
 	}
 	_ = m.setMeta(context.Background(), metaUpdateDeferred, string(b))
+}
+
+// offsiteAttention is the part of Needs attention about where the state archives are. A
+// local archive is never called off-site; with a target and the switch on, the notice is
+// replaced by what is actually wrong (if anything).
+func offsiteAttention(b housekeeping.BackupStatusOut, now time.Time) []housekeeping.AttentionOut {
+	const link = "/settings/maintenance#backups"
+	r := b.Remote
+	switch {
+	case r == nil || !r.TargetConfigured:
+		return []housekeeping.AttentionOut{{Code: "state_backup_local_only", Severity: "info", Link: link, DismissKey: "state_backup_local_only",
+			Text: "State backups are stored only on this server. Save an S3 target to keep copies off it."}}
+	case !r.Enabled:
+		return []housekeeping.AttentionOut{{Code: "state_backup_remote_off", Severity: "info", Link: link, DismissKey: "state_backup_remote_off",
+			Text: "Off-site copies of state backups are switched off."}}
+	case r.Strength != strengthStrong:
+		return []housekeeping.AttentionOut{{Code: "state_backup_passphrase_unverified", Severity: "warning", Link: link,
+			Text: "Off-site copies wait for a stronger backup passphrase. Set it again in Settings > Backups."}}
+	case r.LastError != "":
+		return []housekeeping.AttentionOut{{Code: "state_backup_upload_failed", Severity: "warning", Link: link,
+			Text: "The newest state backup could not be copied to S3. The copy on this server is kept. See Settings > Backups."}}
+	case r.Newest != nil && now.Sub(*r.Newest) > remoteStaleAge:
+		return []housekeeping.AttentionOut{{Code: "state_backup_remote_stale", Severity: "warning", Link: link,
+			Text: "The newest state backup in S3 is from " + r.Newest.UTC().Format("2006-01-02 15:04 UTC") + ", more than 48 hours ago."}}
+	}
+	return nil
 }

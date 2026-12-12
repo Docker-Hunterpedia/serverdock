@@ -31,10 +31,19 @@ const (
 	TaskCertificates = "certificates"
 	TaskDiskCleanup  = "disk_cleanup"
 	TaskImageUpdates = "image_updates"
+	// TaskAutoUpdate (plan 0021) runs right after the image update check: it queues the
+	// autoupdate job at the earliest time an update may start. It has no switch of its
+	// own: a service's policy is the switch, and turning the update check off leaves the
+	// policies waiting.
+	TaskAutoUpdate = "auto_update"
 	// TaskShieldDigest (plan 0018 N-2): sweeps an expired allowlist trial and quiet
 	// ShieldDock episodes, then sends the one daily digest of handled alerts. Its
 	// switch is housekeeping.set_task; turning it off weakens alert delivery.
 	TaskShieldDigest = "shield_digest"
+	// TaskStateBackupUpload is not a task of its own: it is the switch of the state
+	// backup task's copy to the S3 target (plan 0020 D9, on by default; an absent row
+	// means on). housekeeping.set_task writes it like the others.
+	TaskStateBackupUpload = "state_backup_upload"
 )
 
 // Interval is the time between two runs; FirstDelay is the delay of the first run

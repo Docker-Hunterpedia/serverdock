@@ -1,6 +1,6 @@
 #!/bin/sh
 # ServerDock installer (plan 0009, D2, D4, D12, D22). POSIX sh. What it does and why you can trust it: docs/install.md.
-#   curl --proto '=https' --tlsv1.2 -fsSL https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh -s -- [options]
+#   curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
 # It downloads the release manifest and its signature, checks the signature with the keys stamped below,
 # downloads the binary, checks its size and SHA-256 against the manifest, and runs that verified binary.
 # Options: --version V  --yes  --install-docker  --reinstall  --downgrade-to V  --allow-below-floor
@@ -241,7 +241,8 @@ download_and_verify() {
 		timeout 30 "$WRAPPER" verify-manifest "$@" </dev/null >/dev/null 2>"$STAGE/vm.err" ||
 			refuse "the installed ServerDock does not accept this release: $(head -c 300 "$STAGE/vm.err")"
 	fi
-	say "Downloading serverdock-linux-$ARCH ($SIZE bytes) ..."
+	mb=$(awk -v s="$SIZE" 'BEGIN { printf "%.1f MB", s / 1000000 }' 2>/dev/null) || mb=
+	say "Downloading serverdock-linux-$ARCH (${mb:-$SIZE bytes}) ..."
 	fetch "$DIR/serverdock-linux-$ARCH" "$STAGE/serverdock" "$SIZE" 1800 || refuse "could not download the binary."
 	[ "$(wc -c <"$STAGE/serverdock")" -eq "$SIZE" ] || refuse "the downloaded binary has the wrong size."
 	[ "$(sha256sum "$STAGE/serverdock" | cut -d' ' -f1)" = "$SHA" ] || refuse "the downloaded binary does not match the SHA-256 in the signed manifest."
@@ -292,12 +293,21 @@ install_docker() {
 	DOCKER_DONE=1
 }
 
+# usage prints fixed text only: it reads nothing and needs no root.
+usage() {
+	say "ServerDock installer. With options, end the command with: | sudo sh -s -- [options]"
+	say "Options: --version V --yes --install-docker --reinstall --downgrade-to V --allow-below-floor"
+	say "         --skip-check NAME --docker-group NAME --base-url URL --help"
+	say "Details: https://serverdock.oday-bakkour.com/install/"
+}
+
 main() {
-	VERSION=; INSTALL_DOCKER=0; REINSTALL=0; BELOW=0; BASE=$DEFAULT_BASE; SEEN_END=0
+	VERSION=; INSTALL_DOCKER=0; REINSTALL=0; BELOW=0; BASE=$DEFAULT_BASE; SEEN_END=0; HELP=0
 	n=$#
 	while [ "$n" -gt 0 ]; do
 		a=$1; shift; n=$((n - 1))
 		case $a in
+		--help | -h) HELP=1 ;;
 		--yes) set -- "$@" --yes ;;
 		--install-docker) INSTALL_DOCKER=1 ;;
 		--reinstall) REINSTALL=1; set -- "$@" --reinstall ;;
@@ -316,10 +326,11 @@ main() {
 				else die "--base-url must be an https URL (http only for localhost)"; fi ;;
 			esac ;;
 		"$END_MARK") [ "$n" -eq 0 ] || die "unexpected text after the end of the script"; SEEN_END=1 ;;
-		*) die "unknown option: $a (options: --version --yes --install-docker --reinstall --downgrade-to --allow-below-floor --skip-check --docker-group --base-url)" ;;
+		*) die "unknown option: $a (--help lists the options)" ;;
 		esac
 	done
 	[ "$SEEN_END" -eq 1 ] || die "this script was cut off while it was downloaded, so nothing was run. Download it again."
+	if [ "$HELP" -eq 1 ]; then usage; exit 0; fi
 	check_host
 	survey
 	make_stage
@@ -333,7 +344,7 @@ main() {
 	fi
 	if [ "$rc" -eq 10 ]; then
 		if [ "$INSTALL_DOCKER" -eq 1 ]; then :
-		elif has_tty && ask "Docker is not installed. Install Docker Engine from Docker's apt repository now?"; then :
+		elif has_tty && ask "Docker is not installed. Install Docker Engine now from Docker's own apt repository (usually 1 to 2 minutes)?"; then :
 		else die "Docker is not installed. Install it yourself (https://docs.docker.com/engine/install/) or run this script again with --install-docker. Nothing was installed."; fi
 		install_docker
 		rc=0

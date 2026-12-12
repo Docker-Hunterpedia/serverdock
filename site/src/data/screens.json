@@ -1,14 +1,14 @@
 {
   "overview": {
-    "alt": "ServerDock's Overview of the server demo-server: a Needs attention card names demo/worker, This server shows memory, disk and Docker 29.7.2 with 2 of 3 services running, Server checks are all OK, and the Services card starts with web, api and worker.",
-    "shows": "The Overview page: the server's facts, its checks, the services and what happened lately."
+    "alt": "ServerDock's Overview of demo-server: a Getting started checklist with 2 of 5 steps done, usage rings for CPU (12%), memory (48%), disk (41%) and swap (20%), and facts below: 2 of 3 services running, Docker 29.7.2, a self-signed certificate.",
+    "shows": "The Overview page: the getting-started checklist, the server's CPU, memory, disk and swap use, and its key facts."
   },
   "deploy-live": {
     "alt": "Deploy #7 of demo/api in ServerDock: Pull the image, Checks and Start the new version are done, Health check is running, and the four stages from Switch traffic on are waiting.",
     "shows": "A deploy in progress: deploy #7 of the demo service api."
   },
   "services": {
-    "alt": "ServerDock's Services page for project demo: web is Running, api is Running with deploy #7 running, and worker is Unknown.",
+    "alt": "ServerDock's Services page for project demo, with the sidebar: web is Running, api is Running with deploy #7 in progress, and worker is Unknown; filters above the list count 1 needing attention and 1 deploying.",
     "shows": "The services page of the demo project, with one service in an unknown state."
   },
   "service-detail": {
@@ -26,5 +26,21 @@
   "phone-deploy": {
     "alt": "The deploy page on a phone: Pull the image, Checks and Start the new version are done, Health check is running, and four stages are waiting.",
     "shows": "The same deploy page on a 390 pixel wide phone."
+  },
+  "docker-containers": {
+    "alt": "ServerDock's Docker page, Containers tab: seven containers, with the two ServerDock services linking to their pages, one container restarting, three stopped, and a Clean up bar offering to review 3 stopped containers.",
+    "shows": "The Docker page's Containers tab, listing what Docker runs on a demo server."
+  },
+  "shield-restart": {
+    "alt": "The Host checks card of ShieldDock. The Restart needed row is in the Warning state and names the packages that asked for a restart, the command sudo reboot and a link to the guide on updating the server safely.",
+    "shows": "ShieldDock after updates were installed, with Restart needed in the Warning state."
+  },
+  "docker-prune": {
+    "alt": "A dialog titled Remove stopped containers lists three stopped containers, all ticked with their sizes, says that about 210 MB is freed, and asks for the text prune 3 containers to confirm.",
+    "shows": "The clean-up preview for stopped containers, before the typed confirmation and the two-factor code."
+  },
+  "sign-in": {
+    "alt": "The ServerDock sign-in card: a Username field, a Password field with a Show button, a Sign in button, an or divider, a Sign in with a passkey button with a fingerprint icon, and a footer with the panel address.",
+    "shows": "The sign-in page on the panel's own domain, with the passkey button."
   }
 }

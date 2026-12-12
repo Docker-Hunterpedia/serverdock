@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Round 2 mockups (plans 0019, 0023, 0024)</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#F4F4F2;color:#141414;font:15px/1.5 var(--sans);padding:40px 24px}
+main{max-width:1100px;margin:0 auto}
+h1{font-size:26px;letter-spacing:-.02em;margin-bottom:4px}
+.sub{color:#3A3A3A;font-size:14px;margin-bottom:22px;max-width:85ch}
+.gallery{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.gallery a{display:block;text-decoration:none;color:inherit;padding:16px 18px;height:100%;background:#FFFFFF;border:1px solid #E2E2DE;border-radius:14px}
+.gallery a:hover h2,.gallery a:focus-visible h2{text-decoration:underline}
+.gallery a:focus-visible{outline:3px solid #141414;outline-offset:2px}
+.gallery h2{font-size:16px;margin-bottom:4px}
+.gallery p{color:#3A3A3A;font-size:14px}
+.num{font:500 12.5px var(--mono);color:#666662}
+.note{margin-top:28px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13px}
+.note b{color:#141414}
+</style>
+</head>
+<body>
+<main>
+  <h1>Round 2 mockups</h1>
+  <p class="sub">For the maintainer's visual sign-off before the UI steps of <a href="../../plans/0019-versions-kept-and-disk-use.md">plan 0019</a> (batch 3, step 0), <a href="../../plans/0023-host-update-awareness.md">plan 0023</a> (D10, before step 5) and <a href="../../plans/0024-install-page-and-release-readiness.md">plan 0024</a> (batch B, step 0). Panel mockups show the light and the dark theme side by side, in the panel-v2 and ux-polish style; the website mockup shows the dark site and its print theme. Static HTML, no scripts, sample data only.</p>
+  <ul class="gallery">
+    <li><a href="01-versions-kept.html"><span class="num">01-versions-kept.html</span><h2>Versions kept and Kept versions</h2><p>The Settings field, the Kept versions card in every state (live, kept, kept elsewhere, removed at the next cleanup, built here), Delete and Delete all but live, the Deploys table's rollback states, phone cards. Plan 0019 D5, D6.</p></a></li>
+    <li><a href="02-disk-use.html"><span class="num">02-disk-use.html</span><h2>Housekeeping: Disk use</h2><p>The 88 % host, every row, "Not readable", "at least" and "at most", "On another disk", "Not worked out", Empty build cache with its refusals, phone cards. Plan 0019 D8 to D10.</p></a></li>
+    <li><a href="03-host-restart.html"><span class="num">03-host-restart.html</span><h2>Restart needed and restart checks</h2><p>The ShieldDock row in each state, the Needs attention entry with the guide link, Recent activity lines for Docker restarted, Server restarted and the restart check, and the alerts. Plan 0023 D2, D4, D7, D10.</p></a></li>
+    <li><a href="04-install-page.html"><span class="num">04-install-page.html</span><h2>Website: /install/</h2><p>Desktop and phone: the one command with select-all (no script), requirements, five steps, verify first, the first ten minutes, troubleshooting, update and uninstall; the pre-release state and the home hero button. Plan 0024 D2, D4, D5.</p></a></li>
+    <li><a href="05-dns-help-and-missing-backup.html"><span class="num">05-dns-help-and-missing-backup.html</span><h2>DNS help link and missing backup copy</h2><p><b>Approved by the maintainer 2026-12-12.</b> The domain finding with its "How to add a record at Cloudflare" line, and a backup row "Gone from the bucket" with no Restore. Plan 0026 A and C.</p></a></li>
+  </ul>
+  <p class="note"><b>Mockups only, not the real panel or site.</b> Literal colours mirror the tokens in <code>web/src/app.css</code> and <code>site/src/styles/tokens.css</code>; the real panel and site use their tokens and no inline styles. Plan 0019 named <code>docs/design/versions-disk/</code> and plan 0023 named <code>docs/design/host-updates/</code> for these; they are collected here as round 2 instead.</p>
+</main>
+</body>
+</html>

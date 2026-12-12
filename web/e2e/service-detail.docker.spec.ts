@@ -39,7 +39,7 @@ test.describe('Service detail with real Docker', () => {
 			await dialog(page, `Redeploy ${ref}?`).getByRole('button', { name: 'Redeploy', exact: true }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Redeploy queued as deploy #2' })).toBeVisible();
 			await waitForDeploy(server, ref, 2);
-			await page.getByRole('button', { name: 'Refresh' }).click();
+			await page.getByRole('button', { name: 'Refresh', exact: true }).click();
 			await expect(page.locator('[data-row="2"]:visible')).toContainText('● Live');
 			await expect(page.locator('[data-row="1"]:visible')).toContainText('○ Replaced');
 
@@ -48,7 +48,7 @@ test.describe('Service detail with real Docker', () => {
 			await dialog(page, `Roll back ${ref} to #1?`).getByRole('button', { name: 'Roll back to #1' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Rollback to #1 queued as deploy #3' })).toBeVisible();
 			await waitForDeploy(server, ref, 3);
-			await page.getByRole('button', { name: 'Refresh' }).click();
+			await page.getByRole('button', { name: 'Refresh', exact: true }).click();
 			await expect(page.locator('[data-row="3"]:visible')).toContainText('● Live');
 			await expect(page.locator('[data-row="3"]:visible').getByText('Rollback', { exact: true })).toBeVisible();
 
@@ -89,7 +89,7 @@ test.describe('Service detail with real Docker', () => {
 			await expect(page.getByRole('status').filter({ hasText: `Delete of ${ref} queued` })).toBeVisible();
 			await expect.poll(() => server.query(`SELECT 1 FROM services WHERE name = 'web'`).length, { timeout: 90_000 }).toBe(0);
 			await expect(async () => {
-				await page.getByRole('button', { name: 'Refresh' }).click();
+				await page.getByRole('button', { name: 'Refresh', exact: true }).click();
 				await expect(page.locator(`[data-row="${ref}"]`)).toHaveCount(0, { timeout: 2000 });
 			}).toPass({ timeout: 30_000 });
 		} finally {
@@ -210,7 +210,8 @@ test.describe('Service detail with real Docker', () => {
 			await expect(page.getByRole('heading', { level: 1 })).toContainText('Running');
 			await expect(row(1)).toContainText('○ Replaced');
 			await expect(row(2)).toContainText('● Live');
-			await expect(row(3)).toContainText('▲ Failed');
+			await expect(row(3)).toContainText('Failed');
+			await expect(row(3).locator('[data-icon="error"]')).toHaveCount(1);
 			await expectNoAxeViolations(page, 'real service with history (live, replaced, failed)');
 			// Offered only where a deploy was once live and is not live now.
 			await expect(row(1).getByRole('button', { name: 'Roll back to #1' })).toBeVisible();
@@ -228,7 +229,7 @@ test.describe('Service detail with real Docker', () => {
 			await d.getByRole('button', { name: 'Roll back to #1' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Rollback to #1 queued as deploy #4' })).toBeVisible();
 			await waitForDeploy(server, ref, 4);
-			await page.getByRole('button', { name: 'Refresh' }).click();
+			await page.getByRole('button', { name: 'Refresh', exact: true }).click();
 			await expect(row(4)).toContainText('● Live');
 			await expect(row(4).getByText('Rollback', { exact: true })).toBeVisible();
 			await expect(row(2)).toContainText('○ Replaced');

@@ -4,10 +4,11 @@
 import { runAction } from './api';
 import type { EnvGet } from './env';
 import { getDeploy, rollbackConsequence } from './services';
+import { registryHost } from './versions';
 
 export type RollbackSpec = { title: string; lines: string[]; warnings: string[]; confirm: string };
 
-export async function rollbackSpec(ref: string, target: { number: number; image_ref?: string; strategy?: string }, fallbackStrategy: string): Promise<RollbackSpec> {
+export async function rollbackSpec(ref: string, target: { number: number; image_ref?: string; strategy?: string; rollback?: string }, fallbackStrategy: string): Promise<RollbackSpec> {
 	const n = target.number;
 	// The target's env version (what its snapshot froze) and the current one: if either read fails, the dialog says so and the server still decides.
 	const [t, c] = await Promise.all([
@@ -26,6 +27,8 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 		'Only deploys that were once live can be rolled back to. If the image is no longer on this server, the rollback fails and the live version keeps serving.'
 	];
 	const warnings: string[] = [];
+	// A deleted image that has a digest is pulled again: say so, with where from (a rollback that cannot pull it is not offered).
+	if (target.rollback === 'pull_again') lines.push(`Its image was deleted from this server. It will be pulled again from ${registryHost(target.image_ref ?? '')} by digest; this fails if the registry no longer has it, and the live version keeps serving.`);
 	if (!t.ok || !c.ok) {
 		warnings.push('ServerDock could not check which variables this rollback runs with. If they differ from the ones now, the rollback brings back the variables of deploy #' + n + ', including secrets you replaced since.');
 	} else if (t.version > 0) {

@@ -1,0 +1,124 @@
+---
+import Base from '../../layouts/Base.astro';
+import { IDLE_RAM_MB, REPO } from '../../config';
+import Mark from '../../components/CompareMark.astro';
+
+// The approved 2026-12-12 design (docs/design/rebrand/Compare.dc.html). Every Coolify and Dokploy cell comes from
+// docs/research/01-coolify-dokploy.md (researched 2026-11-20); "Sources and method" lists the pages and issues it cites, per row.
+// kind: yes, part, no get a mark; none is plain text. The mark is decoration: the words carry the meaning.
+type Cell = { kind: 'yes' | 'part' | 'no' | 'none'; text: string; note?: string };
+const y = (text: string): Cell => ({ kind: 'yes', text });
+const p = (text: string): Cell => ({ kind: 'part', text });
+const n = (text: string): Cell => ({ kind: 'no', text });
+const t = (text: string, note?: string): Cell => ({ kind: 'none', text, note });
+const R = 'https://github.com/coollabsio/coolify';
+const D = 'https://github.com/Dokploy/dokploy';
+const LIC = { name: 'Dokploy licence post', href: 'https://dokploy.com/blog/we-are-updating-dokploys-open-source-license' };
+const COOLIFY = { name: 'Coolify repository', href: R };
+const DOKPLOY = { name: 'Dokploy repository', href: D };
+
+interface Row { label: string; sd: Cell; coolify: Cell; dokploy: Cell; sources: { name: string; href: string }[]; }
+const groups: { title: string; rows: Row[] }[] = [
+	{
+		title: 'Footprint',
+		rows: [
+			{ label: 'Minimum server', sd: t('1 GB RAM'), coolify: t('2 GB RAM, 2 CPU'), dokploy: t('2 GB RAM'), sources: [{ name: 'Coolify installation docs', href: 'https://coolify.io/docs/get-started/installation' }, { name: 'Dokploy installation docs', href: 'https://docs.dokploy.com/docs/core/installation' }] },
+			{ label: 'Panel memory when idle', sd: t(`${IDLE_RAM_MB} MB`, 'our CI'), coolify: t('310–670 MiB', 'user reports'), dokploy: t('700 MB–1 GB', 'user reports'), sources: [{ name: 'Coolify #9489', href: `${R}/issues/9489` }, { name: 'Coolify #12145', href: `${R}/issues/12145` }, { name: 'Dokploy #3909', href: `${D}/issues/3909` }] },
+			{ label: 'What it runs', sd: t('One Go binary, SQLite'), coolify: t('Laravel, Postgres, Redis'), dokploy: t('Next.js, Postgres, Docker Swarm'), sources: [{ name: 'Coolify: how it works', href: 'https://coolify.io/docs/core/how-coolify-works' }, { name: 'Dokploy installation docs', href: 'https://docs.dokploy.com/docs/core/installation' }] },
+		],
+	},
+	{
+		title: 'Deploying',
+		rows: [
+			{ label: 'Git push, image, Compose', sd: y('Yes'), coolify: y('Yes'), dokploy: y('Yes'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'Automatic HTTPS', sd: y('Yes'), coolify: y('Yes'), dokploy: y('Yes'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'Rollback', sd: y('Yes, plus auto-rollback on a failed health check'), coolify: y('Yes'), dokploy: y('Yes'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'Databases with S3 backups', sd: y('Yes'), coolify: y('Yes'), dokploy: y('Yes'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'One-click templates', sd: n('Not yet'), coolify: y('Yes, 280+'), dokploy: y('Yes, 600+'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'PR preview deploys', sd: n('Not yet'), coolify: y('Yes'), dokploy: y('Yes, for apps (Compose previews are requested)'), sources: [COOLIFY, { name: 'Dokploy #2028', href: `${D}/issues/2028` }] },
+		],
+	},
+	{
+		title: 'Servers and teams',
+		rows: [
+			{ label: 'Multiple servers', sd: n('Not yet (next phase)'), coolify: y('Yes, over SSH'), dokploy: y('Yes, over SSH, and Swarm'), sources: [COOLIFY, { name: 'Dokploy remote servers', href: 'https://docs.dokploy.com/docs/core/remote-servers' }] },
+			{ label: 'Teams and roles', sd: n('Not yet (planned, free)'), coolify: y('Yes, free'), dokploy: p('Roles yes; SSO, custom roles and audit logs are paid'), sources: [COOLIFY, LIC] },
+		],
+	},
+	{
+		title: 'Safety and openness',
+		rows: [
+			{ label: 'How it controls servers', sd: t('Typed Docker API calls, no shell'), coolify: t('Shell commands over SSH as root'), dokploy: t('Docker API and SSH'), sources: [{ name: 'Coolify: how it works', href: 'https://coolify.io/docs/core/how-coolify-works' }, { name: 'Dokploy remote servers', href: 'https://docs.dokploy.com/docs/core/remote-servers' }, { name: 'Coolify security report (The Hacker News)', href: 'https://thehackernews.com/2026/01/coolify-discloses-11-critical-flaws.html' }] },
+			{ label: '2FA and passkeys', sd: y('Both'), coolify: y('Both'), dokploy: y('Both'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'AI access (MCP)', sd: p('Read-only, secrets removed'), coolify: y('Read and write'), dokploy: y('Yes, 508 tools'), sources: [COOLIFY, DOKPLOY] },
+			{ label: 'Licence', sd: t('AGPL-3.0, all of it'), coolify: t('Apache-2.0'), dokploy: t('Apache-2.0 core, some source-available parts'), sources: [COOLIFY, LIC] },
+			{ label: 'Hosted cloud option', sd: n('No'), coolify: y('Yes, from $5 a month'), dokploy: y('Yes, from $4.50 per server'), sources: [COOLIFY, LIC] },
+		],
+	},
+];
+const MARK = { yes: '✓', part: '◐', no: '–' } as const;
+const issue = `${REPO}/issues/new`;
+---
+
+<Base title="Compare" description="ServerDock, Coolify and Dokploy side by side, checked November 2026 against each project's docs and GitHub issues. Sources and method are on the page. ServerDock is pre-release." path="/compare/">
+	<div class="pg pg--wide">
+		<header class="pg-head">
+			<p class="hm-kicker">Compare</p>
+			<h1>ServerDock, Coolify and Dokploy, side by side.</h1>
+			<p class="lead">Coolify and Dokploy are mature, feature-rich projects, and we learned a lot from them. ServerDock makes different trade-offs: smaller and stricter, with fewer features today. Here is the honest picture, including where we&rsquo;re behind.</p>
+		</header>
+
+		<ul class="pg-picks" role="list">
+			<li><h2>Pick ServerDock if</h2><p>you run one small server, want the panel to stay out of your RAM budget, and care most about safety and clear state.</p></li>
+			<li><h2>Pick Coolify if</h2><p>you want hundreds of one-click templates, many servers and PR previews today, and have 2 GB or more to spare.</p></li>
+			<li><h2>Pick Dokploy if</h2><p>you want Docker Swarm across nodes, a large template catalog and build servers, with a paid tier for SSO and audit logs.</p></li>
+		</ul>
+
+		<p class="scroll-cue">Scroll sideways for more columns</p>
+		<div class="cmp-region" role="region" tabindex="0" aria-labelledby="cmp-caption">
+			<table class="cmp">
+				<caption id="cmp-caption">Checked November 2026 against each project&rsquo;s docs and GitHub issues. Sources are listed below the table.</caption>
+				<thead>
+					<tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col" class="cmp-sd">ServerDock</th><th scope="col">Coolify</th><th scope="col">Dokploy</th></tr>
+				</thead>
+				{groups.map((g) => (
+					<tbody>
+						<tr><th scope="rowgroup" colspan="4" class="cmp-group">{g.title}</th></tr>
+						{g.rows.map((r) => (
+							<tr>
+								<th scope="row">{r.label}</th>
+								{[r.sd, r.coolify, r.dokploy].map((c) => (
+									<td>{c.kind !== 'none' && <><Mark kind={c.kind} />{' '}</>}{c.text}{c.note && <span class="cmp-note"> ({c.note})</span>}</td>
+								))}
+							</tr>
+						))}
+					</tbody>
+				))}
+			</table>
+		</div>
+		<p class="cmp-key"><Mark kind="yes" /> yes &middot; <Mark kind="part" /> partly &middot; <Mark kind="no" /> no. <a href="#sources">Sources and method</a> &middot; <a href={issue}>Report a mistake<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></p>
+
+		<section class="pg-sec" aria-labelledby="sources">
+			<h2 id="sources">Sources and method</h2>
+			<p class="muted">Checked November 2026. The Coolify and Dokploy cells come from <a href={`${REPO}/blob/main/docs/research/01-coolify-dokploy.md`}>our research notes<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>, researched 2026-11-20 from each project&rsquo;s docs, repository and open issues. Memory figures for the two projects are what users reported in GitHub issues, not a test we ran; ours is from our own CI benchmark. Dokploy&rsquo;s passkeys were confirmed by the ServerDock maintainer and are not in the notes. A row that cites a &ldquo;repository&rdquo; takes the claim from that project&rsquo;s feature list in the notes. These projects change often: if a cell is out of date, tell us.</p>
+			<ul class="cmp-sources" role="list">
+				{groups.flatMap((g) => g.rows).map((r) => (
+					<li>
+						<strong>{r.label}.</strong>{' '}
+						{r.sources.map((s, i) => <>{i > 0 && ', '}<a href={s.href}>{s.name}<span class="sr-only"> (external site)</span></a></>)}
+					</li>
+				))}
+				<li><strong>ServerDock cells.</strong> <a href={`${REPO}/blob/main/docs/features.md`}>Feature list<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>, <a href="/benchmarks/">benchmarks</a>, <a href="/docs/architecture/">architecture</a>.</li>
+			</ul>
+			<p class="muted">Found a mistake? <a href={issue}>Report a mistake<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a>.</p>
+		</section>
+
+		<section class="pg-sec pg-cta" aria-labelledby="try">
+			<h2 id="try">Try it on the server you already have.</h2>
+			<div class="cta">
+				<a class="btn btn-primary" href="/docs/install/">Install ServerDock</a>
+				<a class="btn btn-secondary" href="/philosophy/">Read the philosophy</a>
+			</div>
+		</section>
+	</div>
+</Base>

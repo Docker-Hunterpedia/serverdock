@@ -13,7 +13,7 @@ import (
 // ResetArgs are the input of auth.admin_reset.
 type ResetArgs struct {
 	// ForgetAppSecrets allows the reset to delete app environment variables,
-	// registry credentials and uploaded certificate keys whose master key is lost. It does nothing when the key
+	// registry credentials and stored certificate keys whose master key is lost. It does nothing when the key
 	// is present and matches: app secrets are then never touched.
 	ForgetAppSecrets bool `json:"forget_app_secrets,omitempty"`
 }
@@ -23,11 +23,11 @@ func (ResetArgs) Validate() error { return nil }
 
 // ErrAppSecretsAtRisk is returned when app ciphertexts exist and the master key is
 // missing or does not match, and --forget-app-secrets was not given.
-var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials, the backup target secret or notification channel secrets exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
+var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
 
 // ErrKeyUnusable is returned when app ciphertexts exist and the key file is
 // damaged, the wrong size or too open: nothing is changed.
-var ErrKeyUnusable = errors.New("app environment variables, registry credentials, uploaded certificate keys, build credentials, the backup target secret or notification channel secrets exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
+var ErrKeyUnusable = errors.New("app environment variables, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
 
 // LostService is one service whose environment versions the master key protected.
 type LostService struct {
@@ -100,7 +100,7 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 	if err := hr.Err(); err != nil {
 		return rep, err
 	}
-	cr, err := s.st.R.QueryContext(ctx, `SELECT d.name FROM domain_certificates c JOIN domains d ON d.id = c.domain_id ORDER BY d.name`)
+	cr, err := s.st.R.QueryContext(ctx, `SELECT name FROM (SELECT name FROM certificates UNION SELECT d.name FROM domain_certificates c JOIN domains d ON d.id = c.domain_id) ORDER BY name`)
 	if err != nil {
 		return rep, err
 	}
@@ -190,7 +190,7 @@ func RegisterAdminReset(r *actions.Registry, s *Store) {
 // file is absent (the checks that refuse a start without it now pass). It keeps the
 // panel leaf, the hub CA, the agent token and an existing key.
 //
-// App secrets (env versions, registry credentials, uploaded certificate keys): with the right key present
+// App secrets (env versions, registry credentials, stored certificate keys): with the right key present
 // they are never touched. With app ciphertexts and a missing or wrong key the reset
 // is refused (ErrAppSecretsAtRisk), unless forgetApp is set; then, in the same
 // transaction, every service loses its env version pointer and is flagged
@@ -270,16 +270,23 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.RegistriesCleared, _ = r.RowsAffected()
-			// Uploaded certificates: flag first, then delete (the flag is found through the row).
-			if r, err = tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 1, cert_put_refused = 0
-				WHERE cert_source = 'upload' AND id IN (SELECT domain_id FROM domain_certificates)`); err != nil {
+			// Stored certificates (plan 0027, D6) and the leftover rows of the old table: flag
+			// the domains first (they are found through the rows), detach them, then delete
+			// both tables (the foreign key is RESTRICT, so the detach comes first).
+			if r, err = tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 1, cert_put_refused = 0, certificate_id = NULL
+				WHERE cert_source = 'upload' AND (certificate_id IS NOT NULL OR id IN (SELECT domain_id FROM domain_certificates))`); err != nil {
 				return err
 			}
 			res.DomainsFlagged, _ = r.RowsAffected()
-			if r, err = tx.ExecContext(ctx, `DELETE FROM domain_certificates`); err != nil {
+			if r, err = tx.ExecContext(ctx, `DELETE FROM certificates`); err != nil {
 				return err
 			}
 			res.CertificatesDeleted, _ = r.RowsAffected()
+			if r, err = tx.ExecContext(ctx, `DELETE FROM domain_certificates`); err != nil {
+				return err
+			}
+			n, _ := r.RowsAffected()
+			res.CertificatesDeleted += n
 			// Builds (plan 0007): a cleared token makes its builds fail with "the token
 			// was lost" until it is saved again; a webhook or the GitHub App is created again.
 			if r, err = tx.ExecContext(ctx, `UPDATE git_credentials SET token = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE token IS NOT NULL`); err != nil {

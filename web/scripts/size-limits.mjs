@@ -3,12 +3,43 @@
 // Sizes are the total gzip of everything under build/_app/immutable (each file compressed on its
 // own, CSS summed per file); 1 KB = 1000 bytes like the bench.
 // Raising one needs a written reason in the plan or an ADR, and a `footprint` review.
-// The hard JS budget (plan 0003), 250 KB, raised once to 251.5 KB (maintainer, 2026-12-11; plan 0017 batch 2):
-// the Overview's rings, facts strip and Busiest services, with the Server checks list moved onto the ShieldDock
-// page, measured +982 B and took the total to 250,162 B. 251.5 KB is the smallest round figure that fits it plus
-// at most 1.5 KB of room for ShieldDock revision 2 (plan 0018, N-4). The per-track allowance below still gates
-// every change, and trimming comes first: the plan's removed cards were already counted in the measurement.
-export const BUDGET = 251_500;
+// The hard JS budget (plan 0003), 250 KB, raised to 251.5 KB (maintainer, 2026-12-11; plan 0017 batch 2: the Overview's
+// rings, facts strip and Busiest services, measured +982 B), and again for plan 0019 (versions kept and disk use):
+// the Settings field, the Kept versions card with its two delete flows, the Deploys table's rollback states and the
+// Housekeeping Disk use card (three groups, the stacked bar, On another disk) with Empty build cache, measured
+// +8,948 B (rounded up to 9,000 B) on a total of 251,430 B. BUDGET is the smallest multiple of 500 at or above
+// 251,500 + 9,000. The maintainer first approved +3,000 B for plan 0019, then approved
+// the measured raise in writing (2026-12-11). The per-track allowance below
+// still gates every change.
+//
+// Raised again for the Docker page (plan 0022, step 7): the page, its four tabs, the prune dialogs and the shared
+// lib chunk, measured +14,239 B (rounded up to 14,300 B), 7,100 B over the +7,000 B the plan first set; approved by
+// the maintainer (2026-12-11). BUDGET is the smallest multiple of 500 at or above 251,500 + 9,000 + 14,300 = 274,800; the merged build measures 274,546 B
+// (both tracks), measured on the merged build.
+//
+// Raised again for plan 0020 (UX polish before v0.1.0): the services list with its filter, chips and collapsible
+// projects, the theme switch, the service page's Running now and Runtime cards with Copy, the schedule presets, the
+// New database route, Dismiss for notices, the Getting started card and the Settings off-site section, measured
+// +10,109 B on the merged build of plan 0022 (274,546 B -> 284,655 B), rounded up to 10,200 B. That is 3,200 B over the
+// +7,000 B the plan approved (its estimate was +6.0 KB); the maintainer approved the measured raise in writing
+// (2026-12-12). BUDGET is the smallest multiple of 500 at or above 275,000 + 10,200 = 285,200.
+// Raised again for plan 0023 (host update awareness): the Restart needed row's guide link and `sudo reboot`, the Overview
+// entry with its guide link, the Recent activity labels and the "Restart check" alert label. Measured +761 B on the merged
+// build after the accessibility fixes (284,655 -> 285,416 B), rounded up to 800 B (JS_TRACKS.hostUpdates; the plan's cap is
+// 800 B). Approved under the maintainer's standing approval for measured raises (2026-12-11). BUDGET is the smallest multiple
+// of 500 at or above 275,000 + 10,200 + 800 = 286,000.
+// Raised again for plan 0021 (auto-update policies): the Auto-update section on Service > Settings (with the review's accessibility
+// fixes), the Housekeeping summary and the Image updates line, measured +3,226 B on its own base and +3,918 B on the merged build (289,334 B against 285,416 B), rounded up to
+// 4,000 B (JS_TRACKS.autoUpdate); the cap was 2,500 B, and the maintainer approved the raise in writing (2026-12-12). BUDGET is the
+// smallest multiple of 500 at or above 275,000 + 10,200 + 800 + 4,000 = 290,000.
+// Plan 0026 (small items): the DNS help link and the "Gone from the bucket" row, +438 B measured, rounded up to 500 B
+// (JS_TRACKS.smallItems). Plan 0025 (sign-in, setup and status icons): the five status icons, the sign-in card, the one-time code
+// cells, the six-step setup wizard and the panel address step, measured +7,761 B on the merged build after its review fixes
+// (289,772 -> 297,533 B), rounded up to 7,800 B (JS_TRACKS.signInSetupIcons; the plan first set +5,200 B).
+// The maintainer approved both raises and set the hard budget to 350 KB in writing (2026-12-12). The hard BUDGET is now a
+// ceiling, not the running sum: the per-track allowance below (baseline + every track, each the measured figure rounded up to
+// 100 B) still gates every change, so any new growth still needs its own track and a written reason.
+export const BUDGET = 350_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -45,10 +76,39 @@ export const JS_TRACKS = {
 	overviewUsage: 982,
 	// Plan 0018 N-4 (ShieldDock revision 2): the allowlist warnings with "I understand", the state lines, the step-up
 	// prompt on channel and task writes, the digest and protection_weakened words. Total 250,162 -> 251,487 B, measured
-	// +1,325 B (cap 1,500 B); the hard BUDGET (251,500) was raised for it and is not raised again.
-	shieldPhase1: 1_300
+	// +1,325 B (cap 1,500 B); it fitted the hard BUDGET of 251,500 at the time.
+	shieldPhase1: 1_300,
+	// Plan 0019 batch 3 (versions kept and disk use): total 251,430 -> 260,157 B, measured +8,948 B, rounded up to
+	// 9,000 B. Approved by the maintainer 2026-12-11 (first cap +3,000 B).
+	versionsAndDisk: 9_000,
+	// Plan 0022 (the Docker page): measured +14,239 B, rounded up to 14,300 B. Approved by the maintainer 2026-12-11.
+	dockerPage: 14_300,
+	// Plan 0020 (UX polish before v0.1.0): measured +10,109 B, rounded up to 10,200 B. The plan's cap was +7,000 B; the
+	// maintainer approved the measured raise (2026-12-12).
+	uxPolish: 10_200,
+	// Plan 0023 (host update awareness): measured +761 B, rounded up to 800 B (the plan's cap). Approved 2026-12-11.
+	hostUpdates: 800,
+	// Plan 0021 (auto-update policies): measured +3,918 B on the merged build, rounded up to 4,000 B; approved by the maintainer 2026-12-12 (cap was 2,500 B).
+	autoUpdate: 4_000,
+	// Plan 0025 (sign-in, setup and status icons): measured +7,761 B after the review fixes, rounded up to 7,800 B; approved by the maintainer 2026-12-12.
+	signInSetupIcons: 7_800,
+	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps); approved by the maintainer 2026-12-12.
+	smallItems: 500,
+	// Rebrand (2026-12-12, colour tokens): one Badge class for the Running dot, measured about +100 B (297.5 -> 297.6 KB gzip); approved by the maintainer 2026-12-12.
+	rebrand: 100,
+	// Plan 0027 (Settings home, section pages, dialogs, stored certificates): measured +23,695 B JS against a fresh build of the
+	// parent commit (297,647 B -> 321,342 B), rounded up to 23,700 B (100 B steps). The plan approved about +15 KB, so this is
+	// 8.7 KB over; the maintainer approved the 23.7 KB on 2026-12-12 (the 350 KB ceiling still holds). CSS: +2,847 B
+	// (23,333 B -> 26,180 B), inside the 20 KB allowance.
+	settingsCerts: 23_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
 export const CSS_BASELINE = 12_567;
-export const CSS_ALLOWANCE = 8 * 1000;
+// Plan 0020 (the dark tokens repeated under [data-theme], the services list, Runtime, Getting started): measured 20,580 B
+// on the merged build, 13 B over 12,567 + 8,000; raised by 100 B.
+// Raised by another 100 B for plan 0021 (the paused box's 2 px border; merged build 20,720 B). Both approved by the maintainer 2026-12-12.
+// Plan 0026 (the help link and the gone-row icon): +110 B measured (20,720 -> 20,830 B). Plan 0025 (the auth card, the code cells,
+// the stepper and the five icon tones): +2,462 B measured after its review fixes (20,830 -> 23,292 B; the plan first set +2,000 B).
+// The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
+export const CSS_ALLOWANCE = 20_000;

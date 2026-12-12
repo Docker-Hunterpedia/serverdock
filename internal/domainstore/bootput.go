@@ -18,6 +18,7 @@ type CertPutter func(ctx context.Context, host, chainPEM, keyPEM string) (sha256
 // BootPutReport is what BootPutPass did. It holds names and counts only.
 type BootPutReport struct {
 	Put      int      // certificates the agent accepted
+	Accepted []string // the domains the agent accepted
 	KeyLost  []string // key could not be opened: cert_key_lost was set
 	Refused  []string // unreadable row or refused by the agent: cert_put_refused was set
 	Failed   []string // the put itself failed (agent unreachable): flags untouched, retried at the next start
@@ -61,6 +62,7 @@ func (s *Store) BootPutPass(ctx context.Context, put CertPutter) (BootPutReport,
 			continue
 		}
 		sha, err := put(ctx, d.Name, c.ChainPEM, string(c.KeyPEM()))
+		c.Wipe()
 		switch {
 		case errors.Is(err, ErrPutRefused):
 			rep.Refused = append(rep.Refused, d.Name)
@@ -76,6 +78,7 @@ func (s *Store) BootPutPass(ctx context.Context, put CertPutter) (BootPutReport,
 			rep.Mismatch = append(rep.Mismatch, d.Name)
 		default:
 			rep.Put++
+			rep.Accepted = append(rep.Accepted, d.Name)
 			// The agent accepted it: whatever an earlier start flagged is no longer true.
 			if err := s.clearFlags(ctx, d.Name); err != nil {
 				return rep, err

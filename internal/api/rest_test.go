@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -205,10 +206,15 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 		panic(err)
 	}
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st})
+	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st})
 	notify.Register(reg, &notify.Store{DB: st, Box: box, Sender: &notify.Sender{}})
 	alerts.Register(reg, st)
 	deploy.RegisterHousekeepingActions(reg, &deploy.Housekeeping{DB: st})
 	deploy.RegisterLogActions(reg, &deploy.LiveLogs{DB: st})
+	dv := dockerview.New(dockerview.Deps{DB: st})
+	dockerview.Register(reg, dv)
+	dockerview.RegisterReads(reg, dv)
+	dockerview.RegisterPrune(reg, dv)
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -295,6 +301,8 @@ func actionPath(name string) string { return "/api/v1/actions/" + name }
 // validInput is a body every registered action accepts (strict decoding rejects extras).
 func validInput(name string) string {
 	switch name {
+	case "attention.dismiss":
+		return `{"key":"getting_started"}`
 	case "auth.password_change":
 		return `{"current_password":"` + testPassword + `","new_password":"a brand new passphrase"}`
 	case "auth.totp_reenroll_confirm":
@@ -308,7 +316,7 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
@@ -346,12 +354,23 @@ func validInput(name string) string {
 		return `{"name":"app.example.com","service":"p/x"}`
 	case "domains.set_test_certs":
 		return `{"name":"app.example.com","on":true}`
-	case "domains.set_certificate":
-		return `{"name":"app.example.com","chain_pem":"x","key_pem":"y"}`
+	// Stored certificates (plan 0027).
+	case "certificates.add", "certificates.replace":
+		return `{"name":"wild","chain_pem":"x","key_pem":"y"}`
+	case "certificates.get", "certificates.delete":
+		return `{"name":"wild"}`
+	case "certificates.inspect":
+		return `{"chain_pem":"x"}`
+	case "domains.use_certificate":
+		return `{"name":"app.example.com","certificate_id":1}`
 	case "acme.set":
 		return `{"email":"ops@example.org"}`
 	case "services.set_volumes":
 		return `{"service":"p/x","volumes":[{"kind":"volume","name":"data","target":"/data"}]}`
+	case "services.auto_update_set":
+		return `{"service":"p/x","level":"patch"}`
+	case "services.auto_update_resume":
+		return `{"service":"p/x"}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
 	case "services.set_command":
@@ -462,8 +481,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check":
-						want = 503 // the fixture has no checker: an authorised call says "unavailable"
+					case "domains.check", "certificates.get":
+						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "certificates.inspect":
+						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
 					}
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {

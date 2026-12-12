@@ -55,6 +55,29 @@ type StatusDB struct {
 	PanelDomain  string
 	JobsSince    int // jobs queued, started or finished at or after the `since` time asked for
 	Shield       ShieldDB
+	// AutoUpdate is the automatic update policies (plan 0021 D16); Known is false when
+	// the database predates them (nothing is then printed).
+	AutoUpdate AutoUpdateDB
+}
+
+// AutoUpdateDB is the auto-update policies as the read-only look found them.
+type AutoUpdateDB struct {
+	Known    bool
+	Policies []AutoUpdateInfo // at most MaxStatusAutoUpdates, enabled ones first
+	Total    int
+}
+
+// MaxStatusAutoUpdates caps the policies `status` lists.
+const MaxStatusAutoUpdates = 20
+
+// AutoUpdateInfo is one policy as `status` lists it.
+type AutoUpdateInfo struct {
+	Service     string `json:"service"`
+	Level       string `json:"level"`
+	State       string `json:"state" doc:"on, paused, running or off"`
+	Candidate   string `json:"candidate,omitempty"`
+	LastOutcome string `json:"last_outcome,omitempty"`
+	LastAt      string `json:"last_at,omitempty"`
 }
 
 // ShieldDB is ShieldDock's stored state as the read-only look found it (plan 0018 N-3).
@@ -325,7 +348,51 @@ type StatusReport struct {
 	Jobs    JobsView       `json:"jobs"`
 	Events  []PendingEvent `json:"pending_events"`
 	Shield  ShieldView     `json:"shield"`
-	Notes   []string       `json:"notes"`
+	// AutoUpdate lists the services with an automatic update policy (omitted when the
+	// database has none or predates them).
+	AutoUpdate     []AutoUpdateInfo `json:"auto_update,omitempty"`
+	AutoUpdateMore int              `json:"auto_update_more,omitempty"`
+	Host           HostView         `json:"host"`
+	Notes          []string         `json:"notes"`
+}
+
+// HostView is the host part of the report: whether a restart is needed (plan 0023 D5).
+type HostView struct {
+	Restart  string   `json:"restart" doc:"needed, not_needed (Ubuntu), kernel_current (Debian: only the kernel is known) or not_checked"`
+	Packages []string `json:"packages" doc:"the packages that asked for a restart, at most 5"`
+	More     int      `json:"more" doc:"packages beyond the ones listed"`
+	Kernel   string   `json:"newer_kernel,omitempty" doc:"an installed kernel newer than the running one"`
+	Reason   string   `json:"reason,omitempty" doc:"why the restart was not checked"`
+}
+
+const maxStatusPackages = 5
+
+func hostView(env Env) HostView {
+	r := RebootRequiredAt(env.fs(), RunningInContainer(env.fs()), env.now())
+	v := HostView{Packages: []string{}}
+	switch r.State {
+	case TriOn:
+		v.Restart = "needed"
+		for i, p := range r.Packages {
+			if i == maxStatusPackages {
+				break
+			}
+			v.Packages = append(v.Packages, terminalSafe(p, 100))
+		}
+		v.More = len(r.Packages) - len(v.Packages) + r.More
+		if r.Newer != "" {
+			v.Kernel = terminalSafe(r.Newer, 100)
+		}
+	case TriOff:
+		// Debian does not flag every update (libc, for example): only the kernel was checked there.
+		v.Restart = "kernel_current"
+		if r.Ubuntu {
+			v.Restart = "not_needed"
+		}
+	default:
+		v.Restart, v.Reason = "not_checked", terminalSafe(r.Reason, 200)
+	}
+	return v
 }
 
 // maxStatusEpisodes caps the open alerts `status` lists.
@@ -444,6 +511,19 @@ func Status(ctx context.Context, env Env) *StatusReport {
 	}
 
 	rep.Shield = shieldView(db, dbOK, db.Unclean)
+	if dbOK && db.AutoUpdate.Known {
+		for i, p := range db.AutoUpdate.Policies {
+			if i >= MaxStatusAutoUpdates {
+				break
+			}
+			rep.AutoUpdate = append(rep.AutoUpdate, AutoUpdateInfo{Service: terminalSafe(p.Service, 120), Level: terminalSafe(p.Level, 12), State: terminalSafe(p.State, 12),
+				Candidate: terminalSafe(p.Candidate, 80), LastOutcome: terminalSafe(p.LastOutcome, 20), LastAt: terminalSafe(p.LastAt, 40)})
+		}
+		if db.AutoUpdate.Total > len(rep.AutoUpdate) {
+			rep.AutoUpdateMore = db.AutoUpdate.Total - len(rep.AutoUpdate)
+		}
+	}
+	rep.Host = hostView(env)
 	rep.Jobs = JobsView{List: []JobInfo{}}
 	if db.Unclean {
 		rep.Jobs.Meaning = "Not known: " + uncleanText
@@ -609,6 +689,23 @@ func (s *StatusReport) WriteText(w io.Writer) {
 		fmt.Fprintf(w, "           job %d (%s), started %s\n", j.ID, j.Kind, orWord(j.StartedAt))
 	}
 
+	if len(s.AutoUpdate) > 0 {
+		fmt.Fprintf(w, "Auto-update: %d service(s) with a policy\n", len(s.AutoUpdate)+s.AutoUpdateMore)
+		for _, p := range s.AutoUpdate {
+			line := fmt.Sprintf("           %s: %s (%s)", p.Service, p.State, p.Level)
+			if p.Candidate != "" {
+				line += ", next " + p.Candidate
+			}
+			if p.LastOutcome != "" {
+				line += ", last " + p.LastOutcome
+			}
+			fmt.Fprintln(w, line)
+		}
+		if s.AutoUpdateMore > 0 {
+			fmt.Fprintf(w, "           and %d more\n", s.AutoUpdateMore)
+		}
+	}
+
 	sh := s.Shield
 	fmt.Fprintf(w, "ShieldDock: %s\n", sh.Meaning)
 	if sh.Known {
@@ -633,6 +730,27 @@ func (s *StatusReport) WriteText(w io.Writer) {
 		if sh.ResetCommand != "" {
 			fmt.Fprintf(w, "           To clear the list from this server: %s\n", sh.ResetCommand)
 		}
+	}
+
+	h := s.Host
+	switch h.Restart {
+	case "needed":
+		by := "updates that need it"
+		if len(h.Packages) > 0 {
+			by = strings.Join(h.Packages, ", ")
+			if h.More > 0 {
+				by += fmt.Sprintf(" and %d more", h.More)
+			}
+		} else if h.Kernel != "" {
+			by = "the newer kernel " + h.Kernel
+		}
+		fmt.Fprintf(w, "Host:      restart needed (requested by %s). See docs/guides/safe-server-updates.md\n", by)
+	case "not_needed":
+		fmt.Fprintln(w, "Host:      no restart needed")
+	case "kernel_current":
+		fmt.Fprintln(w, "Host:      no kernel restart needed (Debian does not flag other updates)")
+	default:
+		fmt.Fprintf(w, "Host:      restart not checked on this system (%s)\n", strings.TrimPrefix(h.Reason, "Not checked on this system: "))
 	}
 
 	if len(s.Events) == 0 {

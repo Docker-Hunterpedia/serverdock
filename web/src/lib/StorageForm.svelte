@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
+	import Mark from './Mark.svelte';
 	// Service > Settings > Storage (plan 0005 step 14): the mounts of the service, what is saved and what is not.
 	// Nothing is saved until Save storage, which asks for a fresh code (services.set_volumes is a sensitive action).
 	// Each Add group is its own form, so Enter in an Add field never submits Save storage.
@@ -304,7 +306,7 @@
 						<td data-label="Path in the container"><code>{r.target}</code></td>
 						<td data-label="Access">{r.read_only ? 'Read-only' : 'Read-write'}</td>
 						<td data-label="State">
-							<span class="nowrap"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>
+							<span class="nowrap"><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span>
 							{#if r.state === 'detached'}<span class="hint block-hint">Removed from the service. The data is kept; add the same name to reattach it.</span>{/if}
 						</td>
 						<td class="nolabel">
@@ -337,7 +339,7 @@
 	{/if}
 
 	<div class="notices" data-testid="storage-notices">
-		<p class="warn-line"><span aria-hidden="true">▲</span> ServerDock does not back up volumes yet. Back up this data yourself until backups arrive in milestone 6.</p>
+		<p class="warn-line"><StatusIcon name="warn" /> ServerDock does not back up volumes yet. Back up this data yourself until backups arrive in milestone 6.</p>
 		<p class="hint">A service with a writable mount deploys stop-first. If a deploy is interrupted, the old container may already have been stopped with at most {svc.stop_grace_s} s of stop grace.</p>
 		<p class="hint">Read-only is recursive only where the kernel supports it (Linux 5.12 or later). On an older kernel, a mount inside the bind path can stay writable.</p>
 		{#if writable && svc.strategy !== 'stop_first'}<p class="hint" data-testid="storage-forces"><span aria-hidden="true">◆</span> {sourceOf(writable)} is writable: once saved, the next deploy runs stop-first.</p>{/if}

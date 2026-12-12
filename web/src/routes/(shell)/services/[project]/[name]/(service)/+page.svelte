@@ -3,6 +3,7 @@
 	import Card from '../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import ResponsiveTable from '../../../../../../lib/ResponsiveTable.svelte';
+	import KeptVersions from '../../../../../../lib/KeptVersions.svelte';
 	import UsageCard from '../../../../../../lib/UsageCard.svelte';
 	import UpdateCard from '../../../../../../lib/UpdateCard.svelte';
 	import { runAction } from '../../../../../../lib/api';
@@ -74,11 +75,12 @@
 					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}
 				{:else if key === 'result'}
 					{@const res = deployResult(r)}
-					<Badge symbol={res.symbol} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
+					<Badge symbol={res.symbol} icon={res.icon} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
 					<span class="small">{stagesSummary(r)}</span>
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
 				{:else if key === 'image'}
 					<code class="ref">{#each imageParts(r.image_ref || 'unknown') as part, i (i)}{part}<wbr />{/each}</code>
+					{#if r.image_removed}<span class="small">image deleted</span>{/if}
 				{:else if key === 'when'}
 					{@const [day, time] = absolute(r.created_at).split(/ (.*)/)}
 					<span class="nw">{day}</span>{#if time}{' '}<span class="nw">{time}</span>{/if}
@@ -88,6 +90,8 @@
 						<a href={deployPath(ctx.project, ctx.name, r.number)} aria-label="Details of deploy #{r.number}">Details</a>
 						{#if canRollBackTo(r)}
 							<button type="button" onclick={() => rollBack(r)} aria-disabled={ctx.busy ? 'true' : undefined}>Roll back<span class="sr"> to #{r.number}</span></button>
+						{:else if r.was_live && !r.active && r.rollback === 'unavailable'}
+							<span class="gone">Image deleted: can't roll back</span>
 						{/if}
 					</span>
 				{/if}
@@ -97,6 +101,8 @@
 		<p class="note">Loading the deploys…</p>
 	{/if}
 </Card>
+
+{#key ctx.ref}<KeptVersions />{/key}
 
 {#key ctx.ref}<UsageCard service={ctx.ref} />{#if ctx.live}<UpdateCard service={ctx.ref} />{/if}{/key}
 
@@ -108,6 +114,10 @@
 	   stack where it does not; the table swaps for the cards before anything would be cut off. */
 	.row-acts > * {
 		white-space: nowrap;
+	}
+	/* The words that replace Roll back may wrap: a phone card is narrower than they are. */
+	.row-acts > .gone {
+		white-space: normal;
 	}
 	/* The kind (Redeploy, Rollback) is a quiet second line under the number, not bold text widening the column. */
 	.dkind {

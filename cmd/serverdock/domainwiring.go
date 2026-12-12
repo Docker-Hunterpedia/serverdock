@@ -5,15 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -131,6 +134,8 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 		name = "domains.pause_acme"
 	case jobs.KindDomainsResume:
 		name = "domains.resume_acme"
+	case jobs.KindAutoUpdate:
+		name = "autoupdate.run"
 	default:
 		return errors.New("not a system job")
 	}
@@ -162,4 +167,33 @@ func recordKeepIPFlag(ctx context.Context, st *store.Store, inv *actions.SystemI
 	} else {
 		log.Info("--panel-keep-ip is off again")
 	}
+}
+
+// moveLegacyCertificates runs domainstore.MoveLegacyCertificates and records it: one log
+// line and one audit row (action certificates.moved, system actor) with the count. Names of
+// domains whose key could not be opened are logged, never bytes. A failed verification
+// refuses the start with a clear message and nothing changed.
+func moveLegacyCertificates(ctx context.Context, ds *domainstore.Store, aud audit.Appender, log *slog.Logger) error {
+	rep, err := ds.MoveLegacyCertificates(ctx)
+	if err != nil {
+		if errors.Is(err, domainstore.ErrMoveVerify) {
+			return errors.New("moving the uploaded certificates into stored certificates failed its check and was undone; nothing was changed, and the next start tries again. To go back to the previous version, stop the server, put back the newest matching backup, DATA/backups/pre-migrate-*-v0016-v0017.db (DATA is the data directory), as the database file together with the previous binary (an older binary refuses to start on a migrated database), then start it. Or ask for help: " + err.Error())
+		}
+		return fmt.Errorf("moving the uploaded certificates into stored certificates: %w", err)
+	}
+	for _, d := range rep.KeyLost {
+		log.Warn("an uploaded certificate's key could not be opened; the domain is marked as needing a certificate", "domain", d)
+	}
+	if rep.Moved == 0 {
+		return nil
+	}
+	log.Info("moved uploaded certificates into stored certificates", "count", rep.Moved)
+	if aud != nil {
+		args, _ := json.Marshal(map[string]int{"count": rep.Moved})
+		if _, err := audit.Execute(ctx, aud, log, redact.New(), audit.Entry{ActorKind: "system", ActorID: "system", Executor: "system", Action: "certificates.moved",
+			Target: "certificates", Risk: "mutate", ArgsJSON: string(args)}, func(context.Context) (struct{}, error) { return struct{}{}, nil }); err != nil {
+			log.Warn("the certificate move could not be recorded in the activity log", "err", err.Error())
+		}
+	}
+	return nil
 }

@@ -53,15 +53,15 @@
 
 <svelte:window onbeforeunload={guard} />
 
-<p>{lead}</p>
+<p id="codes-lead">{lead}</p>
 <ol class="codes" aria-label="Recovery codes">
 	{#each codes as c (c)}
 		<li><code>{c}</code></li>
 	{/each}
 </ol>
 <div class="actions">
-	<button type="button" onclick={copy}>Copy all</button>
 	<button type="button" onclick={download}>Download as text</button>
+	<button type="button" onclick={copy}>Copy all</button>
 </div>
 <p class="hint">Clipboard history apps may keep a copy; Download is safer for recovery codes.</p>
 <p class="hint">You can make new codes later in Settings › Security.</p>
@@ -78,10 +78,12 @@
 <style>
 	.codes {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-		gap: 0.5rem;
-		padding-left: 2rem;
+		grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+		gap: 0.375rem 0.875rem;
+		padding: 0.875rem 0.875rem 0.875rem 2.5rem;
 		margin: 0 0 1rem;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
 	}
 	.check {
 		display: inline-flex;

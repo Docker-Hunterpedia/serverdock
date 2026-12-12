@@ -156,6 +156,7 @@ func (c *Client) ImageInspect(ctx context.Context, refOrID string, byID bool) (I
 	r.ExposedPorts = cleanAll(r.ExposedPorts, 256)
 	r.Volumes = cleanAll(r.Volumes, 256)
 	r.ReservedLabelKeys = cleanAll(r.ReservedLabelKeys, 256)
+	r.Version = agent.CleanText(r.Version, 64)
 	return r, nil
 }
 
@@ -224,6 +225,9 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (ContainerStat
 	}
 	r.Labels = cleanLabels(r.Labels)
 	r.StartedAt = agent.CleanText(r.StartedAt, 40)
+	if len(r.Name) > maxContainerName || !containerName().MatchString(r.Name) {
+		r.Name = "" // checked again here: a name that is not ours is dropped
+	}
 	return r, nil
 }
 

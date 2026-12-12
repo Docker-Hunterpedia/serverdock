@@ -344,6 +344,15 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
 		}
+		if rn.snap.PinDigest != "" {
+			// An automatic update changes the service's desired image only now, and only
+			// while it is still the one the update was queued from (a person's
+			// services.set_source in between wins and the update still goes live once).
+			if _, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ? AND image_ref = ?`,
+				rn.snap.ImageRef, now, rn.svc.id, rn.snap.FromRef); err != nil {
+				return err
+			}
+		}
 		next := StageDrain
 		switch {
 		case !rn.svc.hasActive:

@@ -33,6 +33,8 @@ type BuildQueue interface {
 // BuildRunner runs one build: *build.Builder.
 type BuildRunner interface {
 	Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error)
+	// ClearCache empties ServerDock's BuildKit cache (builds.clear_cache).
+	ClearCache(ctx context.Context) (removed bool, err error)
 }
 
 // GitHubApp is what builds need of the connected GitHub App (internal/sources/github).
@@ -58,6 +60,9 @@ type BuildEngine struct {
 	Refresh ActorRefresher
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Disk, if set, has its cached answer dropped when the build cache is emptied, and
+	// says how big the cache was (from its cached answer, never a new read).
+	Disk *DiskUse
 
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
@@ -695,6 +700,13 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 			return e.settingsSet(ctx, in)
 		},
 	})
+	actions.Register(r, actions.Def[actions.None, ClearCacheOut]{
+		Name: "builds.clear_cache", Summary: "Empty ServerDock's own BuildKit cache (the volume git builds use): the next git build downloads and builds everything again, so it takes longer. Nothing else changes. Refused while a build runs, and when Docker says a container still uses the volume. It never touches Docker's own build cache.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(actions.None) string { return "builds" },
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ClearCacheOut, error) {
+			return e.clearCache(ctx)
+		},
+	})
 	actions.Register(r, actions.Def[RunBuildIn, RunBuildOut]{
 		Name: "jobs.run_build", Summary: "Run a queued build (only the job runner can invoke this, as the actor that queued it).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, JobOnly: true, WebhookAllowed: true,
@@ -714,3 +726,44 @@ const (
 
 // formatID is a short helper for job-related text.
 func formatID(n int64) string { return strconv.FormatInt(n, 10) }
+
+// ClearCacheOut is the output of builds.clear_cache.
+type ClearCacheOut struct {
+	Removed  bool   `json:"removed" doc:"the cache volume was removed (false: there was none)"`
+	WasBytes *int64 `json:"was_bytes,omitempty" doc:"how big the cache was, from the last disk-use answer (absent when none was kept)"`
+	Summary  string `json:"summary"`
+}
+
+// clearCache empties the BuildKit cache. The disk-use answer is dropped afterwards,
+// whatever the outcome.
+func (e *BuildEngine) clearCache(ctx context.Context) (ClearCacheOut, error) {
+	if e.Builder == nil {
+		return ClearCacheOut{}, actions.Unavailable("builds are not available on this server")
+	}
+	var was *int64
+	if r, ok := e.Disk.CachedRow(RowBuildCache); ok && r.Bytes != nil {
+		was = r.Bytes
+	}
+	defer e.Disk.Invalidate()
+	removed, err := e.Builder.ClearCache(ctx)
+	var ce *build.CacheError
+	switch {
+	case errors.Is(err, build.ErrBuildActive):
+		return ClearCacheOut{}, actions.Conflict("%s", err.Error())
+	case errors.As(err, &ce) && ce.Conflict:
+		return ClearCacheOut{}, actions.Conflict("%s", ce.Msg)
+	case errors.As(err, &ce):
+		return ClearCacheOut{}, actions.Unavailable("%s", ce.Msg)
+	case err != nil:
+		return ClearCacheOut{}, err
+	}
+	out := ClearCacheOut{Removed: removed, Summary: "There was no build cache to empty."}
+	if removed {
+		out.WasBytes = was
+		out.Summary = "The build cache is emptied: the next git build starts from nothing."
+		if was != nil {
+			out.Summary = "The build cache is emptied (about " + sizeText(*was) + " freed): the next git build starts from nothing."
+		}
+	}
+	return out, nil
+}

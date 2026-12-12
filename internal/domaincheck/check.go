@@ -70,6 +70,25 @@ const (
 	VerdictUnknown    = "unknown"      // a public address that gave no answer
 )
 
+// Codes lists every message code Check can emit, sorted. The web panel's DNS_NOT_READY list is the subset whose copy
+// heading starts with the warning glyph (TestDNSNotReadyCodesMatchWeb). TestCodesListsEveryEmittedCode keeps this list
+// exact: add a code here when check.go starts to emit one.
+var Codes = []string{
+	"byo_origin_not_proxied",
+	"caa_blocks",
+	"dns_aaaa_elsewhere",
+	"dns_cloudflare",
+	"dns_elsewhere",
+	"dns_none",
+	"dns_nxdomain",
+	"dns_ok",
+	"dns_private",
+	"dns_reaches",
+	"dns_unknown",
+	"reach_unknown",
+	"served_mismatch",
+}
+
 // Env is what the check needs to know about this host, read just before each check.
 type Env struct {
 	// Policy holds this host's own addresses and the local networks (Docker, app,
@@ -126,6 +145,9 @@ type Result struct {
 	Served      *ServedResult `json:"served,omitempty"`
 	// CloudflareList is when the embedded list of Cloudflare's ranges was retrieved.
 	CloudflareList string `json:"cloudflare_list,omitempty"`
+	// Provider is the DNS provider and its help page for adding a record, present only for
+	// dns_none, dns_elsewhere and dns_aaaa_elsewhere when the name servers are known.
+	Provider *ProviderResult `json:"provider,omitempty"`
 }
 
 // Checker runs checks. Its fields are set once; a Checker is safe for concurrent use.
@@ -362,6 +384,9 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		res.Findings = []domains.Message{m}
 	}
 	res.Message, res.Code = res.Findings[0], res.Findings[0].Code
+	if wantsProvider(res.Code) {
+		res.Provider = c.provider(ctx, name)
+	}
 	return res, nil
 }
 

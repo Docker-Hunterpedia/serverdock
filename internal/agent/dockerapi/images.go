@@ -289,6 +289,10 @@ type ImageInfo struct {
 	// computed before ReservedLabelKeys is capped: a policy decision must not
 	// depend on the cap.
 	HasReservedLabel bool
+	// Version is the value of the one label org.opencontainers.image.version (cleaned,
+	// at most 64 bytes), for the auto-update major-version check (plan 0021 D10). No
+	// other label value is returned.
+	Version string
 }
 
 const (
@@ -334,6 +338,12 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 			}
 		}
 		sort.Strings(reserved)
+		if raw, ok := r.Config.Labels["org.opencontainers.image.version"]; ok {
+			var v string
+			if json.Unmarshal(raw, &v) == nil {
+				info.Version = agent.CleanText(v, 64)
+			}
+		}
 		info.HasReservedLabel = len(reserved) > 0
 		info.ReservedLabelKeys = capList(reserved)
 	}

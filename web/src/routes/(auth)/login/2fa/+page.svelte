@@ -7,7 +7,10 @@
 	import { flash, flow } from '../../../../lib/flow.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Field from '../../../../lib/Field.svelte';
+	import OtpInput from '../../../../lib/OtpInput.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
+	import type { IconName } from '../../../../lib/mark';
 
 	let recoveryMode = $state(false);
 	let code = $state('');
@@ -17,6 +20,11 @@
 	let error: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let status = $state('');
+	let statusIcon: IconName | undefined = $state();
+	let waiting = $state(false);
+	let cancel: AbortController | undefined;
+	let passkeyButton: HTMLButtonElement | undefined = $state();
+	let cancelButton: HTMLButtonElement | undefined = $state();
 	let fieldError: Record<string, string> = $state({});
 	let alerts: Alerts | undefined = $state();
 	const countdown = new Countdown((m) => (status = m));
@@ -41,18 +49,24 @@
 			const left = flow.pendingUntil - Date.now();
 			if (left <= 0) return void expire();
 			endTimer = setTimeout(expire, left);
-			if (left > 60_000) warnTimer = setTimeout(() => (status = 'About a minute left to enter your code.'), left - 60_000);
-			else status = 'About a minute left to enter your code.';
+			if (left > 60_000) warnTimer = setTimeout(() => minuteLeft(), left - 60_000);
+			else minuteLeft();
 		}
 	});
+	function minuteLeft() {
+		status = 'About a minute left to enter your code.';
+		statusIcon = 'warn';
+	}
 	onDestroy(() => {
 		clearTimeout(warnTimer);
 		clearTimeout(endTimer);
 		countdown.stop();
+		cancel?.abort();
 	});
 	async function expire() {
 		expired = true;
 		status = '';
+		statusIcon = undefined;
 		error = 'This step expired. Sign in again.';
 		links = [];
 		await tick();
@@ -66,6 +80,7 @@
 		fieldError = {};
 		await tick();
 		document.getElementById(recoveryMode ? 'recovery' : 'code')?.focus();
+		statusIcon = undefined;
 		status = recoveryMode ? 'Enter one of your recovery codes instead.' : 'Enter the code from your authenticator app instead.';
 	}
 
@@ -76,16 +91,30 @@
 		alerts?.focus();
 	}
 
+	/** Cancel while the browser's passkey sheet is open: abort() with no reason, so the browser rejects with an AbortError. */
+	function cancelPasskey() {
+		cancel?.abort();
+	}
+
 	async function usePasskey() {
 		if (refuse()) return;
 		error = null;
 		links = [];
 		fieldError = {};
 		busy = true;
+		waiting = true;
 		status = 'Waiting for your passkey…';
+		statusIcon = undefined;
+		const ctrl = new AbortController();
+		cancel = ctrl;
+		await tick();
+		cancelButton?.focus();
 		try {
-			const assertion = await getPasskey(await twoFactorPasskeyBegin(), 'preferred');
+			const assertion = await getPasskey(await twoFactorPasskeyBegin(), 'preferred', ctrl.signal);
+			waiting = false;
 			status = 'Checking…';
+			await tick();
+			passkeyButton?.focus();
 			const r = await twoFactor({ passkey: assertion });
 			flash.notice = r.notice;
 			flash.audit = r.audit;
@@ -93,8 +122,12 @@
 			await goto('/');
 		} catch (err) {
 			status = '';
+			waiting = false;
 			if (err instanceof PasskeyCancelled) {
-				status = 'The passkey request was cancelled. Nothing was sent.';
+				status = err.ours ? 'The passkey request was cancelled. Nothing was sent.' : 'The passkey request timed out or was closed. Nothing was sent.';
+				statusIcon = 'info';
+				await tick();
+				passkeyButton?.focus();
 				return;
 			}
 			if (!(err instanceof ApiError)) throw err;
@@ -113,7 +146,14 @@
 			else await fail(err.message);
 		} finally {
 			busy = false;
+			cancel = undefined;
 		}
+	}
+
+	/** "Not admin? Start again": forget the name typed on the password step (a plain link to /login; nothing is sent). */
+	function startAgain() {
+		flow.username = '';
+		flow.pendingUntil = 0;
 	}
 
 	async function submit(e: SubmitEvent) {
@@ -123,6 +163,7 @@
 		links = [];
 		fieldError = {};
 		status = '';
+		statusIcon = undefined;
 		const id = recoveryMode ? 'recovery' : 'code';
 		const value = (recoveryMode ? recoveryCode : code).replace(/\s/g, '');
 		if (!value || (!recoveryMode && !/^\d{6}$/.test(value))) {
@@ -144,9 +185,12 @@
 			code = '';
 			recoveryCode = '';
 			if (err.code === 'network') await fail(NETWORK_MESSAGE);
-			else if (err.code === 'code_reused') await fail('That code was already used. Wait for the next one.', [{ id, text: recoveryMode ? 'Recovery code' : 'Code from your authenticator' }]);
-			else if (err.code === 'invalid_code') {
+			else if (err.code === 'code_reused') {
+				fieldError[id] = 'That code was already used. Enter the next code your app shows.';
+				await fail('That code was already used. Wait for the next one.', [{ id, text: recoveryMode ? 'Recovery code' : 'Code from your authenticator' }]);
+			} else if (err.code === 'invalid_code') {
 				const tries = err.triesLeft !== undefined ? ` ${err.triesLeft} ${err.triesLeft === 1 ? 'try' : 'tries'} left.` : '';
+				fieldError[id] = recoveryMode ? 'That recovery code is not valid or was already used.' : 'That code is wrong. Enter the next code your app shows.';
 				if (recoveryMode) await fail(`That recovery code is not valid or was already used.${tries}`, [{ id, text: 'Recovery code' }]);
 				else await fail(`That code is wrong. Check your device's clock and try the next code.${tries}`, [{ id, text: 'Code from your authenticator' }]);
 			}
@@ -166,20 +210,31 @@
 	<title>Two-factor sign-in · ServerDock</title>
 </svelte:head>
 
-<PageHeading>Two-factor sign-in</PageHeading>
+{#if waiting}
+	<div class="waiting" aria-hidden="true"><StatusIcon name="fingerprint" /></div>
+	<PageHeading>Waiting for your passkey</PageHeading>
+{:else}
+	<PageHeading>Two-factor sign-in</PageHeading>
+	<p class="lede">
+		{#if flow.username}Signing in as <strong>{flow.username}</strong>. {/if}
+		{#if flow.pendingUntil > 0}You have 5 minutes to finish this step.{:else}This step is time-limited. If it runs out you will be asked to sign in again.{/if}
+	</p>
+{/if}
 
-<p>
-	{#if flow.username}Signing in as <strong>{flow.username}</strong>. {/if}
-	{#if flow.pendingUntil > 0}You have 5 minutes to finish this step.{:else}This step is time-limited. If it runs out you will be asked to sign in again.{/if}
-</p>
+<!-- One status region for the whole page, never inside the if. -->
+<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
 
-<Alerts bind:this={alerts} {error} {links} {status} />
+{#if waiting}
+	<p class="lede" id="waiting-lede">Follow your browser's prompt. It may ask for a fingerprint, your face, the device's PIN, your phone or a security key.</p>
+	<p class="submit"><button type="button" class="block" bind:this={cancelButton} onclick={cancelPasskey} aria-describedby="waiting-lede">Cancel</button></p>
+	<p class="hint center passkey-hint">Nothing is sent until your device answers. The request ends by itself after 2 minutes.</p>
+{:else}
 {#if countdown.active}
-	<p class="banner countdown">Try again in {countdown.text} (minutes:seconds)</p>
+	<div class="banner countdown"><p><StatusIcon name="warn" /> <span>Too many tries. Try again in {countdown.text} (minutes:seconds)</span></p></div>
 {/if}
 
 {#if expired}
-	<p><a class="primary" href="/login">Sign in again</a></p>
+	<p class="submit"><a class="button primary block" href="/login">Sign in again</a></p>
 {:else}
 	<form onsubmit={submit} aria-busy={busy} novalidate>
 		{#if recoveryMode}
@@ -192,27 +247,25 @@
 				error={fieldError.recovery}
 			/>
 		{:else}
-			<Field
+			<OtpInput
 				id="code"
 				label="Code from your authenticator"
 				bind:value={code}
-				inputmode="numeric"
-				autocomplete="one-time-code"
-				maxlength={7}
-				hint="The 6 digits your app shows now. Nothing is sent until you press Verify."
-				error={fieldError.code}
+				invalid={!!fieldError.code}
+				describedby={fieldError.code ? 'code-error code-hint' : 'code-hint'}
 			/>
+			{#if fieldError.code}<p id="code-error" class="error center">{fieldError.code}</p>{/if}
+			<p id="code-hint" class="hint center">The 6 digits your app shows now. Nothing is sent until you press Verify.</p>
 		{/if}
-		<div class="actions">
-			<button type="submit" class="primary" aria-disabled={locked}>Verify</button>
-			<button type="button" class="link" onclick={toggleMode}>
-				{recoveryMode ? 'Use my authenticator app instead' : 'Use a recovery code instead'}
-			</button>
-		</div>
+		<button type="submit" class="primary block submit" aria-disabled={locked}>Verify</button>
 	</form>
+	<p class="center"><button type="button" class="link" onclick={toggleMode}>{recoveryMode ? 'Use my authenticator app instead' : 'Use a recovery code instead'}</button></p>
 	{#if offerPasskey}
-		<div class="actions" data-testid="passkey-second-factor">
-			<button type="button" onclick={usePasskey} aria-disabled={locked}>Use a passkey instead</button>
+		<div class="divider" aria-hidden="true">or</div>
+		<div data-testid="passkey-second-factor">
+			<button type="button" class="block pk" bind:this={passkeyButton} onclick={usePasskey} aria-disabled={locked}><StatusIcon name="fingerprint" /> Use a passkey instead</button>
 		</div>
 	{/if}
+	<p class="foot">Not admin? <a href="/login" onclick={startAgain}>Start again</a></p>
+{/if}
 {/if}

@@ -60,17 +60,17 @@ func specOf(a agentops.ApplyArgs, host string) (agentops.DomainSpec, bool) {
 
 // ---- uploads ----
 
-func TestSetCertificateIsSensitiveAndDeniesTokens(t *testing.T) {
+func TestCertificateAddAndUseAreSensitiveAndDenyTokens(t *testing.T) {
 	g := newDomRig(t)
 	g.add("up.example.com", func(in *DomainAddIn) { in.Source = "upload" })
 	chain, key := g.selfSigned("up.example.com", 90*24*time.Hour)
-	in := DomainCertIn{Name: "up.example.com", ChainPEM: chain, KeyPEM: key}
+	in := CertificateAddIn{Name: "up.example.com", ChainPEM: chain, KeyPEM: key}
 	for _, a := range []actions.Actor{domAdmin, domWrite, domMCP} {
-		if _, err := g.invoke(a, "domains.set_certificate", in); !errors.Is(err, actions.ErrDenied) {
+		if _, err := g.invoke(a, "certificates.add", in); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%v: %v", a.Kind(), err)
 		}
 	}
-	_, err := g.invoke(g.user(false), "domains.set_certificate", in)
+	_, err := g.invoke(g.user(false), "certificates.add", in)
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Errorf("stale 2FA: %v", err)
@@ -78,7 +78,21 @@ func TestSetCertificateIsSensitiveAndDeniesTokens(t *testing.T) {
 	if _, ok := g.certs.serving("up.example.com"); ok {
 		t.Error("a refused upload reached the proxy")
 	}
-	out := g.must(g.user(true), "domains.set_certificate", in).(DomainChangeOut)
+	g.must(g.user(true), "certificates.add", in)
+	si, err := g.ds.GetStored(context.Background(), "up.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	use := DomainUseCertIn{Name: "up.example.com", CertificateID: si.ID}
+	for _, a := range []actions.Actor{domAdmin, domWrite, domMCP} {
+		if _, err := g.invoke(a, "domains.use_certificate", use); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("use %v: %v", a.Kind(), err)
+		}
+	}
+	if _, err := g.invoke(g.user(false), "domains.use_certificate", use); !errors.As(err, &de) || de.Code != "mfa_required" {
+		t.Errorf("use, stale 2FA: %v", err)
+	}
+	out := g.must(g.user(true), "domains.use_certificate", use).(DomainChangeOut)
 	if !out.Applied || out.Domain.State != "secure" || out.Domain.SHA256 == "" {
 		t.Errorf("%+v", out)
 	}
@@ -87,13 +101,13 @@ func TestSetCertificateIsSensitiveAndDeniesTokens(t *testing.T) {
 	}
 }
 
-func TestSetCertificateAuditRowsHoldFingerprintNotKeyOrChain(t *testing.T) {
+func TestCertificateAuditRowsHoldFingerprintNotKeyOrChain(t *testing.T) {
 	g := newDomRig(t)
 	g.add("up.example.com", func(in *DomainAddIn) { in.Source = "upload" })
 	chain, key := g.selfSigned("up.example.com", 90*24*time.Hour)
-	g.must(g.user(true), "domains.set_certificate", DomainCertIn{Name: "up.example.com", ChainPEM: chain, KeyPEM: key})
+	g.must(g.user(true), "certificates.add", CertificateAddIn{Name: "up.example.com", ChainPEM: chain, KeyPEM: key})
 	facts, _ := domains.Describe([]byte(chain))
-	rows, err := g.st.R.Query(`SELECT action, args_json, COALESCE(error, '') FROM audit_log WHERE action = 'domains.set_certificate'`)
+	rows, err := g.st.R.Query(`SELECT action, args_json, COALESCE(error, '') FROM audit_log WHERE action = 'certificates.add'`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +244,8 @@ func TestCertKeyLostServesFallbackLeafWithItsCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What --forget-app-secrets leaves: no certificate row, the flag set.
-	mustExec(t, g.st, `DELETE FROM domain_certificates`)
+	mustExec(t, g.st, `UPDATE domains SET certificate_id = NULL`)
+	mustExec(t, g.st, `DELETE FROM certificates`)
 	mustExec(t, g.st, `UPDATE domains SET cert_key_lost = 1 WHERE name = 'up.example.com'`)
 	if err := g.routes.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
@@ -933,13 +948,15 @@ func TestAnApplyRacingAnUploadCannotStrandTheNewUpload(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 25; i++ {
-		g.must(g.user(true), "domains.set_certificate", DomainCertIn{Name: "up.example.com", ChainPEM: chain, KeyPEM: key})
+		if _, err := g.setCert(g.user(true), "up.example.com", chain, key); err != nil {
+			t.Fatal(err)
+		}
 		if _, ok := g.certs.serving("up.example.com"); !ok {
 			close(stop)
 			<-done
 			t.Fatalf("iteration %d: the new upload is stale in the agent", i)
 		}
-		// Make the next set_certificate a real replace of a different certificate.
+		// Make the next setCert a real replace of a different certificate.
 		chain, key = g.selfSigned("up.example.com", 90*24*time.Hour)
 	}
 	close(stop)

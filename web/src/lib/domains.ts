@@ -7,6 +7,9 @@
 import { runAction } from './api';
 import { absolute as absoluteUTC } from './time';
 import type { components } from './api-types';
+import type { Mark } from './mark';
+import { splitHeading } from './heading';
+export { splitHeading, ERROR_CODES } from './heading';
 
 type Schemas = components['schemas'];
 export type Domain = Schemas['DomainsListOutput']['domains'][number];
@@ -44,27 +47,26 @@ export function rememberAddrs(r: DnsCheck) {
 
 // ---- states ---------------------------------------------------------------------
 
-type Mark = { symbol: string; word: string };
 const STATES: Record<string, Mark> = {
 	secure: { symbol: '●', word: 'Secure' },
 	setting_up: { symbol: '…', word: 'Setting up HTTPS' },
 	test: { symbol: '◇', word: 'Test certificate' },
 	not_public: { symbol: '◇', word: 'Not publicly trusted' },
 	paused: { symbol: '⏸', word: 'Paused' },
-	needs_action: { symbol: '▲', word: 'Needs action' },
+	needs_action: { icon: 'warn', word: 'Needs action' },
 	expired: { symbol: '✕', word: 'Expired' },
 	unknown: { symbol: '◌', word: 'Unknown' }
 };
 
-/** Splits "▲ Let's Encrypt couldn't connect" into the symbol and the words. */
-export function splitHeading(heading: string): Mark {
-	const m = /^(\S+)\s+(.*)$/s.exec(heading.trim());
-	return m ? { symbol: m[1], word: m[2] } : { symbol: '', word: heading.trim() };
-}
+/**
+ * The check codes whose heading starts with the warning glyph: DNS is not ready, so a certificate request would fail.
+ * Kept equal to internal/domaincheck (TestDNSNotReadyCodesMatchWeb).
+ */
+export const DNS_NOT_READY = ['dns_none', 'dns_nxdomain', 'dns_elsewhere', 'dns_aaaa_elsewhere', 'dns_private', 'caa_blocks', 'served_mismatch', 'byo_origin_not_proxied'];
 
 /** The HTTPS state of a domain as a symbol and a word. The uploaded-certificate codes name themselves ("Expires in 14 days"). */
 export function stateMark(d: Pick<Domain, 'state' | 'code' | 'message'>): Mark {
-	if (d.message && (d.code === 'byo_waiting' || d.code === 'byo_expiring')) return splitHeading(d.message.heading);
+	if (d.message && (d.code === 'byo_waiting' || d.code === 'byo_expiring')) return splitHeading(d.message.heading, d.message.code);
 	return STATES[d.state] ?? STATES.unknown;
 }
 

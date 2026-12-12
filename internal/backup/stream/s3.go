@@ -55,6 +55,28 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 // the S3 error code only, never a signature, a key or the response body beyond the code.
 var ErrS3 = errors.New("s3")
 
+// StatusError is an ErrS3 for a non-2xx answer: the HTTP status and the S3 error code.
+// errors.Is(err, ErrS3) holds.
+type StatusError struct {
+	Op     string
+	Status int
+	Code   string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s: %s: HTTP %d (%s)", ErrS3, e.Op, e.Status, e.Code)
+}
+
+// Is makes a StatusError an ErrS3.
+func (e *StatusError) Is(target error) bool { return target == ErrS3 }
+
+// Refused reports an answer that says "you may not": a 403, or a 409 or 400 from an
+// object lock or retention rule. The bucket will not change its mind on a retry.
+func (e *StatusError) Refused() bool {
+	return e.Status == http.StatusForbidden || e.Status == http.StatusConflict ||
+		(e.Status == http.StatusBadRequest && strings.Contains(e.Code, "Lock"))
+}
+
 // NewS3 checks the config and returns a client that dials with dial.
 func NewS3(cfg S3Config, dial DialFunc) (*S3, error) {
 	u, err := url.Parse(cfg.Endpoint)
@@ -214,7 +236,7 @@ func (s *S3) do(ctx context.Context, op, method string, u *url.URL, body []byte)
 	if code == "" {
 		code = "no error code"
 	}
-	return nil, fmt.Errorf("%w: %s: HTTP %d (%s)", ErrS3, op, resp.StatusCode, code)
+	return nil, &StatusError{Op: op, Status: resp.StatusCode, Code: code}
 }
 
 func cleanCode(s string) string {
@@ -265,6 +287,22 @@ func (s *S3) DeleteObject(ctx context.Context, key string) error {
 	}
 	resp.Body.Close()
 	return nil
+}
+
+// HeadObject reports whether an object exists: 200 is found, 404 is not found, and
+// anything else (a 403, a 500, a network error) is an error, so a broken network never
+// reads as "gone".
+func (s *S3) HeadObject(ctx context.Context, key string) (bool, error) {
+	resp, err := s.do(ctx, "head object", http.MethodHead, s.objectURL(key, nil), nil)
+	if err != nil {
+		var se *StatusError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	resp.Body.Close()
+	return true, nil
 }
 
 // GetObject streams an object. The caller closes the body.

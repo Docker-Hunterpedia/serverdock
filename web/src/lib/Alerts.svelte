@@ -1,9 +1,11 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
+	import type { IconName } from './mark';
 	// The page's one assertive region (errors, with links to the fields at fault) and
 	// its one status region (progress, copy confirmations, countdown steps). A failed
-	// submit calls focus() so the summary is read and reachable.
-	type Props = { error?: string | null; links?: { id: string; text: string }[]; status?: string };
-	let { error = null, links = [], status = '' }: Props = $props();
+	// submit calls focus() so the summary is read and reachable. One link is drawn inline after the message; two or more are a list.
+	type Props = { error?: string | null; links?: { id: string; text: string }[]; status?: string; statusIcon?: IconName };
+	let { error = null, links = [], status = '', statusIcon }: Props = $props();
 	let box: HTMLElement | undefined = $state();
 
 	let statusBox: HTMLElement | undefined = $state();
@@ -23,8 +25,8 @@
 <div class="alerts">
 	<div role="alert" tabindex="-1" bind:this={box} class="alert" class:shown={!!error}>
 		{#if error}
-			<p><span aria-hidden="true">▲</span> {error}</p>
-			{#if links.length}
+			<p><StatusIcon name="error" /> {error}{#if links.length === 1}{' '}<a href="#{links[0].id}" onclick={(e) => toField(e, links[0].id)}>{links[0].text}</a>{/if}</p>
+			{#if links.length > 1}
 				<ul>
 					{#each links as l (l.id)}
 						<li><a href="#{l.id}" onclick={(e) => toField(e, l.id)}>{l.text}</a></li>
@@ -33,5 +35,5 @@
 			{/if}
 		{/if}
 	</div>
-	<div role="status" class="status" tabindex="-1" bind:this={statusBox}>{status}</div>
+	<div role="status" class="status" tabindex="-1" bind:this={statusBox}>{#if status && statusIcon}<StatusIcon name={statusIcon} /> {/if}{status}</div>
 </div>

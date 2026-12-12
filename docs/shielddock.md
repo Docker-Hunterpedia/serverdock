@@ -34,6 +34,21 @@ Pending updates, from Ubuntu's update-notifier file, and whether unattended upgr
 
 - **Warning:** security updates are pending and automatic updates are off.
 - **Unknown:** there is no notifier file (Debian, for example). Check with `apt list --upgradable`.
+- How to install them without surprises: [Safely update the server](guides/safe-server-updates.md).
+
+### restart-needed
+
+Whether installed updates need a restart of the server to finish. ServerDock never restarts the server; you do, when it suits you. It reads two signals, from files only and without root:
+
+- **The restart flag**, `/run/reboot-required` (and the package list in `/run/reboot-required.pkgs`). It counts only as a "yes". On Ubuntu its absence means "no". On Debian it means nothing, because stock Debian writes the flag only when `unattended-upgrades` is installed.
+- **The kernel:** the running kernel (`/proc/sys/kernel/osrelease`) against the newest `/boot/vmlinuz-*` of the same flavour. A newer one installed means a restart is needed.
+
+- **Warning:** a restart is needed. The row names up to 5 packages, then "and N more". It opens one quiet alert per episode, and the Overview shows it under Needs attention.
+- **OK:** no restart is needed. On Debian this covers the kernel only: libc and systemd updates are not marked there. `serverdock status` then says "no kernel restart needed (Debian does not flag other updates)" and `host.restart` is `kernel_current`, not `not_needed`.
+- **A kernel replaced in place (Debian):** if the running kernel's own file in `/boot` changed after the server booted (compared with `/proc/uptime`), the row says a restart is needed. The doctor warns if the unit sets `ProcSubset=pid`, which hides `/proc/uptime`.
+- **Unknown, "Not checked on this system":** ServerDock runs in a container, the system is not Ubuntu or Debian, or neither signal could be read. Check yourself with `ls /run/reboot-required`.
+- ServerDock reads this once a day too, in the daily housekeeping run, whatever the task switches say, so a server nobody opens still raises the alert.
+- What to do: [Safely update the server](guides/safe-server-updates.md).
 
 ### open-ports
 
@@ -84,7 +99,7 @@ ShieldDock raises one alert per episode, not one per event. An episode opens whe
 
 | Source | Opens when | Urgency | Closes |
 |---|---|---|---|
-| Host check | a check turns Warning | loud | after an hour of OK |
+| Host check | a check turns Warning | loud (restart-needed opens quiet) | after an hour of OK |
 | Sign-in surge | 50 failed sign-ins within 10 minutes | quiet | after an hour below that |
 | Allowlist reverted | a list on trial was not kept | handled | an hour after the event |
 | Allowlist reset | the console reset ran | loud | an hour after the event |
@@ -112,4 +127,4 @@ Silencing the alarm is the first thing a hijacked session would do, so changing 
 
 ### On the server
 
-`serverdock status` has a ShieldDock section: the allowlist state (off, on, on trial until a time, or unreadable), the webhook rule, the open alerts (marked needs action, quiet or handled) and the reset command. It reads the database read-only, also while the server runs, and prints stored text with control characters replaced. `--json` has the same under `shield`.
+`serverdock status` has a ShieldDock section: the allowlist state (off, on, on trial until a time, or unreadable), the webhook rule, the open alerts (marked needs action, quiet or handled) and the reset command. It reads the database read-only, also while the server runs, and prints stored text with control characters replaced. `--json` has the same under `shield`. A Host line says whether a restart is needed (or that it was not checked), with the same reading as the panel; `--json` has it under `host`.

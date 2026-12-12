@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from './StatusIcon.svelte';
 	// The git source fields of a service (services.set_git_source): repository, branch, Dockerfile, context, how the
 	// repository is reached (public, a stored token, or the GitHub App) and whether a push or webhook builds by itself.
 	// The page decides what saving does; this form checks only what is plain to see, and the server checks the rest.
@@ -102,7 +103,7 @@
 		</p>
 	</fieldset>
 	{#if access === 'token'}
-		<p class="hint" data-testid="token-warning"><span aria-hidden="true">▲</span> The repository's Dockerfile can read this token: use a read-only token limited to the repositories you build.</p>
+		<p class="hint" data-testid="token-warning"><StatusIcon name="warn" /> The repository's Dockerfile can read this token: use a read-only token limited to the repositories you build.</p>
 		<div class="field">
 			<label for={id('credential')}>Git token</label>
 			<p id="{id('credential')}-hint" class="hint">
@@ -112,7 +113,7 @@
 				<option value="">Choose a token</option>
 				{#each tokens ?? [] as t (t.name)}<option value={t.name}>{t.name} ({t.host})</option>{/each}
 			</select>
-			{#if errors.credential}<p id="{id('credential')}-error" class="error"><span aria-hidden="true">▲</span> {errors.credential}</p>{/if}
+			{#if errors.credential}<p id="{id('credential')}-error" class="error">{errors.credential}</p>{/if}
 		</div>
 	{/if}
 

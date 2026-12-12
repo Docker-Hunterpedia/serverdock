@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	// Service > Builds (plan 0007): the git source, the builds with a live log, and the webhook.
 	// Loaded on opening and by Refresh; nothing polls except the log of a running build (BuildLog).
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -271,7 +272,7 @@
 			<dd data-testid="git-auto"><span aria-hidden="true">{git.auto_deploy ? '●' : '○'}</span> {git.auto_deploy ? 'On' : 'Off'}</dd>
 		</dl>
 		{#if git.token_lost}
-			<p class="warn" data-testid="token-lost"><span aria-hidden="true">▲</span> The stored token was lost with the master key, so builds fail. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
+			<p class="warn" data-testid="token-lost"><StatusIcon name="error" /> The stored token was lost with the master key, so builds fail. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
 		{/if}
 		<div class="actions">
 			<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
@@ -313,7 +314,7 @@
 						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>{#if selected === b.number}<span class="mark" aria-hidden="true">▸</span>{/if}Build #{b.number}<span class="sr"> (show its log)</span>{#if selected === b.number}<!-- the pressed state already says it to a screen reader; the word says it to the eye, also in forced colours --><span aria-hidden="true" class="open">(open)</span>{/if}</button>
 					{:else if key === 'state'}
 						{@const s = buildState(b.status)}
-						<Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />
+						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />
 					{:else if key === 'commit'}
 						{@const href = commitURL(git?.repo_url, b.commit)}
 						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
@@ -339,7 +340,7 @@
 					{@const s = buildState(b.status)}
 					<dl class="kv wide">
 						<dt>State</dt>
-						<dd><Badge symbol={s.symbol} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
+						<dd><Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
 						<dt>Branch</dt>
 						<dd><code>{b.ref}</code></dd>
 						<dt>Commit</dt>
@@ -350,7 +351,7 @@
 						<dd>{b.finished_at ? absolute(b.finished_at) : buildUnfinished(b.status) ? 'Not finished' : 'Unknown'}</dd>
 					</dl>
 					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}
-						<p class="warn" data-testid="build-reason"><span aria-hidden="true">▲</span> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
+						<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
 					{/if}
 					{#if b.deploy}<p>It queued <a href={deployPath(ctx.project, ctx.name, b.deploy)}>deploy #{b.deploy}</a>.</p>{/if}
 					{#if detail.cancellable}

@@ -25,14 +25,31 @@ const (
 	HousekeepingLockKey = "install:housekeeping"
 	UpdateLockKey       = "install:update"
 
+	// Plan 0021: the unattended app update. One system job picks one service, backs it
+	// up and queues its deploy (autoupdate.run); at most one row is queued. It is a long
+	// kind and has its own lock key.
+	KindAutoUpdate    = "autoupdate"
+	AutoUpdateLockKey = "install:autoupdate"
+	// Plan 0023 D8: the check that every service came back after Docker or the server
+	// restarted. One queued row at most, pushed later by a further restart.
+	KindRestartCheck    = "restart_check"
+	RestartCheckLockKey = "install:restart_check"
+	// RestartCheckDelay is how long after the latest restart the check runs.
+	RestartCheckDelay = 2 * time.Minute
+
 	// systemActor is what the actor columns say: no user, token or session.
 	systemActor = "system"
 )
 
+// AutoUpdateTimeoutS is the bound of the autoupdate job: up to five backups, each bounded
+// by its own op limit, plus an hour for the rest. It is a bound, not an expectation: a
+// normal run takes minutes.
+const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
+
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck:
 		return true
 	}
 	return false
@@ -45,6 +62,10 @@ func systemLockKey(kind string) string {
 		return HousekeepingLockKey
 	case KindUpdate:
 		return UpdateLockKey
+	case KindAutoUpdate:
+		return AutoUpdateLockKey
+	case KindRestartCheck:
+		return RestartCheckLockKey
 	}
 	return SystemLockKey
 }
@@ -57,6 +78,10 @@ func systemTimeout(kind string) int {
 		return 3600
 	case KindUpdate:
 		return 1800
+	case KindAutoUpdate:
+		return AutoUpdateTimeoutS
+	case KindRestartCheck:
+		return 150
 	}
 	return 300
 }

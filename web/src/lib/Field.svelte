@@ -43,5 +43,5 @@
 		aria-describedby={describedBy}
 		aria-invalid={error ? 'true' : undefined}
 	/>
-	{#if error}<p id="{id}-error" class="error"><span aria-hidden="true">▲</span> {error}</p>{/if}
+	{#if error}<p id="{id}-error" class="error">{error}</p>{/if}
 </div>

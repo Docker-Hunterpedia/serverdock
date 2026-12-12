@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Registries (plan 0005 step 14): the sign-in details ServerDock sends when it pulls from a private
 	// registry. A saved password is never shown or returned: Edit keeps it unless Replace is chosen.
 	import { goto } from '$app/navigation';
@@ -7,8 +8,9 @@
 	import { byteLength } from '../../../../lib/env';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import Dialog from '../../../../lib/Dialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import { REGISTRY_DOCS_URL, loadErrorMessage, type Registry, type RegistrySetInput } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
@@ -18,6 +20,9 @@
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
+	let dlg: Dialog | undefined = $state();
+	let dlgAlerts: Alerts | undefined = $state();
+	let savedFocus = false;
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
@@ -68,16 +73,20 @@
 		links = [];
 		status = '';
 		await tick();
-		document.getElementById('g-form-h')?.focus();
+		dlg?.open();
 	}
-	async function close(refocus = true) {
+	/** The dialog went away (Cancel, Escape or a saved registry): the form is wiped, the password with it. */
+	async function closed() {
 		mode = 'closed';
 		errors = {};
 		alert = null;
 		links = [];
 		pw = '';
-		await tick();
-		if (refocus && opener?.isConnected) opener.focus();
+		if (savedFocus) {
+			savedFocus = false;
+			await tick();
+			alerts?.focusStatus();
+		}
 	}
 	async function pickReplace() {
 		await tick();
@@ -99,7 +108,7 @@
 		links = Object.keys(errs).map((k) => ({ id: idOf(k), text: `${LABELS[k]}: ${errs[k]}` }));
 		status = '';
 		await tick();
-		alerts?.focus();
+		(mode === 'closed' ? alerts : dlgAlerts)?.focus();
 	}
 
 	/** Which field a refusal of registries.set is about: the server's words start with the thing it checked. */
@@ -147,11 +156,9 @@
 			const was = mode;
 			pw = '';
 			registries = [...(registries ?? []).filter((r) => r.host !== out.registry.host), out.registry].sort((a, b) => a.host.localeCompare(b.host));
-			mode = 'closed';
 			status = `${was === 'add' ? 'Added' : 'Saved'} ${out.registry.host}. ${out.notice ?? 'It applies to the next pull.'}`;
-			await tick();
-			if (opener?.isConnected && was === 'edit') opener.focus();
-			else alerts?.focusStatus();
+			savedFocus = was === 'add';
+			dlg?.close();
 		} catch (err) {
 			status = '';
 			if (!(err instanceof ApiError)) throw err;
@@ -206,14 +213,10 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Registries · ServerDock</title>
-</svelte:head>
-
-<PageHeading>Registries</PageHeading>
+<SettingsSection section="Registries" />
 <p class="note">Sign-in details for private image registries. ServerDock sends them only when it pulls an image from that host. Passwords are stored encrypted and are never shown again. Docker Hub is stored as docker.io.</p>
 
-<Alerts error={alert} {links} {status} bind:this={alerts} />
+<Alerts error={mode === 'closed' ? alert : null} links={mode === 'closed' ? links : []} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
 
 {#if loadError}
@@ -252,7 +255,7 @@
 							<th scope="row"><code>{r.host}</code></th>
 							<td data-label="User">{r.username || 'None'}</td>
 							<td data-label="Password"><span class="nowrap"><span aria-hidden="true">{r.has_secret ? '●' : '○'}</span> {r.has_secret ? 'Set' : 'Not set'}</span></td>
-							<td data-label="Private addresses"><span class="nowrap"><span aria-hidden="true">{r.allow_private ? '▲' : '●'}</span> {r.allow_private ? 'Allowed' : 'Blocked'}</span></td>
+							<td data-label="Private addresses"><span class="nowrap">{#if r.allow_private}<StatusIcon name="warn" />{:else}<span aria-hidden="true">●</span>{/if} {r.allow_private ? 'Allowed' : 'Blocked'}</span></td>
 							<td data-label="Updated">{absolute(r.updated_at)}</td>
 							<td class="nolabel">
 								<button type="button" onclick={(e) => { opener = e.currentTarget; void open('edit', r); }}>Edit<span class="sr"> {r.host}</span></button>
@@ -265,10 +268,11 @@
 		{/if}
 	{/if}
 
-	{#if mode !== 'closed'}
-		<section aria-labelledby="g-form-h" class="form-block">
-			<h2 id="g-form-h" tabindex="-1">{mode === 'add' ? 'Add registry' : `Edit ${host}`}</h2>
-			<form novalidate onsubmit={save} oninput={clear}>
+{/if}
+
+<Dialog bind:this={dlg} title={mode === 'add' ? 'Add registry' : `Edit ${host}`} onclose={closed}>
+	<Alerts error={alert} {links} bind:this={dlgAlerts} />
+	<form novalidate onsubmit={save} oninput={clear}>
 				<Field id={idOf('host')} label="Registry host" bind:value={host} autocomplete="off" readonly={mode === 'edit'} error={errors.host} hint={mode === 'edit' ? 'The host cannot be changed. Delete this entry and add a new one to use another host.' : 'For example ghcr.io or registry.example.com:5000. No https:// and no path.'} />
 				<Field id={idOf('user')} label="User name (optional)" bind:value={user} autocomplete="off" error={errors.user} />
 				{#if mode === 'edit' && hadSecret}
@@ -281,19 +285,17 @@
 				<label class="chk"><input type="checkbox" id="g-priv" bind:checked={allowPrivate} aria-describedby="g-priv-w" /> Allow private addresses</label>
 				<p id="g-priv-w" class="hint" class:strong={allowPrivate}>
 					{#if allowPrivate}
-						<span aria-hidden="true">▲</span> On: this host may resolve to a private address. Tick this only for a registry you run yourself on your own network: the password is sent to whatever answers there.
+						<StatusIcon name="warn" /> On: this host may resolve to a private address. Tick this only for a registry you run yourself on your own network: the password is sent to whatever answers there.
 					{:else}
 						Off: ServerDock refuses a registry whose name resolves to a private or local address, so a mistyped host cannot send your password into your own network. If you turn it on, the password is sent to whatever answers at that address.
 					{/if}
 				</p>
 				<div class="actions">
 					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : mode === 'add' ? 'Add registry' : 'Save changes'}</button>
-					<button type="button" onclick={() => close()}>Cancel</button>
+					<button type="button" onclick={() => dlg?.close()}>Cancel</button>
 				</div>
 			</form>
-		</section>
-	{/if}
-{/if}
+</Dialog>
 
 <style>
 	.empty {
@@ -304,12 +306,6 @@
 	}
 	.empty p {
 		margin: 0 0 0.75rem;
-	}
-	.form-block {
-		max-width: 40rem;
-	}
-	#g-form-h:focus {
-		outline: none;
 	}
 	.chk {
 		display: inline-flex;

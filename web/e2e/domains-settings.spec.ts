@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, msg, PANEL_IDLE, refusal } from './domains-helpers';
 import { attentionKind, mockServices, seedService, serviceFixture } from './seed';
 
@@ -40,7 +40,7 @@ test.describe('Settings > HTTPS', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/https`);
 		await expect(page.getByRole('heading', { name: 'HTTPS', level: 1 })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link')).toHaveText(['Security', 'Registries', 'Builds', 'HTTPS', 'Panel address', 'Notifications', 'Housekeeping', 'Database backups', 'Panel backups and updates']);
+		await expectSettingsCrumb(page, 'HTTPS');
 		await expect(page.getByText("Let's Encrypt (production)")).toBeVisible();
 		await expect(page.getByText('Read only.')).toBeVisible();
 		await expectNoAxeViolations(page, 'Settings HTTPS');
@@ -184,7 +184,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		const box = page.getByTestId('checklist');
 		await expect(box.getByRole('heading', { name: 'Make your sign-in safe again' })).toBeVisible();
 		await expect(box).toContainText('Each link opens https://panel.example.com in this tab');
-		await expect(box.getByRole('link', { name: 'Set up your authenticator again at panel.example.com' })).toHaveAttribute('href', 'https://panel.example.com/settings/security#totp-heading');
+		await expect(box.getByRole('link', { name: 'Set up your authenticator again at panel.example.com' })).toHaveAttribute('href', 'https://panel.example.com/settings/security/sign-in#totp-heading');
 		await expectNoAxeViolations(page, 'Security, checklist');
 		await mockAction(page, 'panel.status', { ...PANEL_IDLE, domain: 'panel.example.com', state: 'secure', trusted: true });
 		await stepUpThen(page, 'auth.totp_reenrol_dismiss', { dismissed: true });
@@ -242,7 +242,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(page.locator('[data-row="new.example.com"]:visible')).toContainText('Setting up HTTPS');
 	});
 
-	test('Services list: a Domain column with the primary domain, and "No domain"', async ({ page, server, admin }) => {
+	test('Services list: the Address column shows the primary domain and its state, and "Not exposed"', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'api', domains: [dom({ name: 'shop.example.com', state: 'secure', primary: true }), dom({ name: 'b.example.com', state: 'secure' }), dom({ name: 'c.example.com', state: 'secure' })] }),
@@ -253,8 +253,8 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await expect(page.locator('[data-row="shop/api"]:visible')).toContainText('shop.example.com');
 		await expect(page.locator('[data-row="shop/api"]:visible')).toContainText('and 2 more');
 		await expect(page.locator('[data-row="shop/site"]:visible')).toContainText("Needs action");
-		await expect(page.locator('[data-row="shop/db"]:visible')).toContainText('No domain');
-		await expectNoAxeViolations(page, 'Services, Domain column');
+		await expect(page.locator('[data-row="shop/db"]:visible')).toContainText('Not exposed');
+		await expectNoAxeViolations(page, 'Services, Address column');
 	});
 
 	test('the refused IP sign-in page shows the link, not an error', async ({ page, server, admin: _admin }) => {

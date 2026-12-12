@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -277,6 +278,33 @@ func (r *RegistryResolver) ForPull(ctx context.Context, ref string) (string, err
 }
 
 func registryAAD(key string) string { return "registries/" + key + "/secret" }
+
+// Credential is the stored credential and allow_private of one registry key, for the
+// tag-listing client (internal/registry). A key with no row returns the zero value: no
+// credential, allow_private false. The password is read for the one request and never
+// logged or kept.
+func (r *RegistryResolver) Credential(ctx context.Context, key string) (registry.Cred, error) {
+	var user sql.NullString
+	var ct []byte
+	var allow int
+	err := r.DB.R.QueryRowContext(ctx, `SELECT username, secret, allow_private FROM registries WHERE host = ?`, key).Scan(&user, &ct, &allow)
+	if errors.Is(err, sql.ErrNoRows) {
+		return registry.Cred{}, nil
+	}
+	if err != nil {
+		return registry.Cred{}, err
+	}
+	c := registry.Cred{AllowPrivate: allow == 1}
+	if ct == nil || r.Box == nil || !user.Valid {
+		return c, nil
+	}
+	pw, err := r.Box.Open(registryAAD(key), ct)
+	if err != nil {
+		return registry.Cred{AllowPrivate: c.AllowPrivate}, nil // unreadable: anonymous, not a failure
+	}
+	c.Username, c.Password = user.String, string(pw)
+	return c, nil
+}
 
 // ---- actions ----
 

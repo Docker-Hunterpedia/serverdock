@@ -1,4 +1,5 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
@@ -325,7 +326,7 @@
 						: "Leave empty to keep the app private. A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port."}
 				/>
 				<p id="public-sec6" class="hint sec6">
-					<span aria-hidden="true">▲</span>
+					<StatusIcon name="warn" />
 					{sharesPanelDraft(publicNumber)}
 					<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 				</p>

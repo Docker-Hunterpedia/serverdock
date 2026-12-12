@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,12 +46,24 @@ const (
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
 	KindShield       = "shield"
+	// Plan 0021: an auto-update's result (loud on a failure) and a change of a policy
+	// (always quiet). The keys are built by internal/autoupdate.
+	KindAutoUpdate       = "auto_update"
+	KindAutoUpdatePolicy = "auto_update_policy"
+	// Plan 0023: the check that every service came back after Docker or the server restarted.
+	KindHostRestart = "host_restart"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
 const (
+	// DedupeWindow guards against flapping: nothing is sent within it of the last send,
+	// across a resolve too.
 	DedupeWindow = time.Hour
-	HourlyCap    = 30
+	// RemindAfter: a loud alert that stays open is sent once more after this long, as
+	// "Still happening" (plan 0026 B). A quiet one is re-sent only when its detail changes.
+	// A daily check that raises a little early still reminds (RemindAfter - DedupeWindow).
+	RemindAfter = 24 * time.Hour
+	HourlyCap   = 30
 	// LoudReserve is how many of the HourlyCap slots only a loud alert may use: quiet
 	// alerts, the digest and the other quiet messages stop at HourlyCap - LoudReserve,
 	// so a flood of them can never suppress a loud one (plan 0018 E5).
@@ -87,6 +101,10 @@ type Alert struct {
 	// silences an alert (plan 0018 E5).
 	Quiet   bool
 	Handled bool
+	// Event marks an alert that is a new event each time it happens (a failed deploy, a
+	// failed backup), not one ongoing condition: every occurrence with a new detail is
+	// sent, behind the flap guard only.
+	Event bool
 }
 
 // Sender is what delivers: *notify.Store.
@@ -106,6 +124,9 @@ type Engine struct {
 	Now    func() time.Time
 	// Host, if set, is the fallback limit for a service with no memory or CPU limit.
 	Host HostTotals
+	// Install is this install's id: the thread id of a notification hashes it with the
+	// alert key, so two servers never share a thread or a Message-ID.
+	Install string
 
 	mu      sync.Mutex
 	queue   []func(context.Context)
@@ -322,6 +343,9 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	now := e.now()
 	e.loadOpen(ctx)
 	var lastSent sql.NullInt64
+	var wasOpen bool // the row existed and was not resolved
+	var sendState sql.NullString
+	var oldDetail string
 	var svc any
 	if a.Service > 0 {
 		svc = a.Service
@@ -331,7 +355,9 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		quiet = 1
 	}
 	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT last_sent_at FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent)
+		var resolvedAt sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail, send_state FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail, &sendState)
+		wasOpen = err == nil && !resolvedAt.Valid
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			_, err = tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
@@ -359,6 +385,23 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.suppress(ctx, a.Key)
 		return
 	}
+	// One notification per ongoing problem: an open alert that was delivered is not sent
+	// again, except an event with a new detail, a loud one as a reminder (a little under
+	// RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
+	// An alert whose last send failed, was capped or had no channel is tried again.
+	repeat := false
+	if wasOpen && lastSent.Valid && sendState.String == SendSent {
+		age := now.Sub(time.Unix(lastSent.Int64, 0))
+		switch {
+		case a.Event && a.Detail != oldDetail:
+		case !a.Quiet && age >= RemindAfter-DedupeWindow:
+			repeat = true
+		case a.Quiet && !a.Event && a.Detail != oldDetail:
+		default:
+			e.suppress(ctx, a.Key)
+			return
+		}
+	}
 	chans, err := e.Sender.Enabled(ctx)
 	if err != nil {
 		e.log().Warn("alerts: the channels could not be read", "err", err.Error())
@@ -374,7 +417,11 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
 		return
 	}
-	m := notify.Message{Kind: a.Kind, Title: a.Title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet}
+	title := a.Title
+	if repeat {
+		title = "Still happening: " + title
+	}
+	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: notify.ThreadID(e.Install + "\x00" + a.Key), Repeat: repeat}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -492,7 +539,7 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 				d += " (" + code + ")"
 			}
 			d += ". The previous version, if any, was kept. Open the deploy in the panel for its log."
-			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d})
+			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d, Event: true})
 		})
 	}
 }
@@ -519,7 +566,7 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 			what = "The scheduled backup"
 		}
 		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Backup failed: " + ref,
-			Detail: what + " of " + ref + " failed. The earlier backups are kept. Open the database in the panel for the reason."})
+			Detail: what + " of " + ref + " failed at " + e.now().UTC().Format("2006-01-02 15:04 UTC") + ". The earlier backups are kept. Open the database in the panel for the reason.", Event: true})
 	})
 }
 
@@ -710,9 +757,27 @@ type Cert struct {
 	Service  int64
 	Upload   bool
 	NotAfter time.Time // zero: unknown (no alert)
+	// StoredID and StoredName are set when the domain uses a stored certificate (plan 0027):
+	// the alert is then one per certificate, not one per domain.
+	StoredID   int64
+	StoredName string
 }
 
-// Certs is the daily certificate check.
+// CertKeyPrefix is the alert key prefix of a stored certificate: "cert_expiring:cert:<id>".
+const CertKeyPrefix = KindCertExpiring + ":cert:"
+
+// maxCertAlertDomains is how many using domains an alert's detail names.
+const maxCertAlertDomains = 5
+
+// Certs is the daily certificate check (plan 0027, D12).
+//
+//   - A domain on Let's Encrypt, or an upload that has no stored certificate: one alert per
+//     domain, key "cert_expiring:<domain>", as before.
+//   - A stored certificate in use: one alert per certificate, key "cert_expiring:cert:<id>",
+//     naming up to five of the domains that use it. An unused certificate raises none.
+//   - The resolve rule runs on EVERY run: "cert_expiring:<domain>" is resolved for each
+//     domain that now uses a stored certificate, and "cert_expiring:cert:<id>" for each open
+//     alert whose certificate is unused or gone.
 func (e *Engine) Certs(cs []Cert) {
 	if e == nil {
 		return
@@ -720,8 +785,37 @@ func (e *Engine) Certs(cs []Cert) {
 	cp := append([]Cert(nil), cs...)
 	e.enqueue(func(ctx context.Context) {
 		now := e.now()
+		type group struct {
+			name     string
+			notAfter time.Time
+			service  int64
+			domains  []string
+		}
+		stored := map[int64]*group{}
+		var order []int64
 		for _, c := range cp {
+			if c.StoredID == 0 {
+				continue
+			}
+			e.resolve(ctx, KindCertExpiring+":"+c.Domain) // the per-domain alert of an older run
+			g := stored[c.StoredID]
+			if g == nil {
+				g = &group{name: c.StoredName, notAfter: c.NotAfter, service: c.Service}
+				stored[c.StoredID] = g
+				order = append(order, c.StoredID)
+			}
+			g.domains = append(g.domains, c.Domain)
+		}
+		for _, c := range cp {
+			if c.StoredID != 0 {
+				continue
+			}
 			if c.NotAfter.IsZero() {
+				if c.Upload {
+					// An upload domain with no stored certificate (its key was lost at the move,
+					// or it waits for one) has nothing that expires: an older per-domain alert goes.
+					e.resolve(ctx, KindCertExpiring+":"+c.Domain)
+				}
 				continue
 			}
 			key := KindCertExpiring + ":" + c.Domain
@@ -746,6 +840,50 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: title, Detail: d})
 		}
+		for _, id := range order {
+			g := stored[id]
+			key := CertKeyPrefix + strconv.FormatInt(id, 10)
+			if g.notAfter.IsZero() {
+				continue
+			}
+			left := g.notAfter.Sub(now)
+			if left >= CertDays*24*time.Hour {
+				e.resolve(ctx, key)
+				continue
+			}
+			sort.Strings(g.domains)
+			list := g.domains
+			more := ""
+			if len(list) > maxCertAlertDomains {
+				more = fmt.Sprintf(" and %d more", len(list)-maxCertAlertDomains)
+				list = list[:maxCertAlertDomains]
+			}
+			var title, d string
+			if left <= 0 {
+				title = "Certificate expired: " + g.name
+				d = "The certificate " + g.name + " expired on " + g.notAfter.UTC().Format("2006-01-02") + ". Browsers refuse " + strings.Join(list, ", ") + more + "."
+			} else {
+				title = fmt.Sprintf("Certificate expires in %d days: %s", int(left.Hours()/24), g.name)
+				d = "The certificate " + g.name + " expires on " + g.notAfter.UTC().Format("2006-01-02") + ". It is used by " + strings.Join(list, ", ") + more + "."
+			}
+			d += " It is a stored certificate: replace it in Settings > Certificates."
+			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: g.service, Title: title, Detail: d})
+		}
+		// The resolve rule: an open stored-certificate alert whose certificate is unused or gone.
+		e.loadOpen(ctx)
+		var stale []string
+		for k := range e.open {
+			if !strings.HasPrefix(k, CertKeyPrefix) {
+				continue
+			}
+			id, err := strconv.ParseInt(strings.TrimPrefix(k, CertKeyPrefix), 10, 64)
+			if err != nil || stored[id] == nil {
+				stale = append(stale, k)
+			}
+		}
+		for _, k := range stale {
+			e.resolve(ctx, k)
+		}
 	})
 }
 
@@ -756,7 +894,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, auto_update or auto_update_policy (the check after a Docker or server restart)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`
@@ -788,7 +926,7 @@ func unixText(v sql.NullInt64) string {
 // Register adds alerts.recent.
 func Register(r *actions.Registry, db *store.Store) {
 	actions.Register(r, actions.Def[actions.None, RecentOut]{
-		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent.",
+		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent. One notification per problem; a reminder after 24 hours if it is still open.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
 			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at,

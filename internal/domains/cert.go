@@ -135,7 +135,10 @@ func (v Validated) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(v.String(
 // Params is the input of Validate.
 type Params struct {
 	// Domain is the ASCII name the certificate must cover (a domains.name).
-	Domain   string
+	Domain string
+	// NoDomain is set for a stored certificate (plan 0027): Domain must be empty and the
+	// leaf only has to name one domain.
+	NoDomain bool
 	ChainPEM []byte
 	KeyPEM   []byte
 	Now      time.Time
@@ -162,10 +165,17 @@ func Validate(p Params) (*Validated, error) {
 		return nil, refuse(CodeKeyTooLarge, "The private key is too large (the limit is %d KiB).", MaxKeyPEM>>10)
 	}
 	// The domain is a stored domains.name: already in its ASCII form. Anything else is a bug in the caller.
-	if k, ok := NormaliseHost(p.Domain); !ok || k != p.Domain || checkASCIIName(k) != "" {
-		return nil, refuse(CodeBadDomain, "The domain name isn't valid.")
+	// NoDomain is a stored certificate (plan 0027): it has no domain yet, so the name check
+	// is replaced by "it names at least one domain". An empty Domain is still refused.
+	if !p.NoDomain {
+		if k, ok := NormaliseHost(p.Domain); !ok || k != p.Domain || checkASCIIName(k) != "" {
+			return nil, refuse(CodeBadDomain, "The domain name isn't valid.")
+		}
 	}
 	domain := p.Domain
+	if p.NoDomain && domain != "" {
+		return nil, refuse(CodeBadDomain, "The domain name isn't valid.")
+	}
 	certs, err := parseChain(p.ChainPEM)
 	if err != nil {
 		return nil, err
@@ -550,7 +560,11 @@ func checkLeaf(leaf *x509.Certificate, domain string, now time.Time) error {
 			return refuse(CodeWildcardBroad, "The certificate has a wildcard name that is too broad. A wildcard must stay under a full domain, such as *.example.com.")
 		}
 	}
-	if err := leaf.VerifyHostname(domain); err != nil {
+	if domain == "" {
+		if len(sanList(leaf)) == 0 {
+			return refuse(CodeHostname, "The certificate names no domains, so no domain can use it.")
+		}
+	} else if err := leaf.VerifyHostname(domain); err != nil {
 		sans := sanList(leaf)
 		if len(sans) > 5 {
 			sans = sans[:5]
@@ -661,4 +675,49 @@ func Describe(chainPEM []byte) (LeafFacts, bool) {
 	}
 	leaf := ordered[0]
 	return LeafFacts{SHA256: fingerprint(leaf), Issuer: issuerName(leaf), SANs: sanList(leaf)}, true
+}
+
+// ChainFacts are the public facts of a chain's leaf (certificates.inspect): no key,
+// nothing stored.
+type ChainFacts struct {
+	SHA256           string
+	Issuer           string
+	SANs             []string
+	NotBefore        time.Time
+	NotAfter         time.Time
+	CloudflareOrigin bool
+}
+
+// Inspect reads a chain alone (no key): the same size, PEM and chain-order rules as
+// Validate, then the leaf's public facts. It checks nothing against the clock: the page
+// shows the dates and Save refuses what Validate refuses. originRoots nil means the
+// embedded Cloudflare roots.
+func Inspect(chainPEM []byte, originRoots []*x509.Certificate) (*ChainFacts, error) {
+	if len(chainPEM) > MaxChainPEM {
+		return nil, refuse(CodeChainTooLarge, "The certificate chain is too large (the limit is %d KiB).", MaxChainPEM>>10)
+	}
+	certs, err := parseChain(chainPEM)
+	if err != nil {
+		return nil, err
+	}
+	ordered, _, err := orderChain(certs)
+	if err != nil {
+		return nil, err
+	}
+	leaf := ordered[0]
+	if leaf.IsCA {
+		return nil, refuse(CodeLeafIsCA, "The first certificate is a certificate authority's, not a server certificate. Put your server certificate first.")
+	}
+	f := &ChainFacts{SHA256: fingerprint(leaf), Issuer: issuerName(leaf), SANs: sanList(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
+	roots := originRoots
+	if roots == nil {
+		roots = embeddedOriginRoots()
+	}
+	for _, c := range ordered {
+		if signedByAny(c, roots) {
+			f.CloudflareOrigin = true
+			break
+		}
+	}
+	return f, nil
 }

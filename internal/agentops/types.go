@@ -104,6 +104,10 @@ type ImageInfo struct {
 	ExposedPorts      []string `json:"exposed_ports"`
 	Volumes           []string `json:"volumes"`
 	ReservedLabelKeys []string `json:"reserved_label_keys"`
+	// Version is the image's org.opencontainers.image.version label (at most 64
+	// bytes): the one label value that leaves the agent, for the auto-update
+	// major-version check.
+	Version string `json:"version,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the
@@ -140,18 +144,21 @@ type Empty struct{}
 
 // ContainerState is the container_inspect result. Labels are ours only.
 type ContainerState struct {
-	ID           string            `json:"id"`
-	State        string            `json:"state"`
-	Running      bool              `json:"running"`
-	Restarting   bool              `json:"restarting"`
-	ExitCode     int               `json:"exit_code"`
-	OOMKilled    bool              `json:"oom_killed"`
-	RestartCount int               `json:"restart_count"`
-	IP           string            `json:"ip"`
-	ConfiguredIP string            `json:"configured_ip,omitempty"`
-	ImageID      string            `json:"image_id"`
-	StartedAt    string            `json:"started_at,omitempty"`
-	Labels       map[string]string `json:"labels"`
+	ID           string `json:"id"`
+	State        string `json:"state"`
+	Running      bool   `json:"running"`
+	Restarting   bool   `json:"restarting"`
+	ExitCode     int    `json:"exit_code"`
+	OOMKilled    bool   `json:"oom_killed"`
+	RestartCount int    `json:"restart_count"`
+	IP           string `json:"ip"`
+	ConfiguredIP string `json:"configured_ip,omitempty"`
+	ImageID      string `json:"image_id"`
+	StartedAt    string `json:"started_at,omitempty"`
+	// Name is the container's Docker name, sent only when the raw name matches the
+	// strict name ServerDock gives its containers (plan 0020 D10); otherwise absent.
+	Name   string            `json:"name,omitempty"`
+	Labels map[string]string `json:"labels"`
 	// Owned is true when the container passes the ownership rule: exactly our
 	// six labels and nothing dropped.
 	Owned bool `json:"owned"`

@@ -28,11 +28,16 @@ func freeAddr(t *testing.T) string {
 
 func hostPort(s *httptest.Server) string { return strings.TrimPrefix(s.URL, "http://") }
 
+// freshConn opens a new connection for every request. A kept-alive connection belongs to the
+// server that accepted it, so right after a reload it can still be answered by the old config
+// while that server drains; a visitor's next connection is what the test means to check.
+var freshConn = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 func body(t *testing.T, url string) string {
 	t.Helper()
 	var last error
 	for i := 0; i < 50; i++ {
-		resp, err := http.Get(url)
+		resp, err := freshConn.Get(url)
 		if err == nil {
 			defer resp.Body.Close()
 			b, _ := io.ReadAll(resp.Body)

@@ -30,27 +30,52 @@ type fakeHK struct {
 	inUse    map[string]bool
 	digest   string
 	repoDigs []string
-	pruned   bool
+	// truncated makes ImageList report a cut list; duringList runs inside ImageList
+	// (after the caller read managed_images); failOn makes the removal of that image
+	// answer a Docker error; afterRemove runs after each successful removal.
+	truncated   bool
+	duringList  func()
+	failOn      string
+	afterRemove func(id string)
+	failGone    string // ImageRemove answers not found for it
+	listCalls   int
+	removeCalls int
 }
 
 func (f *fakeHK) ImageList(context.Context) (agentops.ImageListResult, error) {
-	return agentops.ImageListResult{Images: f.images}, nil
+	f.mu.Lock()
+	f.listCalls++
+	hook := f.duringList
+	imgs := append([]agentops.ImageEntry(nil), f.images...)
+	trunc := f.truncated
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return agentops.ImageListResult{Images: imgs, Truncated: trunc}, nil
 }
 func (f *fakeHK) ImageRemove(_ context.Context, id string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.removeCalls++
 	if f.inUse[id] {
+		f.mu.Unlock()
 		return &agent.OpError{Code: agent.CodeConflict, Msg: "in use"}
 	}
-	f.removed = append(f.removed, id)
-	return nil
-}
-func (f *fakeHK) BuildCache(_ context.Context, prune bool, _ int) (agentops.BuildCacheResult, error) {
-	if prune {
-		f.pruned = true
-		return agentops.BuildCacheResult{Reclaimed: 5 << 20}, nil
+	if id == f.failGone {
+		f.mu.Unlock()
+		return &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.BuildCacheResult{Total: 9 << 20, Reclaimable: 5 << 20}, nil
+	if id == f.failOn {
+		f.mu.Unlock()
+		return &agent.OpError{Code: agent.CodeDocker, Msg: "docker broke"}
+	}
+	f.removed = append(f.removed, id)
+	after := f.afterRemove
+	f.mu.Unlock()
+	if after != nil {
+		after(id)
+	}
+	return nil
 }
 func (f *fakeHK) ImageDistribution(context.Context, string, string) (string, error) {
 	return f.digest, nil
@@ -67,11 +92,17 @@ type hkRig struct {
 	hk  *Housekeeping
 }
 
-func newHKRig(t *testing.T) *hkRig {
+func newHKRig(t *testing.T, mods ...func(*Housekeeping)) *hkRig {
 	t.Helper()
 	g := newSvcRig(t)
 	f := &fakeHK{inUse: map[string]bool{}}
+	// After the fixture deploys (2026-12-10): the repair's "no deploy since the list" guard
+	// compares created_at with the clock.
+	g.clk.t = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	h := &Housekeeping{DB: g.st, Ops: f, Now: g.clk.Now}
+	for _, m := range mods {
+		m(h)
+	}
 	RegisterHousekeepingActions(g.reg, h)
 	return &hkRig{svcRig: g, ops: f, hk: h}
 }
@@ -98,14 +129,14 @@ func (g *hkRig) seed() {
 func TestCleanupKeepsLiveRollbackAndForeignImages(t *testing.T) {
 	g := newHKRig(t)
 	g.seed()
-	// Deploys 1..12, all once live; deploy 12 is live. Rollback keeps the newest 10
-	// committed (3..12), so the images of deploys 1 and 2 go.
-	for i := 1; i <= 12; i++ {
+	// Deploys 1..13, all once live; deploy 13 is live. Cleanup keeps the live image and
+	// the newest 10 others (3..12), so the images of deploys 1 and 2 go.
+	for i := 1; i <= 13; i++ {
 		g.deployRow(i, i, img(i), true, "succeeded")
 	}
-	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 12 WHERE id = 1`)
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 13 WHERE id = 1`)
 	foreign := "sha256:" + strings.Repeat("9", 64)
-	for i := 1; i <= 12; i++ {
+	for i := 1; i <= 13; i++ {
 		g.ops.images = append(g.ops.images, agentops.ImageEntry{ID: img(i), RepoTags: []string{}, Size: 10 << 20})
 	}
 	g.ops.images = append(g.ops.images, agentops.ImageEntry{ID: foreign, RepoTags: []string{"postgres:16"}, Size: 100 << 20})
@@ -115,7 +146,7 @@ func TestCleanupKeepsLiveRollbackAndForeignImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pv.Images) != 2 || pv.Kept != 10 || pv.ImagesBytes != 20<<20 || !pv.BuildCacheKnown || pv.BuildCacheBytes != 5<<20 {
+	if len(pv.Images) != 2 || pv.Kept != 11 || pv.ImagesBytes != 20<<20 {
 		t.Fatalf("preview %+v", pv)
 	}
 	for _, i := range pv.Images {
@@ -136,8 +167,11 @@ func TestCleanupKeepsLiveRollbackAndForeignImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := res.Out.(CleanupOut)
-	if len(g.ops.removed) != 1 || g.ops.removed[0] != img(1) || !g.ops.pruned {
-		t.Fatalf("removed %v pruned %v", g.ops.removed, g.ops.pruned)
+	if len(g.ops.removed) != 1 || g.ops.removed[0] != img(1) {
+		t.Fatalf("removed %v", g.ops.removed)
+	}
+	if strings.Contains(strings.ToLower(out.Summary+pv.Summary), "build cache") {
+		t.Fatalf("the cleanup still talks about a build cache: %q / %q", pv.Summary, out.Summary)
 	}
 	if !strings.Contains(out.Summary, "1 image removed") || !strings.Contains(out.Summary, "1 kept because a container uses them") {
 		t.Fatalf("summary %q", out.Summary)
@@ -374,4 +408,557 @@ func TestDailySummaryIsOneSentence(t *testing.T) {
 	if plural(1, "image", "images") != "1 image" || plural(0, "image", "images") != "0 images" || plural(3, "image", "images") != "3 images" {
 		t.Error("plural")
 	}
+}
+
+// ---- plan 0019: versions kept per service, the durable removed mark, honest rollback ----
+
+// addService adds service n (project shop) with keep_versions keep.
+func (g *hkRig) addService(id int, name string, keep int) {
+	ts := "2026-12-10T12:00:00.000Z"
+	mustExec(g.t, g.st, `INSERT OR IGNORE INTO projects(id, name, created_at) VALUES (1, 'shop', ?)`, ts)
+	mustExec(g.t, g.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, keep_versions, created_at, updated_at)
+		VALUES (?, 1, ?, 'shop/api:v1', 'running', 60, 3, 'blue_green', 10, 10, ?, ?, ?)`, id, name, keep, ts, ts)
+}
+
+// deployFor adds a deploy of service svc with an image; the managed_images trigger records it.
+func (g *hkRig) deployFor(svc, id, number int, image string, committed bool, status string) {
+	ts := "2026-12-10T12:00:00.000Z"
+	var c any
+	if committed {
+		c = ts
+	}
+	mustExec(g.t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at) VALUES (?, ?, ?, 'deploy', '{"image_ref":"shop/api:v1"}', ?, ?, 'user', '1', ?)`,
+		id, svc, number, status, c, ts)
+	if image != "" {
+		mustExec(g.t, g.st, `UPDATE deploys SET image_id = ? WHERE id = ?`, image, id)
+	}
+}
+
+func (g *hkRig) listImages(ids ...string) {
+	g.ops.images = nil
+	for _, id := range ids {
+		g.ops.images = append(g.ops.images, agentops.ImageEntry{ID: id, RepoTags: []string{}, Size: 1 << 20})
+	}
+}
+
+func previewIDs(t *testing.T, g *hkRig) map[string]bool {
+	t.Helper()
+	pv, err := callAs[CleanupOut](g.svcRig, adminActor(), "cleanup.preview", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, i := range pv.Images {
+		ids[i.ID] = true
+	}
+	return ids
+}
+
+func TestCleanupKeepsPerServiceVersions(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 2)
+	// Six distinct images, each once live; #6 is live. Keep 2: the live one and the
+	// newest two others (#5, #4); #3, #2, #1 go.
+	for i := 1; i <= 6; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 6 WHERE id = 1`)
+	// Redeploys of the live image take no slot: #7 and #8 run image 6 again.
+	g.deployFor(1, 7, 7, img(6), true, "succeeded")
+	g.deployFor(1, 8, 8, img(6), true, "succeeded")
+	g.listImages(img(1), img(2), img(3), img(4), img(5), img(6))
+	got := previewIDs(t, g)
+	if len(got) != 3 || !got[img(1)] || !got[img(2)] || !got[img(3)] {
+		t.Fatalf("preview %v", got)
+	}
+
+	// An image of #1 that a redeploy of image 4 brought back counts once: image 4 stays one slot.
+	g.deployFor(1, 9, 9, img(4), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 9 WHERE id = 1`)
+	// Live is now image 4; the others by newest committed deploy: 6 (#8), 5 (#5), 3, 2, 1.
+	got = previewIDs(t, g)
+	if len(got) != 3 || !got[img(1)] || !got[img(2)] || !got[img(3)] {
+		t.Fatalf("preview after a redeploy %v", got)
+	}
+
+	// An image already marked removed takes no slot.
+	mustExec(t, g.st, `UPDATE deploys SET image_removed_at = 1 WHERE image_id = ?`, img(6))
+	g.listImages(img(1), img(2), img(3), img(4), img(5))
+	got = previewIDs(t, g)
+	// Live is image 4; image 6 no longer counts, so the newest two others are 5 and 3.
+	if len(got) != 2 || !got[img(1)] || !got[img(2)] {
+		t.Fatalf("a removed image holds a slot: %v", got)
+	}
+}
+
+func TestCleanupKeepIsAUnionAcrossServicesAndHoldsInUseImages(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	g.addService(2, "web", 1)
+	// Service api: images 1..3, live 3. Keeps 3 and 2.
+	for i := 1; i <= 3; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 3 WHERE id = 1`)
+	// Service web shares image 1 as its newest older version (keeps it), live is image 4.
+	g.deployFor(2, 4, 1, img(1), true, "succeeded")
+	g.deployFor(2, 5, 2, img(4), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 5 WHERE id = 2`)
+	// A queued rollback of web whose image_id is still NULL names image 5 in its snapshot.
+	ts := "2026-12-10T12:00:00.000Z"
+	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (6, 2, 3, 'rollback', ?, 'queued', 'user', '1', ?)`,
+		`{"image_ref":"shop/api:v1","image_id":"`+img(5)+`"}`, ts)
+	mustExec(t, g.st, `INSERT INTO managed_images(image_id, ref, first_seen) VALUES (?, 'x', 1)`, img(5))
+	g.listImages(img(1), img(2), img(3), img(4), img(5))
+	got := previewIDs(t, g)
+	// Not removed: 3 (live api), 2 (api window), 1 (web window), 4 (live web), 5 (queued).
+	if len(got) != 0 {
+		t.Fatalf("preview %v", got)
+	}
+	ks, err := keepSet(context.Background(), g.st.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := ks[img(1)]; w == nil || w.Live || w.InUse || len(w.Window) != 1 || w.Window[0] != 2 {
+		t.Fatalf("image 1 is %+v, want held by service 2's window only", w)
+	}
+	if w := ks[img(5)]; w == nil || !w.InUse {
+		t.Fatalf("a queued rollback's snapshot image is not in use: %+v", w)
+	}
+}
+
+// One fixture, one keep rule: the images cleanup.preview would remove are exactly the
+// images nobody keeps (R5). services.versions joins this check in step 2.
+func TestKeepSetAgreesWithThePreview(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "a", 1)
+	g.addService(2, "b", 1)
+	g.deployFor(1, 1, 1, img(1), true, "succeeded") // shared, a's window
+	g.deployFor(1, 2, 2, img(2), true, "succeeded") // live a
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	g.deployFor(2, 3, 1, img(1), true, "succeeded") // shared, outside b's window once b has two newer
+	g.deployFor(2, 4, 2, img(3), true, "succeeded")
+	g.deployFor(2, 5, 3, img(4), true, "succeeded") // live b
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 5 WHERE id = 2`)
+	g.listImages(img(1), img(2), img(3), img(4))
+	ks, err := keepSet(context.Background(), g.st.R)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := previewIDs(t, g)
+	for _, id := range []string{img(1), img(2), img(3), img(4)} {
+		if ks.Kept(id) == got[id] {
+			t.Fatalf("%s: kept %v but in the preview %v", id[:14], ks.Kept(id), got[id])
+		}
+	}
+	// image 1 is outside b's window (b keeps img 3) but a keeps it: never removed for b's setting.
+	if got[img(1)] || got[img(2)] || got[img(4)] || got[img(3)] {
+		t.Fatalf("preview %v", got)
+	}
+	if w := ks[img(1)]; w == nil || len(w.Window) != 1 || w.Window[0] != 1 {
+		t.Fatalf("shared image: %+v", w)
+	}
+}
+
+func TestCleanupMarksRemovedPerImageAndNeverDropsAFailedMark(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	for i := 1; i <= 6; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 6 WHERE id = 1`)
+	g.listImages(img(1), img(2), img(3), img(4), img(5), img(6))
+	// Keep 1: live 6 and 5; 1..4 go. The third removal (image 3) fails: the first two are marked already.
+	g.ops.failOn = img(3)
+	_, err := g.reg.Invoke(context.Background(), adminActor(), "cleanup.run", json.RawMessage(`{}`), actions.Options{Confirm: "images"})
+	if err == nil {
+		t.Fatal("a failed removal was reported as success")
+	}
+	marked := func(id string) bool {
+		var n int
+		_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, id).Scan(&n)
+		return n > 0
+	}
+	if !marked(img(1)) || !marked(img(2)) || marked(img(3)) || marked(img(4)) || marked(img(5)) {
+		t.Fatalf("marks: 1 %v 2 %v 3 %v 4 %v 5 %v", marked(img(1)), marked(img(2)), marked(img(3)), marked(img(4)), marked(img(5)))
+	}
+	var left int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM managed_images WHERE image_id IN (?, ?)`, img(1), img(2)).Scan(&left)
+	if left != 0 {
+		t.Fatal("a removed image stayed in managed_images")
+	}
+}
+
+func TestCleanupGoneIsMarkedAndInUseIsNot(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	for i := 1; i <= 4; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 4 WHERE id = 1`)
+	g.listImages(img(1), img(2), img(3), img(4))
+	g.ops.inUse[img(2)] = true
+	if _, err := g.reg.Invoke(context.Background(), adminActor(), "cleanup.run", json.RawMessage(`{}`), actions.Options{Confirm: "images"}); err != nil {
+		t.Fatal(err)
+	}
+	var n2, n1 int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, img(2)).Scan(&n2)
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, img(1)).Scan(&n1)
+	if n2 != 0 || n1 != 1 {
+		t.Fatalf("a refused image was marked (%d) or a removed one was not (%d)", n2, n1)
+	}
+}
+
+// A request cancelled right after Docker removed the image still records the removal
+// (the mark runs on a detached context).
+func TestCleanupMarkSurvivesACancelledRequest(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	for i := 1; i <= 3; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 3 WHERE id = 1`)
+	g.listImages(img(1), img(2), img(3))
+	ctx, cancel := context.WithCancel(context.Background())
+	g.ops.afterRemove = func(string) { cancel() }
+	_, _ = g.hk.run(ctx)
+	var n int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, img(1)).Scan(&n)
+	if n != 1 {
+		t.Fatal("a removal whose request was cancelled was not recorded")
+	}
+}
+
+func TestCleanupFailedMarkWriteIsReportedNotDropped(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 1)
+	for i := 1; i <= 3; i++ {
+		g.deployFor(1, i, i, img(i), true, "succeeded")
+	}
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 3 WHERE id = 1`)
+	g.listImages(img(1), img(2), img(3))
+	// A trigger that refuses the mark makes the write fail after Docker removed the image.
+	mustExec(t, g.st, `CREATE TRIGGER refuse_mark BEFORE UPDATE OF image_removed_at ON deploys BEGIN SELECT RAISE(ABORT, 'no'); END`)
+	out, err := g.hk.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Unrecorded != 1 || out.Images[0].Outcome != "removed_unrecorded" || !strings.Contains(out.Summary, "removed, but not recorded") {
+		t.Fatalf("%+v", out)
+	}
+	// The daily run's summary carries it and the run is not ok.
+	g.hk.Run = &runnerFunc{out: out}
+	if _, err := g.hk.CleanupTask(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := callAs[HousekeepingOut](g.svcRig, readTok, "housekeeping.status", m{})
+	if st.LastRunOK || !strings.Contains(st.LastRun, "not recorded") {
+		t.Fatalf("status %+v", st)
+	}
+	// Once the write works again, the next cleanup repairs it: Docker no longer lists the image.
+	mustExec(t, g.st, `DROP TRIGGER refuse_mark`)
+	g.listImages(img(2), img(3))
+	out, err = g.hk.run(context.Background())
+	if err != nil || !strings.Contains(out.Summary, "no longer on this server recorded") {
+		t.Fatalf("%+v %v", out, err)
+	}
+	var n int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, img(1)).Scan(&n)
+	if n != 1 {
+		t.Fatal("the repair did not mark the image")
+	}
+}
+
+type runnerFunc struct{ out CleanupOut }
+
+func (r *runnerFunc) Invoke(context.Context, string, json.RawMessage, actions.Options) (actions.Result, error) {
+	return actions.Result{Out: r.out}, nil
+}
+
+func imageMarkRows(t *testing.T, g *hkRig) (removed, managed int) {
+	t.Helper()
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_removed_at IS NOT NULL`).Scan(&removed)
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM managed_images`).Scan(&managed)
+	return
+}
+
+func TestRepairMarksOnlyInRunNeverInThePreviewAndSkipsATruncatedList(t *testing.T) {
+	setup := func() *hkRig {
+		g := newHKRig(t)
+		g.addService(1, "api", 5)
+		g.deployFor(1, 1, 1, img(1), true, "succeeded")
+		g.deployFor(1, 2, 2, img(2), true, "succeeded")
+		mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+		g.listImages(img(2)) // image 1 is not on this server any more
+		return g
+	}
+	// The preview writes nothing.
+	g := setup()
+	r0, m0 := imageMarkRows(t, g)
+	if _, err := callAs[CleanupOut](g.svcRig, adminActor(), "cleanup.preview", m{}); err != nil {
+		t.Fatal(err)
+	}
+	if r, mm := imageMarkRows(t, g); r != r0 || mm != m0 {
+		t.Fatalf("the preview wrote: removed %d->%d managed %d->%d", r0, r, m0, mm)
+	}
+	// The same fixture, cleanup.run marks it.
+	if _, err := g.hk.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := imageMarkRows(t, g); r != 1 {
+		t.Fatalf("run marked %d", r)
+	}
+	// A truncated list: nothing is marked.
+	g = setup()
+	g.ops.truncated = true
+	if _, err := g.hk.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := imageMarkRows(t, g); r != 0 {
+		t.Fatalf("a truncated list marked %d images", r)
+	}
+	// Read order: an image recorded while the list is being read is never marked.
+	g = setup()
+	g.ops.duringList = func() {
+		g.deployFor(1, 3, 3, img(3), false, "queued") // the trigger records img(3) in managed_images now
+	}
+	if _, err := g.hk.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM managed_images WHERE image_id = ?`, img(3)).Scan(&n)
+	if n != 1 {
+		t.Fatal("an image recorded during the list was dropped by the repair")
+	}
+}
+
+// With a job queued the busy rule leaves everything alone, repair included.
+func TestRepairWaitsForTheBusyRule(t *testing.T) {
+	g := newHKRig(t)
+	g.addService(1, "api", 5)
+	g.deployFor(1, 1, 1, img(1), true, "succeeded")
+	g.deployFor(1, 2, 2, img(2), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	g.listImages(img(2))
+	mustExec(t, g.st, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES ('deploy', 'service:1', 'running', 'user', '1', 'x', 'now', '{}', 'now', 60, 'now')`)
+	if _, err := g.hk.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := imageMarkRows(t, g); r != 0 {
+		t.Fatal("the repair ran while a job was running")
+	}
+}
+
+func TestOldCleanupHasNoBuildCachePath(t *testing.T) {
+	var _ HousekeepingOps = (*fakeHK)(nil)
+	g := newHKRig(t)
+	pv, err := callAs[CleanupOut](g.svcRig, adminActor(), "cleanup.preview", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(pv)
+	if strings.Contains(string(b), "build_cache") || strings.Contains(strings.ToLower(CleanupReason), "build cache") {
+		t.Fatalf("build cache is still in cleanup: %s", b)
+	}
+}
+
+// ---- keep_versions: the setting and who may lower it ----
+
+func TestKeepVersionsSettingScopeAndRange(t *testing.T) {
+	g := newSvcRig(t)
+	g.create("p", "web", nil)
+	out := must[ServiceOut](g, "services.get", m{"service": "p/web"})
+	if out.KeepVersions != KeepRollbacks {
+		t.Fatalf("default %d", out.KeepVersions)
+	}
+	set := func(a actions.Actor, v int) error {
+		_, err := callAs[ServiceChangeOut](g, a, "services.update", m{"service": "p/web", "keep_versions": v})
+		return err
+	}
+	// 10 -> 5 needs a signed-in admin session with fresh 2FA: no token, an admin token
+	// included, may lower; every token may raise.
+	for name, a := range map[string]actions.Actor{"write token": writeTok, "admin token": adminTok} {
+		if err := set(a, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "lowering versions kept removes rollback images at the next cleanup") {
+			t.Fatalf("%s lowering: %v", name, err)
+		}
+	}
+	stale := actions.UserActor("1", actions.ScopeAdmin, time.Time{})
+	if err := set(stale, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "fresh two-factor") {
+		t.Fatalf("a session without fresh 2FA lowering: %v", err)
+	}
+	if err := set(actions.UserActor("1", actions.ScopeWrite, time.Now().Add(time.Hour)), 5); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("a write-scope session lowering: %v", err)
+	}
+	if err := set(adminActor(), 5); err != nil {
+		t.Fatalf("fresh admin session lowering: %v", err)
+	}
+	if err := set(adminTok, 7); err != nil {
+		t.Fatalf("admin token raising: %v", err)
+	}
+	if err := set(writeTok, 8); err != nil {
+		t.Fatalf("write token raising: %v", err)
+	}
+	if err := set(writeTok, 8); err != nil { // same value: no change, allowed
+		t.Fatalf("write token, unchanged: %v", err)
+	}
+	if err := set(adminActor(), 3); err != nil {
+		t.Fatalf("session lowering: %v", err)
+	}
+	for _, bad := range []int{0, 11, -1} {
+		if err := set(adminActor(), bad); !errors.Is(err, actions.ErrInvalidInput) {
+			t.Fatalf("keep_versions %d: %v", bad, err)
+		}
+	}
+	got := must[ServiceOut](g, "services.get", m{"service": "p/web"})
+	if got.KeepVersions != 3 {
+		t.Fatalf("saved %d", got.KeepVersions)
+	}
+	list := must[ServicesOut](g, "services.list", m{})
+	if list.Services[0].KeepVersions != 3 {
+		t.Fatalf("list %d", list.Services[0].KeepVersions)
+	}
+	c := g.create("p", "kept", m{"keep_versions": 2})
+	if c.Service.KeepVersions != 2 {
+		t.Fatalf("create %d", c.Service.KeepVersions)
+	}
+	if _, err := callAs[ServiceChangeOut](g, adminActor(), "services.create", m{"project": "p", "name": "bad", "image_ref": "nginx:1.27", "keep_versions": 11}); !errors.Is(err, actions.ErrInvalidInput) {
+		t.Fatalf("create with 11: %v", err)
+	}
+}
+
+// ---- rollback honesty ----
+
+func TestDeployItemRollbackStates(t *testing.T) {
+	g := newHKRig(t)
+	RegisterDeployReadActions(g.reg, DeployReadDeps{DB: g.st})
+	g.addService(1, "api", 10)
+	ts := "2026-12-10T12:00:00.000Z"
+	digest := "shop/api@sha256:" + strings.Repeat("d", 64)
+	add := func(id, number int, ref, imageID, repoDigest string, committed, removed bool) {
+		var c, rm, rd any
+		if committed {
+			c = ts
+		}
+		if removed {
+			rm = 5
+		}
+		if repoDigest != "" {
+			rd = repoDigest
+		}
+		raw, err := Snapshot{ImageRef: ref, Health: SnapHealth{Kind: "running", TimeoutS: 60, Passes: 3}, Strategy: "blue_green", DrainS: 10, StopGraceS: 10}.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, repo_digest) VALUES (?, 1, ?, 'deploy', ?, 'succeeded', ?, 'user', '1', ?, ?)`,
+			id, number, string(raw), c, ts, rd)
+		mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = ?`, imageID, id)
+		mustExec(t, g.st, `UPDATE deploys SET image_removed_at = ? WHERE id = ?`, rm, id) // after: setting image_id clears the mark (deploys_image_back)`
+	}
+	built := build.ImageTag(1, 3)
+	add(1, 1, "shop/api:v1", img(1), digest, true, false) // ready
+	add(2, 2, "shop/api:v1", img(2), digest, true, true)  // removed, registry digest: pull again
+	add(3, 3, built, img(3), "", true, true)              // removed, built here: unavailable
+	add(4, 4, "shop/api:v1", img(4), "", true, true)      // removed, no digest: unavailable
+	add(5, 5, "shop/api:v1", img(5), "", false, false)    // never live: no rollback field
+	add(6, 6, "shop/api:v1", img(6), digest, true, false) // live
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 6 WHERE id = 1`)
+	out, err := callAs[DeploysListOut](g.svcRig, readTok, "deploys.list", m{"service": "shop/api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{1: "ready", 2: "pull_again", 3: "unavailable", 4: "unavailable", 5: "", 6: ""}
+	for _, d := range out.Deploys {
+		if d.Rollback != want[d.Number] {
+			t.Errorf("#%d rollback %q, want %q", d.Number, d.Rollback, want[d.Number])
+		}
+		if d.ImageRemoved != (d.Number == 2 || d.Number == 3 || d.Number == 4) {
+			t.Errorf("#%d image_removed %v", d.Number, d.ImageRemoved)
+		}
+	}
+	one, err := callAs[DeploysGetOut](g.svcRig, readTok, "deploys.get", m{"service": "shop/api", "number": 3})
+	if err != nil || one.Deploy.Rollback != "unavailable" || !one.Deploy.ImageRemoved {
+		t.Fatalf("%+v %v", one.Deploy, err)
+	}
+}
+
+// A rollback to a version whose image ServerDock removed, with nothing to pull it by,
+// is a 409 before any job row exists.
+func TestRollbackToAnUnavailableVersionIs409(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	g.services()
+	g.liveVia()
+	g.liveVia()
+	// Version #1 was removed by cleanup and has no digest.
+	mustExecIgnore(g, `UPDATE deploys SET image_removed_at = 5, repo_digest = NULL WHERE number = 1`)
+	var jobsBefore int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM jobs`).Scan(&jobsBefore)
+	_, err := g.invoke(rigWrite, "services.rollback", m{"service": "p/web", "to": 1})
+	if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "cannot be rolled back to") {
+		t.Fatalf("%v", err)
+	}
+	var jobsAfter int
+	_ = g.st.R.QueryRow(`SELECT count(*) FROM jobs`).Scan(&jobsAfter)
+	if jobsAfter != jobsBefore {
+		t.Fatal("a job row was created")
+	}
+}
+
+// Plan 0026 B: a cleanup that works resolves cleanup_failed; an update check that finds
+// none resolves update_available.
+func TestDailyTasksResolveTheirAlerts(t *testing.T) {
+	g := newHKRig(t)
+	g.hk.Run = &fakeInvoker{}
+	var resolved []string
+	g.hk.Resolve = func(key string) { resolved = append(resolved, key) }
+	ctx := context.Background()
+	if _, err := g.hk.CleanupTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.hk.UpdatesTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 2 || resolved[0] != "cleanup_failed" || resolved[1] != "update_available" {
+		t.Fatalf("resolved %v", resolved)
+	}
+}
+
+// A failed cleanup, a failed update check and a skipped cleanup resolve nothing.
+func TestDailyTasksThatFailDoNotResolve(t *testing.T) {
+	g := newHKRig(t)
+	inv := &failInvoker{}
+	g.hk.Run = inv
+	var resolved []string
+	g.hk.Resolve = func(key string) { resolved = append(resolved, key) }
+	ctx := context.Background()
+	inv.err = errors.New("boom")
+	if _, err := g.hk.CleanupTask(ctx); err == nil {
+		t.Fatal("cleanup should fail")
+	}
+	if _, err := g.hk.UpdatesTask(ctx); err == nil {
+		t.Fatal("updates should fail")
+	}
+	inv.err, inv.skipped = nil, true
+	if _, err := g.hk.CleanupTask(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolved) != 0 {
+		t.Fatalf("resolved %v", resolved)
+	}
+}
+
+type failInvoker struct {
+	err     error
+	skipped bool
+}
+
+func (f *failInvoker) Invoke(_ context.Context, name string, _ json.RawMessage, _ actions.Options) (actions.Result, error) {
+	if f.err != nil {
+		return actions.Result{}, f.err
+	}
+	if f.skipped && name == "cleanup.run" {
+		return actions.Result{Out: CleanupOut{Skipped: "a deploy is running"}}, nil
+	}
+	return actions.Result{Out: UpdatesOut{}}, nil
 }

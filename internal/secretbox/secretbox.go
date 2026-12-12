@@ -39,7 +39,7 @@ const (
 )
 
 // lostKeyHint is the one recovery sentence every lost-or-wrong-key refusal ends with.
-const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials, uploaded certificate keys, build credentials (git tokens, webhook secrets, the GitHub App) and the S3 backup target the lost key protected"
+const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials, stored certificate keys, build credentials (git tokens, webhook secrets, the GitHub App) and the S3 backup target the lost key protected"
 
 // ErrWrongKey is returned by Open when the ciphertext was sealed under a
 // different key than the one loaded.
@@ -377,13 +377,16 @@ func AdminColumns() []Column {
 }
 
 // AppColumns lists the ciphertext columns of app data (environment variables,
-// registry credentials and the private keys of uploaded certificates). `admin reset`
+// registry credentials and the private keys of stored certificates). `admin reset`
 // never touches them unless the operator passes --forget-app-secrets and the master
 // key is lost. Every column here counts for the start and `admin reset` refusal.
 func AppColumns() []Column {
 	return []Column{
 		{"service_env_versions", "ciphertext"},
 		{"registries", "secret"},
+		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
+		// release drops it, so the start check and `admin reset` see both.
+		{"certificates", "key_ciphertext"},
 		{"domain_certificates", "key_ciphertext"},
 		// M5 (plan 0007): git tokens, webhook secrets and the GitHub App's keys.
 		{"git_credentials", "token"},

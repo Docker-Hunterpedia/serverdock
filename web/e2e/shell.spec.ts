@@ -42,12 +42,12 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		const nav = page.getByRole('navigation', { name: 'Main' });
-		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']);
+		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']);
 		await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
 		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', /.+/);
 		await nav.getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveURL(/\/settings\/security$/);
-		await expect(page).toHaveTitle('Security · ServerDock');
+		await expect(page).toHaveURL(/\/settings$/);
+		await expect(page).toHaveTitle('Settings · ServerDock');
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		await expect(nav.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
 		await expectNoAxeViolations(page, 'Settings placeholder');
@@ -236,12 +236,14 @@ test.describe('keyboard, focus and targets', () => {
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Databases', exact: true })).toBeFocused();
 		await tab(page);
+		await expect(page.getByRole('link', { name: 'Docker', exact: true })).toBeFocused();
+		await tab(page);
 		await expect(page.getByRole('link', { name: 'ShieldDock', exact: true })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Settings' })).toBeFocused();
 		await page.keyboard.press('Enter');
-		await expect(page).toHaveURL(/\/settings\/security$/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Security' })).toBeFocused();
+		await expect(page).toHaveURL(/\/settings$/);
+		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeFocused();
 		// the h1 is focusable by script only, never a tab stop
 		await expect(page.locator('h1')).toHaveAttribute('tabindex', '-1');
 	});
@@ -317,7 +319,7 @@ test.describe('presentation preferences', () => {
 		expect(prefs.scheme).toContain('dark');
 		if (info.project.name === 'dark') {
 			expect(prefs.dark).toBe(true);
-			expect(prefs.bg).toBe('rgb(18, 18, 18)'); // --bg of the dark variant (plan 0016 QPV-1)
+			expect(prefs.bg).toBe('rgb(9, 13, 18)'); // --bg of the dark variant, #090D12 (rebrand 2026-12-12)
 		}
 		if (prefs.reduce) expect(prefs.scroll).toBe('auto');
 		if (info.project.name === 'forced-colors') expect(prefs.forced).toBe(true);
@@ -430,18 +432,18 @@ test.describe('route announcer and headings', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveTitle('Security · ServerDock');
+		await expect(page).toHaveTitle('Settings · ServerDock');
 		const a = page.locator('#svelte-announcer');
 		await expect(a).toHaveClass(/sd-announcer/);
 		await expect(a).not.toHaveAttribute('style', /.*/);
-		await expect(a).toHaveText('Security · ServerDock');
+		await expect(a).toHaveText('Settings · ServerDock');
 		const box = (await a.boundingBox())!;
 		expect(box.width).toBeLessThanOrEqual(1);
 		expect(box.height).toBeLessThanOrEqual(1);
 	});
 
 	test('every route has exactly one focusable h1 and a title ending in ServerDock', async ({ page }) => {
-		for (const [path, title] of [['/', 'Overview'], ['/settings/security', 'Security'], ['/signed-out', 'Signed out'], ['/no/such/page', 'Page not found']]) {
+		for (const [path, title] of [['/', 'Overview'], ['/settings', 'Settings'], ['/signed-out', 'Signed out'], ['/no/such/page', 'Page not found']]) {
 			await page.goto(path);
 			const h1 = page.getByRole('heading', { level: 1 });
 			await expect(h1).toHaveCount(1);
@@ -515,7 +517,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		const svgs = page.locator('nav svg, header svg');
 		expect(await svgs.count()).toBeGreaterThan(4);
 		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
-		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']);
+		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']);
 		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeVisible();
 	});
 
@@ -573,7 +575,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		test.skip(isPhone(page), 'the sidebar layout');
 		await page.setViewportSize({ width: 1000, height: 400 });
 		await openOverview(page);
-		for (const name of ['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']) {
 			await mainNav(page).getByRole('link', { name, exact: true }).focus();
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeInViewport();
 		}
@@ -587,12 +589,14 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await openOverview(page);
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
-		for (const name of ['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}
 		await tab(page);
 		await expect(page.getByRole('button', { name: 'Sign out' })).toBeFocused();
+		await tab(page);
+		await expect(page.getByRole('radio', { name: 'System' })).toBeFocused(); // the theme switch is one stop (a radio group)
 		await tab(page);
 		expect(await page.evaluate(() => document.activeElement?.closest('nav') === null)).toBe(true); // out of the sidebar, into the page
 	});
@@ -609,7 +613,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await page.keyboard.press('Enter');
 		await expect(button).toHaveAttribute('aria-expanded', 'true');
 		await expect(button).toBeFocused(); // opening keeps focus on Menu
-		for (const name of ['Overview', 'Services', 'Databases', 'ShieldDock', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Settings']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}
@@ -627,7 +631,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		expect(await page.getByRole('banner').getByRole('heading').count()).toBe(0);
 		await menuButton(page).click();
 		await mainNav(page).getByRole('link', { name: 'Settings' }).click();
-		await expect(page).toHaveURL(/\/settings\/security$/);
+		await expect(page).toHaveURL(/\/settings$/);
 		await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
@@ -737,9 +741,9 @@ test.describe('colour preferences of the shell (plan 0016 D1)', () => {
 			const bg = (e: Element) => getComputedStyle(e).backgroundColor;
 			return { body: bg(document.body), nav: bg(document.querySelector('#main-nav')!), primary: bg(document.querySelector('a.primary')!), primaryText: getComputedStyle(document.querySelector('a.primary')!).color };
 		});
-		expect(c.body).toBe('rgb(18, 18, 18)');
-		expect(c.nav).toBe('rgb(24, 24, 24)');
-		expect(c.primary).toBe('rgb(242, 242, 240)'); // a light primary button on the dark page
-		expect(c.primaryText).toBe('rgb(18, 18, 18)');
+		expect(c.body).toBe('rgb(9, 13, 18)'); // #090D12
+		expect(c.nav).toBe('rgb(12, 18, 25)'); // --surface-soft #0C1219
+		expect(c.primary).toBe('rgb(200, 243, 106)'); // the lime primary button, #C8F36A
+		expect(c.primaryText).toBe('rgb(17, 23, 11)'); // --on-accent #11170B
 	});
 });

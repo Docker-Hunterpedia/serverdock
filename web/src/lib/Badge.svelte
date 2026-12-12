@@ -1,12 +1,14 @@
 <script lang="ts">
-	// The outlined pill of the panel (plan 0016 D4): a glyph and a word. The glyph is decoration; the word
+	// The outlined pill of the panel (plan 0016 D4): a status icon (or a glyph) and a word. The mark is decoration; the word
 	// carries the meaning, so a state is never colour alone and never a CSS dot (which forced colours would drop).
 	// A strong state (failed) has a 2 px border, an unknown one a dashed border.
-	type Props = { symbol: string; word: string; tone?: 'normal' | 'strong' | 'dashed'; class?: string };
-	let { symbol, word, tone = 'normal', class: extra = '' }: Props = $props();
+	import Mark from './Mark.svelte';
+	import type { IconName } from './mark';
+	type Props = { symbol?: string; icon?: IconName; word: string; tone?: 'normal' | 'strong' | 'dashed'; class?: string };
+	let { symbol, icon, word, tone = 'normal', class: extra = '' }: Props = $props();
 </script>
 
-<span class="badge {tone} {extra}"><span aria-hidden="true">{symbol}</span> {word}</span>
+<span class="badge {tone} {extra}" class:run={word === 'Running' && symbol === '●'}><Mark {symbol} {icon} /> {word}</span>
 
 <style>
 	.badge {
@@ -32,6 +34,10 @@
 		.badge {
 			white-space: nowrap;
 		}
+	}
+	/* The Running dot is the accent (deep green on light): the word beside it still carries the meaning. */
+	.run :global([aria-hidden='true']) {
+		color: var(--accent-mark);
 	}
 	.strong {
 		border-width: 2px;

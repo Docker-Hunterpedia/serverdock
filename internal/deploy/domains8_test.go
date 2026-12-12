@@ -407,23 +407,29 @@ func TestStandingConfigErrorHasARetry(t *testing.T) {
 
 // ---- review fix 14, 15: the store refuses what the gate did not pass ----
 
-func TestStoreRefusesToDeleteAnUploadWithoutTheGate(t *testing.T) {
+// With stored certificates (plan 0027) a domain's removal and its switch to automatic never delete a key, so neither
+// needs the gate; the certificate stays for other domains. (A leftover row of the old table, which does need the gate, is
+// covered in domainstore's own tests.)
+func TestRemovingOrDetachingADomainKeepsItsStoredCertificate(t *testing.T) {
 	g := newDomRig(t)
 	g.add("up.example.com", func(in *DomainAddIn) { in.Source = "upload" })
 	if _, err := g.upload(g.user(true), "up.example.com", 90*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	err := g.ds.DB.WriteTx(ctx, func(tx *sql.Tx) error { return g.ds.RemoveTx(ctx, tx, "up.example.com", false) })
-	if !errors.Is(err, domainstore.ErrNeedsGate) {
-		t.Errorf("RemoveTx: %v", err)
-	}
-	err = g.ds.DB.WriteTx(ctx, func(tx *sql.Tx) error { return g.ds.SwitchToAutomaticTx(ctx, tx, "up.example.com", false) })
-	if !errors.Is(err, domainstore.ErrNeedsGate) {
+	err := g.ds.DB.WriteTx(ctx, func(tx *sql.Tx) error { return g.ds.SwitchToAutomaticTx(ctx, tx, "up.example.com", false) })
+	if err != nil {
 		t.Errorf("SwitchToAutomaticTx: %v", err)
 	}
-	if _, err := g.ds.LoadCertificate(ctx, "up.example.com"); err != nil {
-		t.Errorf("the certificate was deleted: %v", err)
+	if n := g.rowsOf(`SELECT COUNT(*) FROM certificates`); n != 1 {
+		t.Errorf("the stored certificate is gone after the switch: %d", n)
+	}
+	err = g.ds.DB.WriteTx(ctx, func(tx *sql.Tx) error { return g.ds.RemoveTx(ctx, tx, "up.example.com", false) })
+	if err != nil {
+		t.Errorf("RemoveTx: %v", err)
+	}
+	if n := g.rowsOf(`SELECT COUNT(*) FROM certificates`); n != 1 {
+		t.Errorf("the stored certificate is gone after the removal: %d", n)
 	}
 }
 

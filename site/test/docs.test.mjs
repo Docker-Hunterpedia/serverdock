@@ -157,10 +157,17 @@ test('status.json: "done" is a prefix of the order, and roadmap.md says each don
 });
 
 test('status.json: the stage matches the README and the install script is not claimed', () => {
-	assert.equal(status.stage, 'Pre-release');
-	assert.equal(status.install_script, 'not yet');
+	assert.ok(!('install_script' in status), 'install_script is replaced by release');
+	if (status.release === null) {
+		assert.equal(status.stage, 'Pre-release');
+		assert.match(roadmap, /- \[ \] Install script/);
+	} else {
+		assert.equal(status.stage, 'Early');
+		assert.match(status.release.version, /^\d+\.\d+\.\d+$/);
+		assert.match(status.release.date, /^\d{4}-\d{2}-\d{2}$/);
+		assert.equal(status.release.key_ids.length, 2);
+	}
 	assert.match(roadmap, /Install script with pre-flight checks \(M7a\)/);
-	assert.match(roadmap, /- \[ \] Install script/);
 	assert.match(status.as_of, /^\d{4}-\d{2}-\d{2}$/);
 	assert.equal(status.source, 'docs/roadmap.md');
 	for (const m of status.milestones) assert.ok(m.title.length > 0 && ['done', 'built', 'next'].includes(m.state));

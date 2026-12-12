@@ -1,8 +1,9 @@
 <script lang="ts">
 	// A usage ring (plan 0017 D6): inline SVG with presentation attributes only (the CSP forbids inline styles). The
 	// picture is named by its label, which says the whole reading once; the heading and the text beside it are ordinary
-	// text. A threshold is a word and a thicker arc, never a colour (the "▲ High" is hidden from screen readers because
+	// text. A threshold is a word and a thicker arc, never a colour (the icon and "High" are hidden from screen readers because
 	// the label already ends in ", high").
+	import StatusIcon from './StatusIcon.svelte';
 	import type { Ring } from './overview';
 	let { ring }: { ring: Ring } = $props();
 	const centre = $derived(ring.unknown ? '◌' : ring.pct === undefined ? '—' : `${ring.pct}%`);
@@ -18,7 +19,7 @@
 	</svg>
 	<div class="rt">
 		<h3>{ring.name}</h3>
-		{#if ring.high}<span class="hi" aria-hidden="true">▲ High</span>{/if}
+		{#if ring.high}<span class="hi" aria-hidden="true"><StatusIcon name="high" /> High</span>{/if}
 		{#if ring.value}<span class="rv">{ring.value}</span>{/if}
 		{#if ring.note}<span class="rn">{ring.note}</span>{/if}
 		{#if ring.note2}<span class="rn">{ring.note2}</span>{/if}
@@ -53,7 +54,7 @@
 		stroke: var(--line-2);
 	}
 	.arc {
-		stroke: var(--text);
+		stroke: var(--accent-mark);
 	}
 	.rt {
 		display: flex;

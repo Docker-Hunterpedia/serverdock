@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -67,6 +68,26 @@ type Snapshot struct {
 	Commit string `json:"commit,omitempty"`
 	// Command is the stored argv (plan 0008), unexpanded: $(NAME) references only.
 	Command []string `json:"command,omitempty"`
+	// PinDigest and FromRef are set only by an automatic update (plan 0021 D10). The
+	// deploy pulls repository@PinDigest, not the tag, and refuses the image when the
+	// pulled digest is another one (image_mismatch). FromRef is the service's image
+	// reference when the update was queued: the commit changes services.image_ref to
+	// ImageRef only while it is still FromRef.
+	PinDigest string `json:"pin_digest,omitempty"`
+	FromRef   string `json:"from_ref,omitempty"`
+}
+
+func pinDigestShape(d string) bool {
+	rest, ok := strings.CutPrefix(d, "sha256:")
+	if !ok || len(rest) != 64 {
+		return false
+	}
+	for _, c := range rest {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // HasWritableMount reports whether any recorded mount is writable.
@@ -81,7 +102,7 @@ func (s Snapshot) HasWritableMount() bool {
 
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
-		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0
+		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != ""
 }
 
 // Settings are the values that decide the job's timeout.
@@ -149,6 +170,19 @@ func (s Snapshot) Validate() error {
 	}
 	if err := s.Settings().Validate(); err != nil {
 		return err
+	}
+	if s.PinDigest != "" {
+		if !pinDigestShape(s.PinDigest) {
+			return errors.New("pin_digest is not a sha256 digest")
+		}
+		if s.ImageID != "" || s.RepoDigest != "" {
+			return errors.New("a pinned update cannot also pin an image id")
+		}
+		if _, err := policy.ParseRef(s.FromRef); err != nil || !policy.SameRepository(s.FromRef, s.ImageRef) {
+			return errors.New("from_ref must be a reference of the image's repository")
+		}
+	} else if s.FromRef != "" {
+		return errors.New("from_ref is for a pinned update only")
 	}
 	if s.RepoDigest != "" && s.ImageID == "" {
 		return errors.New("a pinned repo digest needs its image id")

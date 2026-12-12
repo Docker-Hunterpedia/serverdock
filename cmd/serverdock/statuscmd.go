@@ -123,6 +123,7 @@ func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
 		return checks.StatusDB{}, err
 	}
 	out.Shield = statusShield(ctx, q)
+	out.AutoUpdate = statusAutoUpdate(ctx, q)
 	if !since.IsZero() {
 		ts := jobs.FormatTime(since)
 		if err := one(`SELECT COUNT(*) FROM jobs WHERE enqueued_at >= ? OR started_at >= ? OR finished_at >= ?`, &out.JobsSince, ts, ts, ts); err != nil {
@@ -155,6 +156,37 @@ func statusShield(ctx context.Context, q *sql.DB) checks.ShieldDB {
 		needs, handled := e.Urgency()
 		out.Episodes = append(out.Episodes, checks.ShieldEpisode{Source: e.Source, Title: e.Title, OpenedAt: e.OpenedAt.UTC().Format(time.RFC3339), NeedsAction: needs, Handled: handled})
 	}
+	return out
+}
+
+// statusAutoUpdate lists the automatic update policies, read-only, at most 20. A
+// database from before the feature has no table: nothing is reported (Known false).
+func statusAutoUpdate(ctx context.Context, q *sql.DB) checks.AutoUpdateDB {
+	var out checks.AutoUpdateDB
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM auto_update_policies`).Scan(&out.Total); err != nil {
+		return out
+	}
+	rows, err := q.QueryContext(ctx, `SELECT p.name || '/' || s.name, a.level,
+		CASE WHEN a.enabled = 0 THEN 'off' WHEN a.last_outcome = 'running' THEN 'running' WHEN a.paused_at IS NOT NULL THEN 'paused' ELSE 'on' END,
+		COALESCE(a.candidate_ref, ''), COALESCE(a.last_outcome, ''), COALESCE(a.last_at, 0)
+		FROM auto_update_policies a JOIN services s ON s.id = a.service_id JOIN projects p ON p.id = s.project_id
+		ORDER BY a.enabled DESC, p.name, s.name LIMIT ?`, checks.MaxStatusAutoUpdates)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i checks.AutoUpdateInfo
+		var at int64
+		if err := rows.Scan(&i.Service, &i.Level, &i.State, &i.Candidate, &i.LastOutcome, &at); err != nil {
+			return checks.AutoUpdateDB{}
+		}
+		if at > 0 {
+			i.LastAt = time.Unix(at, 0).UTC().Format(time.RFC3339)
+		}
+		out.Policies = append(out.Policies, i)
+	}
+	out.Known = rows.Err() == nil
 	return out
 }
 

@@ -332,18 +332,19 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	}
 	// AppColumns are part of Columns, and Columns still has the admin ones. The uploaded
 	// certificate keys (plan 0006) are an app column: the start and `admin reset` refusal counts them.
-	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 10 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011)
+	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 11 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027)
 		t.Errorf("%v", Columns())
 	}
-	hasCertKey := false
+	hasCertKey, hasLegacy := false, false
 	for _, c := range AppColumns() {
-		hasCertKey = hasCertKey || c == (Column{"domain_certificates", "key_ciphertext"})
+		hasCertKey = hasCertKey || c == (Column{"certificates", "key_ciphertext"})
+		hasLegacy = hasLegacy || c == (Column{"domain_certificates", "key_ciphertext"})
 	}
-	if !hasCertKey {
-		t.Error("domain_certificates.key_ciphertext is not an app column")
+	if !hasCertKey || !hasLegacy {
+		t.Error("certificates.key_ciphertext and the old domain_certificates.key_ciphertext (kept until the next minor release) are both app columns")
 	}
 	for _, c := range AdminColumns() {
-		if c.Table == "domain_certificates" {
+		if c.Table == "domain_certificates" || c.Table == "certificates" {
 			t.Error("an uploaded key is not admin data: `admin reset` must not clear it")
 		}
 	}

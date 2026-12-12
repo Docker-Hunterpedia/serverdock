@@ -1,0 +1,126 @@
+---
+import Base from '../../layouts/Base.astro';
+import Callout from '../../components/Callout.astro';
+import TableRegion from '../../components/TableRegion.astro';
+import { RELEASE } from '../../lib/status';
+import { IDLE_RAM_MB, INSTALL_CMD, REPO } from '../../config';
+
+const base = 'https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download';
+const verify = [
+	`base=${base}`,
+	`curl -fsSLO --proto '=https' "$base/install.sh"`,
+	`curl -fsSLO --proto '=https' "$base/serverdock-release.txt"`,
+	`curl -fsSLO --proto '=https' "$base/serverdock-release.txt.sig"`,
+	`# KEY.pem: a release public key from the Security policy`,
+	`openssl dgst -sha256 -verify KEY.pem -signature serverdock-release.txt.sig serverdock-release.txt   # must print "Verified OK"`,
+	`grep ' install.sh ' serverdock-release.txt   # the last field is the SHA-256 install.sh must have`,
+	`sha256sum install.sh`,
+	`sudo sh install.sh`,
+].join('\n');
+const description = RELEASE
+	? `Install ServerDock v${RELEASE.version} with one command on a fresh Debian or Ubuntu server. It checks a signed release before it runs anything.`
+	: 'How ServerDock installs with one command on a fresh Debian or Ubuntu server. v0.1.0 is not published yet, so the command does not work yet.';
+---
+
+<Base title="Install" description={description} path="/install/">
+	<div class="page-head">
+		<h1>Install ServerDock</h1>
+		{!RELEASE && (
+			<div data-release="pre">
+				<Callout kind="warn" title="Not published yet">
+					<p>v0.1.0 is not released, so this command does not work yet. This page shows how it will work. <a href={`${REPO}/releases`}>Follow the releases on GitHub</a>.</p>
+				</Callout>
+			</div>
+		)}
+		<p class="lead">One command on a fresh server. It checks a signed release before it runs anything.</p>
+		<p class="cmd-label" id="cmd-label">Run this on your server as a user who can use sudo</p>
+		<pre class="cmd" tabindex="0" aria-labelledby="cmd-label"><code>{INSTALL_CMD}</code></pre>
+		<p class="cmd-hint">One click selects the whole command. Then copy it (Ctrl+C or Cmd+C; on a phone, Copy).</p>
+		{RELEASE && <p>Latest release: v{RELEASE.version} (<time datetime={RELEASE.date}>{RELEASE.date}</time>) · <a href={`${REPO}/releases/tag/v${RELEASE.version}`}>release notes</a></p>}
+		<dl class="facts">
+			<div><dt>Needs</dt><dd>root (sudo)</dd></div>
+			<div><dt>Changes</dt><dd>only what is listed below</dd></div>
+			<div><dt>Undo</dt><dd><code>sudo serverdock uninstall</code></dd></div>
+		</dl>
+	</div>
+
+	<section aria-labelledby="req">
+		<header class="section-head"><h2 id="req">Requirements</h2></header>
+		<TableRegion captionId="req-cap">
+			<table>
+				<caption id="req-cap">What the server needs</caption>
+				<thead><tr><th scope="col">What</th><th scope="col">Needed</th></tr></thead>
+				<tbody>
+					<tr><th scope="row">Tested on</th><td>Debian 12 or 13, Ubuntu 22.04, 24.04 or 26.04, with systemd. The installer refuses any other distribution; <code>--skip-check os</code> installs anyway, untested, and the override is recorded.</td></tr>
+					<tr><th scope="row">Architecture</th><td>amd64 (x86_64) or arm64 (aarch64)</td></tr>
+					<tr><th scope="row">Memory</th><td>1 GB is the target server size. ServerDock itself uses about {IDLE_RAM_MB} MB. It refuses below 512 MB.</td></tr>
+					<tr><th scope="row">Disk</th><td>At least 1 GB free for ServerDock's data (it refuses below that), plus room for your apps' images</td></tr>
+					<tr><th scope="row">Ports</th><td>80 and 443 free on the server and open in any provider firewall</td></tr>
+					<tr><th scope="row">Docker</th><td>Docker Engine 25 or later. <b>If Docker is missing, the installer asks before installing it</b> from Docker's own apt repository.</td></tr>
+				</tbody>
+			</table>
+		</TableRegion>
+		{RELEASE?.tested?.length
+			? <p>Tested installs: {RELEASE.tested.map((t) => `${t.os} (${t.arch})`).join(', ')}.</p>
+			: <p>Tested installs: no install is recorded yet.</p>}
+	</section>
+
+	<section aria-labelledby="does">
+		<header class="section-head"><h2 id="does">What the command does</h2></header>
+		<ol class="prose">
+			<li>Checks the server: root, Linux with systemd, the architecture, and the tools it needs (<code>curl</code>, <code>openssl</code>, <code>sha256sum</code>).</li>
+			<li>Downloads the release manifest and its signature, <b>verifies the signature with the release keys inside the script</b>, then downloads the program and checks its size and SHA-256. If anything does not match, it stops and changes nothing.</li>
+			<li>Runs the pre-flight checks: OS, memory, disk, ports 80 and 443, Docker. If Docker is missing, it asks first.</li>
+			<li>Installs: a <code>serverdock</code> system user with no login shell, the program and a root-owned wrapper that verifies it before each run, and a hardened systemd service.</li>
+			<li>Starts ServerDock and says it is running <b>only after the server reports ready</b>, then prints the panel address, the certificate fingerprint, and where the one-time setup token is.</li>
+		</ol>
+		<p>Every file it writes: <a href="/docs/install/">Full install reference</a>.</p>
+		<details>
+			<summary>Verify the release yourself before running anything</summary>
+			<p>The one-line form trusts <code>install.sh</code> as GitHub serves it over HTTPS. To trust only the release keys instead, verify first:</p>
+			<pre tabindex="0" aria-label="Verify-first commands"><code>{verify}</code></pre>
+			<p>The two release key ids are in the <a href="/security/">Security policy</a>.</p>
+		</details>
+	</section>
+
+	<section aria-labelledby="first">
+		<header class="section-head">
+			<h2 id="first">After install: your first ten minutes</h2>
+			<p class="section-lead">The full walk-through is <a href="/docs/guides/first-deploy/">Your first deploy</a>.</p>
+		</header>
+		<ol class="prose">
+			<li><b>Open the panel.</b> The installer prints <code>https://&lt;your server&gt;/setup</code>. The browser warns about a self-signed certificate: compare its SHA-256 fingerprint with the one the installer printed.</li>
+			<li><b>Create the admin with two-factor.</b> Paste the setup token (<code>sudo cat /var/lib/serverdock/setup-token</code>), choose a password, scan the code with an authenticator app, and save the ten recovery codes.</li>
+			<li><b>Give the panel a domain</b> (recommended). Point an A record at the server, then Settings › Panel address › Check DNS › Save. Then add a passkey.</li>
+			<li><b>Deploy your first app.</b> Services › New service: an image, its port, Deploy. The deploy page shows each stage.</li>
+			<li><b>Set a backup target and passphrase.</b> Settings › Backups: the backup passphrase, so ServerDock backs up its own state every day, and an S3 target for database backups.</li>
+			<li><b>Add a notification channel</b> in Settings › Notifications, so failures reach you.</li>
+		</ol>
+		<p>See these screens on the <a href="/features/">Features page</a>.</p>
+	</section>
+
+	<section aria-labelledby="wrong">
+		<header class="section-head"><h2 id="wrong">If something goes wrong</h2></header>
+		<div class="prose">
+			<h3>Docker is installed but older than 25</h3>
+			<p>Remove the distribution's packages (<code>sudo apt-get remove docker.io containerd runc</code>), then run the command again ending with <code>| sudo sh -s -- --install-docker</code>.</p>
+			<h3>Port 80 or 443 is in use</h3>
+			<p>Find what holds it with <code>sudo ss -ltnp 'sport = :443'</code>. Stop that web server or container, then run the command again.</p>
+			<h3>The browser cannot reach the panel</h3>
+			<p>Open port 443 in the provider's firewall and in <code>ufw</code>. Or use an SSH tunnel, <code>ssh -L 8443:127.0.0.1:443 you@SERVER</code>, and open <code>https://localhost:8443/setup</code>.</p>
+			<h3>The setup token expired</h3>
+			<p>It lasts one hour. <code>sudo systemctl restart serverdock</code> writes a new one while no admin exists; read it with <code>sudo cat /var/lib/serverdock/setup-token</code>.</p>
+			<h3>ServerDock is not running</h3>
+			<p><code>sudo serverdock status</code> says why in words. <code>sudo journalctl -u serverdock -n 50</code> shows the log, and <code>sudo serverdock doctor --bundle report.tar.gz</code> makes a redacted bundle for an issue.</p>
+			<p>The installer refused because a signature did not match? Stop, and report it privately: see the <a href="/security/">Security policy</a>.</p>
+		</div>
+	</section>
+
+	<section aria-labelledby="update">
+		<header class="section-head"><h2 id="update">Update and uninstall</h2></header>
+		<div class="prose">
+			<p><b>Update:</b> Settings › Updates › Update now, or <code>sudo serverdock upgrade</code> on the server. Your apps keep running; the panel is away for a few seconds.</p>
+			<p><b>Uninstall:</b> <code>sudo serverdock uninstall</code> removes the service and keeps your data in <code>/var/lib/serverdock</code>. <code>--dry-run</code> shows what it would do; <code>--purge</code> also removes the data after you type the server's host name.</p>
+		</div>
+	</section>
+</Base>

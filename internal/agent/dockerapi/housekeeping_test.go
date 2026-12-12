@@ -2,6 +2,7 @@ package dockerapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // Plan 0011 (M8): the image list and removal, the build cache and the digest check.
@@ -72,37 +72,35 @@ func TestImageRemoveNeverForcesAndMapsConflicts(t *testing.T) {
 			t.Fatalf("a removal forced: %q", q)
 		}
 	}
-	imgs, err := c.ImageList(ctx)
-	if err != nil || len(imgs) != 1 || imgs[0].RepoTags[0] != "shop/api:v1" {
+	imgs, truncated, err := c.ImageList(ctx)
+	if err != nil || truncated || len(imgs) != 1 || imgs[0].RepoTags[0] != "shop/api:v1" {
 		t.Fatalf("list %+v %v", imgs, err)
 	}
 }
 
-func TestBuildCacheCountsOnlyUnusedEntriesAndPrunesWithUntil(t *testing.T) {
-	old := time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339)
-	recent := time.Now().UTC().Format(time.RFC3339)
-	var pruneQuery string
+// More than maxImages images: the list is cut and says so (plan 0019 round 2), so a
+// caller never takes an image that is missing from a cut list for a removed one.
+func TestImageListSaysWhenItIsCut(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("[")
+	for i := 0; i < maxImages+5; i++ {
+		if i > 0 {
+			body.WriteString(",")
+		}
+		body.WriteString(`{"Id":"sha256:` + strings.Repeat("a", 60) + fmt.Sprintf("%04d", i) + `","Size":1}`)
+	}
+	body.WriteString("]")
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /system/df", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"BuildCache":[{"InUse":false,"Shared":false,"Size":100,"LastUsedAt":"`+old+`","CreatedAt":"`+old+`"},
-			{"InUse":true,"Size":7,"LastUsedAt":"`+old+`","CreatedAt":"`+old+`"},
-			{"InUse":false,"Size":9,"LastUsedAt":"`+recent+`","CreatedAt":"`+old+`"}]}`)
-	})
-	mux.HandleFunc("POST /build/prune", func(w http.ResponseWriter, r *http.Request) {
-		pruneQuery = r.URL.Query().Get("filters")
-		io.WriteString(w, `{"CachesDeleted":["x"],"SpaceReclaimed":100}`)
-	})
+	mux.HandleFunc("GET /images/json", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body.String()) })
 	c := startHKDocker(t, mux)
-	u, err := c.BuildCache(context.Background(), time.Now().Add(-24*time.Hour))
-	if err != nil || u.Total != 116 || u.Reclaimable != 100 || u.Entries != 3 {
-		t.Fatalf("%+v %v", u, err)
+	imgs, truncated, err := c.ImageList(context.Background())
+	if err != nil || len(imgs) != maxImages || !truncated {
+		t.Fatalf("%d images, truncated %v, %v", len(imgs), truncated, err)
 	}
-	n, err := c.BuildCachePrune(context.Background(), 24*time.Hour)
-	if err != nil || n != 100 || pruneQuery != `{"until":["24h"]}` {
-		t.Fatalf("%d %v %q", n, err, pruneQuery)
-	}
-	if _, err := c.BuildCachePrune(context.Background(), time.Minute); err == nil {
-		t.Fatal("a prune of everything was allowed")
+	mux2 := http.NewServeMux()
+	mux2.HandleFunc("GET /images/json", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "[]") })
+	if _, truncated, err := startHKDocker(t, mux2).ImageList(context.Background()); err != nil || truncated {
+		t.Fatalf("an empty list is truncated %v, %v", truncated, err)
 	}
 }
 

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusIcon from '../../../lib/StatusIcon.svelte';
+	import Mark from '../../../lib/Mark.svelte';
 	// ShieldDock (plan 0015 P1-4): the host checks and the panel IP allowlist. The page loads on
 	// navigation and by Refresh only: no polling and no timer. A new list is on trial for five
 	// minutes on the server; the page says until when and offers to keep it.
@@ -30,6 +32,7 @@
 		sourceText,
 		stateLines,
 		withCommands,
+		GUIDE_TEXT,
 		type AccessEntry,
 		type AccessGet,
 		type Warning,
@@ -292,7 +295,7 @@
 	<div class="stack">
 		<Card id="state" title="State" testid="shield-state">
 			<ul class="plain" role="list">
-				{#each stateLines(shield) as l, i (i)}<li><span aria-hidden="true">{l.symbol}</span> {l.text}</li>{/each}
+				{#each stateLines(shield) as l, i (i)}<li><Mark symbol={l.symbol} icon={l.icon} /> {l.text}</li>{/each}
 			</ul>
 		</Card>
 
@@ -300,12 +303,16 @@
 			<ul class="rows" role="list">
 				{#each shield.checks as c (c.id)}
 					{@const w = checkState(c.state)}
-					<li data-shield-check={c.id}>
-						<span aria-hidden="true">{w.symbol}</span>
+					<li data-shield-check={c.id} data-state={c.state}>
+						<Mark symbol={w.symbol} icon={w.icon} />
 						<span>
 							{c.title}
 							<span class="small">{@render cmdText(c.detail, withCommands)}</span>
-							<span class="small">{sourceText(c)}.{#if safeDocs(c.docs)}{' '}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}</span>
+							{#if c.id === 'restart-needed' && c.state === 'warning'}<span class="small">Restart with: <code>sudo reboot</code></span>{/if}
+							<span class="small">{sourceText(c)}.</span>
+							{#if safeDocs(c.docs) || safeDocs(c.guide)}
+								<span class="acts">{#if safeDocs(c.docs)}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}{#if safeDocs(c.guide)}<a href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>{/if}</span>
+							{/if}
 						</span>
 						<span class="st">{w.word}</span>
 					</li>
@@ -318,14 +325,14 @@
 					{#each checks?.checks ?? [] as c (c.id)}
 						{@const w = serverState(c.state)}
 						<li id="check-{c.id}" data-check={c.id}>
-							<span aria-hidden="true">{w.symbol}</span>
+							<Mark symbol={w.symbol} icon={w.icon} />
 							<span>{c.title}<span class="small">{@render cmdText(c.detail, serverCommands)}</span></span>
 							<span class="st">{w.word}</span>
 						</li>
 					{/each}
 					{#if exposed > 0}
 						<li id="exposure-row" data-testid="exposure-row">
-							<span aria-hidden="true">▲</span>
+							<StatusIcon name="warn" />
 							<span>Other containers publish ports<span class="small">{exposed} {exposed === 1 ? 'container' : 'containers'} outside ServerDock</span></span>
 							<span class="st">Warning</span>
 							<details bind:open={exposureOpen}>
@@ -356,13 +363,13 @@
 				{#if docker?.engine}
 					{#if docker.binds_enabled && docker.bind_warnings?.length}
 						<div class="unknown-note" data-testid="bind-warnings">
-							<p><span aria-hidden="true">▲</span> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
+							<p><StatusIcon name="warn" /> Bind mounts are on, and ServerDock's start found something to fix about the bind roots:</p>
 							<ul>{#each docker.bind_warnings as w, i (i)}<li>{w}</li>{/each}</ul>
 						</div>
 					{/if}
 					{#if docker.pre_28}
 						<p class="unknown-note" data-testid="pre28">
-							<span aria-hidden="true">▲</span> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
+							<StatusIcon name="warn" /> This Docker engine is older than 28.0. On engines before 28.0 with iptables, other machines on your network may be able to reach container ports that are not published. ServerDock has not checked your firewall. Docker 28 and later close this by default.
 							<span class="acts"><a href={DOCKER_N13_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a></span>
 						</p>
 					{:else if docker.version_unrecognised}
@@ -428,13 +435,13 @@
 						aria-describedby={fieldError ? 'allow-list-hint allow-list-error' : 'allow-list-hint'}
 						aria-invalid={fieldError ? 'true' : undefined}
 					></textarea>
-					{#if fieldError}<p id="allow-list-error" class="error"><span aria-hidden="true">▲</span> {fieldError}</p>{/if}
+					{#if fieldError}<p id="allow-list-error" class="error">{fieldError}</p>{/if}
 				</div>
 				<div data-testid="warnings">
 					{#if warnings.length}
 						<div class="trial">
 							<h3 id="warn-h" tabindex="-1">This list could lock people out. Nothing is saved yet.</h3>
-							<ul class="plain" role="list">{#each warnings as w (w.code)}<li><span aria-hidden="true">▲</span> {w.text}</li>{/each}</ul>
+							<ul class="plain" role="list">{#each warnings as w (w.code)}<li><StatusIcon name="warn" /> {w.text}</li>{/each}</ul>
 							<label class="chk"><input type="checkbox" id="warn-ack" bind:checked={ack} /> I understand</label>
 						</div>
 					{/if}
@@ -526,7 +533,7 @@
 		border-radius: 0.5625rem;
 	}
 	textarea[aria-invalid='true'] {
-		border: 2px solid var(--text);
+		border: 2px solid var(--red);
 	}
 	[data-testid='reset-command'] {
 		word-break: normal;

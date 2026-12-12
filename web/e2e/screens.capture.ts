@@ -13,7 +13,7 @@ import { PASSWORD, startServer, type Admin, type TestServer } from './server';
 // Run only through playwright.screens.config.ts (`npm run screens`); `npm run e2e` never runs it.
 //
 // Honesty rules, in code:
-//  - only the six routes in VIEWS can be captured (the allowlist; gate 10 has a second, code-owned one);
+//  - only the routes in VIEWS can be captured (the allowlist; gate 10 has a second, code-owned one);
 //  - mocks change data, never the UI: every answer below satisfies the generated API types;
 //  - nothing from the real machine may appear in a capture (leak check, two layers);
 //  - output goes to SCREENS_OUT, never into site/public/screens/ (only the CI artifact is committed).
@@ -32,21 +32,27 @@ const NOW = new Date(DEMO.at);
 const iso = (minutesAgo: number) => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString();
 
 type Viewport = 'desktop' | 'phone';
-/** `clipHeight`: CSS px of the main content that are captured. `scrollTo`: a heading to bring to the top first. */
+/** `clipHeight`: CSS px of the main content that are captured on a phone; a desktop view is always the whole 1440 x 900 window, sidebar included (2026-12-12 rebrand). `scrollTo`: a heading to bring to the top first. */
 type View = { id: string; route: string; viewport: Viewport; title: string; clipHeight: number; scrollTo?: string };
 
-/** The route allowlist: the only views this spec can capture. (auth) routes and settings/ are never in it. */
+/** The route allowlist: the only views this spec can capture. The one (auth) route is the sign-in page; setup, two-factor and settings/ are never in it. */
 export const VIEWS: View[] = [
-	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 1380 },
-	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 820 },
-	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 600 },
-	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 1000, scrollTo: 'Deploys' },
-	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 760 },
-	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 560 },
+	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 900 },
+	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 900 },
+	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 900 },
+	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 900, scrollTo: 'Deploys' },
+	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 900 },
+	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 900 },
+	{ id: 'docker-containers', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the Docker page, Containers tab', clipHeight: 900 },
+	{ id: 'docker-prune', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the stopped-containers clean-up preview', clipHeight: 900 },
+	{ id: 'shield-restart', route: '(shell)/shield', viewport: 'desktop', title: 'ShieldDock with Restart needed in the Warning state', clipHeight: 900, scrollTo: 'Host checks' },
+	{ id: 'sign-in', route: '(auth)/login', viewport: 'desktop', title: 'the sign-in page with a passkey offered', clipHeight: 900 },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
 ];
 
 const THEMES = ['dark', 'light'] as const;
+/** The desktop capture window (2026-12-12 rebrand): the whole app shell at 1440 x 900, shown in a browser frame on the website. */
+const DESKTOP = { width: 1440, height: 900 };
 // Display widths: desktop figures show at up to 800 CSS px (files at 800 w and 1600 w); phone figures at 300 (300 w, 600 w).
 const WIDTHS: Record<Viewport, [number, number]> = { desktop: [800, 1600], phone: [300, 600] };
 // Per-file ceilings in bytes (plan section 4): desktop 1x 50 KB, 2x 120 KB; phone 1x 25 KB, 2x 60 KB.
@@ -71,6 +77,7 @@ const service = (name: string, over: Partial<Schemas['ServicesGetOutput']> = {})
 	routes_stale: false,
 	routes_ready: true,
 	warnings: [],
+	keep_versions: 10,
 	created_at: iso(60 * 24 * 30),
 	updated_at: iso(178),
 	...over
@@ -150,9 +157,34 @@ const SHIELD = {
 	checks: [
 		{ id: 'ssh-password', title: 'SSH password sign-in', source: 'service', state: 'ok', detail: 'SSH accepts keys only.', docs: 'https://example.test/docs#ssh-password', checked_at: iso(10) },
 		{ id: 'updates', title: 'System updates', source: 'service', state: 'ok', detail: 'No pending updates. Automatic security updates are on.', docs: 'https://example.test/docs#updates', checked_at: iso(10) },
+		{ id: 'restart-needed', title: 'Restart needed', source: 'service', state: 'ok', detail: 'No restart is needed: no installed package asked for one, and the running kernel is the newest installed.', docs: 'https://example.test/docs#restart-needed', guide: 'https://example.test/guide', checked_at: iso(10) },
 		{ id: 'open-ports', title: 'Open ports', source: 'service', state: 'ok', detail: "Only the expected TCP ports listen on public addresses (SSH, 80, 443 and ServerDock's own).", docs: 'https://example.test/docs#open-ports', checked_at: iso(10) },
 		{ id: 'firewall', title: 'Firewall', source: 'doctor', state: 'ok', detail: 'ufw is active.', docs: 'https://example.test/docs#firewall', checked_at: iso(10) }
 	]
+} satisfies Schemas['ShieldStatusOutput'];
+// The allowlist is off, as on a new install (documentation addresses only).
+const ACCESS = {
+	active: [],
+	allowed_now: true,
+	allowed_pending: false,
+	behind_cdn: false,
+	hooks_strict: false,
+	loopback: false,
+	max_entries: 100,
+	pending: [],
+	reset_command: 'sudo -u serverdock serverdock access reset --data /var/lib/serverdock',
+	unreadable: false,
+	window_seconds: 600,
+	your_address: '203.0.113.7'
+} satisfies Schemas['AccessGetOutput'];
+// The same card after updates were installed: Restart needed is in the Warning state.
+const SHIELD_RESTART = {
+	...SHIELD,
+	checks: SHIELD.checks.map((c) =>
+		c.id === 'restart-needed'
+			? { ...c, state: 'warning', detail: 'Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop, usually for a minute or two, then Docker and ServerDock start them again and ServerDock checks them.' }
+			: c
+	)
 } satisfies Schemas['ShieldStatusOutput'];
 // Backups and updates with nothing to say: a passphrase set, a recent archive, no newer release.
 const MAINTENANCE = {
@@ -173,12 +205,94 @@ const METRICS = {
 	points: Array.from({ length: 60 }, (_, i) => ({ t: iso(59 - i), cpu_pct: Math.round((2.5 + 1.5 * Math.sin(i / 6)) * 10) / 10, mem_bytes: Math.round((90 + 6 * Math.sin(i / 9)) * 1024 * 1024) }))
 } satisfies Schemas['MetricsServiceOutput'];
 const UPDATES = { services: [] } satisfies Schemas['UpdatesListOutput'];
+// The Kept versions card (plan 0019): the live image and two older versions of api, demo sizes. The ids are hex but never
+// shown as text (only the first 12 characters of one appear in a dialog, which no view opens).
+const VERSIONS = {
+	service: `${DEMO.project}/api`,
+	keep_versions: 10,
+	live_image_id: DEMO.digests[0],
+	note: 'Sizes include layers shared with other images, so deleting frees at most this much.',
+	total_bytes: 3 * 160 * 1024 ** 2,
+	versions: [
+		{ image_id: DEMO.digests[0], refs: [`${DEMO.registry}/api:1.4.0`], deploys: [6], size: 160 * 1024 ** 2, state: 'live', deletable: false, why_not: 'Live versions and versions a deploy is using are never deleted.', if_deleted: 'pull_again' },
+		{ image_id: `sha256:${'a1'.repeat(32)}`, refs: [`${DEMO.registry}/api:1.3.0`], deploys: [5], size: 158 * 1024 ** 2, state: 'kept', deletable: true, if_deleted: 'pull_again', rollback: 'ready' },
+		{ image_id: `sha256:${'b2'.repeat(32)}`, refs: [`${DEMO.registry}/api:1.1.0`], deploys: [3, 1], size: 152 * 1024 ** 2, state: 'kept', deletable: true, if_deleted: 'pull_again', rollback: 'ready' }
+	]
+} satisfies Schemas['ServicesVersionsOutput'];
 const ENV = { service: `${DEMO.project}/api`, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'DATABASE_URL', secret: true }] } satisfies Schemas['ServicesEnvGetOutput'];
+
+
+// The Docker page (plan 0022): demo containers, none with a real id, name or image.
+const hex = (n: number) => n.toString(16).padStart(64, '0');
+const sdOwn = { class: 'serverdock', links: [{ project: DEMO.project, service: 'api' }] };
+const other = { class: 'foreign' };
+const dc = (n: number, name: string, state: string, status: string, image: string, managed: Schemas['DockerInventoryOutput']['containers'][number]['managed'], over: Partial<Schemas['DockerInventoryOutput']['containers'][number]> = {}): Schemas['DockerInventoryOutput']['containers'][number] => ({
+	id: hex(n), name, image, state, status, created: iso(60 * 24 * n), ports: [], managed, ...over
+});
+const DOCKER_INV = {
+	sampled_at: iso(0),
+	containers: [
+		dc(1, `sd-${DEMO.project}-api-d7-a1`, 'running', 'Up 3 days', `${DEMO.registry}/api:1.4.0`, sdOwn),
+		dc(2, 'sd-demo-web-d4-a1', 'running', 'Up 2 days', `${DEMO.registry}/web:2.1.0`, { class: 'serverdock', links: [{ project: DEMO.project, service: 'web' }] }),
+		dc(3, 'analytics', 'running', 'Up 5 weeks', 'example.test/analytics:v2', other, { ports: [{ ip: '0.0.0.0', public: 8000, private: 8000, type: 'tcp' }], compose_project: 'analytics', compose_service: 'app' }),
+		dc(4, 'legacy-proxy', 'restarting', 'Restarting (1) 8 seconds ago', 'proxy:1.25', other, { ports: [{ ip: '0.0.0.0', public: 8080, private: 80, type: 'tcp' }] }),
+		dc(5, 'cache-dev', 'exited', 'Exited (0) 3 months ago', 'cache:7.2', other, { compose_project: 'devstack', compose_service: 'cache' }),
+		dc(6, 'quirky_hopper', 'created', 'Created 6 weeks ago, never started', 'tools:latest', other),
+		dc(7, 'migrate-once', 'dead', 'Dead', 'example.test/migrate:3', other, { compose_project: 'blog', compose_service: 'migrate' })
+	],
+	images: [],
+	volumes: [],
+	networks: [],
+	containers_info: { total: 7 },
+	images_info: { total: 0 },
+	volumes_info: { total: 0 },
+	networks_info: { total: 0 },
+	cleanup: { containers: 3 }
+} satisfies Schemas['DockerInventoryOutput'];
+const DOCKER_PREVIEW = {
+	kind: 'containers',
+	sampled_at: iso(0),
+	items: [
+		{ ref: hex(5), fingerprint: iso(60 * 24 * 90), label: 'cache-dev', detail: 'Exited (0) 3 months ago · Compose: devstack / cache · image cache:7.2', bytes: 186_000_000, preselect: true },
+		{ ref: hex(6), fingerprint: iso(60 * 24 * 42), label: 'quirky_hopper', detail: 'Created 6 weeks ago, never started · image tools:latest', bytes: 0, preselect: true },
+		{ ref: hex(7), fingerprint: iso(60 * 24 * 30), label: 'migrate-once', detail: 'Dead · Compose: blog / migrate', bytes: 24_000_000, preselect: true }
+	],
+	total: 3,
+	bytes_estimate: 210_000_000,
+	bytes_wording: 'about',
+	note: "Removing a container keeps its anonymous volumes; they show up as unused volumes afterwards."
+} satisfies Schemas['DockerPrunePreviewOutput'];
 
 /** What every view reads through the shell: the status footer. */
 async function mockShell(page: Page) {
 	await mockAction(page, 'system.info', INFO);
+	// Plan 0020: the Overview's Getting started card is hidden unless a view shows it; the service page reads its runtime.
+	await mockAction(page, 'overview.setup', { hidden: true, steps: [] } satisfies Schemas['OverviewSetupOutput']);
+	await mockAction(page, 'services.runtime', RUNTIME);
 }
+
+/** The service page's Running now and Runtime cards: a live container read at the capture clock (plan 0020 D2, D10). */
+const RUNTIME = {
+	service: `${DEMO.project}/api`,
+	sampled_at: iso(0),
+	cpu_pct: 1.4,
+	mem_bytes: 212 * 1048576,
+	mem_limit_bytes: 512 * 1048576,
+	containers: [{ name: `sd-${DEMO.project}-api-d6-a1`, role: 'live', state: 'running', started_at: iso(60 * 192), restart_count: 0 }]
+} satisfies Schemas['ServicesRuntimeOutput'];
+
+/** The Overview capture shows the checklist two steps in. */
+const SETUP = {
+	hidden: false,
+	steps: [
+		{ id: 'first_service', done: true },
+		{ id: 'panel_domain', done: false },
+		{ id: 's3_target', done: false },
+		{ id: 'notification_channel', done: false },
+		{ id: 'backup_passphrase', done: true }
+	],
+	facts: { service: `${DEMO.project}/api`, service_state: 'running' }
+} satisfies Schemas['OverviewSetupOutput'];
 
 const deploy = (number: number, over: Partial<Schemas['DeploysListOutput']['deploys'][number]> = {}): Schemas['DeploysListOutput']['deploys'][number] => ({
 	number,
@@ -189,6 +303,7 @@ const deploy = (number: number, over: Partial<Schemas['DeploysListOutput']['depl
 	strategy: 'blue_green',
 	active: false,
 	was_live: false,
+	image_removed: false,
 	log_kept: false,
 	triggered_by: 'user',
 	created_at: iso(60 * (30 - number * 4)),
@@ -222,6 +337,7 @@ const LIVE_DEPLOY = {
 		strategy: 'blue_green',
 		active: false,
 		was_live: false,
+		image_removed: false,
 		log_kept: false,
 		triggered_by: 'user',
 		created_at: iso(3),
@@ -317,6 +433,8 @@ export function findLeaks(text: string, secrets: Secrets, allowDigests: string[]
 		for (const m of scrubbed.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))) {
 			// a host name is fine when it is under example.test (or one of our own demo names without a dot)
 			if (name.startsWith('a host name') && /\.test$/i.test(m[0])) continue;
+			// example.com, .org and .net are reserved for documentation (RFC 2606): the form's own help text says "shop.example.com"
+			if (name.startsWith('a host name') && /(^|\.)example\.(com|org|net)$/i.test(m[0])) continue;
 			if (name.startsWith('a host name') && !/[a-z]{2,}$/i.test(m[0])) continue;
 			hits.push(name);
 			break;
@@ -570,8 +688,9 @@ async function capture(page: Page, server: TestServer, secrets: Secrets, view: V
 	// the clip is inside <main>: the status footer (the capture server's real RAM, CPU and version) is never in it
 	const box = (await main.boundingBox())!;
 	const top = Math.max(Math.round(box.y), 0);
-	const clip = { x: Math.round(box.x), y: top, width: Math.round(box.width), height: view.clipHeight };
-	expect(clip.y + clip.height, `${view.id}: the main content ends above the clip`).toBeLessThanOrEqual(Math.round(box.y + box.height));
+	// Desktop views are the whole window: the sidebar (with its mocked status block) and the page. The leak check below scans all of it.
+	const clip = view.viewport === 'desktop' ? { x: 0, y: 0, width: DESKTOP.width, height: DESKTOP.height } : { x: Math.round(box.x), y: top, width: Math.round(box.width), height: view.clipHeight };
+	if (view.viewport === 'phone') expect(clip.y + clip.height, `${view.id}: the main content ends above the clip`).toBeLessThanOrEqual(Math.round(box.y + box.height));
 	for (const theme of THEMES) {
 		await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
 		await page.waitForTimeout(150);
@@ -592,7 +711,7 @@ async function capture(page: Page, server: TestServer, secrets: Secrets, view: V
 const byId = (id: string) => VIEWS.find((v) => v.id === id)!;
 
 test.describe('desktop views', () => {
-	test.use({ viewport: { width: 1040, height: 1000 }, deviceScaleFactor: 2 });
+	test.use({ viewport: DESKTOP, deviceScaleFactor: 2 });
 
 	test('overview', async ({ page }) => {
 		const server = await startServer();
@@ -612,12 +731,96 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'metrics.top', TOP);
 			await mockAction(page, 'databases.list', DATABASES);
 			await mockAction(page, 'system.panel_cert', PANEL_CERT);
+			await mockAction(page, 'overview.setup', SETUP);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/`);
 			await expect(page.getByRole('heading', { name: 'Server usage', level: 2 })).toBeAttached();
 			await expect(page.getByTestId('busiest-card')).toBeVisible();
 			await expect(page.getByText('demo-server')).toBeVisible();
 			await capture(page, server, secrets, byId('overview'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	test('shield-restart', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'services.list', SERVICES);
+			await mockAction(page, 'system.docker', DOCKER);
+			await mockAction(page, 'system.checks', CHECKS);
+			await mockAction(page, 'system.exposure', EXPOSURE);
+			await mockAction(page, 'shield.status', SHIELD_RESTART);
+			await mockAction(page, 'access.get', ACCESS);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/shield`);
+			const row = page.locator('li[data-shield-check="restart-needed"]');
+			await expect(row).toHaveAttribute('data-state', 'warning');
+			await expect(row.locator('.st')).toHaveText('Warning');
+			await capture(page, server, secrets, byId('shield-restart'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	test('docker-containers', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'docker.inventory', DOCKER_INV);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/docker/containers`);
+			await expect(page.getByRole('heading', { name: 'Docker', level: 1 })).toBeVisible();
+			await expect(page.locator('tr[data-row]').first()).toBeVisible();
+			await capture(page, server, secrets, byId('docker-containers'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	test('docker-prune', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await mockShell(page);
+			await mockAction(page, 'docker.inventory', DOCKER_INV);
+			await mockAction(page, 'docker.prune_preview', DOCKER_PREVIEW);
+			const secrets = await open(page, server);
+			await page.goto(`${server.baseURL}/docker/containers`);
+			await page.getByRole('button', { name: /Review stopped containers/ }).click();
+			const dialog = page.getByRole('dialog', { name: 'Remove stopped containers' });
+			await expect(dialog.getByLabel(/cache-dev/)).toBeChecked();
+			await dialog.getByLabel('Type prune 3 containers to confirm').fill('prune 3 containers');
+			await capture(page, server, secrets, byId('docker-prune'));
+		} finally {
+			await server.stop();
+		}
+	});
+
+	// The sign-in page (plan 0025 B1, Q1). Nobody is signed in and no action is called; the passkey button appears because
+	// setup/status is answered with passkey_sign_in true (the real server says so on the panel domain only). The footer prints the
+	// address the page was reached on, which here is the capture host's loopback address, so that one text is replaced by the demo
+	// name before the leak check and the screenshot (it is the only change; no fingerprint is ever on the page).
+	test('sign-in', async ({ page }) => {
+		const server = await startServer();
+		try {
+			await guardActions(page);
+			await page.route('**/api/v1/setup/status', (route) =>
+				route.fulfill({ contentType: 'application/json', body: JSON.stringify({ setup_required: false, server_time: DEMO.at, passkey_sign_in: true }) })
+			);
+			const token = server.token();
+			const admin = await server.firstRun();
+			const secrets = exactSecrets(token, admin, server, []);
+			guards.get(page)!.armed = true;
+			await page.goto(`${server.baseURL}/login`);
+			await expect(page.getByRole('heading', { name: 'Sign in', level: 1 })).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Sign in with a passkey' })).toBeVisible();
+			await capture(page, server, secrets, byId('sign-in'), async () => {
+				await page.getByTestId('auth-host').evaluate((el) => (el.textContent = 'panel.example.test'));
+			});
 		} finally {
 			await server.stop();
 		}
@@ -663,6 +866,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'deploys.list', HISTORY);
 			await mockAction(page, 'metrics.service', METRICS);
 			await mockAction(page, 'updates.list', UPDATES);
+			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
@@ -682,6 +886,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'deploys.list', HISTORY);
 			await mockAction(page, 'metrics.service', METRICS);
 			await mockAction(page, 'updates.list', UPDATES);
+			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
@@ -706,7 +911,23 @@ test.describe('desktop views', () => {
 			await page.getByLabel('Name', { exact: true }).fill('web');
 			await page.getByLabel('Image', { exact: true }).fill(`${DEMO.registry}/web:2.1.0`);
 			await page.getByLabel('Port your app listens on (optional)').fill('8080');
-			await capture(page, server, secrets, byId('new-service'));
+			// The form prints the address the panel was opened on (the capture server's 127.0.0.1) in the shared-address note under the
+			// public port. The whole window is captured now, so that note is in the picture: show a demo host name there, as a mocked
+			// answer shows a demo value. Nothing but that text changes, and the check fails if the note is not there.
+			await capture(page, server, secrets, byId('new-service'), async () => {
+				const replaced = await page.evaluate(() => {
+					let n = 0;
+					const walker = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+					for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+						if (t.textContent?.includes(location.hostname)) {
+							t.textContent = t.textContent.split(location.hostname).join('panel.example.test');
+							n++;
+						}
+					}
+					return n;
+				});
+				expect(replaced, 'the shared-address note shows the address the panel was opened on').toBeGreaterThan(0);
+			});
 		} finally {
 			await server.stop();
 		}

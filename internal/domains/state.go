@@ -10,7 +10,7 @@ const (
 	StateTest        = "test"         // ◇ Test certificate
 	StateNotPublic   = "not_public"   // ◇ Not publicly trusted
 	StatePaused      = "paused"       // ⏸ Paused
-	StateNeedsAction = "needs_action" // ▲ Needs action
+	StateNeedsAction = "needs_action" // Needs action (the warning icon in the web panel)
 	StateExpired     = "expired"      // ✕ Expired
 	StateUnknown     = "unknown"      // ◌ Unknown
 )

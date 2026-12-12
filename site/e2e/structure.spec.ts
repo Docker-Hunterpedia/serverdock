@@ -196,13 +196,15 @@ test('screenshot markup: the default image is the dark capture, light files appe
 			srcset: f.querySelector('img')!.getAttribute('srcset')!,
 			sources: [...f.querySelectorAll('source')].map((x) => ({ media: x.getAttribute('media'), srcset: x.getAttribute('srcset')! })),
 			links: [...f.querySelectorAll('.screen-full a')].map((a) => a.getAttribute('href')!),
+			light: /Light theme\./.test(f.querySelector('figcaption')?.textContent ?? ''),
 		})));
 		expect(m.length, path).toBeGreaterThan(0);
 		for (const f of m) {
-			expect(f.src).toContain('-dark-');
-			expect(f.srcset).not.toContain('-light-');
+			// A figure whose caption says "Light theme." (the Home strip's Overview) shows the light capture on purpose.
+			expect(f.src).toContain(f.light ? '-light-' : '-dark-');
+			if (!f.light) expect(f.srcset).not.toContain('-light-');
 			for (const x of f.sources) expect(x.media === 'print' && x.srcset.includes('-light-') && !x.srcset.includes('-dark-')).toBe(true);
-			for (const l of f.links) expect(l).toContain('-dark-');
+			for (const l of f.links) expect(l).toContain(f.light ? '-light-' : '-dark-');
 		}
 	}
 });

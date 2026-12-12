@@ -160,10 +160,14 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTLSCertList: h.certList,
 		agent.OpCertStatus:  h.certStatus,
 
-		agent.OpImageList:         h.imageList,
-		agent.OpImageRemove:       h.imageRemove,
-		agent.OpBuildCache:        h.buildCache,
-		agent.OpImageDistribution: h.imageDistribution,
+		agent.OpImageList:          h.imageList,
+		agent.OpImageRemove:        h.imageRemove,
+		agent.OpImageDistribution:  h.imageDistribution,
+		agent.OpDiskUsage:          h.diskUsage,
+		agent.OpDockerInventory:    h.dockerInventory,
+		agent.OpDockerVolumeSizes:  h.dockerVolumeSizes,
+		agent.OpDockerPrunePreview: h.dockerPrunePreview,
+		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}, nil
 }
 
@@ -399,6 +403,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 		ExposedPorts:      capped(info.ExposedPorts, maxImageLists),
 		Volumes:           capped(info.Volumes, maxImageLists),
 		ReservedLabelKeys: capped(info.ReservedLabelKeys, maxReserved),
+		Version:           info.Version,
 	}, nil
 }
 
@@ -672,6 +677,11 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	}
 	if n, ok := info.Networks[h.network]; ok {
 		r.IP, r.ConfiguredIP = n.IPAddress, n.ConfiguredIPv4
+	}
+	// The raw name (leading "/" already removed by the Docker layer) is checked against
+	// the strict pattern before anything else; no other name ever leaves the agent.
+	if len(info.Name) <= maxContainerName && containerName().MatchString(info.Name) {
+		r.Name = info.Name
 	}
 	if !info.State.StartedAt.IsZero() {
 		r.StartedAt = info.State.StartedAt.UTC().Format(time.RFC3339Nano)

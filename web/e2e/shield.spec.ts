@@ -33,7 +33,7 @@ test.describe('ShieldDock', () => {
 		await expect(card.getByRole('heading', { name: 'Host checks', level: 2 })).toBeVisible();
 		await expect(card.locator('li[data-shield-check]')).toHaveCount(4);
 		await expect(card.locator('li[data-shield-check="ssh-password"] .st')).toHaveText('Warning');
-		await expect(card.locator('li[data-shield-check="ssh-password"] span[aria-hidden="true"]').first()).toHaveText('▲');
+		await expect(card.locator('li[data-shield-check="ssh-password"] [data-icon="warn"]')).toHaveCount(1);
 		await expect(card.locator('li[data-shield-check="open-ports"] .st')).toHaveText('Unknown');
 		await expect(card.locator('li[data-shield-check="open-ports"] span[aria-hidden="true"]').first()).toHaveText('◌');
 		await expect(card.locator('li[data-shield-check="firewall"]')).toContainText('From sudo serverdock doctor, 2026-12-10 08:00 UTC.');
@@ -75,7 +75,7 @@ test.describe('ShieldDock', () => {
 		await expect(access.getByTestId('access-state')).toHaveText('Off: any address can reach the sign-in page.');
 		await expect(access.getByTestId('your-address')).toContainText('You are on loopback (an SSH tunnel), which the list never blocks.');
 		// The host checks have a row each, with a word.
-		await expect(page.getByTestId('host-checks').locator('li[data-shield-check]')).toHaveCount(4);
+		await expect(page.getByTestId('host-checks').locator('li[data-shield-check]')).toHaveCount(5);
 		for (const st of await page.getByTestId('host-checks').locator('.st').allTextContents()) expect(['OK', 'Warning', 'Unknown']).toContain(st);
 		await expectNoAxeViolations(page, 'ShieldDock, allowlist off');
 

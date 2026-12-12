@@ -123,3 +123,30 @@ func TestPasskeyAsSecondFactorOverHTTP(t *testing.T) {
 		t.Errorf("TOTP fallback: %d %s", res.Code, res.Raw)
 	}
 }
+
+func TestPasskeyBeginCountsAgainstTheIPLimit(t *testing.T) {
+	f, k := passkeyFlow(t)
+	good := webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost}
+	c := f.client("198.51.100.77")
+	c.host = pkHost
+	got := 0
+	for i := 0; i < 40; i++ {
+		b := c.do("POST", "/api/v1/auth/passkey/begin", map[string]any{})
+		if b.Code == 429 {
+			got = i
+			break
+		}
+		if b.Code != 200 && b.Code != 503 {
+			t.Fatalf("begin %d: %d %s", i, b.Code, b.Raw)
+		}
+	}
+	if got == 0 {
+		t.Fatal("opening many passkey requests from one address was never slowed down")
+	}
+	// Another address is not affected, and a sign-in that works is not counted against its own address.
+	other := f.client("198.51.100.78")
+	other.host = pkHost
+	if r := other.passkeyLogin(k, good); r.Code != 200 {
+		t.Fatalf("another address: %d %s", r.Code, r.Raw)
+	}
+}

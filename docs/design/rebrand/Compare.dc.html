@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ServerDock compared</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#090D12}
+a{color:#E8ECF1}a:hover{color:#C8F36A}
+</style>
+</helmet>
+<div style="background: #090D12; color: #E8ECF1; font-family: Inter, system-ui, sans-serif; min-height: 100vh">
+
+<header style="border-bottom: 1px solid #1D2730">
+<div style="max-width: 1200px; margin: 0 auto; padding: 0 24px; min-height: 68px; display: flex; flex-wrap: wrap; align-items: center; gap: 28px">
+<a href="#" style="display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; font-size: 19px; letter-spacing: -0.01em">
+<svg width="30" height="30" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#101720"></rect><g transform="translate(11 9.4) scale(0.17)"><g transform="translate(-150 -28)"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="#F5F8FC"></path><path d="M160 145H262L246 179H160Z" fill="#C8F36A"></path></g></g></svg>
+ServerDock</a>
+<nav aria-label="Main" style="display: flex; flex-wrap: wrap; gap: 22px; font-size: 15px; color: #A6B0BC; flex: 1 1 auto">
+<a href="#" style="color: #A6B0BC; text-decoration: none">Features</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Docs</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Security</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Roadmap</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Changelog</a>
+<a href="#" style="color: #A6B0BC; text-decoration: none">Contact</a>
+</nav>
+<a href="#" style="display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid #35424E; border-radius: 10px; text-decoration: none; font-size: 15px; font-weight: 600"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z" fill="#C8F36A"></path></svg>Star on GitHub</a>
+</div>
+</header>
+
+<section style="max-width: 1100px; margin: 0 auto; padding: 88px 24px 24px">
+<p style="margin: 0; font-size: 14px; font-weight: 600; color: #C8F36A">Compare</p>
+<h1 style="margin: 12px 0 0; max-width: 820px; font-size: clamp(38px, 5vw, 58px); line-height: 1.05; letter-spacing: -0.03em; font-weight: 800">ServerDock, Coolify and Dokploy, side by side.</h1>
+<p style="margin: 20px 0 0; max-width: 720px; font-size: 19px; line-height: 1.6; color: #A6B0BC">Coolify and Dokploy are mature, feature-rich projects, and we learned a lot from them. ServerDock makes different trade-offs: smaller and stricter, with fewer features today. Here is the honest picture, including where we're behind.</p>
+</section>
+
+<section style="max-width: 1100px; margin: 0 auto; padding: 32px 24px">
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px">
+<div style="padding: 22px; background: #101720; border: 1px solid #1D2730; border-radius: 14px"><h2 style="margin: 0; font-size: 18px">Pick ServerDock if</h2><p style="margin: 8px 0 0; color: #A6B0BC; line-height: 1.6">you run one small server, want the panel to stay out of your RAM budget, and care most about safety and clear state.</p></div>
+<div style="padding: 22px; background: #101720; border: 1px solid #1D2730; border-radius: 14px"><h2 style="margin: 0; font-size: 18px">Pick Coolify if</h2><p style="margin: 8px 0 0; color: #A6B0BC; line-height: 1.6">you want hundreds of one-click templates, many servers and PR previews today, and have 2 GB or more to spare.</p></div>
+<div style="padding: 22px; background: #101720; border: 1px solid #1D2730; border-radius: 14px"><h2 style="margin: 0; font-size: 18px">Pick Dokploy if</h2><p style="margin: 8px 0 0; color: #A6B0BC; line-height: 1.6">you want Docker Swarm across nodes, a large template catalog and build servers, with a paid tier for SSO and audit logs.</p></div>
+</div>
+</section>
+
+<section style="max-width: 1100px; margin: 0 auto; padding: 24px 24px 24px">
+<div style="overflow-x: auto; border: 1px solid #1D2730; border-radius: 14px">
+<table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: 15px">
+<caption style="text-align: left; padding: 16px 20px; font-size: 14px; color: #A6B0BC; border-bottom: 1px solid #1D2730">Checked November 2026 against each project's docs and GitHub issues. Sources are listed below the table.</caption>
+<thead><tr style="background: #101720"><th scope="col" style="text-align: left; padding: 14px 20px; width: 28%; font-size: 14px; color: #A6B0BC; font-weight: 600">&nbsp;</th><th scope="col" style="text-align: left; padding: 14px 16px; font-size: 16px; box-shadow: inset 0 3px 0 #C8F36A">ServerDock</th><th scope="col" style="text-align: left; padding: 14px 16px; font-size: 16px">Coolify</th><th scope="col" style="text-align: left; padding: 14px 16px; font-size: 16px">Dokploy</th></tr></thead>
+<tbody>
+<tr><th scope="rowgroup" colspan="4" style="text-align: left; padding: 18px 20px 8px; font-size: 13px; color: #C8F36A; font-weight: 600">Footprint</th></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Minimum server</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">1 GB RAM</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">2 GB RAM, 2 CPU</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">2 GB RAM</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Panel memory when idle</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">54 MB <span style="color: #8A94A1">(our CI)</span></td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">310–670 MiB <span style="color: #8A94A1">(user reports)</span></td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">700 MB–1 GB <span style="color: #8A94A1">(user reports)</span></td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">What it runs</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">One Go binary, SQLite</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Laravel, Postgres, Redis</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Next.js, Postgres, Docker Swarm</td></tr>
+<tr><th scope="rowgroup" colspan="4" style="text-align: left; padding: 22px 20px 8px; font-size: 13px; color: #C8F36A; font-weight: 600">Deploying</th></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Git push, image, Compose</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Automatic HTTPS</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Rollback</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes, plus auto-rollback on a failed health check</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Databases with S3 backups</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">One-click templates</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730; color: #A6B0BC">– Not yet</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ 280+</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ 600+</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">PR preview deploys</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730; color: #A6B0BC">– Not yet</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Yes</td></tr>
+<tr><th scope="rowgroup" colspan="4" style="text-align: left; padding: 22px 20px 8px; font-size: 13px; color: #C8F36A; font-weight: 600">Servers and teams</th></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Multiple servers</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730; color: #A6B0BC">– Not yet (next phase)</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Over SSH</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Over SSH, Swarm</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Teams and roles</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730; color: #A6B0BC">– Not yet (planned, free)</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Free</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">◐ SSO, custom roles and audit logs are paid</td></tr>
+<tr><th scope="rowgroup" colspan="4" style="text-align: left; padding: 22px 20px 8px; font-size: 13px; color: #C8F36A; font-weight: 600">Safety and openness</th></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">How it controls servers</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Typed Docker API calls, no shell</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Shell commands over SSH as root</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Docker API and SSH commands</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">2FA and passkeys</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Both</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Both</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Both</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">AI access (MCP)</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">◐ Read-only, secrets removed</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Read and write</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ Read and write</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Licence</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730">AGPL-3.0, all of it</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Apache-2.0</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">Apache-2.0 core, some source-available parts</td></tr>
+<tr><th scope="row" style="text-align: left; padding: 12px 20px; border-top: 1px solid #1D2730; font-weight: 500">Hosted cloud option</th><td style="padding: 12px 16px; border-top: 1px solid #1D2730; color: #A6B0BC">– No</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ From $5 a month</td><td style="padding: 12px 16px; border-top: 1px solid #1D2730">✓ From $4.50 per server</td></tr>
+</tbody>
+</table>
+</div>
+<p style="margin: 14px 0 0; font-size: 14px; color: #8A94A1">✓ yes · ◐ partly · – no. <a href="#" style="color: #A6B0BC">Sources and method</a> · <a href="#" style="color: #A6B0BC">Report a mistake</a></p>
+</section>
+
+<section style="max-width: 1100px; margin: 0 auto; padding: 56px 24px 88px; text-align: center">
+<h2 style="margin: 0; font-size: clamp(28px, 3vw, 38px); letter-spacing: -0.02em">Try it on the server you already have.</h2>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 26px">
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; background: #C8F36A; color: #11170B; border-radius: 10px; font-weight: 700; text-decoration: none">Install ServerDock</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid #35424E; border-radius: 10px; font-weight: 600; text-decoration: none">Read the philosophy</a>
+</div>
+</section>
+
+<footer style="border-top: 1px solid #1D2730">
+<div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 36px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 32px; font-size: 15px">
+<div><p style="margin: 0; font-weight: 800; font-size: 17px">ServerDock</p><p style="margin: 8px 0 0; color: #8A94A1; line-height: 1.5">A small, safe, self-hosted server manager.</p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Product</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Features</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Roadmap</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">Changelog</a></p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Docs</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Install</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">First deploy</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">Backups</a></p></div>
+<div><p style="margin: 0 0 12px; font-weight: 600">Trust</p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Security model</a></p><p style="margin: 0 0 8px"><a href="#" style="color: #A6B0BC; text-decoration: none">Benchmarks</a></p><p style="margin: 0"><a href="#" style="color: #A6B0BC; text-decoration: none">GitHub</a></p></div>
+</div>
+<p style="max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; font-size: 14px; color: #8A94A1">AGPL-3.0 · Idle RAM figure from the CI benchmark.</p>
+</footer>
+
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2400}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

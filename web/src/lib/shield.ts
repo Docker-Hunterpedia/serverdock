@@ -4,6 +4,7 @@ import { runAction } from './api';
 import type { components } from './api-types';
 import { checkState } from './labels';
 import { absolute } from './time';
+import type { Mark } from './mark';
 
 type Schemas = components['schemas'];
 export type ShieldStatus = Schemas['ShieldStatusOutput'];
@@ -28,9 +29,12 @@ export const setHooksStrict = (strict: boolean) => runAction<Schemas['AccessSetH
 /** The glyph and word of a check state (unknown for anything else). */
 export { checkState };
 
-const COMMANDS = /(sudo serverdock doctor|sudo -u serverdock serverdock access reset --data \/var\/lib\/serverdock|sudo apt upgrade|apt list --upgradable|sudo ss -tlnp)/;
+const COMMANDS = /(sudo serverdock doctor|sudo -u serverdock serverdock access reset --data \/var\/lib\/serverdock|sudo apt upgrade|sudo reboot|apt list --upgradable|sudo ss -tlnp)/;
 /** A text in pieces: the commands in it are shown as code. */
 export const withCommands = (text: string): { text: string; code: boolean }[] => text.split(COMMANDS).map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text !== '');
+
+/** The guide link has this text everywhere it is shown. */
+export const GUIDE_TEXT = 'How to update the server safely (opens GitHub)';
 
 /** Only an https link from the server is ever used. */
 export const safeDocs = (u: string | undefined): string | undefined => (u && u.startsWith('https://') ? u : undefined);
@@ -48,7 +52,7 @@ export function clock(iso: string): string {
 }
 
 /** The summary line of the Overview card. */
-export function summary(s: ShieldStatus): { symbol: string; word: string; text: string } {
+export function summary(s: ShieldStatus): Mark & { text: string } {
 	const bad = s.checks.filter((c) => c.state === 'warning' || c.state === 'problem').length;
 	const unknown = s.checks.filter((c) => c.state !== 'ok' && c.state !== 'warning' && c.state !== 'problem').length;
 	if (bad > 0) return { ...checkState('warning'), text: `${bad} of ${s.checks.length} host checks ${bad === 1 ? 'needs' : 'need'} attention.` };
@@ -60,9 +64,9 @@ export function summary(s: ShieldStatus): { symbol: string; word: string; text: 
 const SOURCES: Record<string, string> = { host_check: 'Host check', sign_in_surge: 'Failed sign-ins', allowlist_reverted: 'Allowlist reverted', allowlist_reset: 'Allowlist reset', protection_weakened: 'Protection weakened' };
 
 /** The honest state lines of the ShieldDock page (plan 0018 E7, Phase 1): each a glyph and a word, never "working" when it is not. */
-export function stateLines(s: ShieldStatus): { symbol: string; text: string }[] {
+export function stateLines(s: ShieldStatus): (Omit<Mark, 'word'> & { text: string })[] {
 	const a = s.access;
-	const out = [
+	const out: (Omit<Mark, 'word'> & { text: string })[] = [
 		a.unreadable
 			? { symbol: '✕', text: 'Unreadable: only an SSH tunnel reaches the panel.' }
 			: a.pending
@@ -71,9 +75,9 @@ export function stateLines(s: ShieldStatus): { symbol: string; text: string }[] 
 					? { symbol: '●', text: `On: ${a.entries} ${a.entries === 1 ? 'address range' : 'address ranges'} may reach the panel.` }
 					: { symbol: '○', text: 'Off: every address can reach the sign-in page.' }
 	];
-	if (!s.alerts_delivered) out.push({ symbol: '▲', text: 'Alerts show here only: no notification channel is set up.' });
+	if (!s.alerts_delivered) out.push({ icon: 'warn', text: 'Alerts show here only: no notification channel is set up.' });
 	if (s.app_protection === 'not_available') out.push({ symbol: '○', text: 'App protection: not available yet; ShieldDock does not filter app traffic.' });
-	for (const x of s.alerts) out.push({ symbol: x.needs_action ? '▲' : '○', text: `${SOURCES[x.source] ?? x.source}: ${x.title}${x.needs_action ? '' : ' (handled)'}` });
+	for (const x of s.alerts) out.push({ icon: x.needs_action ? 'warn' : 'ok', text: `${SOURCES[x.source] ?? x.source}: ${x.title}${x.needs_action ? '' : ' (handled)'}` });
 	return out;
 }
 

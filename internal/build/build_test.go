@@ -183,17 +183,30 @@ type fakeDocker struct {
 	loadErr     error
 	loadedBytes int
 	hasReserved bool
-	created     dockerapi.BuilderSpec
-	createErr   error  // BuilderCreate fails with it
-	notReady    bool   // buildctl debug never answers
-	exitOnStart bool   // the container stops right after it starts
-	logs        string // the container's output
-	logsSince   time.Time
-	startedAt   time.Time // State.StartedAt
-	blockBuild  chan struct{}
-	dieOnBuild  bool // the build stops the container (buildkitd killed)
-	oomKilled   bool // State.OOMKilled
-	exitCode    int  // State.ExitCode
+	// imagesRemoved are the ids ImageRemove was asked for.
+	imagesRemoved []string
+	created       dockerapi.BuilderSpec
+	createErr     error  // BuilderCreate fails with it
+	notReady      bool   // buildctl debug never answers
+	exitOnStart   bool   // the container stops right after it starts
+	logs          string // the container's output
+	logsSince     time.Time
+	startedAt     time.Time // State.StartedAt
+	blockBuild    chan struct{}
+	dieOnBuild    bool // the build stops the container (buildkitd killed)
+	oomKilled     bool // State.OOMKilled
+	exitCode      int  // State.ExitCode
+
+	// Plan 0019 (ClearCache): the cache volume.
+	volExists   bool
+	volLabeled  bool  // carries the builder label
+	volInUse    bool  // VolumeRemove answers conflict
+	volRemoved  int   // VolumeRemove calls that removed it
+	volDeadline bool  // the last VolumeRemove had a deadline
+	volCalls    int   // VolumeRemove calls
+	volErr      error // VolumeRemove fails with it
+	stopErr     error // Stop fails with it
+	removeErr   error // BuilderRemove fails with it
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -228,6 +241,9 @@ func (f *fakeDocker) LogsSince(ctx context.Context, id string, tail int, since t
 func (f *fakeDocker) BuilderRemove(ctx context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeErr != nil {
+		return f.removeErr
+	}
 	f.removes++
 	f.exists, f.running = false, false
 	return nil
@@ -242,6 +258,9 @@ func (f *fakeDocker) ContainerStart(ctx context.Context, id string) error {
 func (f *fakeDocker) Stop(ctx context.Context, id string, g int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stopErr != nil {
+		return f.stopErr
+	}
 	f.stops++
 	f.running = false
 	return nil
@@ -250,13 +269,63 @@ func (f *fakeDocker) BuildNetworkEnsure(ctx context.Context, n string, l map[str
 	return nil
 }
 func (f *fakeDocker) VolumeCreate(ctx context.Context, n string, l map[string]string) (dockerapi.VolumeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volExists, f.volLabeled = true, true
 	return dockerapi.VolumeInfo{}, nil
+}
+func (f *fakeDocker) VolumeInspect(ctx context.Context, n string) (dockerapi.VolumeInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.volExists {
+		return dockerapi.VolumeInfo{}, dockerapi.ErrNotFound
+	}
+	if f.volLabeled {
+		return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{LabelBuilder: "inst"}}, nil
+	}
+	return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{}}, nil
+}
+func (f *fakeDocker) VolumeRemove(ctx context.Context, n string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volCalls++
+	_, f.volDeadline = ctx.Deadline()
+	switch {
+	case f.volErr != nil:
+		return f.volErr
+	case f.volInUse:
+		return dockerapi.ErrConflict
+	case !f.volExists:
+		return dockerapi.ErrNotFound
+	}
+	f.volExists = false
+	f.volRemoved++
+	return nil
 }
 func (f *fakeDocker) ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error) {
 	if ref == BuildKitImage {
 		return dockerapi.ImageInfo{ID: "sha256:bk"}, nil
 	}
 	return dockerapi.ImageInfo{ID: "sha256:built", HasReservedLabel: f.hasReserved}, nil
+}
+func (f *fakeDocker) ImageRemove(ctx context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.imagesRemoved = append(f.imagesRemoved, id)
+	return nil
+}
+
+// prunes counts the cache trims the builder ran.
+func (f *fakeDocker) prunes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, a := range f.execs {
+		if len(a) > 3 && a[3] == "prune" {
+			n++
+		}
+	}
+	return n
 }
 func (f *fakeDocker) ImagePullAuth(ctx context.Context, ref, auth string, p func(dockerapi.PullProgress)) error {
 	return nil
@@ -806,5 +875,50 @@ func TestBuilderNotReadyRedactsAndReadsOnlySinceTheLastStart(t *testing.T) {
 	}
 	if !f.logsSince.Equal(start) {
 		t.Fatalf("logs read since %v, want the last start %v", f.logsSince, start)
+	}
+}
+
+// Plan 0026 D: a build refused for a reserved label after its load removes the image by
+// id (never forced: the client has no force argument).
+func TestReservedLabelImageIsRemoved(t *testing.T) {
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), hasReserved: true}
+	_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
+	if err == nil || len(f.imagesRemoved) != 1 || f.imagesRemoved[0] != "sha256:built" {
+		t.Fatalf("%v removed %v", err, f.imagesRemoved)
+	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
+	if _, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil || len(f.imagesRemoved) != 0 {
+		t.Fatalf("a good build removed %v (%v)", f.imagesRemoved, err)
+	}
+}
+
+// Plan 0026 D: a failed build trims the cache when the builder still runs, but not after
+// an out-of-memory stop, an OOM in the log, or a cancel.
+func TestFailedBuildTrimsTheCache(t *testing.T) {
+	run := func(f *fakeDocker, ctx context.Context) *Failure {
+		_, err := newTestBuilder(f, netpolicy.Policy{}).Run(ctx, req(t), NewLogBuffer(nil), nil)
+		var bf *Failure
+		if !errors.As(err, &bf) {
+			t.Fatalf("%v", err)
+		}
+		return bf
+	}
+	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile\n"}
+	if bf := run(f, context.Background()); bf.Code != CodeBuild || f.prunes() != 1 {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
+	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "exit code: 137\n"}
+	if bf := run(f, context.Background()); bf.Code != CodeOOM || f.prunes() != 0 {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
+	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "rpc error: code = Unavailable EOF\n", dieOnBuild: true, oomKilled: true, exitCode: 137}
+	if bf := run(f, context.Background()); bf.Code != CodeOOM || f.prunes() != 0 {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
+	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", blockBuild: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if bf := run(f, ctx); bf.Code != CodeCancelled || f.prunes() != 0 {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
 	}
 }

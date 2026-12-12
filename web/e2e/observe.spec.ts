@@ -54,15 +54,16 @@ test('notifications: channels, add a webhook, send a test, recent alerts; axe', 
 	await expectNoAxeViolations(page, 'notifications, empty');
 
 	await page.getByRole('button', { name: 'Add channel' }).click();
-	await expect(page.getByRole('heading', { name: 'Add a channel' })).toBeFocused();
-	await page.getByRole('button', { name: 'Add channel' }).last().click(); // submit with nothing typed
-	await expect(page.getByRole('alert').filter({ hasText: 'problems. Nothing was saved.' })).toBeFocused();
+	const add = page.getByRole('dialog', { name: 'Add a channel' });
+	await expect(add).toBeVisible();
+	await add.getByRole('button', { name: 'Add channel' }).click(); // submit with nothing typed
+	await expect(add.getByRole('alert').filter({ hasText: 'problems. Nothing was saved.' })).toBeFocused();
 	expect(setBody).toBeUndefined();
-	await page.getByLabel('Name', { exact: true }).fill('ops');
-	await page.getByLabel('Webhook URL').fill('https://hooks.example.com/x/secret');
-	await page.getByLabel('Signing key').fill('a-long-signing-key-1234');
+	await add.getByLabel('Name', { exact: true }).fill('ops');
+	await add.getByLabel('Webhook URL').fill('https://hooks.example.com/x/secret');
+	await add.getByLabel('Signing key').fill('a-long-signing-key-1234');
 	await expectNoAxeViolations(page, 'notifications, add form');
-	await page.getByRole('button', { name: 'Add channel' }).last().click();
+	await add.getByRole('button', { name: 'Add channel' }).click();
 	await expect(page.getByText('Added ops.')).toBeVisible();
 	expect(setBody).toMatchObject({ name: 'ops', kind: 'webhook', url: 'https://hooks.example.com/x/secret', signing_key: 'a-long-signing-key-1234' });
 	const table = page.getByTestId('channels');
@@ -121,20 +122,20 @@ const PREVIEW = {
 	images: [{ id: 'sha256:' + 'a'.repeat(64), refs: ['shop/api:v1'], size: 52428800, created: '2026-11-01T10:00:00Z' }],
 	images_bytes: 52428800,
 	kept: 4,
-	build_cache_bytes: 1048576,
-	build_cache_known: true,
-	summary: '1 old image, up to 50 MiB; build cache unused for a day: 1 MiB would be removed.'
+	summary: '1 old image, up to 50 MiB would be removed.'
 };
-const HK = { auto_cleanup: true, update_check: true, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
+const DISK_UNREAD = { sampled_at: '2026-12-11T10:53:00Z', complete: true, rows: [], other: { unknown_reason: 'Not worked out: the disk could not be read' } };
+const HK = { auto_cleanup: true, update_check: true, auto_update: { policies: 0, paused: 0, due: 0 }, last_run_ok: true, schedule: 'Once a day, about an hour after the server starts and then every 24 hours' };
 
 test('housekeeping: preview, clean up with a typed confirmation, settings; axe', async ({ page, server, admin }) => {
 	let confirm: string | null = null;
 	let setBody: Record<string, unknown> | undefined;
 	await mockAction(page, 'housekeeping.status', HK);
 	await mockAction(page, 'cleanup.preview', PREVIEW);
+	await mockAction(page, 'housekeeping.disk', DISK_UNREAD);
 	await page.route('**/api/v1/actions/cleanup.run', (r) => {
 		confirm = r.request().headers()['sd-confirm'] ?? null;
-		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image removed (up to 50 MiB); build cache: 1 MiB reclaimed.' } }) });
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { ...PREVIEW, summary: '1 image removed (up to 50 MiB).' } }) });
 	});
 	await page.route('**/api/v1/actions/housekeeping.set', (r) => {
 		setBody = r.request().postDataJSON();
@@ -154,7 +155,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 	await expectNoAxeViolations(page, 'housekeeping, confirm dialog');
 	await dlg.getByLabel('Type images to confirm').fill('images');
 	await dlg.getByRole('button', { name: 'Clean up' }).click();
-	await expect(page.getByText('Done: 1 image removed (up to 50 MiB); build cache: 1 MiB reclaimed.')).toBeVisible();
+	await expect(page.getByText('Done: 1 image removed (up to 50 MiB).')).toBeVisible();
 	expect(confirm).toBe('images');
 	await page.getByLabel('Clean up the disk automatically').uncheck();
 	await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -165,6 +166,7 @@ test('housekeeping: preview, clean up with a typed confirmation, settings; axe',
 test('housekeeping: a preview that cannot be read says unknown, never 0', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	await mockAction(page, 'housekeeping.status', HK);
+	await mockAction(page, 'housekeeping.disk', DISK_UNREAD);
 	await mockAction(page, 'cleanup.preview', { error: { code: 'unavailable', message: 'the image list could not be read from Docker', request_id: 'r' } }, 503);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/housekeeping`);
@@ -264,8 +266,9 @@ test('notifications: saving asks for a fresh code, says it may take 10 s, and a 
 	await expect(page.getByRole('status').first()).toContainText('10 seconds');
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Confirm' }).click();
-	await expect(page.getByRole('alert')).toContainText('changed meanwhile');
-	await expect(page.getByRole('alert')).toContainText('Nothing was changed.');
+	const edit = page.getByRole('dialog', { name: 'Edit ops' });
+	await expect(edit.getByRole('alert')).toContainText('changed meanwhile');
+	await expect(edit.getByRole('alert')).toContainText('Nothing was changed.');
 });
 
 test('notifications: deleting a channel asks for a fresh code and says it may take 10 s', async ({ page, server, admin }) => {

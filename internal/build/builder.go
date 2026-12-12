@@ -27,11 +27,15 @@ type Docker interface {
 	BuildNetworkEnsure(ctx context.Context, name string, labels map[string]string) error
 	VolumeCreate(ctx context.Context, name string, labels map[string]string) (dockerapi.VolumeInfo, error)
 	ImageInspect(ctx context.Context, ref string) (dockerapi.ImageInfo, error)
+	// ImageRemove removes an image by id and never forces (a build refused after its load).
+	ImageRemove(ctx context.Context, id string) error
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
 	ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error)
 	LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error
+	VolumeInspect(ctx context.Context, name string) (dockerapi.VolumeInfo, error)
+	VolumeRemove(ctx context.Context, name string) error
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -95,7 +99,10 @@ func New(cfg Config) *Builder {
 
 func (b *Builder) name() string    { return "serverdock-buildkit-" + short(b.cfg.Instance) }
 func (b *Builder) network() string { return "serverdock-build-" + short(b.cfg.Instance) }
-func (b *Builder) volume() string  { return "serverdock-buildkit-cache-" + short(b.cfg.Instance) }
+func (b *Builder) volume() string  { return CacheVolumeName(b.cfg.Instance) }
+
+// CacheVolumeName is the name of the BuildKit cache volume of the install with this id.
+func CacheVolumeName(instance string) string { return "serverdock-buildkit-cache-" + short(instance) }
 
 func short(id string) string {
 	if len(id) > 12 {
@@ -133,23 +140,28 @@ func (b *Builder) Sweep(ctx context.Context) {
 	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance {
 		return
 	}
-	b.retire(ctx, info)
+	if err := b.retire(ctx, info); err != nil {
+		b.cfg.Log.Warn(err.Error())
+	}
 }
 
 // retire stops the BuildKit container gracefully and removes it (the cache is in its
 // own volume, which stays; the next build creates the container again). buildkitd
 // exits with code 1 on SIGTERM, so a container that was only stopped would show as
 // "Exited (1)" in docker ps as if it had failed; removed, nothing is left to misread.
-func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) {
+//
+// It returns what went wrong, cleaned: stopIdle and Sweep log it and go on, ClearCache
+// refuses to touch the cache volume (plan 0019 R9).
+func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) error {
 	if info.State.Running {
 		if err := b.cfg.Docker.Stop(ctx, info.ID, 10); err != nil {
-			b.cfg.Log.Warn("the idle BuildKit container could not be stopped", "err", agent.CleanText(err.Error(), 200))
-			return
+			return errors.New("the idle BuildKit container could not be stopped: " + agent.CleanText(err.Error(), 200))
 		}
 	}
 	if err := b.cfg.Docker.BuilderRemove(ctx, info.ID); err != nil {
-		b.cfg.Log.Warn("the stopped BuildKit container could not be removed (the next build reuses it)", "err", agent.CleanText(err.Error(), 200))
+		return errors.New("the stopped BuildKit container could not be removed (the next build reuses it): " + agent.CleanText(err.Error(), 200))
 	}
+	return nil
 }
 
 // acquire makes sure the BuildKit container runs with the current settings and
@@ -200,7 +212,9 @@ func (b *Builder) stopIdle() {
 	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance {
 		return
 	}
-	b.retire(ctx, info)
+	if err := b.retire(ctx, info); err != nil {
+		b.cfg.Log.Warn(err.Error())
+	}
 }
 
 // IdleArmed reports whether the idle stop is armed (tests and the footprint check).
@@ -507,4 +521,78 @@ func (l *limitWriter) Write(p []byte) (int, error) {
 	l.n -= len(p)
 	_, err := l.w.Write(p)
 	return n, err
+}
+
+// clearCacheRemoveBound bounds the volume removal of ClearCache.
+const clearCacheRemoveBound = 5 * time.Minute
+
+// ErrBuildActive is ClearCache while a build runs.
+var ErrBuildActive = errors.New("a build is running; try again when it ends")
+
+// CacheError is a ClearCache refusal: Conflict (the volume is in use, or is not ServerDock's)
+// or Docker could not do it (a 503). Msg is cleaned and safe to show.
+type CacheError struct {
+	Conflict bool
+	Msg      string
+}
+
+func (e *CacheError) Error() string { return e.Msg }
+
+// ClearCache empties ServerDock's BuildKit cache (plan 0019 D10): it retires the BuildKit
+// container, then removes the cache volume, never forced and only after the volume's
+// builder label is checked. It is refused while a build runs. removed is false when there
+// was no cache volume (nothing to empty: not an error). A volume that is still in use is
+// a conflict, never reported as success. A build that comes after takes b.mu when this
+// returns and creates the volume again.
+func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active > 0 {
+		return false, ErrBuildActive
+	}
+	if b.idle != nil {
+		b.idle.Stop()
+		b.idle = nil
+	}
+	// No later call may reuse the id of a container that is about to be removed.
+	b.id = ""
+	d := b.cfg.Docker
+	info, ierr := d.ContainerInspect(ctx, b.name())
+	switch {
+	case ierr == nil && info.Labels[LabelBuilder] == b.cfg.Instance:
+		if rerr := b.retire(ctx, info); rerr != nil {
+			b.cfg.Log.Warn("clear cache: " + rerr.Error())
+			return false, &CacheError{Msg: "the BuildKit container could not be stopped or removed, so the cache was not touched"}
+		}
+	case ierr == nil:
+		// A container with that name that is not ServerDock's builder: left alone.
+	case !errors.Is(ierr, dockerapi.ErrNotFound):
+		b.cfg.Log.Warn("clear cache: the BuildKit container could not be inspected", "err", agent.CleanText(ierr.Error(), 200))
+		return false, &CacheError{Msg: "Docker could not be asked about the BuildKit container, so the cache was not touched"}
+	}
+	vol := b.volume()
+	vi, verr := d.VolumeInspect(ctx, vol)
+	switch {
+	case errors.Is(verr, dockerapi.ErrNotFound):
+		return false, nil
+	case verr != nil:
+		b.cfg.Log.Warn("clear cache: the volume could not be inspected", "err", agent.CleanText(verr.Error(), 200))
+		return false, &CacheError{Msg: "Docker could not be asked about the build cache volume"}
+	case vi.LabelsDropped || vi.Labels[LabelBuilder] != b.cfg.Instance:
+		return false, &CacheError{Conflict: true, Msg: "the volume " + vol + " exists but is not ServerDock's build cache, so it was not removed"}
+	}
+	// A big cache can take minutes to delete, but never forever: an explicit bound.
+	rctx, cancel := context.WithTimeout(ctx, clearCacheRemoveBound)
+	defer cancel()
+	switch rerr := d.VolumeRemove(rctx, vol); {
+	case rerr == nil:
+		return true, nil
+	case errors.Is(rerr, dockerapi.ErrNotFound):
+		return false, nil
+	case errors.Is(rerr, dockerapi.ErrConflict):
+		return false, &CacheError{Conflict: true, Msg: "Docker kept the build cache volume: a container still uses it. Nothing was removed."}
+	default:
+		b.cfg.Log.Warn("clear cache: the volume could not be removed", "err", agent.CleanText(rerr.Error(), 200))
+		return false, &CacheError{Msg: "Docker could not remove the build cache volume, or did not answer in time: the cache may or may not be gone"}
+	}
 }

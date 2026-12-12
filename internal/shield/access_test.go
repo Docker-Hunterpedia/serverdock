@@ -252,10 +252,13 @@ func TestAllowlistRevertAlerts(t *testing.T) {
 		t.Fatalf("episode: %+v", ep)
 	}
 	waitFor(t, func() bool { return countAction(r.aud.actions(), "access.reverted") == 1 })
+	// The two audit rows are written by the same background step in no fixed order: wait for
+	// the alert row too, then check below that three requests opened it once only.
+	waitFor(t, func() bool { return countAction(r.aud.actions(), "shield.alert_opened") >= 1 })
+	waitFor(t, func() bool { return r.acc.cur.Load() == nil })
 	if n := countAction(r.aud.actions(), "shield.alert_opened"); n != 1 {
 		t.Fatalf("alert opened %d times", n)
 	}
-	waitFor(t, func() bool { return r.acc.cur.Load() == nil })
 	var n int
 	_ = r.st.R.QueryRow(`SELECT count(*) FROM meta WHERE key = ?`, MetaPanelAccess).Scan(&n)
 	if n != 0 {

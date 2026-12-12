@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-update policy (plan 0021 D15) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+code{font-family:var(--mono);font-size:12.5px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.page-h{max-width:1240px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:90ch}
+.state{max-width:1240px;margin:0 auto 8px;font-size:17px}
+.pair{display:flex;gap:24px;flex-wrap:wrap;max-width:1240px;margin:0 auto 32px;align-items:flex-start}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin-bottom:6px}
+.frame{width:600px;max-width:100%;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden;padding:22px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.card-h{padding:16px 18px 6px}.card-h h2{font-size:16px}
+.card-b{padding:4px 18px 18px;font-size:14px}
+.status{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;margin:0 0 14px;border:1px solid var(--line2);border-radius:10px;background:var(--soft)}
+.status.warn{border:2px solid var(--text)}
+.status .g{flex:none;width:1.1em;text-align:center}
+fieldset{border:0;margin:0 0 14px}
+legend{font-weight:600;font-size:14px;margin-bottom:4px}
+.choice{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:10px 0 6px;border-top:1px solid var(--line);cursor:pointer}
+.choice:first-of-type{border-top:0}
+.choice input{width:20px;height:20px;margin:1px 0 0;accent-color:var(--text);flex:none}
+.choice b{font-weight:600}
+.choice .hint{display:block}
+.hint{color:var(--faint);font-size:13px}
+.field{display:grid;gap:5px;margin:0 0 10px}
+.field label{font-weight:600;font-size:14px}
+.in{font:14px var(--sans);color:var(--text);background:var(--surface);min-height:44px;padding:0 12px;border:1px solid var(--field);border-radius:9px;width:100%}
+.indent{margin:2px 0 6px 30px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:0 12px}
+.ro{margin:0 0 14px;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.ro b{display:block;font-size:14px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font:600 14px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text)}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+p+p{margin-top:8px}
+.dialog{margin-top:16px;background:var(--surface);border:2px solid var(--text);border-radius:14px;padding:18px}
+.dialog h3{font-size:16px;margin-bottom:8px}
+.dialog .choice{border-top:0}
+.scrim{font-size:12px;color:var(--faint);margin:14px 0 0}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{text-align:left;font-weight:600;padding:8px 8px 8px 0;border-bottom:1px solid var(--line2);vertical-align:bottom}
+td{padding:9px 8px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.badge{display:inline-block;border:1px solid var(--text);border-radius:999px;padding:1px 9px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.quiet{color:var(--faint)}
+.wide{width:1240px}
+.note{max-width:1240px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Auto-update policy: Service › Settings and Settings › Housekeeping</h1>
+  <p>Plan 0021 D15, step 0. <b>Preview only, not built.</b> The "Auto-update" card sits below the "Service settings" form on Service › Settings (<code>/services/shop/api/settings</code>). Light and dark are shown side by side. Sample data: <code>shop/api</code> runs <code>ghcr.io/acme/api:1.2.3</code>, and its project has one database, <code>shop/db</code>.</p>
+</div>
+
+<!-- ============ State 1: off ============ -->
+<h2 class="state">State: off</h2>
+<div class="pair">
+  <div>
+    <p class="tag">Light</p>
+    <div class="frame light">
+      <section class="card" aria-labelledby="l1-h">
+        <div class="card-h"><h2 id="l1-h">Auto-update</h2></div>
+        <div class="card-b">
+          <p class="status"><span class="g" aria-hidden="true">○</span><span><b>Auto-update: off.</b> ServerDock tells you when a newer image is published, and you deploy it.</span></p>
+          <p class="hint">When it is on, ServerDock installs patch or minor updates of <code>ghcr.io/acme/api</code> by itself, never a new major version. It backs up first, checks the new version's health, and rolls back and stops if it fails.</p>
+          <p style="margin-top:14px"><button class="btn primary" type="button">Turn on auto-update…</button></p>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d1-h">
+        <div class="card-h"><h2 id="d1-h">Auto-update</h2></div>
+        <div class="card-b">
+          <p class="status"><span class="g" aria-hidden="true">○</span><span><b>Auto-update: off.</b> ServerDock tells you when a newer image is published, and you deploy it.</span></p>
+          <p class="hint">When it is on, ServerDock installs patch or minor updates of <code>ghcr.io/acme/api</code> by itself, never a new major version. It backs up first, checks the new version's health, and rolls back and stops if it fails.</p>
+          <p style="margin-top:14px"><button class="btn primary" type="button">Turn on auto-update…</button></p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ State 2: on ============ -->
+<h2 class="state">State: on (patch, 03:00–05:00 UTC), last update succeeded</h2>
+<div class="pair">
+  <div>
+    <p class="tag">Light</p>
+    <div class="frame light">
+      <section class="card" aria-labelledby="l2-h">
+        <div class="card-h"><h2 id="l2-h">Auto-update</h2></div>
+        <div class="card-b">
+          <p class="status"><span class="g" aria-hidden="true">●</span><span><b>Auto-update: patch, 03:00–05:00 UTC</b> · last: 1.2.3 → 1.2.4 succeeded (<time datetime="2026-12-10T03:02:00Z">Dec 10, 03:02</time>)</span></p>
+          <form>
+            <fieldset>
+              <legend>What to update</legend>
+              <label class="choice"><input type="radio" name="l2lv" checked><span><b>Patch updates (1.2.3 → 1.2.4)</b><span class="hint">Recommended. Bug and security fixes of the same minor version, and new builds of the same tag.</span></span></label>
+              <label class="choice"><input type="radio" name="l2lv"><span><b>Minor and patch updates (1.2.3 → 1.3.0)</b><span class="hint">Also new features within version 1. Never 2.0.</span></span></label>
+            </fieldset>
+            <fieldset>
+              <legend>When</legend>
+              <label class="choice"><input type="radio" name="l2w"><span><b>Any time</b><span class="hint">Right after the daily check.</span></span></label>
+              <label class="choice"><input type="radio" name="l2w" checked><span><b>Only between</b></span></label>
+              <div class="indent row3">
+                <div class="field"><label for="l2-from">From</label><input class="in" id="l2-from" type="time" value="03:00" aria-describedby="l2-wh"></div>
+                <div class="field"><label for="l2-to">To</label><input class="in" id="l2-to" type="time" value="05:00" aria-describedby="l2-wh"></div>
+                <div class="field"><label for="l2-tz">Time zone</label><select class="in" id="l2-tz"><option>UTC</option></select></div>
+              </div>
+              <p class="hint indent" id="l2-wh">Updates start inside this window. A database is backed up first, which can take a few minutes.</p>
+            </fieldset>
+            <div class="ro"><b>Before each update</b>ServerDock backs up <code>shop/db</code> first and checks the backup.</div>
+            <label class="choice" style="border-top:0"><input type="checkbox"><span><b>Tell me when an update succeeds</b><span class="hint">Off: success is sent as a silent notification. Failures and rollbacks are always sent as loud alerts.</span></span></label>
+            <div class="actions" style="margin-top:10px"><button class="btn primary" type="button">Save auto-update</button><button class="btn" type="button">Turn off</button></div>
+            <p class="hint" style="margin-top:8px">Saving asks for a fresh two-factor code. Turning off does not.</p>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d2-h">
+        <div class="card-h"><h2 id="d2-h">Auto-update</h2></div>
+        <div class="card-b">
+          <p class="status"><span class="g" aria-hidden="true">●</span><span><b>Auto-update: patch, 03:00–05:00 UTC</b> · last: 1.2.3 → 1.2.4 succeeded (<time datetime="2026-12-10T03:02:00Z">Dec 10, 03:02</time>)</span></p>
+          <form>
+            <fieldset>
+              <legend>What to update</legend>
+              <label class="choice"><input type="radio" name="d2lv" checked><span><b>Patch updates (1.2.3 → 1.2.4)</b><span class="hint">Recommended. Bug and security fixes of the same minor version, and new builds of the same tag.</span></span></label>
+              <label class="choice"><input type="radio" name="d2lv"><span><b>Minor and patch updates (1.2.3 → 1.3.0)</b><span class="hint">Also new features within version 1. Never 2.0.</span></span></label>
+            </fieldset>
+            <fieldset>
+              <legend>When</legend>
+              <label class="choice"><input type="radio" name="d2w"><span><b>Any time</b><span class="hint">Right after the daily check.</span></span></label>
+              <label class="choice"><input type="radio" name="d2w" checked><span><b>Only between</b></span></label>
+              <div class="indent row3">
+                <div class="field"><label for="d2-from">From</label><input class="in" id="d2-from" type="time" value="03:00" aria-describedby="d2-wh"></div>
+                <div class="field"><label for="d2-to">To</label><input class="in" id="d2-to" type="time" value="05:00" aria-describedby="d2-wh"></div>
+                <div class="field"><label for="d2-tz">Time zone</label><select class="in" id="d2-tz"><option>UTC</option></select></div>
+              </div>
+              <p class="hint indent" id="d2-wh">Updates start inside this window. A database is backed up first, which can take a few minutes.</p>
+            </fieldset>
+            <div class="ro"><b>Before each update</b>ServerDock backs up <code>shop/db</code> first and checks the backup.</div>
+            <label class="choice" style="border-top:0"><input type="checkbox"><span><b>Tell me when an update succeeds</b><span class="hint">Off: success is sent as a silent notification. Failures and rollbacks are always sent as loud alerts.</span></span></label>
+            <div class="actions" style="margin-top:10px"><button class="btn primary" type="button">Save auto-update</button><button class="btn" type="button">Turn off</button></div>
+            <p class="hint" style="margin-top:8px">Saving asks for a fresh two-factor code. Turning off does not.</p>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ State 3: paused ============ -->
+<h2 class="state">State: paused after a failed update, with the Resume dialog open</h2>
+<div class="pair">
+  <div>
+    <p class="tag">Light</p>
+    <div class="frame light">
+      <section class="card" aria-labelledby="l3-h">
+        <div class="card-h"><h2 id="l3-h">Auto-update</h2></div>
+        <div class="card-b">
+          <div class="status warn"><span class="g" aria-hidden="true">▲</span><div><p><b>Auto-update paused.</b> 1.2.5 did not pass its health check and was rolled back (<time datetime="2026-12-11T03:04:00Z">Dec 11, 03:04</time>). 1.2.4 is serving.</p><p>ServerDock does not try again until you resume it. <a href="#">See deploy #18</a></p></div></div>
+          <p class="hint">Policy: patch, 03:00–05:00 UTC. Waiting: 1.2.6 (found Dec 11).</p>
+          <div class="actions" style="margin-top:12px"><button class="btn primary" type="button">Resume…</button><button class="btn" type="button">Turn off</button></div>
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="l3-dh">
+            <h3 id="l3-dh">Resume auto-update for shop/api?</h3>
+            <p>1.2.5 was rolled back on Dec 11 because it did not pass its health check.</p>
+            <label class="choice"><input type="checkbox" checked><span><b>Don't try 1.2.5 again</b><span class="hint">Only newer versions, such as 1.2.6, are installed.</span></span></label>
+            <p class="hint">You confirm with a fresh two-factor code. Recorded in the audit log.</p>
+            <div class="actions" style="margin-top:12px"><button class="btn" type="button" autofocus>Cancel</button><button class="btn primary" type="button">Resume auto-update</button></div>
+          </div>
+          <p class="scrim">The dialog is drawn inline here; in the panel it is modal and Cancel has default focus.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d3-h">
+        <div class="card-h"><h2 id="d3-h">Auto-update</h2></div>
+        <div class="card-b">
+          <div class="status warn"><span class="g" aria-hidden="true">▲</span><div><p><b>Auto-update paused.</b> 1.2.5 did not pass its health check and was rolled back (<time datetime="2026-12-11T03:04:00Z">Dec 11, 03:04</time>). 1.2.4 is serving.</p><p>ServerDock does not try again until you resume it. <a href="#">See deploy #18</a></p></div></div>
+          <p class="hint">Policy: patch, 03:00–05:00 UTC. Waiting: 1.2.6 (found Dec 11).</p>
+          <div class="actions" style="margin-top:12px"><button class="btn primary" type="button">Resume…</button><button class="btn" type="button">Turn off</button></div>
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d3-dh">
+            <h3 id="d3-dh">Resume auto-update for shop/api?</h3>
+            <p>1.2.5 was rolled back on Dec 11 because it did not pass its health check.</p>
+            <label class="choice"><input type="checkbox" checked><span><b>Don't try 1.2.5 again</b><span class="hint">Only newer versions, such as 1.2.6, are installed.</span></span></label>
+            <p class="hint">You confirm with a fresh two-factor code. Recorded in the audit log.</p>
+            <div class="actions" style="margin-top:12px"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Resume auto-update</button></div>
+          </div>
+          <p class="scrim">The dialog is drawn inline here; in the panel it is modal and Cancel has default focus.</p>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ============ State 4: Housekeeping list ============ -->
+<h2 class="state">State: Settings › Housekeeping, "Automatic updates" list (desktop)</h2>
+<div class="pair">
+  <div>
+    <p class="tag">Light</p>
+    <div class="frame light wide">
+      <section class="card" aria-labelledby="l4-h">
+        <div class="card-h"><h2 id="l4-h">Automatic updates</h2></div>
+        <div class="card-b">
+          <p class="hint" style="margin-bottom:10px">Services with an auto-update policy or a newer image. ServerDock updates an app by itself only when you turn on auto-update for it.</p>
+          <table>
+            <caption class="hint" style="text-align:left;caption-side:top;padding-bottom:6px">From the daily check on <time datetime="2026-12-11T14:10:00Z">Dec 11, 14:10 UTC</time>.</caption>
+            <thead><tr><th scope="col">Service</th><th scope="col">Policy</th><th scope="col">Pending</th><th scope="col">Last result</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              <tr><td><a href="#">shop/web</a></td><td>Patch · 03:00–05:00 UTC</td><td>1.8.2, due Dec 12, 03:00 UTC</td><td><span aria-hidden="true">●</span> 1.8.0 → 1.8.1 succeeded (Dec 9)</td><td><span class="badge"><span aria-hidden="true">●</span> On</span></td></tr>
+              <tr><td><a href="#">shop/api</a></td><td>Patch · 03:00–05:00 UTC</td><td>1.2.6, waiting for you</td><td><span aria-hidden="true">▲</span> 1.2.5 rolled back (Dec 11)</td><td><span class="badge"><span aria-hidden="true">▲</span> Paused</span></td></tr>
+              <tr><td><a href="#">shop/db</a></td><td>Minor · any time</td><td>17.3, settling until Dec 12, 14:10 UTC</td><td class="quiet">None yet</td><td><span class="badge"><span aria-hidden="true">●</span> On</span></td></tr>
+              <tr><td><a href="#">blog/app</a></td><td class="quiet">Not available</td><td>New image of <code>latest</code> is published</td><td class="quiet">—</td><td><span class="badge"><span aria-hidden="true">○</span> Needs a version tag</span><br><span class="hint">Auto-update needs a version tag such as 1.2.3.</span></td></tr>
+              <tr><td><a href="#">tools/grafana</a></td><td class="quiet">Off</td><td>11.4.1 is published</td><td class="quiet">—</td><td><span class="badge"><span aria-hidden="true">○</span> Off: deploy it yourself</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div>
+    <p class="tag">Dark</p>
+    <div class="frame dark wide">
+      <section class="card" aria-labelledby="d4-h">
+        <div class="card-h"><h2 id="d4-h">Automatic updates</h2></div>
+        <div class="card-b">
+          <p class="hint" style="margin-bottom:10px">Services with an auto-update policy or a newer image. ServerDock updates an app by itself only when you turn on auto-update for it.</p>
+          <table>
+            <caption class="hint" style="text-align:left;caption-side:top;padding-bottom:6px">From the daily check on <time datetime="2026-12-11T14:10:00Z">Dec 11, 14:10 UTC</time>.</caption>
+            <thead><tr><th scope="col">Service</th><th scope="col">Policy</th><th scope="col">Pending</th><th scope="col">Last result</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              <tr><td><a href="#">shop/web</a></td><td>Patch · 03:00–05:00 UTC</td><td>1.8.2, due Dec 12, 03:00 UTC</td><td><span aria-hidden="true">●</span> 1.8.0 → 1.8.1 succeeded (Dec 9)</td><td><span class="badge"><span aria-hidden="true">●</span> On</span></td></tr>
+              <tr><td><a href="#">shop/api</a></td><td>Patch · 03:00–05:00 UTC</td><td>1.2.6, waiting for you</td><td><span aria-hidden="true">▲</span> 1.2.5 rolled back (Dec 11)</td><td><span class="badge"><span aria-hidden="true">▲</span> Paused</span></td></tr>
+              <tr><td><a href="#">shop/db</a></td><td>Minor · any time</td><td>17.3, settling until Dec 12, 14:10 UTC</td><td class="quiet">None yet</td><td><span class="badge"><span aria-hidden="true">●</span> On</span></td></tr>
+              <tr><td><a href="#">blog/app</a></td><td class="quiet">Not available</td><td>New image of <code>latest</code> is published</td><td class="quiet">—</td><td><span class="badge"><span aria-hidden="true">○</span> Needs a version tag</span><br><span class="hint">Auto-update needs a version tag such as 1.2.3.</span></td></tr>
+              <tr><td><a href="#">tools/grafana</a></td><td class="quiet">Off</td><td>11.4.1 is published</td><td class="quiet">—</td><td><span class="badge"><span aria-hidden="true">○</span> Off: deploy it yourself</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only.</b>
+  <ul>
+    <li>The levels offered depend on the tag (plan 0021 D3): a 1-part tag such as <code>17</code> offers only Minor and patch, and a 0.x version says "For 0.x versions, ServerDock applies patch updates only." A floating tag such as <code>latest</code> gets no form, only "Auto-update needs a version tag such as 1.2.3." (floating tags are deferred out of v0.1.0). Those variants, the other not-available reasons and the 390 px card layout are left to the build's screenshots against this file.</li>
+    <li>Every state pairs a word with its glyph; glyphs are <code>aria-hidden</code>. "Paused" never relies on colour alone.</li>
+    <li>Save, Turn on and Resume go through the step-up dialog. Turn off has no step-up. Results are announced in the page's one status region.</li>
+    <li>The time zone list comes from the browser (<code>Intl.supportedValuesOf('timeZone')</code>) and defaults to the browser's zone when turning on; UTC is shown here as the saved value.</li>
+    <li>Below 900 px the Housekeeping table becomes cards with a visible label for every cell (<code>ResponsiveTable</code>).</li>
+  </ul>
+</div>
+</body>
+</html>

@@ -4,22 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
 
-// Plan 0011 (M8): the local-only ops of disk cleanup (image_list, image_remove,
-// build_cache) and of the "update available" digest check (image_distribution).
+// Plan 0011 (M8): the local-only ops of disk cleanup (image_list, image_remove) and of
+// the "update available" digest check (image_distribution). The build_cache op is gone
+// (plan 0019 D3a).
 
 // Caps of the image list result.
 const (
 	MaxImageList    = 2000
 	maxTagsPerImage = 8
-	// MinBuildCacheUnusedH is the shortest "unused for" a build cache prune accepts.
-	MinBuildCacheUnusedH = 1
-	MaxBuildCacheUnusedH = 24 * 365
 )
 
 // ImageEntry is one local image.
@@ -33,6 +31,9 @@ type ImageEntry struct {
 // ImageListResult is the image_list result.
 type ImageListResult struct {
 	Images []ImageEntry `json:"images"`
+	// Truncated: a cap (Docker client or this handler) cut the list, so an image that is
+	// not in it may still be on disk.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // ImageRemoveArgs names an image by id (sha256:<64 hex>).
@@ -40,21 +41,8 @@ type ImageRemoveArgs struct {
 	ImageID string `json:"image_id"`
 }
 
-// BuildCacheArgs asks for the build cache's size (Prune false) or prunes the entries
-// unused for UnusedH hours.
-type BuildCacheArgs struct {
-	Prune   bool `json:"prune"`
-	UnusedH int  `json:"unused_h"`
-}
-
-// BuildCacheResult is the build_cache result: the sizes before a prune, and what the
-// prune reclaimed (0 without one).
-type BuildCacheResult struct {
-	Total       int64 `json:"total"`
-	Reclaimable int64 `json:"reclaimable"`
-	Entries     int   `json:"entries"`
-	Reclaimed   int64 `json:"reclaimed"`
-}
+// DiskUsageResult is the disk_usage result: /system/df as aggregates (plan 0019 D8).
+type DiskUsageResult = dockerapi.DiskUsage
 
 // DistributionArgs asks the registry for the digest of Ref. Auth is an optional
 // X-Registry-Auth value: a secret, sent on this one request and never returned.
@@ -73,13 +61,14 @@ func (h *handlers) imageList(ctx context.Context, raw json.RawMessage, _ *agent.
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	imgs, err := h.Docker.ImageList(ctx)
+	imgs, truncated, err := h.Docker.ImageList(ctx)
 	if err != nil {
 		return nil, h.fail(agent.OpImageList, err)
 	}
-	out := ImageListResult{Images: make([]ImageEntry, 0, min(len(imgs), MaxImageList))}
+	out := ImageListResult{Images: make([]ImageEntry, 0, min(len(imgs), MaxImageList)), Truncated: truncated}
 	for _, i := range imgs {
 		if len(out.Images) == MaxImageList {
+			out.Truncated = true
 			break
 		}
 		out.Images = append(out.Images, ImageEntry{ID: i.ID, RepoTags: capped(i.RepoTags, maxTagsPerImage), Size: i.Size, Created: i.Created})
@@ -102,28 +91,16 @@ func (h *handlers) imageRemove(ctx context.Context, raw json.RawMessage, _ *agen
 	return Empty{}, nil
 }
 
-func (h *handlers) buildCache(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	var a BuildCacheArgs
+func (h *handlers) diskUsage(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a Empty
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	if a.UnusedH < MinBuildCacheUnusedH || a.UnusedH > MaxBuildCacheUnusedH {
-		return nil, opErr(agent.CodeInvalid, "unused_h must be %d..%d", MinBuildCacheUnusedH, MaxBuildCacheUnusedH)
-	}
-	unused := time.Duration(a.UnusedH) * time.Hour
-	u, err := h.Docker.BuildCache(ctx, time.Now().Add(-unused))
+	u, err := h.Docker.DiskUsage(ctx, h.Instance, build.CacheVolumeName(h.Instance), build.LabelBuilder)
 	if err != nil {
-		return nil, h.fail(agent.OpBuildCache, err)
+		return nil, h.fail(agent.OpDiskUsage, err)
 	}
-	out := BuildCacheResult{Total: u.Total, Reclaimable: u.Reclaimable, Entries: u.Entries}
-	if a.Prune && u.Reclaimable > 0 {
-		n, err := h.Docker.BuildCachePrune(ctx, unused)
-		if err != nil {
-			return nil, h.fail(agent.OpBuildCache, err)
-		}
-		out.Reclaimed = n
-	}
-	return out, nil
+	return u, nil
 }
 
 func (h *handlers) imageDistribution(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -175,17 +152,41 @@ func (c *Client) ImageRemove(ctx context.Context, imageID string) error {
 	return c.call(ctx, agent.OpImageRemove, ImageRemoveArgs{ImageID: imageID}, &r, nil)
 }
 
-// BuildCache reads the build cache's size, and prunes the entries unused for unusedH
-// hours when prune is set.
-func (c *Client) BuildCache(ctx context.Context, prune bool, unusedH int) (BuildCacheResult, error) {
-	var r BuildCacheResult
-	if err := c.call(ctx, agent.OpBuildCache, BuildCacheArgs{Prune: prune, UnusedH: unusedH}, &r, nil); err != nil {
-		return BuildCacheResult{}, err
+// DiskUsage reads Docker's disk use as aggregates: images (at most 2,000), containers,
+// volumes in three groups and the build cache. Every number is checked.
+func (c *Client) DiskUsage(ctx context.Context) (DiskUsageResult, error) {
+	var r DiskUsageResult
+	if err := c.call(ctx, agent.OpDiskUsage, Empty{}, &r, nil); err != nil {
+		return DiskUsageResult{}, err
 	}
-	if r.Total < 0 || r.Reclaimable < 0 || r.Reclaimed < 0 || r.Entries < 0 {
-		return BuildCacheResult{}, bad(agent.OpBuildCache, "negative size")
+	if err := checkDiskUsage(r); err != nil {
+		return DiskUsageResult{}, err
 	}
 	return r, nil
+}
+
+// checkDiskUsage refuses a result with a negative number (-1 is only for the two image
+// fields that say "not reported") or more than MaxImageList images.
+func checkDiskUsage(r DiskUsageResult) error {
+	if len(r.Images) > MaxImageList {
+		return bad(agent.OpDiskUsage, "too many images")
+	}
+	for _, e := range r.Images {
+		if !okImageID(e.ID) || e.Size < 0 || e.SharedSize < -1 || e.Containers < -1 {
+			return bad(agent.OpDiskUsage, "bad image entry")
+		}
+	}
+	neg := r.LayersSize < -1 || r.BuildCache.Entries < 0 || r.BuildCache.Total < 0 || r.BuildCache.Reclaimable < 0
+	for _, c := range []dockerapi.ContainerAgg{r.OurContainers, r.OtherContainers} {
+		neg = neg || c.Count < 0 || c.SizeRw < 0 || c.Unknown < 0 || c.Stopped < 0 || c.StoppedSizeRw < 0
+	}
+	for _, v := range []dockerapi.VolumeAgg{r.BuildCacheVolume, r.OurVolumes, r.OtherVolumes} {
+		neg = neg || v.Count < 0 || v.Size < 0 || v.Unknown < 0 || v.Unused < 0
+	}
+	if neg {
+		return bad(agent.OpDiskUsage, "negative number")
+	}
+	return nil
 }
 
 // ImageDistribution asks the registry (through the daemon) for ref's digest. auth is

@@ -81,7 +81,7 @@ test.describe('sign-in', () => {
 		});
 		await page.goto(`${server.baseURL}/login`);
 		await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
-		await expect(status(page)).toContainText('The passkey request was cancelled. Nothing was sent.');
+		await expect(status(page)).toContainText('The passkey request timed out or was closed. Nothing was sent.');
 		expect(logins).toBe(0);
 		// Now an authenticator that answers, and a server that refuses.
 		await page.evaluate(() => {
@@ -99,12 +99,12 @@ test.describe('sign-in', () => {
 test.describe('Settings › Security › Passkeys', () => {
 	test('on the IP address: the list and a link to the panel domain, no add form', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/security`);
+		await page.goto(`${server.baseURL}/settings/security/passkeys`);
 		const section = page.getByTestId('passkeys');
 		await expect(section.getByRole('heading', { level: 2, name: 'Passkeys' })).toBeVisible();
 		await expect(section.getByText('No passkeys yet.')).toBeVisible();
 		await expect(section.getByText('Passkeys need a panel domain with a trusted certificate.')).toBeVisible();
-		await expect(section.getByRole('button', { name: 'Add passkey…' })).toHaveCount(0);
+		await expect(section.getByRole('button', { name: 'Add a passkey…' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Security with passkeys (IP)');
 	});
 
@@ -128,16 +128,18 @@ test.describe('Settings › Security › Passkeys', () => {
 			return r.fulfill(json({ data: row }));
 		});
 		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill(json({})));
-		await page.goto(`${server.baseURL}/settings/security`);
+		await page.goto(`${server.baseURL}/settings/security/passkeys`);
 		const section = page.getByTestId('passkeys');
 		await expect(section.getByText('Not usable: made for old.example.com').filter({ visible: true }).first()).toBeVisible();
 		await expectNoAxeViolations(page, 'Security with passkeys (domain)');
 		// An empty name is refused before anything is sent.
-		await section.getByRole('button', { name: 'Add passkey…' }).click();
-		await expect(section.getByLabel('Passkey name')).toBeFocused();
+		await section.getByRole('button', { name: 'Add a passkey…' }).click();
+		const add = page.getByRole('dialog', { name: 'Add a passkey' });
+		await add.getByRole('button', { name: 'Add passkey…' }).click();
+		await expect(add.getByLabel('Passkey name')).toBeFocused();
 		expect(begins).toBe(0);
-		await section.getByLabel('Passkey name').fill('work laptop');
-		await section.getByRole('button', { name: 'Add passkey…' }).click();
+		await add.getByLabel('Passkey name').fill('work laptop');
+		await add.getByRole('button', { name: 'Add passkey…' }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await expect(step).toBeVisible();
 		await step.getByLabel('Code from your authenticator').fill('123456');

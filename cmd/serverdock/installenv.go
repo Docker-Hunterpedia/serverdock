@@ -93,6 +93,8 @@ type installEnv struct {
 	GOOS       string
 	GOARCH     string
 	Now        func() time.Time
+	// started is when this install run began; the fresh-install printout says how long it took.
+	started time.Time
 	// ProbeTimeout bounds the installed binary's `version --json` (0: 10 seconds).
 	ProbeTimeout time.Duration
 	// StopLimit bounds the blocking `systemctl stop` (0: 150 seconds; the unit has TimeoutStopSec=60s).

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker page mockup: Containers tab (plan 0022)</title>
+<style>
+:root{
+  --bg:#F4F4F2;--surface:#FFFFFF;--surface-soft:#FAFAF8;--surface-2:#ECECE8;--line:#E2E2DE;--line-2:#CFCFCA;--field:#85857F;
+  --text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;--code-bg:#141414;--code-text:#F4F4F2;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#121212;--surface:#1C1C1C;--surface-soft:#181818;--surface-2:#262626;--line:#2E2E2E;--line-2:#3A3A3A;--field:#8A8A85;
+  --text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--code-bg:#0A0A0A;--code-text:#F2F2F0;color-scheme:dark}}
+:root[data-theme=dark]{
+  --bg:#121212;--surface:#1C1C1C;--surface-soft:#181818;--surface-2:#262626;--line:#2E2E2E;--line-2:#3A3A3A;--field:#8A8A85;
+  --text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;--code-bg:#0A0A0A;--code-text:#F2F2F0;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{overflow-x:hidden}
+body{background:var(--bg);color:var(--text);font:15px/1.5 var(--sans)}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-60px;z-index:9;background:var(--surface);border:2px solid var(--text);border-radius:10px;padding:10px 14px;font-weight:600}
+.skip:focus{top:8px}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.side{background:var(--surface-soft);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:20px 14px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;padding:4px 8px 22px}
+.brand svg{width:26px;height:26px}
+.brand path{fill:var(--text)}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a,.nav button{display:flex;align-items:center;gap:10px;min-height:44px;padding:9px 10px;border-radius:9px;text-decoration:none;color:var(--muted);font:500 15px var(--sans);background:none;border:0;width:100%;cursor:pointer;text-align:left}
+.nav a:hover{background:var(--surface-2);color:var(--text)}
+.nav a[aria-current]{background:var(--surface-2);color:var(--text);font-weight:600}
+.nav svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
+.nav .sep{border-top:1px solid var(--line);margin:8px 0 6px}
+.self{margin-top:auto;border-top:1px solid var(--line);padding:14px 8px 2px;font-size:12.5px;color:var(--faint)}
+.self b{display:block;font:500 13px var(--mono);color:var(--text);margin:3px 0}
+main{padding:28px 32px 48px;min-width:0}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:26px;letter-spacing:-.02em}
+.sub{color:var(--faint);font-size:13.5px;margin-top:2px;max-width:80ch}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;font:600 14px var(--sans);padding:10px 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn.danger{border-width:2px}
+.btn[aria-disabled=true]{border-style:dashed;color:var(--muted);cursor:not-allowed}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.note{display:flex;gap:10px;align-items:flex-start;border:1px dashed var(--faint);border-radius:12px;padding:12px 14px;font-size:14px;color:var(--muted);margin-bottom:16px;background:var(--surface-soft);max-width:110ch}
+.note b{color:var(--text)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line-2);margin:4px 0 16px;overflow-x:auto;list-style:none}
+.tabs a{display:flex;align-items:center;min-height:44px;padding:10px 14px;text-decoration:none;color:var(--muted);font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a:hover{color:var(--text)}
+.tabs a[aria-current]{color:var(--text);font-weight:600;border-bottom-color:var(--text)}
+.toolbar{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:flex-end;padding:16px 18px 8px}
+.fld{display:grid;gap:4px;font-size:13px;font-weight:600}
+.fld input,.fld select{font:14px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:9px;padding:9px 12px;min-height:44px}
+.fld input{width:320px;max-width:100%}
+.count{font-size:13.5px;color:var(--faint);padding-bottom:12px}
+.cleanup{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:8px 18px 12px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.cleanup b{color:var(--text)}
+.tbl-wrap{padding:0 18px 8px}
+table{width:100%;border-collapse:collapse;font-size:14px;table-layout:auto}
+caption{text-align:left}
+th{text-align:left;font-size:12.5px;color:var(--faint);font-weight:500;padding:10px 8px;border-bottom:1px solid var(--line-2);white-space:nowrap}
+tbody th{color:var(--text);font-size:14px;font-weight:600}
+td,tbody th{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}
+tr:last-child td,tr:last-child th{border-bottom:0}
+small{display:block;color:var(--faint);font-size:12.5px;font-weight:400}
+code{font-family:var(--mono);font-size:13px;color:var(--muted)}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding:2px 10px;border-radius:999px;border:1px solid var(--text);color:var(--text);background:var(--surface);white-space:nowrap}
+.badge.dashed{border-style:dashed}
+.badge.strong{border-width:2px}
+.owner-sd a{font-weight:600}
+.more{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:6px 18px 16px;font-size:13.5px;color:var(--faint)}
+.foot{padding:0 18px 16px;font-size:13px;color:var(--faint);max-width:110ch}
+.preview-h{margin:34px 0 10px;font-size:13px;font-weight:700;color:var(--faint);text-transform:uppercase;letter-spacing:.04em}
+.state-card{border-style:dashed}
+.unknown{display:flex;gap:10px;align-items:flex-start;padding:16px 18px;font-size:14px;color:var(--muted)}
+.mock-note{margin-top:32px;padding:14px 16px;border:1px dashed var(--faint);border-radius:12px;color:var(--faint);font-size:13px;max-width:110ch}
+.mock-note b{color:var(--text)}
+.theme{position:fixed;right:12px;bottom:12px;z-index:5}
+.topbar{display:none}
+@media (max-width:900px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .side{display:none}
+  .topbar{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:2}
+  .topbar .brand{padding:0}
+  main{padding:18px 16px 60px}
+  .fld input{width:100%}
+  .fld{flex:1 1 100%}
+  .tbl-wrap{padding:0 12px 8px}
+  table.collapse thead{display:none}
+  table.collapse,table.collapse tbody,table.collapse tr,table.collapse td,table.collapse tbody th{display:block;width:100%}
+  table.collapse tr{border:1px solid var(--line);border-radius:12px;padding:6px 12px;margin:10px 0;background:var(--surface)}
+  table.collapse td,table.collapse tbody th{border-bottom:1px solid var(--line);position:relative;padding:9px 0 9px 104px;min-width:0;overflow-wrap:anywhere}
+  table.collapse tbody th{padding-left:0;font-size:15px}
+  table.collapse tr td:last-child{border-bottom:0}
+  table.collapse td::before{content:attr(data-label);position:absolute;left:0;top:10px;width:96px;color:var(--faint);font-size:12.5px;font-weight:500}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="topbar">
+  <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z"/><path d="M160 145H262L246 179H160Z"/></svg>ServerDock</div>
+  <button class="btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
+</header>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z"/><path d="M160 145H262L246 179H160Z"/></svg>ServerDock</div>
+    <nav id="main-nav" aria-label="Main"><ul class="nav">
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Services</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>Databases</a></li>
+      <li><a href="containers.html" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="5" height="5"/><rect x="9.5" y="11" width="5" height="5"/><rect x="16" y="11" width="5" height="5"/><rect x="9.5" y="4.5" width="5" height="5"/><path d="M2 19h20"/></svg>Docker</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/></svg>ShieldDock</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a></li>
+      <li class="sep" role="presentation"></li>
+      <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out</button></li>
+    </ul></nav>
+    <div class="self">ServerDock itself<b>54 MB RAM · 0.2% CPU</b>v0.1.0</div>
+  </aside>
+  <main id="main" tabindex="-1">
+
+    <div class="head">
+      <div>
+        <h1>Docker</h1>
+        <p class="sub">Everything Docker runs on this server, including what ServerDock did not create · Read at 10:42:05 UTC</p>
+      </div>
+      <div class="actions"><button class="btn" type="button">Refresh</button></div>
+    </div>
+
+    <p class="note"><span aria-hidden="true">◌</span><span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it, and confirm with a two-factor code. Its daily cleanup never touches what ServerDock did not create.</span></p>
+
+    <nav aria-label="Docker resources"><ul class="tabs">
+      <li><a href="containers.html" aria-current="page">Containers (14)</a></li>
+      <li><a href="images.html">Images (22)</a></li>
+      <li><a href="#">Volumes (9)</a></li>
+      <li><a href="#">Networks (6)</a></li>
+    </ul></nav>
+
+    <section class="card" aria-labelledby="c-h">
+      <h2 id="c-h" class="sr">Containers</h2>
+      <div class="toolbar">
+        <label class="fld">Filter<input type="search" placeholder="Name, image or Compose project" aria-describedby="c-count"></label>
+        <label class="fld">Show<select><option>All</option><option>ServerDock's</option><option>Not ServerDock's</option></select></label>
+        <label class="fld">State<select><option>Any</option><option>Running</option><option>Stopped</option></select></label>
+        <p class="count" id="c-count" role="status">Showing 14 of 14</p>
+      </div>
+      <div class="cleanup">
+        <span><b>Clean up:</b> 3 stopped containers are not ServerDock's.</span>
+        <a class="btn" href="prune-preview.html">Review stopped containers (3)</a>
+      </div>
+      <div class="tbl-wrap">
+        <table class="collapse">
+          <caption class="sr">Containers on this server</caption>
+          <thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Image</th><th scope="col">Ports</th><th scope="col">Managed by</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">sd-shop-api-d127-a1<small>Compose: none</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">●</span> Running</span><small>Up 3 days</small></td>
+              <td data-label="Image"><code>ghcr.io/<wbr>example/<wbr>api:1.9.0</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">shop/api</a></td>
+            </tr>
+            <tr>
+              <th scope="row">sd-shop-web-d64-a1<small>Compose: none</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">●</span> Running</span><small>Up 2 days</small></td>
+              <td data-label="Image"><code>ghcr.io/<wbr>example/<wbr>web:2.4.0</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">shop/web</a></td>
+            </tr>
+            <tr>
+              <th scope="row">sd-data-postgres-d3-a1<small>Compose: none</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">●</span> Running</span><small>Up 11 days (healthy)</small></td>
+              <td data-label="Image"><code>postgres:17.2</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">data/postgres</a></td>
+            </tr>
+            <tr>
+              <th scope="row">serverdock-buildkit-3f2a9c1e<small>Started for builds only</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">●</span> Running</span><small>Up 2 minutes</small></td>
+              <td data-label="Image"><code>moby/<wbr>buildkit@sha256:<wbr>7c1e…</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">builder</a></td>
+            </tr>
+            <tr>
+              <th scope="row">plausible<small>Compose: plausible / plausible</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">●</span> Running</span><small>Up 5 weeks</small></td>
+              <td data-label="Image"><code>ghcr.io/<wbr>plausible/<wbr>community-edition:v2.1</code></td>
+              <td data-label="Ports"><code>0.0.0.0:8000 → 8000/tcp</code></td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">plausible_events_db<small>Compose: plausible / plausible_events_db</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">●</span> Running</span><small>Up 5 weeks</small></td>
+              <td data-label="Image"><code>clickhouse/<wbr>clickhouse-server:24.3</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">nginx-legacy<small>Compose: none</small></th>
+              <td data-label="State"><span class="badge"><span aria-hidden="true">◆</span> Restarting</span><small>Restarting (1) 8 seconds ago</small></td>
+              <td data-label="Image"><code>nginx:1.25</code></td>
+              <td data-label="Ports"><code>0.0.0.0:8080 → 80/tcp</code><small>and 1 more</small></td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">redis-dev<small>Compose: devstack / redis</small></th>
+              <td data-label="State"><span class="badge"><span aria-hidden="true">○</span> Stopped</span><small>Exited (0) 3 months ago</small></td>
+              <td data-label="Image"><code>redis:7.2</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">quirky_hopper<small>Compose: none</small></th>
+              <td data-label="State"><span class="badge"><span aria-hidden="true">○</span> Stopped</span><small>Created 6 weeks ago, never started</small></td>
+              <td data-label="Image"><code>busybox:latest</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">migrate-once<small>Compose: blog / migrate</small></th>
+              <td data-label="State"><span class="badge strong"><span aria-hidden="true">▲</span> Dead</span><small>Dead</small></td>
+              <td data-label="Image"><code>ghcr.io/<wbr>example/<wbr>blog-migrate:3</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">sd-old-app-d9-a1<small>Compose: none</small></th>
+              <td data-label="State"><span class="badge"><span aria-hidden="true">○</span> Stopped</span><small>Exited (0) 8 months ago</small></td>
+              <td data-label="Image"><code>nginx:1.23</code></td>
+              <td data-label="Ports">None published</td>
+              <td data-label="Managed by">Another ServerDock install<small>Not offered for clean-up</small></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="foot">State is Docker's own status text. Containers ServerDock manages link to their service; ServerDock never offers them for clean-up here.</p>
+    </section>
+
+    <h2 class="preview-h">State preview: a large host (250 of 1,240 match, 100 shown)</h2>
+    <section class="card state-card" aria-label="Preview: large host">
+      <div class="toolbar">
+        <label class="fld">Filter<input type="search" value="worker" aria-describedby="c2-count"></label>
+        <p class="count" id="c2-count" role="status">Showing 100 of 250 matching</p>
+      </div>
+      <p class="foot">Showing the newest 1,000 of 1,240 containers (Docker's order). Filters apply to these only.</p>
+      <div class="more"><button class="btn" type="button">Show 100 more</button><span>Focus moves to the first new row.</span></div>
+    </section>
+
+    <h2 class="preview-h">State preview: Docker not answering</h2>
+    <section class="card state-card" aria-label="Preview: Docker not answering">
+      <p class="unknown" role="alert"><span aria-hidden="true">◌</span><span><b>Status unknown:</b> could not read Docker. Use Refresh to try again. The lists are not shown, because an empty list would say there is nothing.</span></p>
+    </section>
+
+    <h2 class="preview-h">State preview: nothing to clean up</h2>
+    <section class="card state-card" aria-label="Preview: nothing to clean up">
+      <div class="cleanup"><span><b>Clean up:</b> Nothing to clean up here.</span></div>
+    </section>
+
+    <p class="mock-note"><b>Mockup only, not the real panel (plan 0022, step 0).</b> Panel v2 style, both themes (the button at the bottom right, or <code>?theme=dark</code> / <code>?theme=light</code>; the default follows the system). The table has five columns with two-line cells, so it does not scroll sideways at 1456 px or 1280 px; below 900 px each row is a card. Names, images and Compose values are sample data. Uptime is Docker's own status text. No environment, command line or label other than the Compose keys is ever shown.</p>
+  </main>
+</div>
+<button class="btn theme" type="button" id="theme">Switch theme</button>
+<script>
+(function(){var p=new URLSearchParams(location.search).get('theme');var r=document.documentElement;if(p==='dark'||p==='light')r.dataset.theme=p;
+document.getElementById('theme').onclick=function(){var d=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=d==='dark'?'light':'dark';};})();
+</script>
+</body>
+</html>

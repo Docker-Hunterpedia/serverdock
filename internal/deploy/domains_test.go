@@ -360,10 +360,9 @@ func TestNoRouteLockPathHoldsAWriteTxAcrossProxyApply(t *testing.T) {
 	g.px.probeWrite = true
 	g.add("a.example.com")
 	g.add("b.example.com", func(in *DomainAddIn) { in.Source = "upload" })
-	g.must(g.user(true), "domains.set_certificate", func() DomainCertIn {
-		c, k := g.selfSigned("b.example.com", 90*24*time.Hour)
-		return DomainCertIn{Name: "b.example.com", ChainPEM: c, KeyPEM: k}
-	}())
+	if _, err := g.upload(g.user(true), "b.example.com", 90*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
 	g.must(domAdmin, "domains.set_test_certs", DomainTestIn{Name: "a.example.com", On: true})
 	g.must(domAdmin, "domains.set_test_certs", DomainTestIn{Name: "a.example.com", On: false})
 	g.must(domAdmin, "domains.move", DomainMoveIn{Name: "a.example.com", Service: "p/api"})

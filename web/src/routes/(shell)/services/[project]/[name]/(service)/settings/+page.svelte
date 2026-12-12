@@ -1,8 +1,10 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
+	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
@@ -75,6 +77,7 @@
 	}
 	let drainS = $state(String(first.drain_s));
 	let graceS = $state(String(first.stop_grace_s));
+	let keepVersions = $state(String(first.keep_versions));
 	let fErrors: Record<string, string> = $state({});
 	let fSummary: string | null = $state(null);
 	let fLinks: { id: string; text: string }[] = $state([]);
@@ -88,7 +91,8 @@
 		timeoutS: 'Health timeout',
 		passes: 'Health passes',
 		drainS: 'Drain time',
-		graceS: 'Stop grace'
+		graceS: 'Stop grace',
+		keepVersions: 'Versions kept for rollback'
 	};
 	const idOf = (k: string) => `s-${k}`;
 
@@ -125,6 +129,8 @@
 		if (dr === 'bad' || dr === undefined) errs.drainS = 'Enter a number of seconds from 10 to 300.';
 		const gr = intField(graceS, 0, 300);
 		if (gr === 'bad' || gr === undefined) errs.graceS = 'Enter a number of seconds from 0 to 300.';
+		const kv = intField(keepVersions, 1, 10);
+		if (kv === 'bad' || kv === undefined) errs.keepVersions = 'Enter a whole number from 1 to 10.';
 		if (healthKind !== 'running' && cp === undefined) errs.containerPort = 'This health check needs the port your app listens on. Fill it in, or choose "Stays running".';
 		if (healthKind === 'http' && !/^\/\S{0,255}$/.test(healthPath.trim())) errs.healthPath = 'Enter a path that starts with /, for example /health.';
 		if (Object.keys(errs).length) {
@@ -139,15 +145,24 @@
 			health: { kind: healthKind, ...(healthKind === 'http' ? { path: healthPath.trim() } : {}), timeout_s: t as number, passes: pa as number }
 		};
 		if (typeof cp === 'number' && cp !== current.container_port) input.container_port = cp;
+		// Sent only when changed, so a write token that leaves it alone is never refused for it. Lowering it removes images at the next cleanup: the server asks for a fresh code.
+		const lowering = typeof kv === 'number' && kv < current.keep_versions;
+		if (typeof kv === 'number' && kv !== current.keep_versions) input.keep_versions = kv;
 		fBusy = true;
 		fErrors = {};
 		fSummary = null;
 		fLinks = [];
 		try {
-			const out = await runAction<ServiceChange>('services.update', input);
+			stepUpFor = lowering ? `to lower the versions kept of ${ctx.ref}` : '';
+			const out = await withStepUp(() => runAction<ServiceChange>('services.update', input));
 			ctx.service = out.service;
+			keepVersions = String(out.service.keep_versions);
 			fStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
+			if (err instanceof Cancelled) {
+				await failForm('Not saved: the fresh code was not given, so the versions kept setting and the other fields were not changed.', {});
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -155,6 +170,7 @@
 			}
 			await failForm(mutationMessage(err), {});
 		} finally {
+			stepUpFor = '';
 			fBusy = false;
 		}
 	}
@@ -504,6 +520,7 @@
 			</fieldset>
 			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300." />
 			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300." />
+			<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
 			<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
 		</form>
 	</section>
@@ -511,6 +528,8 @@
 	<ResourcesForm {ctx} {docker} />
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
+
+	<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
 
 	<section aria-labelledby="h-network">
 		<h2 id="h-network" tabindex="-1">Network</h2>
@@ -532,7 +551,7 @@
 		<h2 id="h-port" tabindex="-1">Public port</h2>
 		<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
 		{#if svc.route_error}
-			<p class="banner" data-testid="port-route-error"><span aria-hidden="true">▲</span> Route problem: {svc.route_error}</p>
+			<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
 		{/if}
 		{#if svc.public_port && !svc.routes_ready}
 			<p class="note"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
@@ -551,7 +570,7 @@
 					: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
 			/>
 			<p id="port-sec6" class="hint sec6">
-				<span aria-hidden="true">▲</span>
+				<StatusIcon name="warn" />
 				{sharesPanelDraft(typedPort)}
 				<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 			</p>
@@ -566,7 +585,7 @@
 
 	<section aria-labelledby="h-danger" class="danger">
 		<h2 id="h-danger">Danger zone</h2>
-		{#if svc.needs_attention === 'delete_confirm_again'}<p><span aria-hidden="true">▲</span> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
+		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 		<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
 		<div class="actions"><button type="button" class="danger-confirm" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>

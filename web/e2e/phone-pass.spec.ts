@@ -64,19 +64,21 @@ test('the deploy page actions stack on a phone: full width, 44 px high', async (
 	expect(box!.width).toBeGreaterThan(main!.width - 48);
 });
 
-test('Settings nav at 390 px: every link is 44 px high, and choosing Registries marks it current', async ({ page, server, admin }) => {
+test('Settings at 390 px: the Back link and every sub-page link are 44 px high, and a card opens its section', async ({ page, server, admin }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/security`);
-	const nav = page.getByRole('navigation', { name: 'Settings' });
-	await expect(nav.getByRole('link', { name: 'Security' })).toHaveAttribute('aria-current', 'page');
-	for (const link of await nav.getByRole('link').all()) {
+	await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible();
+	const subs = page.getByRole('navigation', { name: 'Security pages' });
+	await expect(subs.getByRole('link', { name: /Overview/ })).toHaveAttribute('aria-current', 'page');
+	for (const link of [page.getByRole('link', { name: 'Back to Settings' }), ...(await subs.getByRole('link').all())]) {
 		const box = await link.boundingBox();
 		expect(box!.height, await link.innerText()).toBeGreaterThanOrEqual(44);
 	}
-	await nav.getByRole('link', { name: 'Registries' }).click();
+	await page.getByRole('link', { name: 'Back to Settings' }).click();
+	await expect(page).toHaveURL(/\/settings$/);
+	for (const card of await page.locator('a.scard').all()) expect((await card.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	await page.getByRole('link', { name: /^Registries/ }).first().click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Registries' })).toBeVisible();
-	await expect(nav.getByRole('link', { name: 'Registries' })).toHaveAttribute('aria-current', 'page');
-	await expect(nav.getByRole('link', { name: 'Security' })).not.toHaveAttribute('aria-current', /.+/);
-	await expectNoAxeViolations(page, 'Settings nav on a phone');
+	await expectNoAxeViolations(page, 'Settings on a phone');
 });

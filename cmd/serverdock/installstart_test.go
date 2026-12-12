@@ -534,12 +534,30 @@ func TestFirstRunPrintoutHasNoToken(t *testing.T) {
 		"AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89",
 		"Settings > Panel address",
 		"port 443 only from your own addresses",
-		"no backups of its own state",
-		"docs/install.md",
+		"backs up its own state every day",
+		"https://serverdock.oday-bakkour.com/install/",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the first-run printout lacks %q:\n%s", want, out)
 		}
+	}
+	for _, bad := range []string{"no backups of its own state", "docs/install.md"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("the first-run printout still says %q:\n%s", bad, out)
+		}
+	}
+	// The Next block is the last thing on screen, with the first public address.
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, strings.TrimSpace(l))
+		}
+	}
+	if n := len(lines); n < 4 || lines[n-4] != "Next:" ||
+		lines[n-3] != "1. Open https://203.0.113.5/setup (or the tunnel address above)" ||
+		lines[n-2] != "2. Paste the setup token: sudo cat /var/lib/serverdock/setup-token (valid for one hour)" ||
+		lines[n-1] != "3. Check that the browser's certificate fingerprint matches the one above" {
+		t.Errorf("the printout does not end with the Next block:\n%s", out)
 	}
 	if strings.Contains(out, "https://10.0.0.5") || strings.Contains(out, "127.0.0.1/setup") || strings.Contains(out, "fe80") {
 		t.Errorf("private, loopback or link-local addresses must not be offered:\n%s", out)
@@ -763,5 +781,26 @@ func TestChildrenGetNullStdin(t *testing.T) {
 				t.Errorf("%s gives a child the process's own stdin", f)
 			}
 		}
+	}
+}
+
+func TestElapsedLine(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		4 * time.Second:   "Done in under 10 s.",
+		47 * time.Second:  "Done in 40 s.",
+		100 * time.Second: "Done in 1 min 40 s.",
+		125 * time.Second: "Done in 2 min.",
+	} {
+		if got := elapsedLine(d); got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestFreshInstallSaysElapsedTime(t *testing.T) {
+	h := newHost(t)
+	code, out := h.run(h.release("0.1.0", "0.1.0"))
+	if code != 0 || !regexp.MustCompile(`(?m)^Done in (under 10 s|\d+ (s|min)( \d+ s)?)\.$`).MatchString(out) {
+		t.Fatalf("%d: no elapsed-time line:\n%s", code, out)
 	}
 }

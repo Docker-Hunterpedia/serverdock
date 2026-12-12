@@ -300,10 +300,8 @@ func status(ctx context.Context, d Deps) StatusOut {
 	}
 	if d.Episodes != nil {
 		for _, c := range out.Checks {
-			if c.State == "unknown" {
-				continue // unknown is not bad and not good: it neither opens nor closes
-			}
-			d.Episodes.Observe(ctx, SourceHostCheck, c.ID, c.Title+": "+c.State, c.State != "ok")
+			observeHostCheck(ctx, d.Episodes, c) // unknown neither opens nor closes
+
 		}
 		if d.Surge != nil {
 			ObserveSurge(ctx, d.Episodes, d.Surge.Count(d.Now()))

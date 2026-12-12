@@ -1,17 +1,21 @@
 <script lang="ts">
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	// Settings > Housekeeping (plan 0011 steps 3 and 4): disk cleanup with a preview, and the daily run's settings
 	// (automatic cleanup, the "update available" check). Cleanup only ever removes images ServerDock pulled that no
-	// live, queued, running or recent rollback version uses, and build cache unused for a day.
+	// live, queued, running or kept rollback version uses.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import DiskUse from '../../../../lib/DiskUse.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
-	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
+	import { clearBuildCache, WARN_PERCENT } from '../../../../lib/diskuse';
 	import { absolute } from '../../../../lib/time';
 	import { shortImage, sizeText, type Cleanup, type CleanupImage, type Housekeeping } from '../../../../lib/observe';
 
@@ -23,6 +27,9 @@
 	let alert: string | null = $state(null);
 	let alerts: Alerts | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let disk: DiskUse | undefined = $state();
+	let usedPct: number | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let busy = $state(false);
 	let autoCleanup = $state(true);
@@ -65,6 +72,7 @@
 		ctrl?.abort();
 		setStepUpHandler(undefined);
 		formDialog?.close();
+		confirmDialog?.close();
 	});
 
 	async function failWith(err: unknown, what: string) {
@@ -85,7 +93,7 @@
 
 	async function cleanUp() {
 		if (busy || !preview) return;
-		if (preview.images.length === 0 && !(preview.build_cache_bytes > 0)) {
+		if (preview.images.length === 0) {
 			status = 'Nothing to remove right now.';
 			return;
 		}
@@ -93,8 +101,8 @@
 		const asked = await formDialog?.ask({
 			title: 'Clean up the disk now?',
 			lines: [
-				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}) and the build cache unused for a day${preview.build_cache_known ? ` (${sizeText(preview.build_cache_bytes)})` : ''}.`,
-				'Kept: every live version, anything queued or running, the newest 10 versions of each service that were live (for rollback), and every image ServerDock did not pull. An older version can still be rolled back to: its image is pulled again.',
+				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}).`,
+				'Kept: every live version, anything queued or running, the versions each service keeps (its Versions kept setting), and every image ServerDock did not pull. A removed version of a registry image can still be rolled back to: its image is pulled again.',
 				'This needs a fresh two-factor code.'
 			],
 			label: 'Type images to confirm',
@@ -115,7 +123,7 @@
 			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', {}, undefined, 'images'));
 			status = `Done: ${out.summary}`;
 			const c = (ctrl = new AbortController());
-			await loadPreview(c);
+			await Promise.all([loadPreview(c), disk?.reload()]);
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
@@ -123,6 +131,49 @@
 		} finally {
 			busy = false;
 		}
+	}
+
+	/** Empty ServerDock's own BuildKit cache: a regenerable cache, so a confirm dialog and no step-up (plan 0019 D10). */
+	async function emptyCache(bytes: number | undefined) {
+		if (busy) return;
+		const ok = await confirmDialog?.ask({
+			title: `Empty ServerDock's build cache${bytes !== undefined ? ` (about ${sizeText(bytes)})` : ''}?`,
+			lines: ['The next git build downloads and builds everything again, so it takes longer. Nothing else changes.', 'Recorded in the audit log.'],
+			confirm: 'Empty build cache',
+			danger: true
+		});
+		if (!ok) {
+			status = 'Cancelled. The build cache was not emptied.';
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = 'Emptying the build cache…';
+		try {
+			const out = await clearBuildCache();
+			const again = await disk?.reload();
+			status = `Done: ${out.summary} ${again ? 'Disk use was read again.' : 'Disk use could not be read again: use Refresh.'}`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			if (err instanceof ApiError && err.status !== 401 && err.code !== 'network') {
+				// 409 (a build is running; the volume is in use) and 503 carry the server's fixed text: never shown as success.
+				status = '';
+				alert = `Not emptied: ${err.message}`;
+				await tick();
+				alerts?.focus();
+			} else await failWith(err, 'Emptying the build cache');
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** The pointer from the cleanup card to the Disk use card: focus moves to its heading. */
+	async function toDiskUse(e: MouseEvent) {
+		e.preventDefault();
+		const h = document.getElementById('disk-use-title');
+		h?.scrollIntoView({ block: 'start' });
+		h?.focus();
 	}
 
 	async function saveSettings(e: SubmitEvent) {
@@ -151,15 +202,12 @@
 	];
 </script>
 
-<svelte:head>
-	<title>Housekeeping · ServerDock</title>
-</svelte:head>
-
-<PageHeading>Housekeeping</PageHeading>
-<p class="note">Keeps the disk from filling up and tells you when a newer image of an app is published. ServerDock never updates an app by itself.</p>
+<SettingsSection section="Housekeeping" />
+<p class="note">Keeps the disk from filling up and tells you when a newer image of an app is published. ServerDock updates an app by itself only when you turn on auto-update for it.</p>
 
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />
 <FormDialog bind:this={formDialog} />
+<ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
 
 {#if loadError}
@@ -169,6 +217,8 @@
 	<p class="note">Loading…</p>
 {:else}
 	<div class="stack">
+		<DiskUse bind:this={disk} bind:usedPct canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
+
 		<Card id="cleanup" title="Disk cleanup" testid="cleanup">
 			{#snippet actions()}
 				<button type="button" onclick={() => load(true)}>Refresh</button>
@@ -178,9 +228,12 @@
 			{:else if !preview}
 				<p class="note">Working out what can be removed…</p>
 			{:else}
-				<p data-testid="cleanup-summary">{preview.summary}</p>
-				{#if preview.skipped}<p class="warn"><span aria-hidden="true">▲</span> {preview.skipped}</p>{/if}
-				<p class="note">{preview.kept} {preview.kept === 1 ? 'image is' : 'images are'} kept (live, queued, running or recent rollback versions). Sizes are an upper bound: layers shared with kept images stay.</p>
+				<p data-testid="cleanup-summary">{preview.images.length === 0 ? 'Nothing ServerDock can remove right now.' : preview.summary}</p>
+				{#if usedPct !== undefined && usedPct >= WARN_PERCENT}
+					<p class="warn" data-testid="cleanup-full">The disk is {usedPct} % full. <a href="#disk-use" onclick={toDiskUse}>Disk use</a> above shows what fills it; most of it is not ServerDock's to remove.</p>
+				{/if}
+				{#if preview.skipped}<p class="warn"><StatusIcon name="warn" /> {preview.skipped}</p>{/if}
+				<p class="note">{preview.kept} {preview.kept === 1 ? 'image is' : 'images are'} kept (live, queued, running or kept rollback versions). Sizes are an upper bound: layers shared with kept images stay.</p>
 				<ResponsiveTable
 					hideCaption
 					caption="Images cleanup would remove"
@@ -198,15 +251,23 @@
 					{/snippet}
 				</ResponsiveTable>
 				<p>
-					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || (preview.images.length === 0 && !(preview.build_cache_bytes > 0)) ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
+					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
 				</p>
 				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing the word images. Every cleanup is recorded in the audit log.</p>
 			{/if}
 		</Card>
 
+		<Card id="automatic" title="Automatic updates" testid="automatic-updates">
+			{#if hk.auto_update.policies === 0}
+				<p class="note">No service has auto-update on.</p>
+			{:else}
+				<p class="note">Auto-update is on for {hk.auto_update.policies} {hk.auto_update.policies === 1 ? 'service' : 'services'}{hk.auto_update.paused ? `; ${hk.auto_update.paused === hk.auto_update.policies && hk.auto_update.paused === 1 ? 'it is' : hk.auto_update.paused + ' of them ' + (hk.auto_update.paused === 1 ? 'is' : 'are')} paused` : ''}.{hk.auto_update.next_run_at ? ` Next may start ${absolute(hk.auto_update.next_run_at)}.` : ''} <a href="/services">Services</a></p>
+			{/if}
+		</Card>
+
 		<Card id="daily" title="Daily run" testid="daily">
 			<p class="note">{hk.schedule}.</p>
-			<p>Last run: {hk.last_run_at ? absolute(hk.last_run_at) : 'not yet'}{#if hk.last_run}{' '}<span aria-hidden="true">{hk.last_run_ok ? '●' : '▲'}</span> {hk.last_run_ok ? '' : 'Problem: '}{hk.last_run}{/if}</p>
+			<p>Last run: {hk.last_run_at ? absolute(hk.last_run_at) : 'not yet'}{#if hk.last_run}{' '}{#if hk.last_run_ok}<StatusIcon name="ok" />{:else}<StatusIcon name="error" />{/if} {hk.last_run_ok ? '' : 'Problem: '}{hk.last_run}{/if}</p>
 			<form onsubmit={saveSettings}>
 				<label class="chk"><input type="checkbox" bind:checked={autoCleanup} aria-describedby="auto-h" /> Clean up the disk automatically</label>
 				<p id="auto-h" class="hint">Removes what the preview above lists, once a day.</p>

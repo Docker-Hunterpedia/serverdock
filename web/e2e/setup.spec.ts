@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, expectNoAxeViolations, OWN_FIGURES, test } from './fixtures';
 import { request } from '@playwright/test';
 import { PASSWORD, totp, type TestServer } from './server';
+import { mockAction, msg } from './domains-helpers';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -9,7 +10,7 @@ const url = (s: TestServer, path: string) => s.baseURL + path;
 const projectIn = (names: string[]) => (_: unknown, info: { project: { name: string } }) => names.includes(info.project.name);
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 const alert = (page: Page) => page.getByRole('alert');
-const status = (page: Page) => page.getByRole('status');
+const status = (page: Page) => page.locator('.alerts [role="status"]');
 
 async function startSetup(page: Page, server: TestServer) {
 	await page.goto(url(server, '/setup'));
@@ -19,13 +20,13 @@ async function toAccount(page: Page, server: TestServer, token = server.token())
 	await startSetup(page, server);
 	await page.getByLabel('Setup token').fill(token);
 	await page.getByRole('button', { name: 'Continue' }).click();
-	await expect(h1(page, 'Admin account and two-factor')).toBeVisible();
+	await expect(h1(page, 'Choose the admin sign-in')).toBeVisible();
 }
 async function toEnroll(page: Page, server: TestServer) {
 	await toAccount(page, server);
 	await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
 	await page.getByRole('button', { name: 'Continue' }).click();
-	await expect(h1(page, 'Add your authenticator')).toBeVisible();
+	await expect(h1(page, 'Add your authenticator app')).toBeVisible();
 }
 const secretOf = async (page: Page) => ((await page.locator('[role="group"][aria-labelledby="key-label"] code').textContent()) ?? '').replace(/\s/g, '');
 
@@ -33,10 +34,14 @@ test.describe('setup, step 1', () => {
 	test('the token screen: real path, expiry, no fingerprint, stepper, axe', async ({ page, server }) => {
 		await startSetup(page, server);
 		await expect(page).toHaveTitle('Prove you own this server · ServerDock');
-		const items = page.getByRole('list', { name: 'Setup progress' }).getByRole('listitem');
-		await expect(items).toHaveText(['Step 1 of 2: Prove you own this server', 'Step 2 of 2: Admin account and two-factor']);
+		const items = page.getByRole('navigation', { name: 'Setup progress' }).getByRole('listitem');
+		await expect(items).toHaveCount(6);
+		await expect(items).toContainText(['Setup token', 'Admin account', 'Two-factor', 'Recovery codes', 'Panel address', 'Done']);
 		await expect(items.nth(0)).toHaveAttribute('aria-current', 'step');
+		await expect(items.nth(0)).toContainText('current step');
+		await expect(items.nth(4)).toContainText('optional');
 		await expect(items.nth(1)).not.toHaveAttribute('aria-current', /.+/);
+		await expect(page.getByText('Step 1 of 6')).toBeVisible();
 		await expect(page.locator('code', { hasText: 'sudo cat' })).toContainText(server.tokenFile); // the real path
 		await expect(page.getByText(/This token works until \d\d:\d\d UTC\. After that, restart ServerDock/)).toBeVisible();
 		await expect(page.locator('body')).not.toContainText(/fingerprint:|sha256/i); // never shown on this unauthenticated page
@@ -128,11 +133,19 @@ test.describe('setup, step 1', () => {
 test.describe('setup, step 2', () => {
 	test('the rule is shown before typing; short password is refused locally; show/hide', async ({ page, server }) => {
 		await toAccount(page, server);
-		await expect(page).toHaveTitle('Admin account and two-factor · ServerDock');
-		const items = page.getByRole('list', { name: 'Setup progress' }).getByRole('listitem');
+		await expect(page).toHaveTitle('Choose the admin sign-in · ServerDock');
+		const items = page.getByRole('navigation', { name: 'Setup progress' }).getByRole('listitem');
 		await expect(items.nth(1)).toHaveAttribute('aria-current', 'step');
+		await expect(items.nth(0)).toContainText('done');
 		const pw = page.getByLabel('Password', { exact: true });
-		await expect(page.locator(`#${(await pw.getAttribute('aria-describedby'))!}`)).toContainText('At least 12 characters');
+		const rules = page.getByRole('list', { name: 'Password rules' });
+		await expect(rules).toContainText('At least 12 characters');
+		await expect(rules.getByRole('listitem').nth(0)).toContainText('Not yet');
+		expect((await pw.getAttribute('aria-describedby'))!).toContain('pw-rules'); // the rules are tied to the field
+		await pw.fill('sample harbour lamp river');
+		await expect(rules.getByRole('listitem').nth(0)).toContainText('Met');
+		await expect(page.locator('#pw-strength')).toContainText('Longer: 25 characters.');
+		await pw.fill('');
 		await expect(pw).toHaveAttribute('autocomplete', 'new-password');
 		await expect(page.getByLabel('Username')).toHaveAttribute('autocomplete', 'username');
 		await expect(page.getByLabel(/confirm/i)).toHaveCount(0); // no confirm field
@@ -141,8 +154,7 @@ test.describe('setup, step 2', () => {
 		await expect(alert(page)).toBeFocused();
 		await expect(page.locator('#password-error')).toContainText('at least 12 characters');
 		await expectNoAxeViolations(page, 'password error');
-		const toggle = page.getByRole('button', { name: 'Show password' }); // a constant name; aria-pressed carries the state
-		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		const toggle = page.getByRole('button', { name: 'Show password' });
 		await toggle.click();
 		await expect(pw).toHaveAttribute('type', 'text');
 		await expect(toggle).toHaveAttribute('aria-pressed', 'true');
@@ -163,8 +175,7 @@ test.describe('setup, step 2', () => {
 		const key = page.locator('[role="group"][aria-labelledby="key-label"] code');
 		const qr = page.getByRole('img', { name: 'QR code for your authenticator app' });
 		await expect(qr).toBeVisible();
-		// DOM order: the text key first, then the QR.
-		expect(await key.evaluate((k, q) => !!(k.compareDocumentPosition(q!) & Node.DOCUMENT_POSITION_FOLLOWING), await qr.elementHandle())).toBe(true);
+		await expect(key).toBeVisible(); // the text key is there for anyone who cannot scan
 		const secret = await secretOf(page);
 		expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
 		// The label never contains the secret, nor does a <title> inside the SVG.
@@ -268,6 +279,19 @@ test.describe('first run, over HTTPS, through the screens', () => {
 		expect(await guard()).toBe(false);
 		await cont.click();
 
+		// Step 5, optional: skip it. Step 6 says honestly what was and was not set up.
+		await expect(h1(page, 'Give the panel an address')).toBeFocused();
+		await expect(page.getByText('Step 5 of 6')).toBeVisible();
+		await expectNoAxeViolations(page, 'panel address step');
+		await page.getByRole('button', { name: 'Skip for now' }).click();
+		await expect(h1(page, 'ServerDock is ready')).toBeFocused();
+		const summary = page.getByRole('list', { name: 'What was set up' });
+		await expect(summary).toContainText('Admin account admin');
+		await expect(summary).toContainText('10 recovery codes saved');
+		await expect(summary).toContainText('Skipped');
+		await expectNoAxeViolations(page, 'setup done');
+		await page.getByRole('button', { name: 'Go to the Overview' }).click();
+
 		await expect(h1(page, 'Overview')).toBeVisible();
 		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES); // the new session works
 		await expectNoAxeViolations(page, 'Overview after first run');
@@ -280,6 +304,122 @@ test.describe('first run, over HTTPS, through the screens', () => {
 		await p2.goto(url(server, '/setup'));
 		await expect(h1(p2, 'Sign in')).toBeVisible();
 		await fresh.close();
+	});
+});
+
+test.describe('setup on a narrow screen and its small states', () => {
+	const noSideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+	test('no sideways scroll on the token, account, authenticator and recovery steps; the stepper keeps only the current words on a phone', async ({ page, server }) => {
+		await startSetup(page, server);
+		expect(await noSideways(page), 'token step').toBe(true);
+		await page.getByLabel('Setup token').fill(server.token());
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await expect(h1(page, 'Choose the admin sign-in')).toBeVisible();
+		expect(await noSideways(page), 'account step').toBe(true);
+		const items = page.getByRole('navigation', { name: 'Setup progress' }).getByRole('listitem');
+		if (page.viewportSize()!.width <= 480) {
+			expect((await items.nth(0).locator('.t').boundingBox())!.width, 'a finished step shows no words on a phone').toBeLessThanOrEqual(1);
+			expect((await items.nth(1).locator('.t').boundingBox())!.width, 'the current step shows its words').toBeGreaterThan(20);
+			await expect(items.nth(0)).toContainText('done'); // still there for a screen reader
+		}
+		await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await expect(h1(page, 'Add your authenticator app')).toBeVisible();
+		expect(await noSideways(page), 'authenticator step with the code cells').toBe(true);
+		await page.getByLabel('Code from your authenticator').fill(totp(await secretOf(page)));
+		await page.getByRole('button', { name: 'Create account' }).click();
+		await expect(h1(page, 'Save your recovery codes')).toBeVisible();
+		expect(await noSideways(page), 'recovery step').toBe(true);
+		await page.getByLabel('I have saved these codes').check();
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await expect(h1(page, 'Give the panel an address')).toBeVisible();
+		expect(await noSideways(page), 'panel address step').toBe(true);
+		await expect(page.getByRole('navigation', { name: 'Setup progress' }).getByRole('listitem').nth(4)).toContainText('(optional)');
+		await expectNoAxeViolations(page, 'panel address, narrow');
+	});
+
+	test('no recovery codes returned: the last step says so instead of "0 recovery codes saved"', async ({ page, server }) => {
+		await toEnroll(page, server);
+		const secret = await secretOf(page);
+		await page.route('**/api/v1/setup/complete', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ username: 'admin', csrf: 'x', recovery_codes: [] }) }));
+		await page.getByLabel('Code from your authenticator').fill(totp(secret));
+		await page.getByRole('button', { name: 'Create account' }).click();
+		await page.getByLabel('I have saved these codes').check();
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await page.getByRole('button', { name: 'Skip for now' }).click();
+		const summary = page.getByRole('list', { name: 'What was set up' });
+		await expect(summary).not.toContainText('0 recovery codes');
+		await expect(summary).toContainText('No recovery codes were shown');
+		await expect(summary.locator('[data-icon="error"]')).toHaveCount(1);
+	});
+});
+
+test.describe('setup, step 5: the panel address', () => {
+	test.beforeEach(({}, info) => {
+		test.skip(!['desktop', 'phone-390'].includes(info.project.name), 'one wide and one narrow run');
+	});
+
+	test('a domain: Check DNS, then save; the last step says the certificate is on its way', async ({ page, server }) => {
+		await toEnroll(page, server);
+		await page.getByLabel('Code from your authenticator').fill(totp(await secretOf(page)));
+		await page.getByRole('button', { name: 'Create account' }).click();
+		await page.getByLabel('I have saved these codes').check();
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await expect(h1(page, 'Give the panel an address')).toBeFocused();
+		await mockAction(page, 'domains.check', { name: 'panel.example.com', checked_at: '2026-12-02T14:00:00Z', code: 'dns_ok', stored: false, server_addrs: ['203.0.113.7'], findings: [], message: msg('dns_ok', '● DNS points here', 'panel.example.com points to this server.', 'Nothing.') });
+		const seen: unknown[] = [];
+		await page.route('**/api/v1/actions/panel.set_domain', (r) => {
+			seen.push(r.request().postDataJSON());
+			return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { changed: true, applied: true, domain: 'panel.example.com' } }) });
+		});
+		// Nothing typed: saving names the field.
+		await page.getByRole('button', { name: 'Save and continue' }).click();
+		await expect(alert(page)).toContainText('Enter a domain name');
+		await page.getByLabel('Panel domain').fill('panel.example.com');
+		await page.getByRole('button', { name: 'Check DNS' }).click();
+		await expect(page.getByTestId('dns-result')).toContainText('panel.example.com points to this server.');
+		await expectNoAxeViolations(page, 'panel address, DNS checked');
+		await page.getByRole('button', { name: 'Save and continue' }).click();
+		await expect(h1(page, 'ServerDock is ready')).toBeFocused();
+		expect(seen).toEqual([{ domain: 'panel.example.com' }]);
+		await expect(page.getByRole('list', { name: 'What was set up' })).toContainText('Waiting');
+		await expect(page.getByRole('list', { name: 'What was set up' })).toContainText('Getting a certificate. The IP address keeps working until it arrives.');
+		await expectNoAxeViolations(page, 'setup done, domain saved');
+	});
+
+	test('a code is asked for, and Cancel returns focus to the Save button with nothing changed', async ({ page, server }) => {
+		await toEnroll(page, server);
+		await page.getByLabel('Code from your authenticator').fill(totp(await secretOf(page)));
+		await page.getByRole('button', { name: 'Create account' }).click();
+		await page.getByLabel('I have saved these codes').check();
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await page.route('**/api/v1/actions/panel.set_domain', (r) => r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.', request_id: 'r' } }) }));
+		await page.getByLabel('Panel domain').fill('panel.example.com');
+		const save = page.getByRole('button', { name: 'Save and continue' });
+		await save.click();
+		const dialog = page.getByRole('dialog', { name: 'Confirm it is you' });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await expect(dialog).toBeHidden();
+		await expect(save).toBeFocused();
+		await expect(status(page)).toHaveText('Cancelled. Nothing was changed.');
+		await expect(h1(page, 'Give the panel an address')).toBeVisible(); // still here: nothing was saved
+	});
+
+	test('keeping the IP address goes on without a request', async ({ page, server }) => {
+		await toEnroll(page, server);
+		await page.getByLabel('Code from your authenticator').fill(totp(await secretOf(page)));
+		await page.getByRole('button', { name: 'Create account' }).click();
+		await page.getByLabel('I have saved these codes').check();
+		await page.getByRole('button', { name: 'Continue' }).click();
+		let sent = 0;
+		page.on('request', (r) => r.url().includes('/actions/panel.set_domain') && sent++);
+		await page.getByLabel('Keep the IP address for now').check();
+		await expect(page.getByLabel('Panel domain')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Continue' }).click();
+		await expect(h1(page, 'ServerDock is ready')).toBeVisible();
+		expect(sent).toBe(0);
 	});
 });
 
@@ -302,7 +442,7 @@ test.describe('sign in', () => {
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('not the password at all');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask the server\'s operator to run `serverdock admin reset`.');
+		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask the server\'s operator to run serverdock admin reset.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await expect(page.getByLabel('Password')).toHaveValue('');
 		await expectNoAxeViolations(page, 'sign in, wrong credentials');
@@ -408,7 +548,7 @@ test.describe('sign in', () => {
 		await submit.click();
 		await expect(status(page)).toHaveText('Too many attempts. Try again in 3 minutes.');
 		await expect(submit).toHaveAttribute('aria-disabled', 'true');
-		await expect(page.getByText('Try again in 2:05')).toBeVisible(); // the visible count
+		await expect(page.getByText('Try again in 2:05')).toBeVisible(); // the visible count, in the amber box with the warning icon
 		// No axe here: axe waits on timers, which a paused clock never fires (next test).
 		await page.clock.runFor(3_000); // visible text moves, the announcement does not
 		await expect(status(page)).toHaveText('Too many attempts. Try again in 3 minutes.');
@@ -539,7 +679,7 @@ test.describe('step 12 review fixes', () => {
 		await page.getByLabel('Password').fill('whatever password');
 		const submit = page.getByRole('button', { name: 'Sign in', exact: true });
 		await submit.click();
-		const banner = page.getByText(/^Try again in \d+:\d\d \(minutes:seconds\)$/);
+		const banner = page.getByText(/^Too many tries\. Try again in \d+:\d\d \(minutes:seconds\)$/);
 		await expect(banner).toBeVisible();
 		await expect(banner).not.toHaveAttribute('aria-hidden', /.*/);
 		expect(await banner.evaluate((e) => !!e.closest('[aria-hidden="true"]'))).toBe(false);

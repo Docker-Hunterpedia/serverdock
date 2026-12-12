@@ -13,6 +13,8 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Self-update from the UI: start a candidate, health-check it, then hand over; old version keeps running if the new one fails | P1 | our differentiator |
 | Automatic encrypted backup of ServerDock's own state before every update; restore + **"rehearse restore"** dry run | P1 | Coolify (pre-update backup) + ours |
 | Signed releases (cosign), verified on self-update | P1 | security baseline |
+| ServerDock's own state backup is also copied to the backup S3 target (uploaded, read back and checked, 7 copies kept; a visible switch, on by default; restore by the documented manual steps) | P1 | ADR 0023 |
+| Light, dark or system theme; a Getting started checklist; Dismiss for notices; a services filter with collapsible projects; real container names with a copyable `docker exec` command (a browser terminal is P2) | P1 | plan 0020 |
 | `serverdock bench`: reproducible idle RAM/CPU report | P1 | gap nobody fills |
 | Pre-flight checks: Docker version/API, ports 80/443, DNS, disk, cgroup v2 | P1 | CapRover lesson |
 | Control plane on your laptop (desktop/CLI mode), nothing public | P5 | Openship, Kamal |
@@ -27,7 +29,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Railpack auto-build (no Dockerfile needed) | P2 | Railway; Nixpacks is deprecated |
 | GitHub / GitLab / Gitea / Bitbucket integration, push-to-deploy webhooks, commit status + PR comment | P1 (GitHub, generic webhook) / P2 (others) | Coolify, Dokploy |
 | Zero-downtime blue-green handover with **post-deploy health gate and automatic rollback** | P1 | Kamal + ours |
-| One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes) | P1 | Openship |
+| One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes); a deleted version's image is pulled again by digest, or rollback says it is unavailable | P1 | Openship |
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
 | Pre/post-deploy commands (migrations) | P2 | Dokploy request |
 | PR preview deployments, **including Compose** | P2 | Coolify, Dokploy #2028 |
@@ -55,10 +57,10 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Embedded Caddy: automatic HTTPS, HTTP/2/3, WebSockets, atomic JSON config (no labels) | P1 | research/03 |
 | Routing/TLS decoupled from app health: a cert/DNS problem means "needs action", not "down" | P1 | Openship |
 | Actionable domain diagnostics: "DNS points elsewhere", "port not listening", "rate-limited by Let's Encrypt" | P1 | Kamal pain |
-| Wildcard domains via DNS-01 (Cloudflare first, more providers later) | P2 | Coolify |
+| Wildcard domains via DNS-01 (Cloudflare first, more providers later) | P2 | Coolify. Uses the same stored DNS provider token as the DNS provider integration ([§14](#14-big-phase-2-features-maintainer-2026-12-11)): one token, one place to rotate it |
 | Redirects, basic auth, custom error pages, maintenance mode | P2 | Coolify, Openship |
-| Cloudflare-aware: real client IP, "is anything bypassing the CDN?" check | P2 | ours |
-| Proxy security: rate limiting, IP/geo allow/deny, SSO forward-auth in front of any app | P5 | Cosmos |
+| Cloudflare-aware: real client IP, "is anything bypassing the CDN?" check | P2 | ours. Request logs with Cloudflare lookups build on it ([§14](#14-big-phase-2-features-maintainer-2026-12-11)) |
+| SSO forward-auth in front of any app | P5 | Cosmos. Rate limiting and IP/country rules moved to P2 (ShieldDock app protection, QSEC-2, and the proxy firewall in [§14](#14-big-phase-2-features-maintainer-2026-12-11)) |
 
 ## 5. Databases & backups
 
@@ -88,9 +90,9 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 |---|---|---|
 | Host + container metrics from cgroup v2 (no `docker stats` polling), SQLite rollups | P1 | research/03 |
 | Live logs streamed only while someone watches; streams always cancelled | P1 | Dokploy CPU-storm lesson |
-| Cross-service log search (grep on the agent) incl. proxy access logs | P1 | ours |
+| Cross-service log search (grep on the agent) over app container logs | P1 | ours. Corrected 2026-12-11: the embedded proxy keeps no access log ([plan 0011](plans/0011-m8-observability.md), Out of scope), so P1 search covers app services only. Proxy access logs come with the request logs in [§14](#14-big-phase-2-features-maintainer-2026-12-11) (P2) |
 | Request ID tracing from proxy to app logs | P2 | ours |
-| Alerts (container down, restart loop, disk/RAM thresholds, cert expiry, backup failed) | P1 | all |
+| Alerts (container down, restart loop, disk/RAM thresholds, cert expiry, backup failed, and a check that every service came back after Docker or the server restarted) | P1 | all |
 | Notifications: email, webhook, Telegram, Discord, Slack, ntfy | P1 (email, webhook, Telegram) / P2 (rest) | all |
 | Request analytics from the proxy log | P3 | Coolify |
 | Prometheus `/metrics` endpoint; log/OTLP export | P3 | Dokploy |
@@ -131,6 +133,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | Single admin + 2FA (TOTP), passkeys | P1 | TOTP in M2; passkeys in M4b (after M6; plan 0002 Revision 1), once the panel has a domain and a trusted certificate |
+| Clear sign-in and guided first setup: one card, Show/Hide password, a Caps Lock hint, one-time code cells, a cancellable passkey request, a six-step wizard with an optional panel address, and one status icon for each meaning (error, warning, high, info, ok), never colour alone | P1 | plan 0025, maintainer 2026-12-11 |
 | REST API (OpenAPI) + CLI | P1 (API) / P2 (CLI) | all |
 | Organizations, projects, roles (owner/admin/developer/viewer), per-project access — **free** | P4 | paywalled elsewhere |
 | OIDC/SAML SSO | P4 | Dokploy Enterprise |
@@ -148,8 +151,8 @@ These are features competitors have that the first draft missed. They were found
 |---|---|---|
 | Private registry credentials (GHCR, Docker Hub, self-hosted) | P1 | all |
 | Persistent volumes & bind mounts (policy-checked), per-project private network with service DNS names | P1 | all, Uncloud |
-| Automatic disk cleanup: old images, build cache, stopped containers, with retention and disk alerts | P1 | common pain (disk full) |
-| Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P2 | Dokploy, Portainer |
+| Automatic disk cleanup: old images (per-service versions kept, 1–10), with a disk-use breakdown; never removes what ServerDock did not pull | P1 | common pain (disk full) |
+| Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation and a fresh two-factor code; never unattended |
 | Multiple processes from one repo (web + worker), replicas on one server | P2 | Dokku (Procfile), Coolify |
 | Deploy from a local folder / upload (`serverdock up`) | P2 | Dokploy, Openship |
 | `[skip ci]` commit markers | P2 | Coolify |
@@ -159,7 +162,7 @@ These are features competitors have that the first draft missed. They were found
 | Container image vulnerability scanning (opt-in, on the builder) | P3 | Coolify v4.7 |
 | Custom proxy config snippets (advanced escape hatch) | P3 | Coolify |
 | Project export/import between ServerDock instances | P3 | Dokploy, Coolify |
-| Server hardening checks: pending security updates, SSH password login, open ports, firewall status | P3 | 1Panel, Coolify (OS patching) |
+| Server hardening checks: pending security updates, SSH password login, open ports, firewall status | **P1** | 1Panel, Coolify (OS patching). Moved to P1 by QSEC-1 and built as ShieldDock's host checks ([plan 0015](plans/0015-abuse-and-host-protection.md) P1-1) |
 | Scriptable procedures / multi-step actions (built on the action registry) | P5 | Komodo |
 | Same app on several servers with load balancing | P5 | Coolify, Dokploy (Swarm) |
 | "Deploy to ServerDock" shareable links / buttons | P5 | Openship |
@@ -197,12 +200,13 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Build concurrency setting; **size-capped BuildKit cache** | P1 | Dokploy #2000; Coolify #12542 (20+ GB cache) |
 | Readable container names (`sd-<project>-<service>`) | P1 | Coolify #3569 |
 | API/MCP token expiry + last-used | P1 | security |
-| **IPv6**: Caddy, AAAA checks in diagnostics, IPv6 networks, v6-only agents | P1 | Coolify #2484 |
+| **IPv6**: Caddy, AAAA checks in diagnostics | P1 | Coolify #2484 |
+| IPv6 for container networks; v6-only agents | P2 | Coolify #2484. Moved from P1 by the maintainer 2026-12-10 (ingress over IPv6 is built in M4a) |
 | `serverdock uninstall` (keep apps or remove all, dry-run first); `start/stop/status` | P1 | trust; Dokploy #1689 |
 | `serverdock doctor --bundle` (redacted support archive); docs site; empty-state hints; in-UI docs links | P1 | onboarding complaints |
 | Docker API version negotiation, published supported Docker range, warning when the host Docker version changes; Docker RC in CI | P1 | Docker 29 broke Portainer (#12925, 327) |
 | Telemetry: none by default (ADR 0007) | P1 | trust |
-| **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first | P2 | Komodo #314, #979; Cloudron |
+| **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first. **Built for registry-image services in [plan 0021](plans/0021-auto-update-policies.md) ([ADR 0024](decisions/0024-unattended-app-updates.md)):** an admin turns it on per service with a fresh code; patch or minor only, never a major version; a 24-hour settle period, pull by digest, backup first, the health gate and rollback; a failure pauses it. Templates and floating tags (`follow`) are later | P2 | Komodo #314, #979; Cloudron |
 | Minimal multi-user (admin + member) before full RBAC | P2 | Dokploy #707 (58) |
 | Per-repo config as code (`serverdock.toml`) | P2 | Dokploy #4008 |
 | **Adopt existing Compose stacks/containers**; import `.env` files | P2 | Portainer #1857, Komodo #377 |
@@ -217,7 +221,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Backup targets: local disk, SFTP | P2 | Dokploy #416 |
 | Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |
 | Master key re-key; agent cert renewal/revocation; server decommission | P2 | security |
-| Bring-your-own TLS certificate per domain (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)") | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)) |
+| Bring-your-own TLS certificate (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)"). **Stored certificates (plan 0027, [ADR 0026](decisions/0026-stored-certificates.md)):** upload once under Settings › Certificates, then any domain whose names (a wildcard covers one label) the certificate covers can choose it; Replace switches every domain at once, Delete is refused while in use, one expiry alert per certificate | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)); stored certificates 2026-12-11 ([plan 0027](plans/0027-settings-home-and-certificates.md)) |
 | Internal CA for private names | P2 | companies |
 | Per-project/service alert routing | P2 | Dokploy #572 |
 | Compose conformance test suite (behave like `docker compose`) | P2 | Coolify #7655, #5921 |
@@ -238,6 +242,18 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 - **Updates never overwrite user config**, never report success on failure, retry on registry rate limits, and show release notes before applying. Stable and edge channels.
 - **Upgrades are tested from old versions** (N-5 → N), not only N-1 → N.
 - Cron jobs have an explicit timezone.
+
+## 14. Big Phase 2 features (maintainer 2026-12-11)
+
+The maintainer's decision of 2026-12-11: record the big features for Phase 2 here; the small ones ship before the first release ([plan 0026](plans/0026-small-pre-release-items.md)). Each row still needs its own plan before work starts.
+
+| Feature | Phase | From / note |
+|---|---|---|
+| **DNS provider integration, Cloudflare first.**<br>• One API token per zone: zone-scoped, IP-filtered to this server and with an expiry. It is checked against the provider before it is stored, sealed with secretbox and listed in `AppColumns`.<br>• Optional "Create the DNS record for me" on Add domain, and **Fix it** on `dns_none`, `dns_elsewhere` and `dns_aaaa_elsewhere`.<br>• A proxied (orange cloud) toggle. The record is removed with the domain, after a confirmation.<br>• Only the A and AAAA records ServerDock created, each marked with a Cloudflare record comment. **No general record editor.**<br>• Fresh 2FA to store or replace the token and to change the panel domain through it.<br>• The same token serves DNS-01 wildcard certificates (§4 row), so there is one token to rotate. | P2 | maintainer 2026-12-11. Dokploy (Settings › DNS Providers, v0.30.0), Coolify (automatic DNS) |
+| **Request logs and Cloudflare lookups.**<br>• An opt-in proxy access log per service: Off, errors only, or all (sampled). Capped and rotated, query strings stripped, panel hosts never logged, and the logger chosen independent of the Host header's case. Reuses the access log rules of [plan 0015](plans/0015-abuse-and-host-protection.md) D16.<br>• Searched on demand through the M8 log search; nothing is indexed in the background.<br>• `Cf-Ray` and `CF-Connecting-IP` recorded per request only when the peer is in Cloudflare's published ranges; never through `trusted_proxies`.<br>• A separate **read-only** Cloudflare analytics token: on-demand Ray ID and IP lookups, and "blocked at Cloudflare" per service, through the GraphQL Analytics API. Query variables only, the time range clamped to what the zone's plan allows (its settings node), rate-limited, and results marked "sampled" when they are.<br>• Not Logpush ingestion, Instant Logs or Workers (Phase 3 at the earliest). | P2 | maintainer 2026-12-11. Extends the P1 log search (§7) and "Cloudflare-aware" (§4) |
+| **Proxy firewall in ShieldDock.**<br>• Block, rate-limit, log and allow rules; country rules; rate-limit presets.<br>• "Under attack" mode per service, with a browser check.<br>• Detections: distributed sign-in abuse, range attacks, slow scans.<br>• Optional auto-ban with expiry and a bans table. Verified search engine crawlers are never banned.<br>• Block Tor exits and hosting networks on sensitive paths.<br>• "View requests" and "Block…" from request-log rows.<br>• Any change that weakens protection needs a passkey or code step-up (ADR 0022). | P2 | maintainer 2026-12-11. Builds on ShieldDock app protection ([plan 0015](plans/0015-abuse-and-host-protection.md) P2-1 to P2-7, [plan 0018](plans/0018-shielddock-revision-2.md)) and on the request logs above |
+| **Installable app (PWA) with push notifications** (Web Push as another notification channel) | P2 | maintainer 2026-12-11 |
+| **Database data explorer.**<br>• Read-only table browser for Postgres and MySQL; a Redis key browser.<br>• Optional "Ask AI for SQL": read-only queries only, and the AI redaction rules apply (no values or secrets sent to a provider). It needs the built-in AI's BYO key (P3), so the explorer can ship without it first. | P2 | maintainer 2026-12-11 |
 
 ## Explicitly not building
 

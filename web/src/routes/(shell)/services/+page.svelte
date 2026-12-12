@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Mark from '../../../lib/Mark.svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
@@ -9,12 +10,15 @@
 	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
-	import { absolute } from '../../../lib/time';
+	import { absolute, relative } from '../../../lib/time';
+	import { COLLAPSED_KEY, matchesFilter, matchesQuery, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
 	import { runAction } from '../../../lib/api';
-	import { DOCS_URL, imageParts, appAddress, deployStatusInfo, listServices, loadErrorMessage, memoryText, oomWhen, servicePath, type DeleteResult, type Service } from '../../../lib/services';
+	import { DOCS_URL, appAddress, attentionOf, deployPath, deployStatusInfo, listServices, loadErrorMessage, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
 	// Loaded on navigation and by Refresh; nothing else: no polling and no timers.
 	let services: Service[] | undefined = $state();
+	// When the list was loaded: relative times are measured from it and never tick (they change on Refresh only).
+	let loadedAt = $state(Date.now());
 	let error: string | null = $state(null);
 	// A message left by the page that sent us here (a queued delete): shown once, in the status region.
 	const { message: notice, job: deleteJob, ref: deletedRef } = takeListNotice();
@@ -58,6 +62,8 @@
 			const list = await listServices(c.signal);
 			if (c !== ctrl) return;
 			services = list;
+			loadedAt = Date.now();
+			collapsed = readCollapsed(list.map((x) => x.project), browserStorage());
 			await checkDelete(c.signal);
 			status = announce && deleteState !== 'done' ? `Updated. ${list.length} ${list.length === 1 ? 'service' : 'services'}.` : status;
 			if (announce) clearLater();
@@ -101,25 +107,86 @@
 		clearTimeout(clearTimer);
 	});
 
+	// ---- filter, collapse (all in the browser, on the list already loaded: no request) ----
+	let query = $state('');
+	let chip: Filter = $state('all');
+	let collapsed: Set<string> = $state(new Set());
+	const browserStorage = () => {
+		try {
+			return localStorage;
+		} catch {
+			return undefined; // blocked: every project opens on each visit
+		}
+	};
+	const filtering = $derived(query.trim() !== '' || chip !== 'all');
+	const attn = (s: Service) => attentionOf(s).length > 0;
+	const visible = $derived((services ?? []).filter((s) => matchesQuery(s, query) && matchesFilter(s, chip, attn)));
 	const groups = $derived.by(() => {
 		const by = new Map<string, Service[]>();
 		for (const s of services ?? []) by.set(s.project, [...(by.get(s.project) ?? []), s]);
 		return [...by.entries()];
 	});
-
-	/** A digest's hex in a table cell: its first 12 characters (the cell's title has the whole reference). */
-	const shortPart = (p: string) => (/^[0-9a-f]{32,}$/.test(p) ? p.slice(0, 12) + '…' : p);
+	const shown = $derived.by(() => {
+		const by = new Map<string, Service[]>();
+		for (const s of visible) by.set(s.project, [...(by.get(s.project) ?? []), s]);
+		return groups.filter(([p]) => by.has(p)).map(([p]) => [p, by.get(p)!] as [string, Service[]]);
+	});
+	const counts = $derived({
+		all: (services ?? []).length,
+		attention: (services ?? []).filter((s) => matchesQuery(s, query) && attn(s)).length,
+		deploying: (services ?? []).filter((s) => matchesQuery(s, query) && matchesFilter(s, 'deploying', attn)).length,
+		notdeployed: (services ?? []).filter((s) => matchesQuery(s, query) && s.state === 'not_deployed').length
+	});
+	const chips: { key: Filter; label: string }[] = [
+		{ key: 'all', label: 'All' },
+		{ key: 'attention', label: 'Needs attention' },
+		{ key: 'deploying', label: 'Deploying' },
+		{ key: 'notdeployed', label: 'Not deployed' }
+	];
+	// The live status follows the filter after a pause, so a screen reader is not interrupted on every keystroke.
+	const showingNow = $derived(showingText(visible.length, (services ?? []).length, filtering));
+	let showing = $state('');
+	let showTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const next = showingNow;
+		clearTimeout(showTimer);
+		if (next === '') showing = '';
+		else showTimer = setTimeout(() => (showing = next), 400);
+		return () => clearTimeout(showTimer);
+	});
+	// While a filter is on, a project with a match is open and one without is hidden; the stored state is not touched.
+	const isOpen = (p: string) => filtering || !collapsed.has(p);
+	function toggled(p: string, e: Event) {
+		if (filtering) return;
+		const open = (e.currentTarget as HTMLDetailsElement).open;
+		if (open === !collapsed.has(p)) return; // set by the page itself
+		const next = new Set(collapsed);
+		if (open) next.delete(p);
+		else next.add(p);
+		collapsed = next;
+		writeCollapsed(next, browserStorage());
+	}
+	function setAll(open: boolean) {
+		const next = open ? new Set<string>() : new Set(groups.map(([p]) => p));
+		collapsed = next;
+		writeCollapsed(next, browserStorage());
+	}
+	function clearFilter() {
+		query = '';
+		chip = 'all';
+	}
+	void COLLAPSED_KEY;
 
 	const columns = [
-		{ key: 'name', label: 'Name' },
+		{ key: 'name', label: 'Service' },
 		{ key: 'state', label: 'State' },
-		{ key: 'domain', label: 'Domain' },
-		{ key: 'image', label: 'Image' },
-		{ key: 'memory', label: 'Memory' },
-		{ key: 'live', label: 'Live deploy' },
 		{ key: 'address', label: 'Address' },
 		{ key: 'last', label: 'Last deploy' }
 	];
+	const colClasses = ['c-svc', 'c-state', 'c-addr', 'c-last'];
+	const utcClock = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
+	/** The time of day of an event today's list shows ("02:23 UTC"). */
+	const timeOfDay = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'at an unknown time' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 </script>
 
 <svelte:head>
@@ -129,7 +196,7 @@
 <div class="head">
 	<div>
 		<PageHeading>Services</PageHeading>
-		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · times are UTC</p>{/if}
+		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · relative times are from {utcClock(loadedAt)}, when the list was loaded</p>{/if}
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
@@ -170,74 +237,308 @@
 		</div>
 	</Card>
 {:else}
-	{#each groups as [project, rows] (project)}
-		<div class="stack">
-			<Card id="project-{project}" srTitle="Project" title={project} landmark={false}>
-			<div class="svc">
-			<ResponsiveTable
-				hideCaption
-				caption="Services in {project}"
-				{columns}
-				{rows}
-				rowKey={(r: Service) => r.service}
-				rowLabel={(r: Service) => r.service}
-				empty="No services."
-			>
-				{#snippet cell(r: Service, key: string)}
-					{#if key === 'name'}
-						<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
-					{:else if key === 'state'}
-						<StateBadge state={r.state} />
-					{:else if key === 'domain'}
-						{@const ds = r.domains ?? []}
-						{#if ds.length === 0}
-							<span class="tnw">No domain</span>
-						{:else}
-							{@const p = ds.find((x) => x.primary) ?? ds[0]}
-							<code>{p.unicode || p.name}</code> <DomainState domain={p} />{#if ds.length > 1}{' '}<span class="more">and {ds.length - 1} more</span>{/if}
-							{#if p.state === 'needs_action' && p.message}<span class="more">: {splitHeading(p.message.heading).word}</span>{/if}
-						{/if}
-					{:else if key === 'image'}
-						<code class="img" title={r.image_ref}><span aria-hidden="true">{#each imageParts(r.image_ref) as part, i (i)}{shortPart(part)}<wbr />{/each}</span><span class="sr">{r.image_ref}</span></code>
-					{:else if key === 'memory'}
-						{memoryText(r.memory_mb)}
-						{#if r.last_oom_at}<span class="small warn"><span aria-hidden="true">▲</span> ran out of memory {oomWhen(r)}</span>{/if}
-					{:else if key === 'live'}
-						{r.active_deploy ? `#${r.active_deploy}` : 'None yet'}
-					{:else if key === 'address'}
-						{#if r.public_port}<code class="tnw">{appAddress(r.public_port)}</code>{:else}Not exposed{/if}
-					{:else if key === 'last'}
-						{#if r.last_deploy}
-							{@const st = deployStatusInfo(r.last_deploy.status)}
-							#{r.last_deploy.number} <span class="nw"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>
-							<span class="small">{r.last_deploy.finished_at ? `Finished ${absolute(r.last_deploy.finished_at)}` : `${r.last_deploy.status === 'queued' ? 'Queued' : 'Started'} ${absolute(r.last_deploy.created_at)}`}</span>
-						{:else}
-							Never deployed
-						{/if}
-					{/if}
-				{/snippet}
-			</ResponsiveTable>
-			</div>
-			</Card>
+	<div class="toolbar" role="group" aria-label="Filter services">
+		<label class="sr" for="svc-q">Filter by name or image</label>
+		<input class="search" id="svc-q" type="search" placeholder="Filter by name or image" bind:value={query} autocomplete="off" spellcheck="false" />
+		<ul class="chips" role="list">
+			{#each chips as c (c.key)}
+				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{#if chip === c.key}<span aria-hidden="true">✓</span>{' '}{/if}{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
+			{/each}
+		</ul>
+		<div class="tb-r">
+			<button type="button" class="lnk" onclick={() => !filtering && setAll(true)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Expand all projects</button>
+			<button type="button" class="lnk" onclick={() => !filtering && setAll(false)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Collapse all projects</button>
+			{#if filtering}<span id="tb-why" class="sr">Not available while a filter is on: clear the filter first.</span>{/if}
 		</div>
+	</div>
+	<p class="showing" role="status" data-testid="showing">{showing}{#if filtering && visible.length === 0}{' '}<button type="button" class="lnk" onclick={clearFilter}>Clear the filter</button>{/if}</p>
+
+	{#each shown as [project, rows] (project)}
+		{@const all = groups.find(([p]) => p === project)?.[1] ?? rows}
+		<details class="proj" open={isOpen(project)} ontoggle={(e) => toggled(project, e)} data-project={project}>
+			<summary>
+				<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+				<h2 class="pname"><span class="sr">Project </span>{project}</h2>
+				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}</span>
+				<span class="psum">
+					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
+				</span>
+			</summary>
+			<div class="tw svc">
+				<ResponsiveTable
+					hideCaption
+					caption="Services in {project}"
+					{columns}
+					{colClasses}
+					{rows}
+					rowKey={(r: Service) => r.service}
+					rowLabel={(r: Service) => r.service}
+					empty="No services."
+				>
+					{#snippet cell(r: Service, key: string, mode: 'table' | 'cards')}
+						{#if key === 'name'}
+							<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
+							<span class="sl ell"><code>{r.image_ref}</code></span>
+						{:else if key === 'state'}
+							<StateBadge state={r.state} />
+							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
+						{:else if key === 'address'}
+							{@const ds = r.domains ?? []}
+							{#if ds.length > 0}
+								{@const p = ds.find((x) => x.primary) ?? ds[0]}
+								<code class="ell">{p.unicode || p.name}</code>
+								<span class="sl"><DomainState domain={p} />{#if ds.length > 1}{' · '}and {ds.length - 1} more{/if}{#if p.state === 'needs_action' && p.message}{' · '}{splitHeading(p.message.heading).word}{/if}</span>
+							{:else if r.public_port}
+								<code class="ell tnw">{appAddress(r.public_port)}</code>
+								<span class="sl">Plain HTTP, public port</span>
+							{:else}
+								Not exposed
+							{/if}
+						{:else if key === 'last'}
+							{#if r.last_deploy}
+								{@const l = r.last_deploy}
+								{@const st = deployStatusInfo(l.status)}
+								{@const at = l.finished_at ?? l.created_at}
+								{#if l.status === 'running' || l.status === 'queued'}
+									<span class="res"><a href={deployPath(r.project, r.name, l.number)} class="badge-link"><Mark symbol={st.symbol} icon={st.icon} /> {l.status === 'queued' ? 'Queued' : 'Deploying'} #{l.number}</a></span>
+								{:else}
+									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>#{l.number}</a> <span class="nw" class:bad-word={l.status === 'failed'}><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span></span>
+								{/if}
+								<span class="sl">
+									<time datetime={at}>{relative(at, loadedAt)}</time>{#if mode === 'cards'}{' · '}{absolute(at)}{:else}<span class="sr">, {l.finished_at ? 'finished' : l.status === 'queued' ? 'queued' : 'started'} {absolute(at)}</span>{/if}{#if l.status === 'failed' && l.app_safe === 'yes' && r.active_deploy && r.active_deploy !== l.number}{' · '}#{r.active_deploy} still serving{/if}
+								</span>
+							{:else}
+								Never deployed
+							{/if}
+						{/if}
+					{/snippet}
+				</ResponsiveTable>
+			</div>
+		</details>
 	{/each}
 {/if}
 
 <style>
-	/* Headers and short values stay on one line; an image reference wraps only after a "/" or before its tag, a
-	   digest shows its first 12 characters (the full reference is the title), and anything still too long for the
-	   column ends in an ellipsis. Where the
-	   table still does not fit, it scrolls inside its own box. */
-	.svc :global(thead th),
-	.svc :global(td .tnw) {
+	.toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.625rem;
+		align-items: center;
+		margin: 0 0 0.5rem;
+	}
+	.search {
+		flex: 1 1 15rem;
+		max-width: 22.5rem;
+		min-height: var(--target);
+		border: 1px solid var(--field);
+		border-radius: 0.625rem;
+		padding: 0 0.75rem;
+		font: inherit;
+		background: var(--surface);
+		color: var(--text);
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.chip {
+		min-height: var(--target);
+		border-radius: 999px;
+		padding: 0 0.875rem;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		border-color: var(--line-2);
+		color: var(--muted);
+		background: var(--surface);
+	}
+	.chip:hover {
+		border-color: var(--text);
+		color: var(--text);
+	}
+	.chip[aria-pressed='true'] {
+		border-width: 2px;
+		background: var(--accent);
+		color: var(--on-accent);
+		border-color: var(--accent-border);
+	}
+	.chip .n {
+		font-family: var(--mono);
+		font-weight: 500;
+		font-size: 0.75rem;
+	}
+	.tb-r {
+		margin-left: auto;
+		display: flex;
+		gap: 0.375rem;
+	}
+	.lnk {
+		min-height: var(--target);
+		border: 0;
+		background: none;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		font-weight: 600;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		padding: 0 0.5rem;
+	}
+	.showing {
+		margin: 0 0 0.75rem;
+		min-height: 1.25rem;
+		color: var(--muted);
+		font-size: 0.875rem;
+	}
+	.showing:empty {
+		margin: 0;
+		min-height: 0;
+	}
+	details.proj {
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: 0.875rem;
+		margin-bottom: 0.875rem;
+	}
+	summary {
+		list-style: none;
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		flex-wrap: wrap;
+		min-height: var(--target);
+		padding: 0.5rem 1.125rem;
+		border-radius: 0.875rem;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	summary:hover {
+		background: var(--surface-soft);
+	}
+	details[open] > summary {
+		border-bottom: 1px solid var(--line);
+		border-radius: 0.875rem 0.875rem 0 0;
+	}
+	.chev {
+		width: 1.25rem;
+		height: 1.25rem;
+		flex: none;
+	}
+	details[open] .chev {
+		transform: rotate(90deg);
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.chev {
+			transition: transform 0.15s;
+		}
+	}
+	.pname {
+		margin: 0;
+		font-size: 1rem;
+		font-weight: 700;
+	}
+	.pcount {
+		color: var(--muted);
+		font-size: 0.8125rem;
+	}
+	.psum {
+		display: flex;
+		gap: 0.375rem;
+		flex-wrap: wrap;
+		margin-left: auto;
+	}
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		font-size: 0.78rem;
+		font-weight: 600;
+		padding: 0.125rem 0.5625rem;
+		border-radius: 999px;
+		border: 1px solid var(--line-2);
+		color: var(--muted);
 		white-space: nowrap;
 	}
-	.img {
-		display: inline-block;
-		max-width: 16rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		vertical-align: top;
+	/* A problem keeps a 2 px border in the text colour, so a collapsed project never hides it. */
+	.pill.bad {
+		border: 2px solid var(--text);
+		color: var(--text);
+	}
+	.tw {
+		padding: 0.25rem 1.125rem 0.625rem;
+	}
+	/* Four fixed shared widths, so the columns line up across projects. A long value is cut with an ellipsis (its full
+	   text is in the title and in hidden text), never wrapped, so nothing scrolls sideways from 900 px up. */
+	.svc :global(col.c-svc) {
+		width: 30%;
+	}
+	.svc :global(col.c-state) {
+		width: 17%;
+	}
+	.svc :global(col.c-addr) {
+		width: 26%;
+	}
+	.svc :global(col.c-last) {
+		width: 27%;
+	}
+	.svc :global(thead th) {
+		white-space: nowrap;
+	}
+	.svc :global(tbody th),
+	.svc :global(tbody td) {
+		vertical-align: middle;
+	}
+	.svc :global(tbody th a) {
+		font-weight: 600;
+	}
+	.sl {
+		display: block;
+		color: var(--muted);
 		font-size: 0.8125rem;
+		font-weight: 400;
+	}
+	.sl code {
+		font-size: 0.78rem;
+	}
+	/* A long address or image wraps to two lines and is then cut; the whole text is in the page for screen readers. */
+	.ell {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+	}
+	.ell code {
+		overflow-wrap: anywhere;
+	}
+	.res {
+		display: flex;
+		gap: 0.375rem;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+	.nw {
+		white-space: nowrap;
+	}
+	.bad-word {
+		font-weight: 700;
+	}
+	.oom b {
+		color: var(--text);
+	}
+	.badge-link {
+		font-weight: 600;
+	}
+	/* In the card layout (below 900 px) the values may wrap: there is room to read them whole. */
+	@media (max-width: 56.24rem) {
+		.ell {
+			display: block;
+			-webkit-line-clamp: unset;
+			line-clamp: unset;
+		}
 	}
 </style>

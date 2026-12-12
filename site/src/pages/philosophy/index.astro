@@ -1,0 +1,54 @@
+---
+import Base from '../../layouts/Base.astro';
+import { IDLE_CPU, IDLE_RAM_MB } from '../../config';
+
+// The approved 2026-12-12 design (docs/design/rebrand/Philosophy.dc.html). Figures come from benchmarks.json through config.ts, as on Home.
+// Two claims of the mockup were checked against the code and docs and reworded (see CHANGELOG): "uninstalling leaves your apps running"
+// (docs/install.md: they keep running, but nothing manages them and their domains stop answering) and "no call home" (a daily update check is on by default).
+const rules = [
+	['01', 'Light, and we prove it', 'ServerDock is one binary with SQLite inside: no Redis, no Swarm, no Kubernetes. Idle memory and CPU are measured in CI on every change, and a release that grows past its budget doesn’t ship.'],
+	['02', 'Safe by design, not by patch', 'No shell strings, ever. ServerDock talks to Docker through typed API calls, so there’s no command to inject. Dangerous actions need fresh 2FA, every action is audited, and releases are signed.'],
+	['03', 'Honest about state', 'The panel shows what is really happening. It says “unknown” when it doesn’t know, and it never reports success before the work is done. When something fails, you get the evidence and a next step.'],
+	['04', 'Simple to start, simple to leave', 'One command installs it. Your apps are plain Docker containers, so uninstalling ServerDock leaves them running in Docker, though nothing manages them and their domains stop answering until you put another proxy in front. No account and no telemetry. Apart from services you set up (Let’s Encrypt, your registries, GitHub, S3, alerts), its one outbound call is a daily check for a newer signed release, which you can turn off.'],
+	['05', 'Fully open, no paid tier', 'AGPL-3.0, all of it. Features teams need later, like roles, SSO and multiple servers, are planned for the open project, not an enterprise edition.'],
+	['06', 'AI with guardrails', 'Your AI tools can read your servers through a read-only MCP endpoint, with secrets removed. When write actions come, each one is a dry run that you approve in the panel.'],
+];
+const wont = [
+	['Kubernetes management.', 'Other tools do it well.'],
+	['Mail servers, CDNs or analytics suites.', 'They’d double the size for a few users.'],
+	['Features behind a paywall.', 'Not now, not later.'],
+	['Polling Docker.', 'ServerDock waits for Docker’s event stream instead of running docker stats or docker logs in a loop, so an idle server stays idle.'],
+];
+---
+
+<Base title="Philosophy" description="The rules ServerDock is built on: small, safe, honest about state, easy to leave, fully open, and AI with guardrails. Pre-release." path="/philosophy/">
+	<div class="pg">
+		<header class="pg-head">
+			<p class="hm-kicker">Philosophy</p>
+			<h1>A server manager should be smaller than the apps it runs.</h1>
+			<p class="lead">Self-hosting is meant to save you money and give you control. A panel that needs 2 GB of RAM, runs shell commands as root, and breaks on update takes both away. ServerDock is built on a few rules we don&rsquo;t bend.</p>
+		</header>
+
+		<ol class="pg-rules" role="list">
+			{rules.map(([n, t, d]) => <li><span class="hm-num" aria-hidden="true">{n}</span><div><h2>{t}</h2><p>{d}</p></div></li>)}
+		</ol>
+
+		<section class="pg-sec" aria-labelledby="wont">
+			<h2 id="wont">What we won&rsquo;t build</h2>
+			<p class="muted">Saying no keeps it small.</p>
+			<ul class="pg-wont" role="list">
+				{wont.map(([t, d]) => <li><strong>{t}</strong> <span>{d}</span></li>)}
+			</ul>
+		</section>
+
+		<section class="pg-sec" aria-labelledby="today">
+			<h2 id="today">Where we are today</h2>
+			<ul class="pg-tiles" role="list">
+				<li><strong class="stat">{IDLE_RAM_MB}&nbsp;MB</strong><span>idle memory, measured in CI</span></li>
+				<li><strong class="stat">{IDLE_CPU}</strong><span>idle CPU, measured in CI</span></li>
+				<li><strong class="stat">Pre-release</strong><span>the first release is not published yet; one server</span></li>
+			</ul>
+			<p class="muted">Multiple servers, templates and team roles are next. <a href="/roadmap/">See the roadmap</a> and <a href="/benchmarks/">how we measure</a>.</p>
+		</section>
+	</div>
+</Base>

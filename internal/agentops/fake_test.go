@@ -63,6 +63,11 @@ type fakeDocker struct {
 	pull                         func(w http.ResponseWriter, r *http.Request)
 	events                       func(w http.ResponseWriter, r *http.Request)
 	listExtra                    []map[string]any // raw list entries appended as they are
+	imagesJSON                   string           // the body of GET /images/json (plan 0019 tests)
+	dfJSON                       string           // the body of GET /system/df
+	// extra serves the Docker page's calls (plan 0022) before the fake's own routes; the
+	// paths it sees have no version prefix.
+	extra *http.ServeMux
 
 	// Plan 0005 step 3: volumes and project networks.
 	volumes       map[string]*fakeVolume
@@ -188,6 +193,15 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v"), "/")
 	path = "/" + path
+	if f.extra != nil {
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = path
+		if _, pat := f.extra.Handler(r2); pat != "" {
+			f.record(r.Method + " " + path)
+			f.extra.ServeHTTP(w, r2)
+			return
+		}
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	f.record(r.Method + " " + path)
 	jerr := func(code int, msg string) {
@@ -202,6 +216,10 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/info":
 		json.NewEncoder(w).Encode(map[string]string{"DockerRootDir": f.dataRoot})
+	case path == "/system/df":
+		io.WriteString(w, f.dfJSON)
+	case path == "/images/json":
+		io.WriteString(w, f.imagesJSON)
 	case path == "/images/create":
 		f.pullAuths = append(f.pullAuths, r.Header.Get("X-Registry-Auth"))
 		if f.pullErr != "" {

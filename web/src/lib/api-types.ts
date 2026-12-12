@@ -166,8 +166,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent. */
+        /** The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent. One notification per problem; a reminder after 24 hours if it is still open. */
         post: operations["alerts.recent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/attention.dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hide a notice (an info item of Needs attention) or the Getting started card, for every browser, or show them all again with clear. Problems cannot be hidden. Only a signed-in session can do this; tokens and MCP clients cannot. */
+        post: operations["attention.dismiss"];
         delete?: never;
         options?: never;
         head?: never;
@@ -531,6 +548,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/builds.clear_cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Empty ServerDock's own BuildKit cache (the volume git builds use): the next git build downloads and builds everything again, so it takes longer. Nothing else changes. Refused while a build runs, and when Docker says a container still uses the volume. It never touches Docker's own build cache. */
+        post: operations["builds.clear_cache"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/builds.get": {
         parameters: {
             query?: never;
@@ -633,6 +667,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/certificates.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a stored certificate and its key. Refused while a domain uses it. Needs the certificate's name as confirmation and fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One stored certificate, with the domains that use it and each one's state. Public data only: never a key. */
+        post: operations["certificates.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a certificate chain before saving it: the names, issuer and dates, and which of your domains it covers. It takes the chain only (never a key), stores nothing and is not recorded. */
+        post: operations["certificates.inspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** List the stored certificates: name, names covered, issuer, dates, state and the domains that use each. Public data only: never a key. */
+        post: operations["certificates.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.replace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cleanup.preview": {
         parameters: {
             query?: never;
@@ -642,7 +778,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or recent rollback version (the newest 10 that were live) uses, and build cache unused for a day. Changes nothing. */
+        /** What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or kept rollback version (each service's Versions kept setting) uses. Changes nothing. */
         post: operations["cleanup.preview"];
         delete?: never;
         options?: never;
@@ -803,6 +939,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/docker.inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
+        post: operations["docker.inventory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/docker.prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
+        post: operations["docker.prune"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/docker.prune_preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a prune of one kind (containers, images, volumes, networks or build_cache) would remove: only objects ServerDock did not create and nothing uses, at most 200, each with the fingerprint docker.prune re-checks. Read fresh from Docker, never from the inventory cache; one read per kind at a time and an answer under 10 seconds old is returned as is. Changes nothing. Admin only. */
+        post: operations["docker.prune_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/docker.volume_sizes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The size of each Docker volume, from one /system/df?type=volume (Docker measures every local volume, which can take minutes on large ones). A volume Docker does not size is size_known false, never 0. Kept for 60 seconds; shares a one-slot gate with housekeeping.disk so two volume walks never run at once. Admin only. */
+        post: operations["docker.volume_sizes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/domains.add": {
         parameters: {
             query?: never;
@@ -880,7 +1084,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept; an uploaded certificate and its key are deleted, which needs fresh two-factor confirmation (tokens cannot). */
+        /** Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot). */
         post: operations["domains.remove"];
         delete?: never;
         options?: never;
@@ -899,23 +1103,6 @@ export interface paths {
         put?: never;
         /** Try again now: resume a name that was paused to stay under Let's Encrypt's limits. Refused while a rate-limit window is open or the name already has two restarts in the last 70 minutes; the reply says when it becomes available. */
         post: operations["domains.retry"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/actions/domains.set_certificate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upload a certificate and private key for a domain, or replace the one it has. Switches the domain to an uploaded certificate. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied. */
-        post: operations["domains.set_certificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -948,8 +1135,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a domain from an uploaded certificate to an automatic one. The uploaded certificate and its key are deleted (the proxy keeps serving them until the new configuration loads), which needs fresh two-factor confirmation; API tokens cannot. */
+        /** Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot. */
         post: operations["domains.use_automatic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/domains.use_certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt. */
+        post: operations["domains.use_certificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1118,7 +1322,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a daily housekeeping task (update_check, state_backup, shield_digest) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot. */
+        /** Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot. */
         post: operations["housekeeping.set_task"];
         delete?: never;
         options?: never;
@@ -1279,6 +1483,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/overview.setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The Getting started checklist: which of five steps are done, and the first service and the panel domain. Never a backup target's address, bucket or keys. Only a signed-in session can read it. */
+        post: operations["overview.setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/panel.set_domain": {
         parameters: {
             query?: never;
@@ -1392,6 +1613,57 @@ export interface paths {
         put?: never;
         /** Store or replace the credentials and the allow_private setting of one registry host. The host is resolved and its addresses checked first. The password is sealed and never returned. */
         post: operations["registries.set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.auto_update_off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs write scope and no fresh two-factor code. */
+        post: operations["services.auto_update_off"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.auto_update_resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.auto_update_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.auto_update_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended. */
+        post: operations["services.auto_update_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1568,6 +1840,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.remove_versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        post: operations["services.remove_versions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.restart": {
         parameters: {
             query?: never;
@@ -1613,6 +1902,23 @@ export interface paths {
         put?: never;
         /** Run an earlier version again (only a deploy that was once live), pinned to its image. */
         post: operations["services.rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's live figures: CPU and memory from the newest sample of the last minute, and each container's name, role, state, start time and restart count. A figure that was not read is left out, never 0. */
+        post: operations["services.runtime"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1732,6 +2038,23 @@ export interface paths {
         put?: never;
         /** Change a service's health check, strategy, timings, container port or image tag (the same repository only). Takes effect at the next deploy. */
         post: operations["services.update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
+        post: operations["services.versions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2002,7 +2325,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask the registry whether each deployed service's image tag now points at a newer image (or one service's). Nothing is pulled or deployed: ServerDock never updates an app by itself. A service checked in the last minute keeps its stored answer. */
+        /** Ask the registry whether each deployed service's image tag now points at a newer image (or one service's), and list the tags of services with an auto-update policy to find the next version. Nothing is pulled or deployed: an app is updated only by a policy a human turned on. A service checked in the last minute keeps its stored answer. */
         post: operations["updates.check"];
         delete?: never;
         options?: never;
@@ -2465,11 +2788,11 @@ export interface components {
                 at: string;
                 /** @description you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record) */
                 by: string;
-                /** @description sign_in_refused only: at least this many refused sign-ins (rows past the denied limiter's cap are not counted) */
+                /** @description sign_in_refused: at least this many refused sign-ins (rows past the denied limiter's cap are not counted); restart_checked: services that did not come back healthy */
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged or lifecycle */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -2481,6 +2804,8 @@ export interface components {
                 status?: string;
                 /** @description the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name) */
                 subject?: string;
+                /** @description docker_restarted, docker_reconnected, server_restarted: the time of the restart was not known, so at is when ServerDock noticed it */
+                time_unknown?: boolean;
             }[];
         };
         AlertsRecentInput: Record<string, never>;
@@ -2492,7 +2817,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed or update_available */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, auto_update or auto_update_policy (the check after a Docker or server restart) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -2513,6 +2838,16 @@ export interface components {
                 suppressed: number;
                 title: string;
             }[];
+        };
+        AttentionDismissInput: {
+            /** @description show every dismissed notice again, and the Getting started card */
+            clear?: boolean;
+            /** @description the dismiss_key of a notice that is shown now, or getting_started */
+            key?: string;
+        };
+        AttentionDismissOutput: {
+            /** @description how many entries are in the dismissed list now */
+            dismissed: number;
         };
         AuditVerifyInput: Record<string, never>;
         AuditVerifyOutput: {
@@ -2681,12 +3016,12 @@ export interface components {
                 error?: string;
                 finished_at?: string;
                 id: number;
-                /** @description scheduled, manual or pre_restore */
+                /** @description scheduled, manual, pre_restore or pre_update (taken before an automatic app update) */
                 kind: string;
                 /** @description of the compressed dump inside the encrypted object */
                 sha256?: string;
                 started_at: string;
-                /** @description running, verified, failed or deleted (by retention) */
+                /** @description running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed) */
                 state: string;
                 stored_bytes?: number;
             }[];
@@ -2816,6 +3151,14 @@ export interface components {
             service: string;
             /** @description cancelled (it was queued) or cancelling (it stops at once) */
             status: string;
+        };
+        BuildsClearCacheInput: Record<string, never>;
+        BuildsClearCacheOutput: {
+            /** @description the cache volume was removed (false: there was none) */
+            removed: boolean;
+            summary: string;
+            /** @description how big the cache was, from the last disk-use answer (absent when none was kept) */
+            was_bytes?: number | null;
         };
         BuildsGetInput: {
             number: number;
@@ -2952,16 +3295,228 @@ export interface components {
             status: string;
             superseded?: number;
         };
+        CertificatesAddInput: {
+            /**
+             * Format: password
+             * @description the certificate and any intermediates, PEM, no private key
+             */
+            chain_pem: string;
+            /**
+             * Format: password
+             * @description the private key, PEM, without a passphrase; stored encrypted and never shown again
+             */
+            key_pem: string;
+            /** @description lowercase letters, digits, dots and dashes, starting with a letter or digit; at most 253 characters */
+            name: string;
+        };
+        CertificatesAddOutput: {
+            /** @description every domain that uses it serves it now (true when none uses it) */
+            applied: boolean;
+            certificate: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            };
+            notice?: string;
+            /** @description replace: how many domains use the new certificate */
+            switched?: number;
+            warnings?: string[];
+        };
+        CertificatesDeleteInput: {
+            name: string;
+        };
+        CertificatesDeleteOutput: {
+            name: string;
+        };
+        CertificatesGetInput: {
+            name: string;
+        };
+        CertificatesGetOutput: {
+            certificate: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            };
+            /** @description the domains that use it, with their states */
+            domains: {
+                domain: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
+                    cloudflare_origin?: boolean;
+                    /** @description the row of the diagnostics table that explains the state */
+                    code?: string;
+                    days_left?: number;
+                    /** @description the CA's cleaned problem text for the last failure */
+                    detail?: string;
+                    dns?: {
+                        /** @description when the check ran (UTC) */
+                        checked_at: string;
+                        code: string;
+                        message: {
+                            code: string;
+                            happened: string;
+                            /** @description the state symbol and word */
+                            heading: string;
+                            todo: string;
+                        };
+                    } | null;
+                    issuer?: string;
+                    message?: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    } | null;
+                    /** @description the ASCII name */
+                    name: string;
+                    not_after?: string;
+                    not_before?: string;
+                    obtained_at?: string;
+                    /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                    paused_until?: string;
+                    /** @description the service's oldest domain: what SD_FQDN is */
+                    primary?: boolean;
+                    /** @description when Try again now becomes available, if it is not available now */
+                    retry_available_at?: string;
+                    /** @description why the proxy leaves this name out */
+                    route_error?: string;
+                    /** @description <project>/<service> the domain belongs to */
+                    service: string;
+                    sha256?: string;
+                    /** @description automatic or upload */
+                    source: string;
+                    /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                    state: string;
+                    /** @description uses Let's Encrypt's test service */
+                    test_certs?: boolean;
+                    /** @description the Unicode form, when it differs from the ASCII one */
+                    unicode?: string;
+                };
+            }[];
+        };
+        CertificatesInspectInput: {
+            /** @description the certificate and any intermediates, PEM, no private key */
+            chain_pem: string;
+        };
+        CertificatesInspectOutput: {
+            cloudflare_origin?: boolean;
+            /** @description the app domains of this server the certificate covers */
+            covers: string[];
+            expired?: boolean;
+            issuer: string;
+            not_after: string;
+            not_before: string;
+            sans: string[];
+            sha256: string;
+        };
+        CertificatesListInput: Record<string, never>;
+        CertificatesListOutput: {
+            /** @description at most 200, by name */
+            certificates: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            }[];
+        };
+        CertificatesReplaceInput: {
+            /**
+             * Format: password
+             * @description the certificate and any intermediates, PEM, no private key
+             */
+            chain_pem: string;
+            /**
+             * Format: password
+             * @description the private key, PEM, without a passphrase; stored encrypted and never shown again
+             */
+            key_pem: string;
+            /** @description lowercase letters, digits, dots and dashes, starting with a letter or digit; at most 253 characters */
+            name: string;
+        };
+        CertificatesReplaceOutput: {
+            /** @description every domain that uses it serves it now (true when none uses it) */
+            applied: boolean;
+            certificate: {
+                cloudflare_origin?: boolean;
+                /** @description the app domains of this server whose names the certificate covers */
+                covers: string[];
+                /** @description whole days left; negative when expired */
+                days_left: number;
+                id: number;
+                issuer: string;
+                /** @description the domain a certificate uploaded before stored certificates came from */
+                moved_from?: string;
+                name: string;
+                not_after: string;
+                not_before: string;
+                sans: string[];
+                sha256: string;
+                /** @description valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read) */
+                state: string;
+                uploaded_at: string;
+                /** @description the domains that use it */
+                used_by: string[];
+            };
+            notice?: string;
+            /** @description replace: how many domains use the new certificate */
+            switched?: number;
+            warnings?: string[];
+        };
         CleanupPreviewInput: Record<string, never>;
         CleanupPreviewOutput: {
-            /** @description preview: the build cache unused for a day; run: what Docker reports reclaimed */
-            build_cache_bytes: number;
-            /** @description false when the build cache size could not be read */
-            build_cache_known: boolean;
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -2970,22 +3525,20 @@ export interface components {
             }[];
             /** @description the sizes added up (an upper bound) */
             images_bytes: number;
-            /** @description images ServerDock pulled that are kept (live, queued, running or recent rollback versions) */
+            /** @description images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting) */
             kept: number;
             /** @description why images were not touched (a deploy is queued or running) */
             skipped?: string;
             summary: string;
+            /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
+            unrecorded?: number;
         };
         CleanupRunInput: Record<string, never>;
         CleanupRunOutput: {
-            /** @description preview: the build cache unused for a day; run: what Docker reports reclaimed */
-            build_cache_bytes: number;
-            /** @description false when the build cache size could not be read */
-            build_cache_known: boolean;
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -2994,11 +3547,13 @@ export interface components {
             }[];
             /** @description the sizes added up (an upper bound) */
             images_bytes: number;
-            /** @description images ServerDock pulled that are kept (live, queued, running or recent rollback versions) */
+            /** @description images ServerDock pulled that are kept (live, queued, running or kept rollback versions: each service's Versions kept setting) */
             kept: number;
             /** @description why images were not touched (a deploy is queued or running) */
             skipped?: string;
             summary: string;
+            /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
+            unrecorded?: number;
         };
         ComposeCheckInput: {
             /** @description compose.deploy: queue a deploy of every service once its settings are saved */
@@ -3196,7 +3751,9 @@ export interface components {
                 finished_at?: string;
                 image_id?: string;
                 image_ref?: string;
-                /** @description deploy, redeploy or rollback */
+                /** @description ServerDock removed this deploy's image from the server (disk cleanup or a version delete) */
+                image_removed: boolean;
+                /** @description deploy, redeploy, rollback or auto_update (an automatic update the system queued) */
                 kind: string;
                 /** @description a deploy log file exists (read it with deploys.log) */
                 log_kept: boolean;
@@ -3204,6 +3761,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 repo_digest?: string;
+                /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
+                rollback?: string;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -3251,7 +3810,9 @@ export interface components {
                 finished_at?: string;
                 image_id?: string;
                 image_ref?: string;
-                /** @description deploy, redeploy or rollback */
+                /** @description ServerDock removed this deploy's image from the server (disk cleanup or a version delete) */
+                image_removed: boolean;
+                /** @description deploy, redeploy, rollback or auto_update (an automatic update the system queued) */
                 kind: string;
                 /** @description a deploy log file exists (read it with deploys.log) */
                 log_kept: boolean;
@@ -3259,6 +3820,8 @@ export interface components {
                 reason?: string;
                 reason_code?: string;
                 repo_digest?: string;
+                /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
+                rollback?: string;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -3290,6 +3853,236 @@ export interface components {
             text?: string;
             truncated?: boolean;
         };
+        DockerInventoryInput: {
+            /** @description skip the cached answer when it is older than 10 seconds */
+            fresh?: boolean;
+        };
+        DockerInventoryOutput: {
+            cleanup: {
+                containers?: number | null;
+                images?: number | null;
+                networks?: number | null;
+                volumes?: number | null;
+            };
+            containers: {
+                compose_project?: string;
+                compose_service?: string;
+                /** Format: date-time */
+                created: string;
+                id: string;
+                image: string;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                name: string;
+                ports: {
+                    ip?: string;
+                    private: number;
+                    public: number;
+                    type: string;
+                }[];
+                ports_more?: number;
+                state: string;
+                status: string;
+            }[];
+            containers_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+            images: {
+                /** Format: date-time */
+                created: string;
+                id: string;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                /** @description bytes shared with other images; absent when Docker does not say */
+                shared_size?: number | null;
+                size: number;
+                tags: string[];
+                tags_more?: number;
+                used_by: {
+                    known: boolean;
+                    more?: number;
+                    names: string[];
+                };
+            }[];
+            images_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+            networks: {
+                driver: string;
+                id: string;
+                internal?: boolean;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                name: string;
+                scope?: string;
+                used_by: {
+                    known: boolean;
+                    more?: number;
+                    names: string[];
+                };
+            }[];
+            networks_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+            /** Format: date-time */
+            sampled_at: string;
+            volumes: {
+                anonymous?: boolean;
+                driver: string;
+                managed: {
+                    class: string;
+                    /** @description the services of a ServerDock object (at most 3) */
+                    links?: {
+                        project: string;
+                        service: string;
+                    }[];
+                    /** @description services beyond the links */
+                    more?: number;
+                    project?: string;
+                };
+                name: string;
+                /** @description why prune never offers this volume (another driver, or no creation time) */
+                not_offered?: string;
+                used_by: {
+                    known: boolean;
+                    more?: number;
+                    names: string[];
+                };
+            }[];
+            volumes_info: {
+                /** @description this list could not be read: unknown, never empty */
+                failed?: boolean;
+                /** @description how many Docker listed */
+                total: number;
+                /** @description the page keeps the newest only */
+                truncated?: boolean;
+            };
+        };
+        DockerPruneInput: {
+            /** @description build_cache only: the preview's cutoff */
+            cutoff?: string;
+            /** @description 1 to 200 items (volumes: 1 to 20), from docker.prune_preview */
+            items: {
+                fingerprint: string;
+                ref: string;
+            }[];
+            kind: string;
+        };
+        DockerPruneOutput: {
+            /** @description the previewed sizes of what was removed (an estimate) */
+            freed_estimate?: number | null;
+            freed_wording?: string;
+            kept: number;
+            kind: string;
+            not_tried: number;
+            outcomes: {
+                reason?: string;
+                ref: string;
+                status: string;
+            }[];
+            /** @description removed or already gone */
+            removed: number;
+            /** @description build cache only: the bytes Docker says it freed */
+            space_reclaimed?: number | null;
+            /** @description why the loop stopped before the end */
+            stopped?: string;
+            summary: string;
+            /** @description items whose outcome is not known (the agent or Docker stopped answering) */
+            unknown?: number;
+        };
+        DockerPrunePreviewInput: {
+            kind: string;
+        };
+        DockerPrunePreviewOutput: {
+            build_cache?: {
+                bytes: number;
+                /**
+                 * Format: date-time
+                 * @description records last used before this time; the prune sends it back
+                 */
+                cutoff: string;
+                entries: number;
+                newest?: string;
+                oldest?: string;
+            } | null;
+            bytes_estimate?: number | null;
+            bytes_wording?: string;
+            items: {
+                bytes?: number | null;
+                detail?: string;
+                /** @description the creation time; for an image the SHA-256 of its sorted tag list */
+                fingerprint: string;
+                label: string;
+                preselect: boolean;
+                /** @description a tagged image that was pulled from a registry, so it can be pulled again */
+                pull_again?: boolean;
+                ref: string;
+            }[];
+            kind: string;
+            /** @description Docker's own list was cut: only the first Listed objects were looked at, so Total is at least that many */
+            listed?: number;
+            note?: string;
+            /** Format: date-time */
+            sampled_at: string;
+            /** @description candidates found; Items holds the first 200 */
+            total: number;
+            truncated?: boolean;
+            /** @description the container list was cut, so each candidate's users were read one by one */
+            users_checked?: boolean;
+        };
+        DockerVolumeSizesInput: Record<string, never>;
+        DockerVolumeSizesOutput: {
+            /** Format: date-time */
+            sampled_at: string;
+            truncated?: boolean;
+            volumes: {
+                name: string;
+                size?: number;
+                size_known: boolean;
+            }[];
+        };
         DomainsAddInput: {
             /** @description the domain name; Unicode names are converted */
             name: string;
@@ -3304,6 +4097,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3393,6 +4189,12 @@ export interface components {
                 todo: string;
             };
             name: string;
+            provider?: {
+                /** @description the provider's help page for adding a DNS record (a fixed address) */
+                help_url: string;
+                /** @description the DNS provider, from the domain's name servers */
+                name: string;
+            } | null;
             served?: {
                 covers: boolean;
                 sans?: string[];
@@ -3411,6 +4213,9 @@ export interface components {
             boot_error?: string;
             config_error?: string;
             domains: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3475,6 +4280,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3536,6 +4344,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3597,77 +4408,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
-                cloudflare_origin?: boolean;
-                /** @description the row of the diagnostics table that explains the state */
-                code?: string;
-                days_left?: number;
-                /** @description the CA's cleaned problem text for the last failure */
-                detail?: string;
-                dns?: {
-                    /** @description when the check ran (UTC) */
-                    checked_at: string;
-                    code: string;
-                    message: {
-                        code: string;
-                        happened: string;
-                        /** @description the state symbol and word */
-                        heading: string;
-                        todo: string;
-                    };
-                } | null;
-                issuer?: string;
-                message?: {
-                    code: string;
-                    happened: string;
-                    /** @description the state symbol and word */
-                    heading: string;
-                    todo: string;
-                } | null;
-                /** @description the ASCII name */
-                name: string;
-                not_after?: string;
-                not_before?: string;
-                obtained_at?: string;
-                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
-                paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
-                primary?: boolean;
-                /** @description when Try again now becomes available, if it is not available now */
-                retry_available_at?: string;
-                /** @description why the proxy leaves this name out */
-                route_error?: string;
-                /** @description <project>/<service> the domain belongs to */
-                service: string;
-                sha256?: string;
-                /** @description automatic or upload */
-                source: string;
-                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
-                state: string;
-                /** @description uses Let's Encrypt's test service */
-                test_certs?: boolean;
-                /** @description the Unicode form, when it differs from the ASCII one */
-                unicode?: string;
-            };
-            notice?: string;
-            warnings?: string[];
-        };
-        DomainsSetCertificateInput: {
-            /**
-             * Format: password
-             * @description the certificate and any intermediates, PEM, no private key
-             */
-            chain_pem: string;
-            /**
-             * Format: password
-             * @description the private key, PEM, without a passphrase; stored encrypted and never shown again
-             */
-            key_pem: string;
-            name: string;
-        };
-        DomainsSetCertificateOutput: {
-            /** @description the proxy serves this change now */
-            applied: boolean;
-            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3730,6 +4473,9 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3791,6 +4537,75 @@ export interface components {
             /** @description the proxy serves this change now */
             applied: boolean;
             domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain: what SD_FQDN is */
+                primary?: boolean;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+            };
+            notice?: string;
+            warnings?: string[];
+        };
+        DomainsUseCertificateInput: {
+            certificate_id: number;
+            /** @description the domain */
+            name: string;
+        };
+        DomainsUseCertificateOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -3958,19 +4773,29 @@ export interface components {
             update_check: boolean;
         };
         HousekeepingSetOutput: {
-            /** @description the daily run removes old images and build cache by itself */
+            /** @description the daily run removes old images ServerDock pulled that no service keeps */
             auto_cleanup: boolean;
+            auto_update: {
+                /** @description how many have an update that may start now or later (not paused) */
+                due: number;
+                /** @description the earliest time an automatic update may start */
+                next_run_at?: string;
+                /** @description how many of them wait for a human */
+                paused: number;
+                /** @description services with an auto-update policy that is on */
+                policies: number;
+            };
             /** @description what the last daily run did */
             last_run?: string;
             last_run_at?: string;
             last_run_ok: boolean;
             schedule: string;
-            /** @description the daily run checks for newer app images (it never updates them) */
+            /** @description the daily run checks for newer app images; it updates only the services with an auto-update policy */
             update_check: boolean;
         };
         HousekeepingSetTaskInput: {
             on: boolean;
-            /** @description update_check, state_backup or shield_digest */
+            /** @description update_check, state_backup, state_backup_upload or shield_digest */
             task: string;
         };
         HousekeepingSetTaskOutput: {
@@ -3979,14 +4804,24 @@ export interface components {
         };
         HousekeepingStatusInput: Record<string, never>;
         HousekeepingStatusOutput: {
-            /** @description the daily run removes old images and build cache by itself */
+            /** @description the daily run removes old images ServerDock pulled that no service keeps */
             auto_cleanup: boolean;
+            auto_update: {
+                /** @description how many have an update that may start now or later (not paused) */
+                due: number;
+                /** @description the earliest time an automatic update may start */
+                next_run_at?: string;
+                /** @description how many of them wait for a human */
+                paused: number;
+                /** @description services with an auto-update policy that is on */
+                policies: number;
+            };
             /** @description what the last daily run did */
             last_run?: string;
             last_run_at?: string;
             last_run_ok: boolean;
             schedule: string;
-            /** @description the daily run checks for newer app images (it never updates them) */
+            /** @description the daily run checks for newer app images; it updates only the services with an auto-update policy */
             update_check: boolean;
         };
         LogsLiveInput: {
@@ -4184,6 +5019,22 @@ export interface components {
             error?: string;
             name: string;
         };
+        OverviewSetupInput: Record<string, never>;
+        OverviewSetupOutput: {
+            facts?: {
+                domain?: string;
+                /** @description <project>/<service> of the first service */
+                service?: string;
+                service_state?: string;
+            } | null;
+            /** @description the checklist was hidden */
+            hidden: boolean;
+            steps: {
+                done: boolean;
+                /** @description first_service, panel_domain, s3_target, notification_channel or backup_passphrase */
+                id: string;
+            }[];
+        };
         PanelSetDomainInput: {
             /** @description the panel's own DNS name; omit or leave empty to clear it */
             domain?: string;
@@ -4304,6 +5155,201 @@ export interface components {
                 username?: string;
             };
         };
+        ServicesAutoUpdateOffInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesAutoUpdateOffOutput: {
+            auto_update: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            };
+            notice?: string;
+            service: string;
+        };
+        ServicesAutoUpdateResumeInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description true (default): do not try the failed version again, only newer ones */
+            skip_failed?: boolean | null;
+        };
+        ServicesAutoUpdateResumeOutput: {
+            auto_update: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            };
+            notice?: string;
+            service: string;
+        };
+        ServicesAutoUpdateSetInput: {
+            /** @description patch (default for a 2 or 3 part tag) or minor; never a major version */
+            level: string;
+            /** @description quiet (default) or loud: whether a success is sent as a loud alert; failures always are */
+            notify?: string;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description when an update may start; absent: any time */
+            window?: {
+                /** @description minutes after midnight; before start means the window crosses midnight */
+                end: number;
+                /** @description minutes after midnight (0 to 1439) in tz */
+                start: number;
+                /** @description an IANA time zone name */
+                tz: string;
+            } | null;
+        };
+        ServicesAutoUpdateSetOutput: {
+            auto_update: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            };
+            notice?: string;
+            service: string;
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
@@ -4353,6 +5399,8 @@ export interface components {
                 timeout_s?: number | null;
             } | null;
             image_ref: string;
+            /** @description 1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one */
+            keep_versions?: number | null;
             name: string;
             project: string;
             /** @description needs a container port; exposes the app on this host port over plain HTTP */
@@ -4388,6 +5436,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -4405,6 +5506,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -4483,6 +5587,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -4490,7 +5596,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -4661,6 +5767,59 @@ export interface components {
         ServicesGetOutput: {
             /** @description the number of the live deploy, if any */
             active_deploy?: number | null;
+            /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+            auto_update?: {
+                /** @description the image repository the policy was turned on for */
+                approved_repo?: string;
+                /** @description false when the service cannot have a policy; why_not says why */
+                available: boolean;
+                candidate?: {
+                    detail?: string;
+                    /** @description its image digest */
+                    digest: string;
+                    /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref: string;
+                    /** @description when it was first seen (the 24-hour settle period starts here) */
+                    seen_at: string;
+                } | null;
+                enabled: boolean;
+                last?: {
+                    at: string;
+                    /** @description the deploy's number */
+                    deploy?: number;
+                    detail?: string;
+                    from?: string;
+                    /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                    outcome: string;
+                    to?: string;
+                } | null;
+                /** @description patch or minor */
+                level?: string;
+                level_hint?: string;
+                /** @description the levels that fit the service's tag */
+                levels?: string[];
+                /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                notify?: string;
+                /** @description why ServerDock turned the policy off, when it did */
+                off_reason?: string;
+                paused: boolean;
+                paused_reason?: string;
+                /** @description the admin who approved the policy */
+                set_by?: string;
+                /** @description why nothing happens now (the daily update check is off) */
+                waiting?: string;
+                why_not?: string;
+                window?: {
+                    /** @description minutes after midnight; before start means the window crosses midnight */
+                    end: number;
+                    /** @description minutes after midnight (0 to 1439) in tz */
+                    start: number;
+                    /** @description an IANA time zone name */
+                    tz: string;
+                } | null;
+            } | null;
             /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
             command?: string[];
             /** @description the port the app listens on; null for a worker */
@@ -4678,6 +5837,9 @@ export interface components {
             /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
             dns_name?: string;
             domains?: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -4756,6 +5918,8 @@ export interface components {
             };
             /** @description the image the next deploy uses */
             image_ref: string;
+            /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+            keep_versions: number;
             /** @description the newest deploy of any kind and result; null when the service was never deployed */
             last_deploy?: {
                 /** @description yes, no or unknown: did the previous version keep serving? */
@@ -4763,7 +5927,7 @@ export interface components {
                 created_at: string;
                 finished_at?: string;
                 image_ref?: string;
-                /** @description deploy, redeploy or rollback */
+                /** @description deploy, redeploy, rollback or auto_update */
                 kind: string;
                 number: number;
                 reason_code?: string;
@@ -4830,6 +5994,59 @@ export interface components {
             services: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -4847,6 +6064,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -4925,6 +6145,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -4932,7 +6154,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -5009,6 +6231,27 @@ export interface components {
             status: string;
             superseded?: number;
         };
+        ServicesRemoveVersionsInput: {
+            /** @description delete every version that can be deleted now (the live version stays). Give this or image_ids, not both */
+            all_but_live?: boolean;
+            /** @description 1 to 10 image ids (sha256:...) of the service's versions, from services.versions */
+            image_ids?: string[];
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesRemoveVersionsOutput: {
+            /** @description the sizes of the removed images added up (an upper bound) */
+            freed_bytes: number;
+            service: string;
+            summary: string;
+            versions: {
+                deploys: number[];
+                image_id: string;
+                /** @description removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag) */
+                outcome: string;
+                size?: number | null;
+            }[];
+        };
         ServicesRestartInput: {
             /** @description <project>/<service> */
             service: string;
@@ -5050,6 +6293,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5067,6 +6363,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -5145,6 +6444,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5152,7 +6453,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -5231,6 +6532,38 @@ export interface components {
             status: string;
             superseded?: number;
         };
+        ServicesRuntimeInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesRuntimeOutput: {
+            /** @description the service's containers: at most three, live first */
+            containers: {
+                /** @description the Docker container name; left out when it could not be confirmed */
+                name?: string;
+                /** @description restarts since this container was created; left out when not read */
+                restart_count?: number | null;
+                /** @description live (the active deploy), candidate (newer, during a switch) or old */
+                role: string;
+                /** @description when the container last started (RFC 3339, UTC); left out when not read */
+                started_at?: string;
+                /** @description running, restarting, or Docker's own word (exited, created, ...) */
+                state: string;
+            }[];
+            /** @description CPU as a percentage of one core, from the newest sample of the last minute */
+            cpu_pct?: number | null;
+            /** @description memory without the page cache, in bytes, from the same sample */
+            mem_bytes?: number | null;
+            /** @description the memory limit the next deploy uses, in bytes, when there is one */
+            mem_limit_bytes?: number | null;
+            note?: string;
+            /**
+             * Format: date-time
+             * @description when this answer was read (uptime is measured against it)
+             */
+            sampled_at: string;
+            service: string;
+        };
         ServicesSetCommandInput: {
             /** @description the argv, one string per argument, never run through a shell (at most 64 arguments). $(NAME) is replaced at container create with the value of the service's variable NAME; $$( writes a literal $(. An empty list goes back to the image's own command */
             command: string[];
@@ -5263,6 +6596,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5280,6 +6666,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -5358,6 +6747,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5365,7 +6756,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -5474,6 +6865,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5491,6 +6935,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -5569,6 +7016,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5576,7 +7025,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -5673,6 +7122,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5690,6 +7192,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -5768,6 +7273,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5775,7 +7282,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -5874,6 +7381,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -5891,6 +7451,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -5969,6 +7532,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -5976,7 +7541,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6071,6 +7636,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6088,6 +7706,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6166,6 +7787,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -6173,7 +7796,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6278,6 +7901,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6295,6 +7971,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6373,6 +8052,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -6380,7 +8061,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6458,6 +8139,8 @@ export interface components {
             } | null;
             /** @description another tag or digest of the same repository (changing the repository needs services.set_source) */
             image_ref?: string | null;
+            /** @description 1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images */
+            keep_versions?: number | null;
             /** @description <project>/<service> */
             service: string;
             stop_grace_s?: number | null;
@@ -6489,6 +8172,59 @@ export interface components {
             service: {
                 /** @description the number of the live deploy, if any */
                 active_deploy?: number | null;
+                /** @description the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result */
+                auto_update?: {
+                    /** @description the image repository the policy was turned on for */
+                    approved_repo?: string;
+                    /** @description false when the service cannot have a policy; why_not says why */
+                    available: boolean;
+                    candidate?: {
+                        detail?: string;
+                        /** @description its image digest */
+                        digest: string;
+                        /** @description the earliest time it may start; absent while it cannot (paused, off, or waiting for a check) */
+                        due_at?: string;
+                        /** @description the tag that would be deployed */
+                        ref: string;
+                        /** @description when it was first seen (the 24-hour settle period starts here) */
+                        seen_at: string;
+                    } | null;
+                    enabled: boolean;
+                    last?: {
+                        at: string;
+                        /** @description the deploy's number */
+                        deploy?: number;
+                        detail?: string;
+                        from?: string;
+                        /** @description running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled */
+                        outcome: string;
+                        to?: string;
+                    } | null;
+                    /** @description patch or minor */
+                    level?: string;
+                    level_hint?: string;
+                    /** @description the levels that fit the service's tag */
+                    levels?: string[];
+                    /** @description quiet or loud: whether a success is sent as a loud alert (failures always are) */
+                    notify?: string;
+                    /** @description why ServerDock turned the policy off, when it did */
+                    off_reason?: string;
+                    paused: boolean;
+                    paused_reason?: string;
+                    /** @description the admin who approved the policy */
+                    set_by?: string;
+                    /** @description why nothing happens now (the daily update check is off) */
+                    waiting?: string;
+                    why_not?: string;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 /** @description the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown) */
                 command?: string[];
                 /** @description the port the app listens on; null for a worker */
@@ -6506,6 +8242,9 @@ export interface components {
                 /** @description the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops */
                 dns_name?: string;
                 domains?: {
+                    /** @description upload: the stored certificate the domain uses */
+                    certificate_id?: number;
+                    certificate_name?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6584,6 +8323,8 @@ export interface components {
                 };
                 /** @description the image the next deploy uses */
                 image_ref: string;
+                /** @description how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10) */
+                keep_versions: number;
                 /** @description the newest deploy of any kind and result; null when the service was never deployed */
                 last_deploy?: {
                     /** @description yes, no or unknown: did the previous version keep serving? */
@@ -6591,7 +8332,7 @@ export interface components {
                     created_at: string;
                     finished_at?: string;
                     image_ref?: string;
-                    /** @description deploy, redeploy or rollback */
+                    /** @description deploy, redeploy, rollback or auto_update */
                     kind: string;
                     number: number;
                     reason_code?: string;
@@ -6654,6 +8395,39 @@ export interface components {
                 }[];
             };
         };
+        ServicesVersionsInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesVersionsOutput: {
+            keep_versions: number;
+            live_image_id?: string;
+            note: string;
+            service: string;
+            /** @description the sizes added up (an upper bound) */
+            total_bytes: number;
+            /** @description newest first: only images on this server, plus the live one */
+            versions: {
+                deletable: boolean;
+                /** @description the numbers of the deploys that ran this image while live, newest first; the first names the version */
+                deploys: number[];
+                /** @description what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted) */
+                if_deleted: string;
+                image_id: string;
+                last_live_at?: string;
+                /** @description the image's tags, else the reference it was deployed as */
+                refs: string[];
+                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
+                rollback?: string;
+                /** @description other services with a deploy of this image that was live */
+                shared_with?: string[];
+                /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */
+                size?: number | null;
+                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server) */
+                state: string;
+                why_not?: string;
+            }[];
+        };
         ShieldStatusInput: Record<string, never>;
         ShieldStatusOutput: {
             access: {
@@ -6684,7 +8458,9 @@ export interface components {
                 checked_at?: string;
                 detail: string;
                 docs: string;
-                /** @description ssh-password, updates, open-ports or firewall */
+                /** @description a how-to guide (https), on the updates and restart-needed checks */
+                guide?: string;
+                /** @description ssh-password, updates, restart-needed, open-ports or firewall */
                 id: string;
                 /** @description service: read by the running server from files; doctor: from the last 'sudo serverdock doctor' (see checked_at) */
                 source: string;
@@ -6814,6 +8590,8 @@ export interface components {
         SystemMaintenanceOutput: {
             attention: {
                 code: string;
+                /** @description set only on a notice (info); send it to attention.dismiss to hide that notice */
+                dismiss_key?: string;
                 link: string;
                 /** @description warning or info */
                 severity: string;
@@ -6828,6 +8606,8 @@ export interface components {
                 }[];
                 daily_on: boolean;
                 directory: string;
+                /** @description the first 16 hex characters of the SHA-256 of the stored backup public key; admin-scope tokens and signed-in sessions only */
+                key_fp?: string;
                 last?: {
                     /** Format: date-time */
                     at: string;
@@ -6835,13 +8615,43 @@ export interface components {
                     /** @description ok, failed or skipped */
                     outcome: string;
                 } | null;
-                /** @description archives are stored only on this server (no remote target until M6) */
+                /** @description no verified copy in the S3 target: archives are stored only on this server */
                 local_only: boolean;
                 /** Format: date-time */
                 newest?: string | null;
                 /** Format: date-time */
                 next_run?: string | null;
                 passphrase_set: boolean;
+                /** @description the copies of state archives in the S3 target */
+                remote?: {
+                    /** @description verified copies in the current target */
+                    copies: number;
+                    /** @description the switch: copy state backups to the S3 target (on by default) */
+                    enabled: boolean;
+                    /** @description the copies, newest first */
+                    items?: {
+                        /** @description the bucket's lock or lifecycle rule refused the delete: ServerDock no longer tries */
+                        kept_by_bucket?: boolean;
+                        /** @description which backup key (passphrase) opens this copy; admin-scope tokens and signed-in sessions only */
+                        key_fp?: string;
+                        name: string;
+                        /** @description admin-scope tokens and signed-in sessions only */
+                        sha256?: string;
+                        size: number;
+                        /** Format: date-time */
+                        uploaded_at: string;
+                    }[];
+                    kept_by_bucket_count: number;
+                    /** @description why the newest copy failed; admin-scope tokens and signed-in sessions only */
+                    last_error?: string;
+                    /** @description s3://bucket/prefix of the copies; admin-scope tokens and signed-in sessions only */
+                    location?: string;
+                    /** Format: date-time */
+                    newest?: string | null;
+                    /** @description strong, weak or unknown: copies are only made for strong */
+                    passphrase_strength: string;
+                    target_configured: boolean;
+                } | null;
                 /** @description the newest archive is older than about 48 hours */
                 stale: boolean;
             };
@@ -6954,10 +8764,33 @@ export interface components {
         };
         UpdatesCheckOutput: {
             services: {
+                /** @description what the policy would deploy next, or why nothing */
+                candidate?: {
+                    /** @description the earliest time it may start */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref?: string;
+                    /** @description why nothing is due (settling, paused, update check off, not checked, or the reason none was found) */
+                    waiting?: string;
+                } | null;
                 checked_at: string;
                 detail?: string;
                 /** @description the reference of the live version */
                 image_ref: string;
+                /** @description the service's auto-update policy, when it has one that is on */
+                policy?: {
+                    /** @description patch or minor */
+                    level: string;
+                    paused: boolean;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 service: string;
                 /** @description up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why) */
                 state: string;
@@ -6969,10 +8802,33 @@ export interface components {
         };
         UpdatesListOutput: {
             services: {
+                /** @description what the policy would deploy next, or why nothing */
+                candidate?: {
+                    /** @description the earliest time it may start */
+                    due_at?: string;
+                    /** @description the tag that would be deployed */
+                    ref?: string;
+                    /** @description why nothing is due (settling, paused, update check off, not checked, or the reason none was found) */
+                    waiting?: string;
+                } | null;
                 checked_at: string;
                 detail?: string;
                 /** @description the reference of the live version */
                 image_ref: string;
+                /** @description the service's auto-update policy, when it has one that is on */
+                policy?: {
+                    /** @description patch or minor */
+                    level: string;
+                    paused: boolean;
+                    window?: {
+                        /** @description minutes after midnight; before start means the window crosses midnight */
+                        end: number;
+                        /** @description minutes after midnight (0 to 1439) in tz */
+                        start: number;
+                        /** @description an IANA time zone name */
+                        tz: string;
+                    } | null;
+                } | null;
                 service: string;
                 /** @description up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why) */
                 state: string;
@@ -8104,6 +9960,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["AlertsRecentOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "attention.dismiss": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttentionDismissInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["AttentionDismissOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -10654,6 +12627,123 @@ export interface operations {
             };
         };
     };
+    "builds.clear_cache": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsClearCacheInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsClearCacheOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "builds.get": {
         parameters: {
             query?: never;
@@ -11265,6 +13355,710 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["BuildsStartOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.add": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesAddInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.delete": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.inspect": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesInspectInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesInspectOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.replace": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesReplaceInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesReplaceOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -12528,6 +15322,476 @@ export interface operations {
             };
         };
     };
+    "docker.inventory": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerInventoryInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerInventoryOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.prune": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerPruneInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerPruneOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.prune_preview": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerPrunePreviewInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerPrunePreviewOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "docker.volume_sizes": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DockerVolumeSizesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DockerVolumeSizesOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "domains.add": {
         parameters: {
             query?: never;
@@ -13230,123 +16494,6 @@ export interface operations {
             };
         };
     };
-    "domains.set_certificate": {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
-                "SD-Dry-Run"?: "1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DomainsSetCertificateInput"];
-            };
-        };
-        responses: {
-            /** @description The action ran (or, with SD-Dry-Run, its plan). */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        audit: "recorded" | "unrecorded" | "not_audited";
-                        data?: components["schemas"]["DomainsSetCertificateOutput"];
-                        plan?: {
-                            steps?: string[];
-                            summary?: string;
-                        };
-                        request_id: string;
-                    };
-                };
-            };
-            /** @description Error (invalid_input). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (unknown_action or not_found). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (conflict or needs_ack). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (misdirected). */
-            421: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (rate_limited). */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (action_failed). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Error (audit_unavailable, busy or unavailable). */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     "domains.set_test_certs": {
         parameters: {
             query?: never;
@@ -13490,6 +16637,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DomainsUseAutomaticOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "domains.use_certificate": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsUseCertificateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsUseCertificateOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -15804,6 +19068,123 @@ export interface operations {
             };
         };
     };
+    "overview.setup": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverviewSetupInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["OverviewSetupOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "panel.set_domain": {
         parameters: {
             query?: never;
@@ -16532,6 +19913,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["RegistriesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.auto_update_off": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesAutoUpdateOffInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesAutoUpdateOffOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.auto_update_resume": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesAutoUpdateResumeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesAutoUpdateResumeOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.auto_update_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesAutoUpdateSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesAutoUpdateSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -17795,6 +21527,125 @@ export interface operations {
             };
         };
     };
+    "services.remove_versions": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesRemoveVersionsInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesRemoveVersionsOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.restart": {
         parameters: {
             query?: never;
@@ -18055,6 +21906,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesRollbackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.runtime": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesRuntimeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesRuntimeOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -18874,6 +22842,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesUpdateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.versions": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesVersionsInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesVersionsOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

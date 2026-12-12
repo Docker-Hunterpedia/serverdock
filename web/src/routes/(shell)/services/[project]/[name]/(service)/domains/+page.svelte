@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Mark from '../../../../../../../lib/Mark.svelte';
 	// Service > Domains (plan 0006 step 12, UI item 1): the domains of one service with their
 	// HTTPS state. Loaded on navigation and by Refresh, and polled only while a domain is
 	// "Setting up" and the page is visible (DomainWatch): one status region, no focus moves.
@@ -148,7 +149,8 @@
 					{c.main}{#if c.sub}<span class="small">{c.sub}</span>{/if}
 				{:else if key === 'dns'}
 					{#if d.dns}
-						<span><span aria-hidden="true">{splitHeading(d.dns.message.heading).symbol}</span>&nbsp;{splitHeading(d.dns.message.heading).word}</span>
+						{@const dh = splitHeading(d.dns.message.heading, d.dns.message.code)}
+						<span><Mark symbol={dh.symbol} icon={dh.icon} />&nbsp;{dh.word}</span>
 					{:else}
 						<span><span aria-hidden="true">○</span>&nbsp;Not checked</span>
 					{/if}

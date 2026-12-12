@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -106,8 +107,14 @@ type ServiceDeps struct {
 	// Builds turns on git sources, builds and webhooks (plan 0007). Nil: those actions
 	// do not exist and a git service cannot be created.
 	Builds *BuildEngine
-	Now    func() time.Time
-	Log    *slog.Logger
+	// AutoUpdate is where the auto-update policy actions send their alerts and audit rows
+	// (plan 0021). Nil: they still work, without either.
+	AutoUpdate *autoupdate.Hub
+	// ResolveAlert ends an open alert by key at once (plan 0027, D12: a certificate's expiry
+	// alert when it is deleted or its last domain leaves). Nil: the daily check does it.
+	ResolveAlert func(key string)
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 type svcDeps struct {
@@ -183,6 +190,7 @@ type ServiceOut struct {
 	Strategy      string    `json:"strategy" doc:"blue_green or stop_first"`
 	DrainS        int       `json:"drain_s"`
 	StopGraceS    int       `json:"stop_grace_s"`
+	KeepVersions  int       `json:"keep_versions" doc:"how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)"`
 	// State is what the control plane sees now: not_deployed, running, restarting,
 	// exited, missing, or unknown (the events stream is down, or the first resync
 	// has not finished).
@@ -228,6 +236,9 @@ type ServiceOut struct {
 	Warnings    []Warning `json:"warnings"`
 	// Domains are the service's domains with their certificate states.
 	Domains []DomainOut `json:"domains,omitempty"`
+	// AutoUpdate is the service's auto-update policy and whether it can have one (plan
+	// 0021).
+	AutoUpdate *AutoUpdateOut `json:"auto_update,omitempty" doc:"the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result"`
 	// Git is the service's git source (plan 0007): set when it builds from a
 	// repository instead of deploying an image. services.get only.
 	Git       *GitSourceOut `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
@@ -248,7 +259,7 @@ type OOMOut struct {
 // Overview (deploys.get has the rest).
 type LastDeployOut struct {
 	Number     int    `json:"number"`
-	Kind       string `json:"kind" doc:"deploy, redeploy or rollback"`
+	Kind       string `json:"kind" doc:"deploy, redeploy, rollback or auto_update"`
 	Status     string `json:"status" doc:"queued, running, succeeded, failed, cancelled or superseded"`
 	ReasonCode string `json:"reason_code,omitempty"`
 	AppSafe    string `json:"app_safe,omitempty" doc:"yes, no or unknown: did the previous version keep serving?"`
@@ -342,6 +353,7 @@ type ServiceCreateIn struct {
 	Strategy      string    `json:"strategy,omitempty" doc:"blue_green (default) or stop_first"`
 	DrainS        *int      `json:"drain_s,omitempty" doc:"10 to 300, default 10"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
+	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
 	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
@@ -411,11 +423,12 @@ type svcSettings struct {
 	strategy      string
 	drainS        int
 	stopGraceS    int
+	keepVersions  int
 }
 
 // settings applies the defaults and validates the result.
 func (in ServiceCreateIn) settings() (svcSettings, error) {
-	s := svcSettings{containerPort: in.ContainerPort, strategy: "blue_green", drainS: 10, stopGraceS: 10}
+	s := svcSettings{containerPort: in.ContainerPort, strategy: "blue_green", drainS: 10, stopGraceS: 10, keepVersions: KeepRollbacks}
 	if in.ContainerPort != nil {
 		if err := policy.ValidateContainerPort(*in.ContainerPort); err != nil {
 			return s, err
@@ -445,10 +458,27 @@ func (in ServiceCreateIn) settings() (svcSettings, error) {
 	if in.StopGraceS != nil {
 		s.stopGraceS = *in.StopGraceS
 	}
+	if in.KeepVersions != nil {
+		s.keepVersions = *in.KeepVersions
+	}
+	if err := checkKeepVersions(s.keepVersions); err != nil {
+		return s, err
+	}
 	if err := policy.ValidateDrainS(s.drainS); err != nil {
 		return s, err
 	}
 	return s, policy.ValidateStopGraceS(s.stopGraceS)
+}
+
+// LowerKeepMessage is why a token cannot lower versions kept.
+const LowerKeepMessage = "lowering versions kept removes rollback images at the next cleanup: it needs a signed-in admin session with fresh two-factor confirmation"
+
+// checkKeepVersions validates the versions-kept setting (plan 0019 D2).
+func checkKeepVersions(n int) error {
+	if n < 1 || n > KeepRollbacks {
+		return fmt.Errorf("keep_versions must be 1 to %d", KeepRollbacks)
+	}
+	return nil
 }
 
 func checkStrategy(s string) error {
@@ -516,6 +546,7 @@ type ServiceUpdateIn struct {
 	Strategy      *string   `json:"strategy,omitempty"`
 	DrainS        *int      `json:"drain_s,omitempty"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty"`
+	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images"`
 }
 
 // Validate implements actions.Validator.
@@ -523,7 +554,7 @@ func (in ServiceUpdateIn) Validate() error {
 	if _, _, err := splitRef(in.Service); err != nil {
 		return err
 	}
-	if in.ImageRef == nil && in.ContainerPort == nil && in.Health == nil && in.Strategy == nil && in.DrainS == nil && in.StopGraceS == nil {
+	if in.ImageRef == nil && in.ContainerPort == nil && in.Health == nil && in.Strategy == nil && in.DrainS == nil && in.StopGraceS == nil && in.KeepVersions == nil {
 		return errors.New("nothing to change: give at least one field")
 	}
 	if in.ImageRef != nil {
@@ -548,6 +579,11 @@ func (in ServiceUpdateIn) Validate() error {
 	}
 	if in.StopGraceS != nil {
 		if err := policy.ValidateStopGraceS(*in.StopGraceS); err != nil {
+			return err
+		}
+	}
+	if in.KeepVersions != nil {
+		if err := checkKeepVersions(*in.KeepVersions); err != nil {
 			return err
 		}
 	}
@@ -648,6 +684,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			return d.out(ctx, row)
 		},
 	})
+	d.registerAutoUpdate(r)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -705,6 +742,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		registerWebhookActions(r, d, deps.Builds)
 	}
 	registerDomainActions(r, d)
+	registerCertificateActions(r, d)
 	registerACMEActions(r, d)
 	registerPanelActions(r, d)
 	registerDomainCheck(r, d)
@@ -723,7 +761,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -761,6 +799,8 @@ type svcRow struct {
 	oomSnap              sql.NullString
 	// command is services.command_json (plan 0008).
 	command sql.NullString
+	// keepVersions is services.keep_versions (plan 0019).
+	keepVersions int
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -778,7 +818,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -836,6 +876,9 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	}
 	rows.Close() // before fillDomains reads: the reader pool has two connections
 	d.fillDomains(ctx, []*ServiceOut{&o})
+	if err := d.fillAutoUpdate(ctx, []svcRow{r}, []*ServiceOut{&o}); err != nil {
+		return ServiceOut{}, err
+	}
 	if d.Builds != nil {
 		g, ok, err := loadGit(ctx, d.DB.R, r.id)
 		if err != nil {
@@ -868,7 +911,7 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
 		Health:   HealthOut{Kind: r.healthKind, Path: r.healthPath.String, TimeoutS: r.timeoutS, Passes: r.passes},
-		Strategy: r.strategy, DrainS: r.drainS, StopGraceS: r.graceS,
+		Strategy: r.strategy, DrainS: r.drainS, StopGraceS: r.graceS, KeepVersions: r.keepVersions,
 		ActiveDeploy: intPtr(r.activeNumber), NeedsAttention: r.attention.String,
 		RoutesReady: d.Routes.Ready(), RoutesStale: d.Routes.Stale(), Warnings: []Warning{}, CreatedAt: r.created, UpdatedAt: r.updated,
 	}
@@ -1040,6 +1083,9 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 		ptrs[i] = &out.Services[i]
 	}
 	d.fillDomains(ctx, ptrs)
+	if err := d.fillAutoUpdate(ctx, rows, ptrs); err != nil {
+		return ServicesOut{}, err
+	}
 	return out, nil
 }
 
@@ -1165,10 +1211,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				path = set.health.Path
 			}
 			res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, public_port, health_kind, health_path,
-				health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, keep_versions, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				pid, in.Name, pull, in.ContainerPort, in.PublicPort, set.health.Kind, path,
-				set.health.TimeoutS, set.health.Passes, set.strategy, set.drainS, set.stopGraceS, now, now)
+				set.health.TimeoutS, set.health.Passes, set.strategy, set.drainS, set.stopGraceS, set.keepVersions, now, now)
 			if err != nil {
 				if isUnique(err) {
 					return actions.Conflict("service %s/%s or its public port is already taken", in.Project, in.Name)
@@ -1343,13 +1389,29 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		if in.StopGraceS != nil {
 			grace = *in.StopGraceS
 		}
+		keep := cur.keepVersions
+		if in.KeepVersions != nil {
+			keep = *in.KeepVersions
+			// Lowering makes the next cleanup remove rollback images (for a git-built
+			// version, for good): it needs a signed-in admin session with fresh two-factor
+			// confirmation; no token may do it, an admin token included (plan 0019, security
+			// review 3). Raising is a write.
+			if keep < cur.keepVersions {
+				switch {
+				case c.Actor.Kind() != actions.KindUser || c.Actor.Scope() < actions.ScopeAdmin:
+					return &actions.DeniedError{Reason: LowerKeepMessage}
+				case !c.Actor.MFAFreshUntil().After(d.Now()):
+					return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + LowerKeepMessage, Code: "mfa_required"}
+				}
+			}
+		}
 		var path any
 		if h.Path != "" {
 			path = h.Path
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, container_port = ?, health_kind = ?, health_path = ?,
-			health_timeout_s = ?, health_passes = ?, strategy = ?, drain_s = ?, stop_grace_s = ?, updated_at = ? WHERE id = ?`,
-			image, cport, h.Kind, path, h.TimeoutS, h.Passes, strategy, drain, grace, d.stamp(), cur.id)
+			health_timeout_s = ?, health_passes = ?, strategy = ?, drain_s = ?, stop_grace_s = ?, keep_versions = ?, updated_at = ? WHERE id = ?`,
+			image, cport, h.Kind, path, h.TimeoutS, h.Passes, strategy, drain, grace, keep, d.stamp(), cur.id)
 		return err
 	})
 	if err != nil {

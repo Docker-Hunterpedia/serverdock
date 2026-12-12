@@ -2,6 +2,7 @@
 // it asks for a fresh code (the server stays the authority, internal/policy/mounts.go), and what each
 // row says about what is saved.
 import type { Mount } from './services';
+import type { IconName, Mark } from './mark';
 
 export const MAX_MOUNTS = 10;
 export const MIN_MEMORY_MB = 32;
@@ -47,12 +48,12 @@ export const sourceOf = (r: MountRow) => (r.kind === 'bind' ? r.path : r.name);
 export const sameMount = (a: Pick<MountRow, 'kind' | 'name' | 'path' | 'target' | 'read_only'>, b: Pick<Mount, 'kind' | 'name' | 'path' | 'target' | 'read_only'>) =>
 	a.kind === b.kind && (a.kind === 'bind' ? a.path === (b.path ?? '') : a.name === (b.name ?? '')) && a.target === b.target && a.read_only === !!b.read_only;
 
-export const STATE_WORDS: Record<MountRow['state'], { symbol: string; word: string }> = {
+export const STATE_WORDS: Record<MountRow['state'], Mark> = {
 	attached: { symbol: '●', word: 'Attached' },
 	saved: { symbol: '◆', word: 'Saved, applies at next deploy' },
 	unknown: { symbol: '◌', word: 'Unknown: could not check it against the live deploy' },
 	added: { symbol: '○', word: 'Added, not saved' },
-	removed: { symbol: '▲', word: 'Removed, not saved' },
+	removed: { icon: 'warn', word: 'Removed, not saved' },
 	detached: { symbol: '⊘', word: 'Detached, data kept' }
 };
 

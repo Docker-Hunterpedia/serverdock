@@ -913,17 +913,21 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.set_resources": {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0008: the command is admin, mutate, not Sensitive (it holds $(NAME) references, never a value).
 		"services.set_command": {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0021: turning auto-update on and resuming it are sensitive; turning it off is write scope.
+		"services.auto_update_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.auto_update_resume": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.auto_update_off": {actions.RiskMutate, actions.ScopeWrite},
 	}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
-		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != (name == "services.set_volumes") || info.SessionOnly || info.System != "" {
+		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly || info.System != "" {
 			t.Errorf("%s: %+v", name, info)
 		}
 	}
 	got := 0
 	for _, info := range g.reg.List() {
 		if !strings.HasPrefix(info.Name, "domains.") && !strings.HasPrefix(info.Name, "acme.") &&
-			!strings.HasPrefix(info.Name, "panel.") && info.Name != "auth.totp_reenrol_dismiss" { // the domain, acme and panel actions have their own tests
+			!strings.HasPrefix(info.Name, "panel.") && !strings.HasPrefix(info.Name, "certificates.") && info.Name != "auth.totp_reenrol_dismiss" { // the domain, acme, panel and certificate actions have their own tests
 			got++
 		}
 	}

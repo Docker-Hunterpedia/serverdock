@@ -613,13 +613,19 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		{"registries.delete", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 404, "not_found"},
 		// Domains (plan 0006 steps 6 and 7). The fixture has no embedded proxy, so an
 		// authorised change answers "unavailable" before it looks at anything. The Sensitive
-		// domains.set_certificate and the console-only actions are in the generic matrix.
+		// certificates.add, replace, delete, domains.use_certificate and the console-only actions are in the generic matrix.
 		{"domains.list", `{}`, actions.ScopeRead, 200, ""},
 		{"domains.add", `{"service":"p/nosuch","name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"domains.remove", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"domains.move", `{"name":"app.example.com","service":"p/x"}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"domains.set_test_certs", `{"name":"app.example.com","on":true}`, actions.ScopeAdmin, 503, "unavailable"},
 		{"domains.use_automatic", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
+		// Stored certificates (plan 0027): Read tokens may list and get (public data, no key);
+		// the fixture has no domain store: list is empty, and get says "unavailable". The
+		// Sensitive ones (add, replace, delete, use_certificate) and the session-only inspect
+		// are in the generic matrix in rest_test.go.
+		{"certificates.list", `{}`, actions.ScopeRead, 200, ""},
+		{"certificates.get", `{"name":"wild"}`, actions.ScopeRead, 503, "unavailable"},
 		{"domains.retry", `{"name":"app.example.com"}`, actions.ScopeAdmin, 503, "unavailable"},
 		// The certificate settings (plan 0006 step 8): acme.get reads the meta table;
 		// acme.set is admin only and, with no embedded proxy, says "unavailable" before

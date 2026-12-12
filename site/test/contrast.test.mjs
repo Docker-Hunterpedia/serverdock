@@ -41,7 +41,7 @@ export function ratio(a, b) {
 	return (x + 0.05) / (y + 0.05);
 }
 
-const SURFACES = ['--bg', '--surface', '--surface-2'];
+const SURFACES = ['--bg', '--surface', '--surface-2', '--band'];
 const TEXT = ['--text', '--muted', '--faint', '--accent', '--accent-ink', '--amber', '--amber-ink', ...Object.keys(dark).filter((k) => k.startsWith('--prism-'))];
 
 test('the site has no light block: the only light theme is print', () => {

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docker page mockup: Images tab (plan 0022)</title>
+<style>
+:root{
+  --bg:#F4F4F2;--surface:#FFFFFF;--surface-soft:#FAFAF8;--surface-2:#ECECE8;--line:#E2E2DE;--line-2:#CFCFCA;--field:#85857F;
+  --text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#121212;--surface:#1C1C1C;--surface-soft:#181818;--surface-2:#262626;--line:#2E2E2E;--line-2:#3A3A3A;--field:#8A8A85;
+  --text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}}
+:root[data-theme=dark]{
+  --bg:#121212;--surface:#1C1C1C;--surface-soft:#181818;--surface-2:#262626;--line:#2E2E2E;--line-2:#3A3A3A;--field:#8A8A85;
+  --text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{overflow-x:hidden}
+body{background:var(--bg);color:var(--text);font:15px/1.5 var(--sans)}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px;border-radius:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-60px;z-index:9;background:var(--surface);border:2px solid var(--text);border-radius:10px;padding:10px 14px;font-weight:600}
+.skip:focus{top:8px}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.side{background:var(--surface-soft);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:20px 14px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;padding:4px 8px 22px}
+.brand svg{width:26px;height:26px}
+.brand path{fill:var(--text)}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a,.nav button{display:flex;align-items:center;gap:10px;min-height:44px;padding:9px 10px;border-radius:9px;text-decoration:none;color:var(--muted);font:500 15px var(--sans);background:none;border:0;width:100%;cursor:pointer;text-align:left}
+.nav a:hover{background:var(--surface-2);color:var(--text)}
+.nav a[aria-current]{background:var(--surface-2);color:var(--text);font-weight:600}
+.nav svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8}
+.nav .sep{border-top:1px solid var(--line);margin:8px 0 6px}
+.self{margin-top:auto;border-top:1px solid var(--line);padding:14px 8px 2px;font-size:12.5px;color:var(--faint)}
+.self b{display:block;font:500 13px var(--mono);color:var(--text);margin:3px 0}
+main{padding:28px 32px 48px;min-width:0}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:26px;letter-spacing:-.02em}
+.sub{color:var(--faint);font-size:13.5px;margin-top:2px;max-width:80ch}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;font:600 14px var(--sans);padding:10px 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);cursor:pointer;white-space:nowrap}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.note{display:flex;gap:10px;align-items:flex-start;border:1px dashed var(--faint);border-radius:12px;padding:12px 14px;font-size:14px;color:var(--muted);margin-bottom:16px;background:var(--surface-soft);max-width:110ch}
+.note b{color:var(--text)}
+details.disk{border:1px solid var(--line);border-radius:12px;padding:0 16px;margin-bottom:16px;background:var(--surface);max-width:110ch}
+details.disk summary{font-weight:600;cursor:pointer;font-size:14px;min-height:44px;display:flex;align-items:center}
+details.disk dl{display:grid;grid-template-columns:minmax(10rem,16rem) 1fr;gap:6px 16px;padding:4px 0 14px;font-size:14px}
+details.disk dt{color:var(--faint)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line-2);margin:4px 0 16px;overflow-x:auto;list-style:none}
+.tabs a{display:flex;align-items:center;min-height:44px;padding:10px 14px;text-decoration:none;color:var(--muted);font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a:hover{color:var(--text)}
+.tabs a[aria-current]{color:var(--text);font-weight:600;border-bottom-color:var(--text)}
+.toolbar{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:flex-end;padding:16px 18px 8px}
+.fld{display:grid;gap:4px;font-size:13px;font-weight:600}
+.fld input,.fld select{font:14px var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--field);border-radius:9px;padding:9px 12px;min-height:44px}
+.fld input{width:320px;max-width:100%}
+.count{font-size:13.5px;color:var(--faint);padding-bottom:12px}
+.cleanup{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:8px 18px 12px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+.cleanup b{color:var(--text)}
+.tbl-wrap{padding:0 18px 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+caption{text-align:left}
+th{text-align:left;font-size:12.5px;color:var(--faint);font-weight:500;padding:10px 8px;border-bottom:1px solid var(--line-2);white-space:nowrap}
+tbody th{color:var(--text);font-size:14px;font-weight:600}
+td,tbody th{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}
+td.num{white-space:nowrap}
+tr:last-child td,tr:last-child th{border-bottom:0}
+small{display:block;color:var(--faint);font-size:12.5px;font-weight:400}
+code{font-family:var(--mono);font-size:13px;color:var(--muted)}
+tbody th code{color:var(--text);font-weight:600}
+.owner-sd a{font-weight:600}
+.foot{padding:0 18px 16px;font-size:13px;color:var(--faint);max-width:110ch}
+.mock-note{margin-top:32px;padding:14px 16px;border:1px dashed var(--faint);border-radius:12px;color:var(--faint);font-size:13px;max-width:110ch}
+.mock-note b{color:var(--text)}
+.theme{position:fixed;right:12px;bottom:12px;z-index:5}
+.topbar{display:none}
+@media (max-width:900px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .side{display:none}
+  .topbar{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:2}
+  .topbar .brand{padding:0}
+  main{padding:18px 16px 60px}
+  .fld input{width:100%}
+  .fld{flex:1 1 100%}
+  details.disk dl{grid-template-columns:minmax(0,1fr)}
+  details.disk dd{margin-bottom:6px}
+  .tbl-wrap{padding:0 12px 8px}
+  table.collapse thead{display:none}
+  table.collapse,table.collapse tbody,table.collapse tr,table.collapse td,table.collapse tbody th{display:block;width:100%}
+  table.collapse tr{border:1px solid var(--line);border-radius:12px;padding:6px 12px;margin:10px 0;background:var(--surface)}
+  table.collapse td,table.collapse tbody th{border-bottom:1px solid var(--line);position:relative;padding:9px 0 9px 104px;min-width:0;overflow-wrap:anywhere;white-space:normal}
+  table.collapse tbody th{padding-left:0}
+  table.collapse tr td:last-child{border-bottom:0}
+  table.collapse td::before{content:attr(data-label);position:absolute;left:0;top:10px;width:96px;color:var(--faint);font-size:12.5px;font-weight:500}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="topbar">
+  <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z"/><path d="M160 145H262L246 179H160Z"/></svg>ServerDock</div>
+  <button class="btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
+</header>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z"/><path d="M160 145H262L246 179H160Z"/></svg>ServerDock</div>
+    <nav id="main-nav" aria-label="Main"><ul class="nav">
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Services</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></svg>Databases</a></li>
+      <li><a href="containers.html" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="5" height="5"/><rect x="9.5" y="11" width="5" height="5"/><rect x="16" y="11" width="5" height="5"/><rect x="9.5" y="4.5" width="5" height="5"/><path d="M2 19h20"/></svg>Docker</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/></svg>ShieldDock</a></li>
+      <li><a href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a></li>
+      <li class="sep" role="presentation"></li>
+      <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out</button></li>
+    </ul></nav>
+    <div class="self">ServerDock itself<b>54 MB RAM · 0.2% CPU</b>v0.1.0</div>
+  </aside>
+  <main id="main" tabindex="-1">
+
+    <div class="head">
+      <div>
+        <h1>Docker</h1>
+        <p class="sub">Everything Docker runs on this server, including what ServerDock did not create · Read at 10:42:05 UTC</p>
+      </div>
+      <div class="actions"><button class="btn" type="button">Refresh</button></div>
+    </div>
+
+    <p class="note"><span aria-hidden="true">◌</span><span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it, and confirm with a two-factor code. Its daily cleanup never touches what ServerDock did not create.</span></p>
+
+    <details class="disk" open>
+      <summary>Disk use by Docker</summary>
+      <dl>
+        <dt>Images</dt><dd>6.8 GB (shared layers counted once) · about 2.1 GB not used by any container</dd>
+        <dt>Containers' own files</dt><dd>410 MB · 210 MB in stopped containers</dd>
+        <dt>Volumes</dt><dd>9.4 GB · 1.2 GB not used by any container</dd>
+        <dt>Docker's build cache</dt><dd>3.4 GB · 3.4 GB not in use</dd>
+        <dt>Everything else</dt><dd><a href="#">Full breakdown in Settings › Housekeeping</a></dd>
+      </dl>
+    </details>
+
+    <nav aria-label="Docker resources"><ul class="tabs">
+      <li><a href="containers.html">Containers (14)</a></li>
+      <li><a href="images.html" aria-current="page">Images (22)</a></li>
+      <li><a href="#">Volumes (9)</a></li>
+      <li><a href="#">Networks (6)</a></li>
+    </ul></nav>
+
+    <section class="card" aria-labelledby="i-h">
+      <h2 id="i-h" class="sr">Images</h2>
+      <div class="toolbar">
+        <label class="fld">Filter<input type="search" placeholder="Image name, tag or id" aria-describedby="i-count"></label>
+        <label class="fld">Show<select><option>All</option><option>ServerDock's</option><option>Not ServerDock's</option></select></label>
+        <p class="count" id="i-count" role="status">Showing 8 of 22</p>
+      </div>
+      <div class="cleanup">
+        <span><b>Clean up:</b> 5 images are not used by any container and are not ServerDock's (2 untagged).</span>
+        <a class="btn" href="prune-preview.html#images">Review unused images (5)</a>
+      </div>
+      <div class="tbl-wrap">
+        <table class="collapse">
+          <caption class="sr">Images on this server</caption>
+          <thead><tr><th scope="col">Image</th><th scope="col">Size</th><th scope="col">Created</th><th scope="col">Used by</th><th scope="col">Managed by</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>ghcr.io/<wbr>example/<wbr>api:1.9.0</code><small>sha256:3f2a91c0 · and 1 more tag</small></th>
+              <td data-label="Size" class="num">142 MB<small>about 61 MB of it shared</small></td>
+              <td data-label="Created" class="num">2026-12-01</td>
+              <td data-label="Used by">sd-shop-api-d127-a1</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">shop/api</a><small>live version</small></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>ghcr.io/<wbr>example/<wbr>api:1.8.2</code><small>sha256:9b07de41</small></th>
+              <td data-label="Size" class="num">139 MB<small>about 61 MB of it shared</small></td>
+              <td data-label="Created" class="num">2026-11-14</td>
+              <td data-label="Used by">Not used by any container</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">shop/api</a><small>kept for rollback</small></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>postgres:17.2</code><small>sha256:c41e88a2</small></th>
+              <td data-label="Size" class="num">438 MB</td>
+              <td data-label="Created" class="num">2026-11-21</td>
+              <td data-label="Used by">sd-data-postgres-d3-a1</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">data/postgres</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>ghcr.io/<wbr>plausible/<wbr>community-edition:v2.1</code><small>sha256:51d0aa7e</small></th>
+              <td data-label="Size" class="num">296 MB</td>
+              <td data-label="Created" class="num">2026-07-30</td>
+              <td data-label="Used by">plausible</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>nginx:1.25</code><small>sha256:e2f6c013 · and 2 more tags</small></th>
+              <td data-label="Size" class="num">187 MB<small>about 74 MB of it shared</small></td>
+              <td data-label="Created" class="num">2026-03-12</td>
+              <td data-label="Used by">nginx-legacy, nginx-test<small>and 3 more</small></td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>node:20-<wbr>bookworm</code><small>sha256:77ab1f90</small></th>
+              <td data-label="Size" class="num">1.1 GB<small>about 120 MB of it shared</small></td>
+              <td data-label="Created" class="num">2026-05-02</td>
+              <td data-label="Used by">Not used by any container</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row">Untagged (dangling)<small>sha256:0c3d7e15</small></th>
+              <td data-label="Size" class="num">612 MB<small>about 120 MB of it shared</small></td>
+              <td data-label="Created" class="num">2026-09-18</td>
+              <td data-label="Used by">Not used by any container</td>
+              <td data-label="Managed by">Not ServerDock's</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>moby/<wbr>buildkit</code><small>sha256:7c1e4b22 · pinned by digest</small></th>
+              <td data-label="Size" class="num">212 MB</td>
+              <td data-label="Created" class="num">2026-10-05</td>
+              <td data-label="Used by">serverdock-buildkit-3f2a9c1e</td>
+              <td data-label="Managed by" class="owner-sd">ServerDock: <a href="#">builder</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="foot">Sizes include layers that images share, so they add up to more than the disk holds. <b>Disk use</b> in <a href="#">Settings › Housekeeping</a> has Docker's real total. ServerDock's own images are cleaned up there and on each service's Kept versions card, never here.</p>
+    </section>
+
+    <p class="mock-note"><b>Mockup only, not the real panel (plan 0022, step 0).</b> Panel v2 style, both themes (the button at the bottom right, or <code>?theme=dark</code> / <code>?theme=light</code>). The "Disk use by Docker" disclosure is drawn open here; on the real page it is closed and loads nothing until it is opened (it reuses plan 0019's <code>housekeeping.disk</code>). "About … shared" appears only when Docker reports the shared size (API 1.42 and later). Sample data.</p>
+  </main>
+</div>
+<button class="btn theme" type="button" id="theme">Switch theme</button>
+<script>
+(function(){var p=new URLSearchParams(location.search).get('theme');var r=document.documentElement;if(p==='dark'||p==='light')r.dataset.theme=p;
+document.getElementById('theme').onclick=function(){var d=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=d==='dark'?'light':'dark';};})();
+</script>
+</body>
+</html>

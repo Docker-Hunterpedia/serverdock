@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Databases list and New database page (plan 0020 D6) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1400px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:90ch}
+.tag{max-width:1400px;margin:0 auto 6px;font-weight:600;font-size:13px;color:#3A3A3A}
+.frame{max-width:1400px;margin:0 auto 28px;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden}
+.app{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:440px}
+.side{background:var(--soft);border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;padding:4px 8px 18px}
+.brand svg{width:24px;height:24px}
+.nav{list-style:none;display:grid;gap:2px}
+.nav a{display:flex;align-items:center;min-height:44px;padding:0 10px;border-radius:9px;color:var(--muted);text-decoration:none;font-weight:500}
+.nav a[aria-current]{background:var(--s2);color:var(--text);font-weight:700;box-shadow:inset 3px 0 0 var(--text)}
+main{padding:28px 32px 36px;min-width:0}
+.crumbs{list-style:none;display:flex;gap:6px;font-size:13px;color:var(--muted);margin-bottom:6px}
+.crumbs li+li::before{content:"/";margin-right:6px;color:var(--faint)}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.h1{font-size:26px;letter-spacing:-.02em}
+.sub{color:var(--faint);font-size:13.5px;margin-top:2px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;font:600 14px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text);white-space:nowrap}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.card-h{display:flex;justify-content:space-between;align-items:center;padding:16px 18px 6px}.card-h h3{font-size:16px}
+.tw{padding:0 18px 10px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:12.5px;color:var(--faint);font-weight:500;padding:10px 8px;border-bottom:1px solid var(--line2)}
+td,tbody th{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+tbody th a{font-weight:600}
+tr:last-child td,tr:last-child th{border-bottom:0}
+code{font-family:var(--mono);font-size:13px;color:var(--muted)}
+.sl{display:block;color:var(--faint);font-size:12.5px}
+.form{max-width:640px}
+.field{display:grid;gap:5px;margin-bottom:16px}
+.field label,legend{font-weight:600;font-size:14px}
+.in{font:14px var(--sans);color:var(--text);background:var(--surface);min-height:44px;padding:0 12px;border:1px solid var(--field);border-radius:9px;width:100%}
+.hint{color:var(--faint);font-size:13px}
+fieldset{border:0;margin:0 0 16px}
+.kinds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px}
+.kind{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line2);border-radius:12px;padding:12px;background:var(--surface);min-height:44px}
+.kind.on{border:2px solid var(--text)}
+.kind input{width:18px;height:18px;margin-top:2px;accent-color:var(--text)}
+.kind b{display:block}.kind span span{display:block;color:var(--faint);font-size:12.5px}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600;font-size:14px}
+.chk input{width:20px;height:20px;accent-color:var(--text)}
+.bottom{display:flex;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px;margin-top:6px}
+.empty p{font-size:14px;margin-bottom:10px}
+.note{max-width:1400px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Databases: list first, "New database" on its own page</h1>
+  <p>Plan 0020 D6. The Databases page shows only the list, with a <b>New database</b> button in the header like "New service". The form moves to <code>/databases/new</code>, a page with a breadcrumb and Cancel, the same pattern as <code>/services/new</code>. A dialog was rejected: the form needs a step-up prompt after submit, and a dialog inside a dialog is harder to use.</p>
+</div>
+
+<p class="tag">Light: the Databases page</p>
+<div class="frame light"><div class="app">
+  <div class="side"><span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+    <nav aria-label="Main (1)"><ul class="nav"><li><a href="#">Overview</a></li><li><a href="#">Services</a></li><li><a href="#" aria-current="page">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li></ul></nav></div>
+  <main>
+    <div class="head">
+      <div><h2 class="h1">Databases</h2><p class="sub">PostgreSQL, MySQL and Redis as services, with encrypted backups to S3 · times are UTC</p></div>
+      <div class="actions"><a class="btn primary" href="#">New database</a></div>
+    </div>
+    <section class="card" aria-labelledby="l-dbs">
+      <div class="card-h"><h3 id="l-dbs">Your databases</h3></div>
+      <div class="tw"><table>
+        <caption class="sr">Databases</caption>
+        <thead><tr><th scope="col">Database</th><th scope="col">Engine</th><th scope="col">Address</th><th scope="col">Backups</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><a href="#">shop/db</a></th><td>PostgreSQL 17</td><td><code>db:5432</code></td><td>Daily at 03:00 (Europe/Berlin), keep 7<span class="sl">Last backup 2026-12-09 02:00 UTC</span></td></tr>
+          <tr><th scope="row"><a href="#">shop/cache</a></th><td>Redis 7</td><td><code>cache:6379</code></td><td>Off<span class="sl">Never backed up</span></td></tr>
+          <tr><th scope="row"><a href="#">blog/mysql</a></th><td>MySQL 8.4</td><td><code>mysql:3306</code></td><td>Custom: <code>30 2 * * 1-5</code> (UTC), keep 14</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+  </main>
+</div></div>
+
+<p class="tag">Light: <code>/databases/new</code></p>
+<div class="frame light"><div class="app">
+  <div class="side"><span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+    <nav aria-label="Main (2)"><ul class="nav"><li><a href="#">Overview</a></li><li><a href="#">Services</a></li><li><a href="#" aria-current="page">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li></ul></nav></div>
+  <main>
+    <nav aria-label="Breadcrumb (2)"><ol class="crumbs"><li><a href="#">Databases</a></li><li><span aria-current="page">New database</span></li></ol></nav>
+    <div class="head"><div><h2 class="h1">New database</h2><p class="sub">A database is an ordinary service with a volume and a generated password.</p></div></div>
+    <form class="form">
+      <fieldset>
+        <legend>Engine</legend>
+        <div class="kinds">
+          <label class="kind on"><input type="radio" name="e1" checked><span><b>PostgreSQL</b><span>17, port 5432</span></span></label>
+          <label class="kind"><input type="radio" name="e1"><span><b>MySQL</b><span>8.4, port 3306</span></span></label>
+          <label class="kind"><input type="radio" name="e1"><span><b>Redis</b><span>7, port 6379</span></span></label>
+        </div>
+      </fieldset>
+      <div class="field"><label for="n-p">Project</label><input class="in" id="n-p" value="shop" aria-describedby="n-p-h"><span class="hint" id="n-p-h">The project of the services that use it (a new project is created if needed).</span></div>
+      <div class="field"><label for="n-n">Name</label><input class="in" id="n-n" value="db" aria-describedby="n-n-h"><span class="hint" id="n-n-h">The host name other services connect to, for example db.</span></div>
+      <div class="field"><label for="n-d">Database name (optional)</label><input class="in" id="n-d" placeholder="app" aria-describedby="n-d-h"><span class="hint" id="n-d-h">Default app.</span></div>
+      <label class="chk"><input type="checkbox" checked> Start it now (queue the first deploy)</label>
+      <p class="hint">A password is generated and stored as a secret variable. Next you confirm with a fresh authenticator code, because the database gets a volume.</p>
+      <div class="bottom"><button class="btn primary" type="button">Create database</button><a class="btn" href="#">Cancel</a></div>
+    </form>
+  </main>
+</div></div>
+
+<p class="tag">Dark: the Databases page with no databases yet</p>
+<div class="frame dark"><div class="app">
+  <div class="side"><span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+    <nav aria-label="Main (3)"><ul class="nav"><li><a href="#">Overview</a></li><li><a href="#">Services</a></li><li><a href="#" aria-current="page">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li></ul></nav></div>
+  <main>
+    <div class="head">
+      <div><h2 class="h1">Databases</h2><p class="sub">PostgreSQL, MySQL and Redis as services, with encrypted backups to S3</p></div>
+      <div class="actions"><a class="btn primary" href="#">New database</a></div>
+    </div>
+    <section class="card empty" aria-labelledby="d-dbs">
+      <div class="card-h"><h3 id="d-dbs">No databases yet</h3></div>
+      <div class="tw"><p>Create one with New database; other services of the same project reach it by its name.</p><p><a href="#">Read how databases and backups work (opens GitHub)</a></p></div>
+    </section>
+  </main>
+</div></div>
+
+<p class="tag">Dark: <code>/databases/new</code></p>
+<div class="frame dark"><div class="app">
+  <div class="side"><span class="brand"><svg viewBox="150 28 242 268" aria-hidden="true"><path d="M174 38H258C332 38 382 89 382 162C382 235 332 286 258 286H174L208 245H255C305 245 335 211 335 162C335 113 305 79 255 79H208Z" fill="currentColor"/><path d="M160 145H262L246 179H160Z" fill="currentColor"/></svg>ServerDock</span>
+    <nav aria-label="Main (4)"><ul class="nav"><li><a href="#">Overview</a></li><li><a href="#">Services</a></li><li><a href="#" aria-current="page">Databases</a></li><li><a href="#">ShieldDock</a></li><li><a href="#">Settings</a></li></ul></nav></div>
+  <main>
+    <nav aria-label="Breadcrumb (4)"><ol class="crumbs"><li><a href="#">Databases</a></li><li><span aria-current="page">New database</span></li></ol></nav>
+    <div class="head"><div><h2 class="h1">New database</h2></div></div>
+    <form class="form">
+      <fieldset>
+        <legend>Engine</legend>
+        <div class="kinds">
+          <label class="kind"><input type="radio" name="e2"><span><b>PostgreSQL</b><span>17, port 5432</span></span></label>
+          <label class="kind"><input type="radio" name="e2"><span><b>MySQL</b><span>8.4, port 3306</span></span></label>
+          <label class="kind on"><input type="radio" name="e2" checked><span><b>Redis</b><span>7, port 6379</span></span></label>
+        </div>
+      </fieldset>
+      <div class="field"><label for="m-p">Project</label><input class="in" id="m-p" value="shop"></div>
+      <div class="field"><label for="m-n">Name</label><input class="in" id="m-n" value="cache"></div>
+      <label class="chk"><input type="checkbox" checked> Start it now (queue the first deploy)</label>
+      <div class="bottom"><button class="btn primary" type="button">Create database</button><a class="btn" href="#">Cancel</a></div>
+    </form>
+  </main>
+</div></div>
+
+<div class="note">
+  <b>Mockup only.</b> Engine versions in the cards are illustrative; the page shows what <code>ENGINES</code> holds today.
+  <ul>
+    <li>After a successful create the page goes to the new database's page (<code>/databases/shop/db</code>) and its status region says "shop/db created. …" (the server's notice), as New service does.</li>
+    <li>Errors stay on <code>/databases/new</code> with the typed values kept, an error summary that takes focus, and links to the fields.</li>
+    <li>The Backups column uses the preset words from D5 (Daily at 03:00, Off, Custom: …).</li>
+  </ul>
+</div>
+</body>
+</html>

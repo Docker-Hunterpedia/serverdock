@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings redesign: mockups index</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--text:#141414;--muted:#3A3A3A;--faint:#666662;--line:#CFCFCA;--surface:#FFFFFF;--soft:#FAFAF8;--red:#B42318;--amber:#A15C00}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:var(--text);font:15px/1.55 var(--sans);padding:32px}
+main{max-width:1100px;margin:0 auto}
+a{color:inherit;text-underline-offset:3px;font-weight:600}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+h1{font-size:26px;letter-spacing:-.02em}
+h2{font-size:19px;margin:30px 0 8px}
+h3{font-size:15px;margin:16px 0 6px}
+p,li{max-width:90ch}
+p+p{margin-top:8px}
+.lead{color:var(--muted);margin-top:6px}
+ul,ol{margin:6px 0 0 20px}li+li{margin-top:4px}
+code{font:13px var(--mono)}
+.files{list-style:none;margin:10px 0 0;display:grid;gap:8px}
+.files a{display:flex;flex-direction:column;min-height:44px;justify-content:center;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;text-decoration:none}
+.files a:hover b{text-decoration:underline}
+.files span{font-weight:400;color:var(--muted);font-size:14px}
+.ba{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.box h3{margin-top:0}
+.tw{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #E2E2DE;vertical-align:top}
+thead th{background:var(--soft);font-size:13px;color:var(--muted)}
+tr:last-child td,tr:last-child th{border-bottom:0}
+tbody th{font-weight:600}
+.warn{border:2px solid var(--amber);border-radius:12px;padding:12px 14px;background:var(--surface);margin-top:10px}
+.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;color:var(--amber)}
+</style>
+</head>
+<body>
+<main>
+<h1>Settings redesign: mockups</h1>
+<p class="lead">This is a proposal for review. Settings becomes one sidebar item that opens a home of grouped cards. Each section opens as its own page with a breadcrumb, and long sections get sub-page tabs. Forms open in dialogs, and there is no second sidebar. Certificates you bring yourself get their own section. Static HTML, no scripts, sample data only. The pages use the panel-v2 tokens and the approved icon set (<a href="../icons/index.html">icons</a>), show both themes, and use 44 px targets and visible focus.</p>
+
+<h2>Files</h2>
+<ul class="files">
+  <li><a href="01-settings-home.html"><b>01 · Settings home</b><span>Grouped cards with live status lines. Sidebar variant A (one item) and variant B (expands to the four groups).</span></a></li>
+  <li><a href="02-security-subpages.html"><b>02 · Security sub-pages</b><span>Overview, Sessions ("Sign out all other sessions", a clear table), API tokens with a two-step Create dialog, and Password and 2FA.</span></a></li>
+  <li><a href="03-backups-and-housekeeping.html"><b>03 · Backups and Housekeeping</b><span>Backups with tabs (Overview, Storage, Archives), the passphrase dialog, and Housekeeping as a short page with no tabs.</span></a></li>
+  <li><a href="04-phone.html"><b>04 · Phone</b><span>Home as a stacked list, back arrow, tabs that scroll sideways, cards instead of tables, and full-screen dialogs.</span></a></li>
+  <li><a href="06-certificates.html"><b>06 · Certificates</b><span>Stored certificates: the list, the Add dialog with what was read and a key mismatch error, the detail page with Replace and Delete, the choice on a domain, and phone cards. Needs a server change.</span></a></li>
+</ul>
+<p class="lead" style="margin-top:8px">There is no 05. The earlier "Certificates tab under HTTPS" was replaced by 06 at the maintainer's request.</p>
+
+<h2>Before and after</h2>
+<div class="ba">
+  <div class="box"><h3>Before</h3><ul>
+    <li><code>/settings</code> redirects to Security (plan 0020 D3).</li>
+    <li>A second sidebar (<code>SettingsNav</code>) beside the main one lists 9 pages.</li>
+    <li>Security is one long scroll: checklist, This server, Sessions, API tokens with the Create form below the table, Passkeys, Password, Authenticator, Recovery codes.</li>
+    <li>"Database backups" (the S3 target) and "Panel backups and updates" are separate pages that both touch backups.</li>
+    <li>Forms sit inline at the bottom of sections.</li>
+    <li>An uploaded certificate belongs to one domain and is uploaded from that domain's page.</li>
+  </ul></div>
+  <div class="box"><h3>After</h3><ul>
+    <li><code>/settings</code> is a home: 4 groups, 12 cards, each with a live status line, plus a "Needs action" strip when something is wrong.</li>
+    <li>One sidebar. Settings is a single item (variant A, recommended).</li>
+    <li>Every section page has "Settings › Section" and a back link. Long sections get tabs that are links, each with its own URL.</li>
+    <li>Backups is one section (Overview, Storage, Archives). Updates is its own page.</li>
+    <li>Create token, Change passphrase, Add certificate and similar forms open in dialogs, full screen on a phone.</li>
+    <li>Certificates is its own section. Upload once, then any domain the certificate covers can choose it.</li>
+  </ul></div>
+</div>
+
+<h2>Groups and what moves where</h2>
+<div class="tw"><table>
+  <thead><tr><th scope="col">Group</th><th scope="col">Section (card)</th><th scope="col">Sub-pages</th><th scope="col">Comes from</th></tr></thead>
+  <tbody>
+    <tr><th scope="row" rowspan="3">Account and security</th><td>Security</td><td>Overview · Sessions · API tokens · Passkeys · Password and 2FA · This server</td><td>Today's Security page, split. The checklist goes to Overview. Password, Authenticator and Recovery codes go to "Password and 2FA".</td></tr>
+    <tr><td>Sessions</td><td>(a card that opens Security › Sessions)</td><td>Security</td></tr>
+    <tr><td>API tokens</td><td>(a card that opens Security › API tokens)</td><td>Security. The Create form becomes a dialog.</td></tr>
+    <tr><th scope="row" rowspan="4">Server and network</th><td>Panel address</td><td>none</td><td>Panel address, unchanged</td></tr>
+    <tr><td>HTTPS</td><td>none</td><td>HTTPS (trust, contact email, authority, addresses). Links to Certificates.</td></tr>
+    <tr><td>Certificates</td><td>list · detail</td><td><b>New.</b> Takes in today's per-domain uploads.</td></tr>
+    <tr><td>Notifications</td><td>none (Add a channel becomes a dialog)</td><td>Notifications</td></tr>
+    <tr><th scope="row" rowspan="2">Apps and builds</th><td>Registries</td><td>none (Add/Edit becomes a dialog)</td><td>Registries</td></tr>
+    <tr><td>Builds</td><td>none (Add a git token becomes a dialog)</td><td>Builds</td></tr>
+    <tr><th scope="row" rowspan="3">Backups and maintenance</th><td>Backups</td><td>Overview · Storage · Archives</td><td>"Database backups" (S3 target) becomes Storage. The state backups, passphrase and archives from "Panel backups and updates" become Overview and Archives.</td></tr>
+    <tr><td>Updates</td><td>none</td><td>The Updates card of "Panel backups and updates"</td></tr>
+    <tr><td>Housekeeping</td><td>none</td><td>Housekeeping, unchanged</td></tr>
+  </tbody>
+</table></div>
+<p class="lead" style="margin-top:8px">Rule: a section gets tabs only when it would otherwise scroll past about two screens. Today only Security and Backups qualify.</p>
+
+<h2>URL map (old URLs redirect)</h2>
+<div class="tw"><table>
+  <thead><tr><th scope="col">Old</th><th scope="col">New</th><th scope="col">How</th></tr></thead>
+  <tbody>
+    <tr><td><code>/settings</code></td><td><code>/settings</code> (home)</td><td>Replaces plan 0020 D3's redirect to Security. Remove <code>settings/+page.ts</code> and its test.</td></tr>
+    <tr><td><code>/settings/security</code></td><td><code>/settings/security</code> (Overview)</td><td>Same URL</td></tr>
+    <tr><td><code>/settings/security#sessions-heading</code></td><td><code>/settings/security/sessions</code></td><td rowspan="5">The Overview page maps old hashes to sub-pages on load (<code>replaceState</code>). This keeps old links and the cross-domain checklist links working.</td></tr>
+    <tr><td><code>/settings/security#tokens-heading</code></td><td><code>/settings/security/tokens</code></td></tr>
+    <tr><td><code>/settings/security#passkeys-heading</code></td><td><code>/settings/security/passkeys</code></td></tr>
+    <tr><td><code>/settings/security#password-heading</code>, <code>#totp-heading</code>, <code>#codes-heading</code></td><td><code>/settings/security/sign-in</code> (plus the matching anchor)</td></tr>
+    <tr><td><code>/settings/security#panel-heading</code></td><td><code>/settings/security/server</code></td></tr>
+    <tr><td><code>/settings/backups</code></td><td><code>/settings/backups</code> (Overview) and <code>/settings/backups/storage</code></td><td>Same URL. The S3 form moves to <code>/storage</code>, and <code>#target</code> redirects there.</td></tr>
+    <tr><td><code>/settings/maintenance</code></td><td><code>/settings/backups</code></td><td>307 in <code>+page.ts</code>. <code>#updates</code> goes to <code>/settings/updates</code>, and <code>#backups</code> and <code>#pass</code> go to <code>/settings/backups</code>.</td></tr>
+    <tr><td>(none)</td><td><code>/settings/backups/archives</code>, <code>/settings/updates</code></td><td>New</td></tr>
+    <tr><td><code>/settings/https</code>, <code>/panel</code>, <code>/notifications</code>, <code>/registries</code>, <code>/builds</code>, <code>/housekeeping</code></td><td>Same</td><td>Same URLs, with a breadcrumb added and SettingsNav removed</td></tr>
+    <tr><td>(none)</td><td><code>/settings/certificates</code>, <code>/settings/certificates/&lt;name&gt;</code></td><td>New (06)</td></tr>
+    <tr><td><code>/services/…/domains/&lt;domain&gt;/certificate</code></td><td>Same page, now "Certificate" with the choice from 06 §4</td><td>Same URL. "Upload new…" opens the Add certificate dialog.</td></tr>
+  </tbody>
+</table></div>
+<p class="lead" style="margin-top:8px">Links inside the panel point at the new URLs as well: Overview's attention items, plan 0020's Getting started, the notices, and the Alerts <code>links</code>. The redirects are for bookmarks and old emails. Each needs a test.</p>
+
+<h2>Needs a server change, or new data</h2>
+<div class="warn"><p><svg class="i" aria-hidden="true" focusable="false"><path d="M8 1.9 14.9 14H1.1Z"/><path d="M8 6.2v3.6"/><circle cx="8" cy="12" r=".9" fill="currentColor" stroke="none"/></svg> <b>Certificates (06) needs a server change.</b></p>
+  <ul>
+    <li><b>Today.</b> Certificates are stored per domain: <code>domain_certificates</code> in <code>internal/store/migrations/0006_domains.sql</code> is keyed by <code>domain_id</code>, and its key is sealed with AAD <code>domain_certificates/&lt;domain name&gt;/key</code>. They are uploaded through <code>domains.set_certificate</code> from the per-domain certificate route.</li>
+    <li><b>The plan will:</b>
+      <ul>
+        <li>add a <code>certificates</code> table;</li>
+        <li>add <code>domains.certificate_id</code> (restrict on delete);</li>
+        <li>migrate each existing per-domain upload into a stored certificate named after its domain, re-sealing the key under a new AAD;</li>
+        <li>add <code>certificates.list / get / inspect / add / replace / delete</code> and <code>domains.use_certificate</code>;</li>
+        <li>match by SAN, where a wildcard covers one label;</li>
+        <li>move expiry alerts to per certificate;</li>
+        <li>keep the panel domain on Let's Encrypt only.</li>
+      </ul></li>
+    <li><b>The migration is one-way</b>, so it needs a state backup first (the update flow already makes one) and a systems review.</li>
+  </ul>
+</div>
+<ul style="margin-top:12px">
+  <li><b>Live status on the home (01).</b> This works with today's reads, at about 10 small requests on load, with no polling. Alternatively, a small server change adds one <code>settings.summary</code> read. The plan should choose; the footprint review should look at either.</li>
+  <li><b>Backups card "Copies off this server" (03)</b> assumes plan 0020 D9 (state archives copied to the S3 target). Without it, the card shows today's "Stored only on this server".</li>
+  <li><b>Everything else is front-end only:</b> the home, breadcrumbs, tabs, dialogs, the Security split and the Backups merge. The redirects are SvelteKit <code>+page.ts</code> files; the SPA fallback already serves them.</li>
+</ul>
+
+<h2>Decisions for the maintainer</h2>
+<ol>
+  <li>Sidebar variant <b>A</b> (recommended) or <b>B</b>.</li>
+  <li>Accept the regrouping: <b>Backups</b> (S3 target, panel backups, passphrase) plus a separate <b>Updates</b>, instead of today's "Database backups" plus "Panel backups and updates".</li>
+  <li>Home status: about 10 existing reads, or a new <code>settings.summary</code>.</li>
+  <li>Certificates (06): approve the server change and the one-way migration.</li>
+</ol>
+</main>
+</body>
+</html>

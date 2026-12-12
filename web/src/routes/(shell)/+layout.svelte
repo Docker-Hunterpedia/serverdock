@@ -10,6 +10,7 @@
 	import Logo from '../../lib/Logo.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
+	import ThemeSwitch from '../../lib/ThemeSwitch.svelte';
 
 	let { children } = $props();
 
@@ -24,6 +25,7 @@
 	const onOverview = $derived(path === '/');
 	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
 	const onDatabases = $derived(path.startsWith('/databases'));
+	const onDocker = $derived(path.startsWith('/docker'));
 	const onSettings = $derived(path.startsWith('/settings'));
 	const onShield = $derived(path.startsWith('/shield'));
 
@@ -154,12 +156,14 @@
 			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
 			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
 			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" />Databases</a></li>
+			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" />Docker</a></li>
 			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" />ShieldDock</a></li>
 			<li>
-				<a href="/settings/security" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
+				<a href="/settings" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
 			</li>
 			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
 		</ul>
+		<div class="foot"><ThemeSwitch /></div>
 	</nav>
 		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
 	</div>
@@ -197,8 +201,18 @@
 		border-right: 1px solid var(--line);
 		padding: 1.25rem 0.875rem;
 	}
-	.status {
+	/* The Main navigation grows to the bottom of the sidebar so the theme switch sits above ServerDock's figures. */
+	nav[aria-label='Main'] {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+	}
+	.foot {
 		margin-top: auto;
+		padding: 0.75rem 0 0;
+	}
+	.status {
+		margin-top: 0;
 	}
 	.brand {
 		display: flex;
@@ -245,8 +259,8 @@
 		background: var(--surface-2);
 		color: var(--text);
 		font-weight: 700;
-		/* The background alone is faint (about 1.15:1); a 3 px bar in the text colour marks the current item. */
-		box-shadow: inset 3px 0 0 var(--text);
+		/* The background alone is faint (about 1.15:1); an inset 3 px bar in the accent marks the current item. */
+		box-shadow: inset 3px 0 0 var(--accent-mark);
 	}
 	/* The separator before Sign out is the border of its list item (a role=presentation item would break the list). */
 	.sep {

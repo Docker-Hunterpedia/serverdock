@@ -5,7 +5,9 @@ import { runAction } from './api';
 import type { components } from './api-types';
 import { domainPath, splitHeading, type Domain, type DomainList, type PanelStatus } from './domains';
 import { checkState, byLabel, deployWord, kindLabel, reasonLabel, statusWord } from './labels';
-import { attentionLinkText, attentionSymbol, type Maintenance } from './maintenance';
+import { currentHref } from './settings';
+import { attentionLinkText, attentionIcon, type Maintenance } from './maintenance';
+import type { IconName } from './mark';
 export { checkState };
 import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, DOCKER_N13_URL, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
 import type { Database } from './databases';
@@ -36,7 +38,8 @@ export function clockText(iso: string, now: Date = new Date()): string {
 export type Entry = {
 	key: string;
 	kind: 'service' | 'docker' | 'engine' | 'check' | 'shield' | 'exposure' | 'domain' | 'proxy' | 'panel' | 'maintenance';
-	symbol: string;
+	symbol?: string;
+	icon?: IconName;
 	text: string;
 	service?: Service;
 	check?: SystemCheck;
@@ -46,7 +49,21 @@ export type Entry = {
 	replace?: boolean;
 	/** The link leaves the panel (opens in a new tab). */
 	external?: boolean;
+	/** A how-to guide (https) shown after the link. */
+	guide?: string;
+	/** The symbol is hidden from a screen reader, so a "Warning" is said for it. */
+	warning?: boolean;
+	/** A notice (the server sent severity info): the only kind that can be dismissed, with this key (plan 0020 D7). */
+	notice?: boolean;
+	dismissKey?: string;
 };
+
+/** At most n characters, cut at a word, with an ellipsis when something was left out. */
+function shorten(s: string, n: number): string {
+	if (s.length <= n) return s;
+	const cut = s.slice(0, n);
+	return cut.slice(0, Math.max(cut.lastIndexOf(' '), n / 2)).trimEnd() + '…';
+}
 
 const rank = (d: Domain) => (d.state === 'expired' ? 0 : d.code === 'byo_expiring' && d.state === 'needs_action' ? 1 : d.state === 'needs_action' ? 2 : d.state === 'paused' ? 3 : 4);
 
@@ -55,9 +72,9 @@ function domainEntries(list: DomainList | undefined): Entry[] {
 	for (const d of list?.domains ?? []) {
 		const worry = d.state === 'needs_action' || d.state === 'paused' || d.state === 'expired' || (d.state === 'secure' && d.code === 'byo_expiring');
 		if (!worry || !d.message) continue;
-		const m = splitHeading(d.message.heading);
-		const symbol = d.state === 'secure' ? '◇' : m.symbol;
-		out.push({ r: rank(d), days: d.days_left ?? 999, e: { key: `domain:${d.name}`, kind: 'domain', symbol, domain: d, text: `${d.name}: ${m.word}. ${d.message.happened.trim()}`, replace: d.source === 'upload' } });
+		const m = splitHeading(d.message.heading, d.message.code);
+		const mark = d.state === 'secure' ? { symbol: '◇' } : { symbol: m.symbol, icon: m.icon };
+		out.push({ r: rank(d), days: d.days_left ?? 999, e: { key: `domain:${d.name}`, kind: 'domain', ...mark, domain: d, text: `${d.name}: ${m.word}. ${d.message.happened.trim()}`, replace: d.source === 'upload' } });
 	}
 	return out.sort((a, b) => a.r - b.r || a.days - b.days).map((x) => x.e);
 }
@@ -66,8 +83,8 @@ function panelEntries(p: PanelStatus | undefined): Entry[] {
 	const out: Entry[] = [];
 	if (!p) return out;
 	if (p.domain && !p.trusted && (p.state === 'needs_action' || p.state === 'paused') && p.message) {
-		const m = splitHeading(p.message.heading);
-		out.push({ key: 'panel', kind: 'panel', symbol: m.symbol, text: `${p.domain} (the panel's own certificate): ${m.word}. ${p.message.happened.trim()} The IP address keeps working.`, href: '/settings/panel', hrefText: 'Open Panel address' });
+		const m = splitHeading(p.message.heading, p.message.code);
+		out.push({ key: 'panel', kind: 'panel', symbol: m.symbol, icon: m.icon, text: `${p.domain} (the panel's own certificate): ${m.word}. ${p.message.happened.trim()} The IP address keeps working.`, href: '/settings/panel', hrefText: 'Open Panel address' });
 	}
 	if (p.checklist?.pending) out.push({ key: 'checklist', kind: 'panel', symbol: '◆', text: `Your sign-in was set up over a self-signed connection, which someone on the network could have watched. Set it up again at https://${p.checklist.domain}.`, href: '/settings/security', hrefText: 'Open the checklist' });
 	if (p.domain && p.trusted && p.keep_ip) out.push({ key: 'keepip', kind: 'panel', symbol: '◇', text: 'Panel on the IP address: The IP address still opens the panel, because "Keep the panel working on the IP address" is on. Turn it off to send it to the domain.', href: '/settings/panel', hrefText: 'Open Panel address' });
@@ -95,13 +112,13 @@ export type AttentionInput = {
  */
 export function attentionEntries(i: AttentionInput): Entry[] {
 	const out: Entry[] = [];
-	for (const s of i.services ?? []) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, text: it.text, service: s });
+	for (const s of i.services ?? []) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
 	if (i.docker?.changed && i.docker.engine) {
 		out.push({ key: 'docker', kind: 'docker', symbol: '◆', text: `Docker changed from ${i.docker.acknowledged || 'an earlier version'} to ${i.docker.engine} since you last acknowledged it. Check that your services still run as expected.` });
 	}
 	for (const c of attentionChecks(i.checks)) {
 		const w = checkState(c.state);
-		out.push({ key: `check:${c.id}`, kind: 'check', symbol: w.symbol, text: `${w.word}: ${c.title}.`, check: c, href: `/shield#check-${c.id}`, hrefText: 'See the check on ShieldDock' });
+		out.push({ key: `check:${c.id}`, kind: 'check', symbol: w.symbol, icon: w.icon, text: `${w.word}: ${c.title}.`, check: c, href: `/shield#check-${c.id}`, hrefText: 'See the check on ShieldDock' });
 	}
 	if (i.docker?.pre_28) {
 		out.push({ key: 'pre28', kind: 'engine', symbol: '◆', text: `Docker${i.docker.engine ? ` ${i.docker.engine}` : ''} is older than 28: other machines on your network may reach app ports directly.`, href: DOCKER_N13_URL, hrefText: 'Read about this (opens GitHub)', external: true });
@@ -109,21 +126,22 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	for (const c of i.shield?.checks ?? []) {
 		if (c.state !== 'warning' && c.state !== 'problem') continue;
 		const w = checkState(c.state);
-		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, text: `${w.word}: ${c.title}.`, href: '/shield', hrefText: 'Open ShieldDock' });
+		const restart = c.id === 'restart-needed';
+		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, icon: w.icon, text: restart ? `${c.title}: ${shorten(c.detail, 160)}` : `${w.word}: ${c.title}.`, warning: restart, href: '/shield', hrefText: 'Open ShieldDock', guide: restart && c.guide?.startsWith('https://') ? c.guide : undefined });
 	}
 	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
-	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', symbol: '▲', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
+	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', icon: 'warn', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
 	if ((i.exposed ?? 0) > 0) {
-		out.push({ key: 'exposure', kind: 'exposure', symbol: '▲', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
+		out.push({ key: 'exposure', kind: 'exposure', icon: 'warn', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
 	}
 	out.push(...domainEntries(i.domains));
 	const proxy = i.domains?.config_error || i.domains?.boot_error || '';
 	if (proxy) {
-		out.push({ key: 'proxy', kind: 'proxy', symbol: '▲', text: `Proxy configuration: The proxy couldn't apply the latest configuration: ${proxy}. Apps keep serving with the previous configuration; new domains and changes wait.`, href: i.domains?.domains[0] ? `/services/${i.domains.domains[0].service}/domains` : '/services', hrefText: 'Open Domains' });
+		out.push({ key: 'proxy', kind: 'proxy', icon: 'error', text: `Proxy configuration: The proxy couldn't apply the latest configuration: ${proxy}. Apps keep serving with the previous configuration; new domains and changes wait.`, href: i.domains?.domains[0] ? `/services/${i.domains.domains[0].service}/domains` : '/services', hrefText: 'Open Domains' });
 	}
 	out.push(...panelEntries(i.panel));
 	for (const a of i.maintenance?.attention ?? []) {
-		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', symbol: attentionSymbol(a), text: a.text, href: a.link, hrefText: attentionLinkText(a) });
+		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(a.link), hrefText: attentionLinkText(a), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
 	}
 	return out;
 }
@@ -337,7 +355,48 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);
 	}
-	if (it.result === 'failed' && it.kind !== 'deploy') label += ' (failed)';
+	if (it.kind === 'restart_checked') {
+		const n = it.count ?? 0;
+		if (it.result === 'ok') label = 'every service came back healthy after the restart';
+		else if (it.result === 'failed') label = n > 0 ? `${n} ${n === 1 ? 'service' : 'services'} did not come back healthy after the restart` : 'some services did not come back healthy after the restart';
+		else label = 'restart check: result not known';
+	} else if (it.kind === 'restart_docker_down') {
+		label = 'Docker did not answer after the restart, so the services were not checked';
+	} else if (it.result === 'failed' && it.kind !== 'deploy') label += ' (failed)';
+	if (it.time_unknown && (it.kind === 'docker_restarted' || it.kind === 'server_restarted')) parts.push('restart time not known; this is when ServerDock noticed it');
 	if (by) parts.push(by);
 	return { key: `${i}:${it.kind}:${it.at}`, subject, subjectHref, label: subject ? label : sentence(label), deployHref, detail: parts.join(' · '), at: it.at };
+}
+
+
+// ---- Getting started (plan 0020 D8) ------------------------------------------------------------------------
+
+export type Setup = Schemas['OverviewSetupOutput'];
+export const getSetup = (signal?: AbortSignal) => runAction<Setup>('overview.setup', {}, signal);
+/** Hides one notice (or, with "getting_started", the checklist) on the server, for every browser. */
+export const dismissKey = (key: string) => runAction<{ dismissed: number }>('attention.dismiss', { key });
+
+export type SetupStep = { id: string; title: string; done: boolean; why: string; link?: { href: string; text: string; sr: string } };
+
+const STEPS: Record<string, { title: string; todo: string; done: string; link: { href: string; text: string; sr: string } }> = {
+	first_service: { title: 'Deploy your first service', todo: 'Run an image and ServerDock keeps it healthy.', done: '', link: { href: '/services/new', text: 'Deploy a service', sr: '' } },
+	panel_domain: { title: 'Give the panel a domain', todo: 'A trusted certificate, and sign-in with a passkey.', done: '', link: { href: '/settings/panel', text: 'Set a domain', sr: ' for the panel' } },
+	s3_target: { title: 'Save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
+	notification_channel: { title: 'Add a notification channel', todo: 'Hear about failed deploys and alerts.', done: '', link: { href: '/settings/notifications', text: 'Add a channel', sr: '' } },
+	backup_passphrase: { title: 'Set the backup passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/backups', text: 'Set a passphrase', sr: ' for state backups' } }
+};
+
+/** The checklist as the card shows it: server order, a fact only where the server sent one; null when it should not show. */
+export function setupSteps(s: Setup | undefined): SetupStep[] | null {
+	if (!s || s.hidden) return null;
+	const out: SetupStep[] = [];
+	for (const st of s.steps) {
+		const d = STEPS[st.id];
+		if (!d) continue;
+		let why = st.done ? d.done : d.todo;
+		if (st.done && st.id === 'first_service' && s.facts?.service) why = `${s.facts.service} is ${stateInfo(s.facts.service_state ?? 'unknown').word.toLowerCase()}.`;
+		if (st.done && st.id === 'panel_domain' && s.facts?.domain) why = s.facts.domain;
+		out.push({ id: st.id, title: d.title, done: st.done, why, link: st.done ? undefined : d.link });
+	}
+	return out.length === 0 || out.every((x) => x.done) ? null : out;
 }

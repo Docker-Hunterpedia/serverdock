@@ -1,6 +1,8 @@
 # Contributing to ServerDock
 
+<!-- release-switch:pre -->
 Thanks for your interest. ServerDock is **pre-release, in Phase 1**: deploying from an image is built and tested, and there is no install script yet. See the [roadmap](docs/roadmap.md).
+<!-- /release-switch:pre -->
 
 ## Before you start
 
@@ -60,7 +62,9 @@ The maintainer ticks these in the release pull request. CI cannot do them.
 The release itself is run from [RELEASING.md](RELEASING.md). These gates are read before `v0.1.0` and recorded in the release pull request; a failed gate blocks the release, and its fix is its own reviewed change and a new release candidate.
 
 - [ ] **Release candidate through the whole pipeline.** `v0.1.0-rc.1` was tagged locally (signed), rebuilt from that clone, `make release-verify` said OK, the manifest was signed, `release-preflight.yml` was green on amd64 and arm64, it was published as a pre-release, and `release-check.yml` was green.
-- [ ] **Fresh installs recorded** on fresh VMs (Debian 12 with Docker through the offer, Debian 13, Ubuntu 22.04, 24.04 and 26.04, one arm64), each pair in `docs/research/07-phase1-vps-bench.md`'s "Install evidence" table.
+- [ ] **Fresh installs recorded** on fresh VMs (Debian 12 with Docker through the offer, Debian 13, Ubuntu 22.04, 24.04 and 26.04, one arm64), each pair in `docs/research/09-phase1-vps-bench.md`'s "Install evidence" table.
+- [ ] **Rehearsal from the install page:** a fresh 1 GB VPS installed with the rc command, then the "first ten minutes" steps followed word for word from `/install/`, each timed (plan 0024 D10).
+- [ ] **The release switch:** the flip pull request (RELEASING.md step 7) is merged only after `release-check.yml` is green on the published release.
 - [ ] **An update recorded** (`rc.1` to `rc.2` with `serverdock upgrade`) with an administrator, an app and a domain.
 - [ ] **The M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains).
 - [ ] **The VPS bench:** the full `bench/run.sh`, `serverdock bench` on the systemd install, the cut-down loaded run with its issuer named, the host facts.
@@ -111,7 +115,7 @@ If the job reports that committed files are no longer produced, remove them with
 
 The single-page app lives in `web/` (SvelteKit, static output). Node (see `web/.nvmrc`) is needed only to build it: `go build` and `go test` work without it and embed a placeholder page (`serverdock version` prints `ui=placeholder`).
 
-- `make web` installs the pinned dependencies (`npm ci`), runs svelte-check, the colour and contrast check (`web/scripts/contrast-check.mjs`: contrast pairs in every theme, and no literal colours outside the tokens in `app.css`) and the script tests, then builds `web/build` (gzip twins, 251.5 KB JavaScript budget). `web/scripts/size-check.mjs` also fails the build above the JavaScript and CSS baselines in `web/scripts/size-limits.mjs` plus their allowances (plan 0016); raising one needs a written reason and a `footprint` review. `make build` then embeds it (`-tags spa`, `ui=spa`).
+- `make web` installs the pinned dependencies (`npm ci`), runs svelte-check, the colour and contrast check (`web/scripts/contrast-check.mjs`: contrast pairs in every theme, and no literal colours outside the tokens in `app.css`) and the script tests, then builds `web/build` (gzip twins, 260.5 KB JavaScript budget). `web/scripts/size-check.mjs` also fails the build above the JavaScript and CSS baselines in `web/scripts/size-limits.mjs` plus their allowances (plan 0016); raising one needs a written reason and a `footprint` review. `make build` then embeds it (`-tags spa`, `ui=spa`).
 - `make dev` runs a throwaway server and Vite over HTTPS (self-signed certificate) at https://localhost:5173, proxying `/api`. The Host allowlist and Origin rule are not loosened; `web/scripts/dev-proxy-check.sh` verifies that.
 - `make web-types` regenerates `web/src/lib/api-types.ts` from `docs/api/openapi.json`; CI fails if it is stale.
 - npm dependencies are pinned exactly and kept minimal; add one only with a plan that names it.

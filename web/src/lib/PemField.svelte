@@ -65,7 +65,7 @@
 		aria-describedby={describedBy}
 		aria-invalid={error ? 'true' : undefined}
 	></textarea>
-	{#if error}<p id="{id}-error" class="error"><span aria-hidden="true">▲</span> {error}</p>{/if}
+	{#if error}<p id="{id}-error" class="error">{error}</p>{/if}
 	<button type="button" class="filebtn" id="{id}-file" onclick={() => input?.click()} aria-describedby={chosen ? `${id}-chosen` : undefined}>Choose file<span class="sr"> for {label}</span></button>
 	<input bind:this={input} type="file" hidden tabindex="-1" aria-label="{label} file" accept=".pem,.crt,.cer,.key,.txt,text/plain,application/x-pem-file" onchange={read} />
 	{#if chosen}<span id="{id}-chosen" class="chosen">{chosen}</span>{/if}
@@ -87,7 +87,7 @@
 		resize: vertical;
 	}
 	textarea[aria-invalid='true'] {
-		border-color: var(--danger);
+		border-color: var(--red);
 	}
 	.filebtn {
 		margin-top: 0.5rem;

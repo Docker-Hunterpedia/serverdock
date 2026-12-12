@@ -230,6 +230,24 @@ func TestContainerInspectReportsStateAndAddresses(t *testing.T) {
 	wantCode(t, err, agent.CodeNotFound)
 }
 
+// The inspect result carries the name only when the raw name is strictly ours (plan 0020 D10).
+func TestContainerInspectNameIsStrict(t *testing.T) {
+	r := newRig(t)
+	good := r.fd.add(&fakeContainer{Name: "sd-shop-api-d127-a1", Labels: ours(nil)})
+	st, err := r.cl.ContainerInspect(ctx5(t), good.ID)
+	if err != nil || st.Name != "sd-shop-api-d127-a1" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	for _, bad := range []string{"Sd-shop-api-d1-a1", "sd-shop--api-d1-a1", "sd-shop-api-d1-a1\x1b[31m", "plain", "sd-shop-api-d1-a1 ", "/sd-shop-api-d1-a1",
+		"sd-" + strings.Repeat("a", 90) + "-b-d1-a1"} {
+		c := r.fd.add(&fakeContainer{Name: bad, Labels: ours(nil)})
+		st, err := r.cl.ContainerInspect(ctx5(t), c.ID)
+		if err != nil || st.Name != "" {
+			t.Errorf("name %q: %+v %v", bad, st, err)
+		}
+	}
+}
+
 // ---- create ----
 
 func TestCreateSetsTheInstanceLabelItselfAndSendsTheCheckedBytes(t *testing.T) {

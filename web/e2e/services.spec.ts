@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { countApiRequests, CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, signIn, tab, test } from './fixtures';
-import { attentionKind, mockActivity, mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
+import { attentionKind, mockAction, mockActivity, mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
 // tests; the tester extends them to every listed screen state in all 8 projects.
@@ -87,52 +87,29 @@ test.describe('Services list screen states', () => {
 		await expectNoAxeViolations(page, 'Services, 3 seeded services');
 	});
 
-	test('the table box is a named, focusable group: ArrowRight scrolls it at 900 and 960 px, the cue shows only while it overflows', async ({ page, server, admin }, testInfo) => {
+	test('fixed widths: no page or box overflow at 900, 960 and 1456 px, no scroll cue, a named focusable group, the link focus ring is not clipped', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
 			serviceFixture({ project: 'blog', name: 'cache', state: 'running', image_ref: 'redis:7' })
 		]);
 		await signIn(page, server, admin);
-		for (const width of [900, 960]) {
+		for (const width of [900, 960, 1456]) {
 			await page.setViewportSize({ width, height: 900 });
 			await page.goto(`${server.baseURL}/services`);
 			const group = page.getByRole('group', { name: 'Services in shop' });
 			await expect(group).toBeVisible();
-			// ids are per table: two tables, two different names
 			await expect(page.getByRole('group', { name: 'Services in blog' })).toBeVisible();
-			await expectKeyboardScrollableTable(page, group, `Services at ${width} px`);
-			// the left-edge focus ring of a row link is not clipped by the box
+			expect(await pageOverflow(page), `page overflow at ${width} px`).toBeLessThanOrEqual(0);
+			expect(await group.evaluate((w) => w.scrollWidth - w.clientWidth), `box overflow at ${width} px`).toBeLessThanOrEqual(0);
+			await expect(page.getByText(CUE).locator('visible=true')).toHaveCount(0);
+			await expect(group).not.toHaveAttribute('aria-describedby', /.+/);
+			await expect(group).toHaveAttribute('tabindex', '0');
 			const link = group.locator('tbody th a').first();
 			await link.focus();
-			// The ArrowRight scroll above is animated, and so can be the scroll that focus() causes: let the box stop moving
-			// (same scrollLeft on 4 reads in a row), then jump to 0 with no animation and wait until it is at 0 and still.
-			// Measuring while it moves read 0 px on Linux CI.
-			await expect
-				.poll(async () => {
-					const seen: number[] = [];
-					for (let i = 0; i < 4; i++) {
-						seen.push(await group.evaluate((w) => w.scrollLeft));
-						await page.waitForTimeout(50);
-					}
-					return new Set(seen).size;
-				})
-				.toBe(1);
-			await group.evaluate(async (w) => {
-				w.style.scrollBehavior = 'auto';
-				w.scrollLeft = 0;
-				await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-			});
-			await expect.poll(() => group.evaluate((w) => w.scrollLeft)).toBe(0);
 			const [box, lb] = await Promise.all([group.boundingBox(), link.boundingBox()]);
 			expect(lb!.x - box!.x, 'room for the focus ring left of the link').toBeGreaterThanOrEqual(6);
 		}
-		// wide enough for the table: no cue
-		await page.setViewportSize({ width: 1280, height: 900 });
-		await page.goto(`${server.baseURL}/services`);
-		await expect(page.getByRole('group', { name: 'Services in shop' })).toBeVisible();
-		await expect(page.getByText(CUE).locator('visible=true')).toHaveCount(0);
-		await expect(page.getByRole('group', { name: 'Services in shop' })).not.toHaveAttribute('aria-describedby', /.+/);
 	});
 
 	test('a 63-character service name does not scroll the page sideways from 900 to 1040 px, and headers keep whole words', async ({ page, server, admin }, testInfo) => {
@@ -175,25 +152,29 @@ test.describe('Services list screen states', () => {
 		expect(box!.height).toBeGreaterThanOrEqual(43.5);
 	});
 
-	test('short service names keep the Name column narrow, and the page does not scroll sideways from 900 to 1040 px', async ({ page, server, admin }, testInfo) => {
-		// Guards against a minimum width on the row header (a 12ch minimum once added 40 to 100 px to the table's width).
-		// The overflow itself is font-dependent (on CI it was 98, 66, 46, 32 and 6 px at 768, 800, 820, 834 and 860 px, 0 at 900),
-		// so it is removed by design: the table scrolls inside its own box (.table-wrap). The check is that the PAGE
-		// never overflows at any of these widths, whatever the font; the Name column width is checked at 920 px.
+	test('the four columns have the same x and width in every project, at 920 and 1456 px', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await mockServices(page, [
 			serviceFixture({ project: 'shop', name: 'web', state: 'running', public_port: 8080, active_deploy: 1 }),
-			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' })
+			serviceFixture({ project: 'shop', name: 'worker', state: 'exited', container_port: null, image_ref: 'registry.example.com/shop/worker:2.4.1' }),
+			serviceFixture({ project: 'blog', name: 'a-much-longer-service-name', state: 'running', image_ref: 'ghcr.io/example/a-very-long-image-name-indeed:1.2.3' })
 		]);
 		await signIn(page, server, admin);
-		await page.setViewportSize({ width: 920, height: 900 });
-		await page.goto(`${server.baseURL}/services`);
-		await expect(page.locator('table:visible [data-row="shop/worker"]')).toBeVisible();
-		const nameColumn = await page.locator('table:visible thead th').first().evaluate((th) => th.getBoundingClientRect().width);
-		expect(nameColumn, 'the Name column is as narrow as its content').toBeLessThan(110);
-		for (const width of TABLET_WIDTHS) {
+		for (const width of [920, 1456]) {
 			await page.setViewportSize({ width, height: 900 });
-			expect(await pageOverflow(page), `page overflow at ${width} px`).toBeLessThanOrEqual(0);
+			await page.goto(`${server.baseURL}/services`);
+			await expect(page.getByRole('table', { name: 'Services in blog' })).toBeVisible();
+			const cols = (name: string) =>
+				page.getByRole('table', { name }).locator('thead th').evaluateAll((ths) => ths.map((th) => {
+					const r = th.getBoundingClientRect();
+					return [r.x, r.width];
+				}));
+			const [shop, blog] = [await cols('Services in shop'), await cols('Services in blog')];
+			expect(shop).toHaveLength(4);
+			for (let i = 0; i < 4; i++) {
+				expect(Math.abs(shop[i][0] - blog[i][0]), `x of column ${i} at ${width} px`).toBeLessThanOrEqual(1);
+				expect(Math.abs(shop[i][1] - blog[i][1]), `width of column ${i} at ${width} px`).toBeLessThanOrEqual(1);
+			}
 		}
 	});
 
@@ -229,7 +210,8 @@ test.describe('Services list screen states', () => {
 			await expect(r, row).toContainText(symbol);
 		};
 		await expectState('shop/api', '●', 'Running');
-		await expectState('shop/worker', '▲', 'Exited');
+		await expectState('shop/worker', '', 'Exited');
+		await expect(page.locator('[data-row="shop/worker"]:visible').locator('[data-icon="error"]').first()).toBeVisible();
 		await expectState('blog/web', '◆', 'Missing');
 		await expectState('blog/cache', '◌', 'Unknown');
 		await expect(page.locator('[data-row="shop/api"]:visible')).toContainText(':8081');
@@ -471,6 +453,8 @@ test.describe('Overview screen states', () => {
 			serviceFixture({ project: 'shop', name: 'cache', state: 'running', active_deploy: 1, last_oom_at: '2026-11-22T14:06:00.000Z', oom: { at: '2026-11-22T14:06:00.000Z' } })
 		]);
 		await mockExposure(page, []);
+		// The real host's own checks decide what else is listed: on a machine with apt the "System updates" entry says "restart". Only the out-of-memory rows are under test here.
+		await mockAction(page, 'shield.status', { checks: [], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available' });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
 		const list = page.getByTestId('needs-attention');
@@ -722,7 +706,8 @@ test.describe('review fixes', () => {
 		expect(body.data.applied).toBe(false);
 		await expect(page).toHaveURL(/\/services\/default\/web\/deploys\/1$/);
 		const note = page.getByTestId('not-applied');
-		await expect(note).toHaveText(`▲ ${body.data.notice}`.replace(/\s+/g, ' '));
+		await expect(note).toHaveText(body.data.notice.replace(/\s+/g, ' '));
+		await expect(note.locator('[data-icon="warn"]')).toHaveCount(1);
 		await expect(note).not.toContainText('Saved, but not applied yet: Saved');
 		await expect(page.getByText('This deploy was just queued')).toBeVisible();
 		await expectNoAxeViolations(page, 'Deploy placeholder, not applied');
@@ -770,6 +755,184 @@ test.describe('review fixes', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services`);
 		await expect(page.getByRole('heading', { name: 'Project shop', level: 2 })).toBeVisible();
-		await expect(page.getByRole('region')).toHaveCount(0);
+		await expect(page.locator('main').getByRole('region')).toHaveCount(0);
+	});
+});
+
+
+// ---- Plan 0020 D1: the Services list, redesigned ----
+const NOW_ISO = '2026-12-09T12:23:00.000Z';
+const shopServices = () => [
+	serviceFixture({
+		project: 'shop', name: 'api', image_ref: 'ghcr.io/example/api:1.9.0', state: 'running', active_deploy: 127,
+		domains: [
+			{ name: 'api.example.com', unicode: '', primary: true, state: 'secure', code: 'secure' },
+			{ name: 'b.example.com', unicode: '', primary: false, state: 'secure', code: 'secure' }
+		],
+		last_deploy: { number: 128, kind: 'deploy', status: 'failed', created_at: '2026-12-09T12:04:00.000Z', finished_at: '2026-12-09T12:05:00.000Z', app_safe: 'yes' }
+	}),
+	serviceFixture({ project: 'shop', name: 'web', image_ref: 'ghcr.io/example/web:2.4.0', state: 'running', public_port: 8081, active_deploy: 64, last_deploy: { number: 64, kind: 'deploy', status: 'succeeded', created_at: '2026-12-09T10:19:00.000Z', finished_at: '2026-12-09T10:20:00.000Z' } }),
+	serviceFixture({ project: 'shop', name: 'worker', image_ref: 'ghcr.io/example/worker:3.2.1', state: 'running', container_port: null, oom: { at: '2026-12-09T02:23:00.000Z', live: true, deploy: 32, memory_mb: 256 }, last_deploy: { number: 32, kind: 'deploy', status: 'running', created_at: '2026-12-09T12:21:00.000Z' } }),
+	serviceFixture({ project: 'blog', name: 'ghost', image_ref: 'ghost:5.105', state: 'running', public_port: 8082 }),
+	serviceFixture({ project: 'blog', name: 'cache', image_ref: 'redis:7.4', state: 'not_deployed', active_deploy: null, last_deploy: null })
+];
+
+test.describe('Services list, plan 0020 D1', () => {
+	test.beforeEach(async ({ page, server, admin }) => {
+		await page.clock.install({ time: new Date(NOW_ISO) });
+		await mockServices(page, shopServices());
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.getByRole('heading', { name: 'Project shop', level: 2 })).toBeVisible();
+	});
+	const rows = (page: Page) => page.locator('[data-row]:visible');
+
+	test('four columns in order, none of Memory or Live deploy; the OOM line; relative times with their hidden full time', async ({ page }) => {
+		test.skip(isPhone(page), 'the table layout');
+		await expect(page.getByRole('table', { name: 'Services in shop' }).locator('thead th')).toHaveText(['Service', 'State', 'Address', 'Last deploy']);
+		await expect(page.getByRole('columnheader', { name: /Memory|Live deploy/ })).toHaveCount(0);
+		const worker = page.locator('[data-row="shop/worker"]:visible');
+		await expect(worker).toContainText('Out of memory 02:23 UTC');
+		await expect(worker).toContainText('Deploying #32');
+		const api = page.locator('[data-row="shop/api"]:visible');
+		await expect(api.locator('time')).toHaveText('18 min ago');
+		await expect(api).toContainText(', finished 2026-12-09 12:05 UTC');
+		await expect(api).toContainText('#127 still serving');
+		await expect(api.getByRole('link', { name: '#128' })).toHaveAttribute('href', '/services/shop/api/deploys/128');
+		await expect(api).toContainText('api.example.com');
+		await expect(api).toContainText('and 1 more');
+		await expect(page.locator('[data-row="shop/web"]:visible')).toContainText('Plain HTTP, public port');
+		await expect(page.locator('[data-row="blog/cache"]:visible')).toContainText('Not exposed');
+		await expect(page.locator('[data-row="shop/web"]:visible time')).toHaveText('2 h ago');
+		await expect(page.locator('.sub')).toContainText('relative times are from 12:23 UTC, when the list was loaded');
+		await expectNoAxeViolations(page, 'Services list, redesigned');
+	});
+
+	test('on a phone the full time is visible on the second line', async ({ page }) => {
+		test.skip(!isPhone(page), 'the card layout');
+		const api = page.locator('[data-row="shop/api"]:visible');
+		await expect(api).toContainText('18 min ago · 2026-12-09 12:05 UTC');
+	});
+
+	test('search narrows the rows and announces Showing N of M; no match says so and Clear restores', async ({ page }) => {
+		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('REDIS');
+		await expect(rows(page)).toHaveCount(1);
+		await expect(page.getByTestId('showing')).toHaveText('Showing 1 of 5 services');
+		await expect(page.getByRole('heading', { name: 'Project shop', level: 2 })).toHaveCount(0);
+		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('zzz');
+		await expect(page.getByTestId('showing')).toContainText('No services match.');
+		await page.getByRole('button', { name: 'Clear the filter' }).click();
+		await expect(rows(page)).toHaveCount(5);
+		await expect(page.getByTestId('showing')).toHaveText('');
+	});
+
+	test('each chip filters, with counts, and one is pressed at a time', async ({ page }) => {
+		const chip = (n: RegExp) => page.getByRole('button', { name: n });
+		await expect(chip(/^All 5$/)).toHaveAttribute('aria-pressed', 'true');
+		await chip(/^Needs attention/).click();
+		await expect(chip(/^Needs attention/)).toHaveAttribute('aria-pressed', 'true');
+		await expect(chip(/^All/)).toHaveAttribute('aria-pressed', 'false');
+		await expect(rows(page)).toHaveCount(2); // the failed deploy and the not-deployed one
+		await chip(/^Deploying/).click();
+		await expect(rows(page)).toHaveCount(1);
+		await expect(rows(page)).toContainText('worker');
+		await chip(/^Not deployed/).click();
+		await expect(rows(page)).toContainText('cache');
+		await chip(/^All/).click();
+		await expect(rows(page)).toHaveCount(5);
+	});
+
+	test('collapsing hides the rows and keeps the pills, a problem pill stays; it survives a reload; Expand and Collapse all projects; Enter and Space toggle', async ({ page, server }) => {
+		const shop = page.locator('details[data-project="shop"]');
+		const summary = shop.locator('summary');
+		await expect(shop).toHaveAttribute('open', '');
+		await summary.focus();
+		await page.keyboard.press('Enter');
+		await expect(shop).not.toHaveAttribute('open', '');
+		await expect(page.locator('[data-row="shop/api"]:visible')).toHaveCount(0);
+		await expect(summary).toContainText('1 failed deploy');
+		await expect(summary).toContainText('1 out of memory');
+		expect(await summary.locator('.pill.bad').first().evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('2px');
+		await page.reload();
+		await expect(page.locator('details[data-project="shop"]')).not.toHaveAttribute('open', '');
+		await expect(page.locator('details[data-project="blog"]')).toHaveAttribute('open', '');
+		await page.locator('details[data-project="shop"] summary').focus();
+		await page.keyboard.press('Space');
+		await expect(page.locator('details[data-project="shop"]')).toHaveAttribute('open', '');
+		await page.getByRole('button', { name: 'Collapse all projects' }).click();
+		await expect(page.locator('details[open]')).toHaveCount(0);
+		await page.getByRole('button', { name: 'Expand all projects' }).click();
+		await expect(page.locator('details[open]')).toHaveCount(2);
+		expect(await page.evaluate(() => localStorage.getItem('sd-services-collapsed'))).toBe('[]');
+		void server;
+	});
+
+	test('a filter opens projects with a match without changing the stored state; blocked storage opens everything', async ({ page }) => {
+		await page.getByRole('button', { name: 'Collapse all projects' }).click();
+		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('ghost');
+		await expect(page.locator('details[data-project="blog"]')).toHaveAttribute('open', '');
+		await expect(page.locator('details[data-project="shop"]')).toHaveCount(0);
+		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('');
+		await expect(page.locator('details[open]')).toHaveCount(0); // restored
+		expect(JSON.parse((await page.evaluate(() => localStorage.getItem('sd-services-collapsed'))) ?? '[]').sort()).toEqual(['blog', 'shop']);
+	});
+
+	test('blocked storage: every project opens and nothing throws', async ({ page, server, admin }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		await page.addInitScript(() => {
+			const boom = () => {
+				throw new DOMException('blocked', 'SecurityError');
+			};
+			Storage.prototype.getItem = boom;
+			Storage.prototype.setItem = boom;
+		});
+		await page.goto(`${server.baseURL}/services`);
+		await expect(page.locator('details[open]')).toHaveCount(2);
+		await page.locator('details[data-project="shop"] summary').click();
+		await expect(page.locator('details[data-project="shop"]')).not.toHaveAttribute('open', '');
+		expect(errors).toEqual([]);
+		void admin;
+	});
+
+	test('typing in the filter and toggling projects send no request', async ({ page }) => {
+		const seen = countApiRequests(page);
+		seen.reset();
+		await page.getByRole('button', { name: 'Collapse all projects' }).click();
+		await page.getByRole('searchbox', { name: 'Filter by name or image' }).fill('web');
+		await page.getByRole('button', { name: 'Needs attention' }).click();
+		await expect(page.getByRole('button', { name: 'Expand all projects' })).toHaveAttribute('aria-disabled', 'true');
+		await expect(page.getByRole('button', { name: 'Expand all projects' })).toHaveAccessibleDescription(/Not available while a filter is on/);
+		await page.waitForTimeout(300);
+		expect(seen.seen.filter((u) => !u.endsWith('/services.list'))).toEqual([]);
+	});
+
+	test('the new controls are 44 px; a project summary too; the 320 px summary does not overflow', async ({ page }) => {
+		const targets = [
+			page.getByRole('searchbox', { name: 'Filter by name or image' }),
+			...(await page.locator('.chip').all()),
+			page.getByRole('button', { name: 'Expand all projects' }),
+			page.getByRole('button', { name: 'Collapse all projects' }),
+			page.locator('details[data-project="shop"] summary')
+		];
+		for (const t of targets) expect((await t.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
+	});
+
+	test('forced colours: the tokens are system colours even with the dark theme chosen, and the pressed chip differs from an unpressed one', async ({ page }, testInfo) => {
+		test.skip(testInfo.project.name !== 'forced-colors', 'forced colours only');
+		await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+		const t = await page.evaluate(() => {
+			const cs = getComputedStyle(document.documentElement);
+			return ['--bg', '--text', '--line', '--accent'].map((k) => cs.getPropertyValue(k).trim());
+		});
+		expect(t).toEqual(['Canvas', 'CanvasText', 'CanvasText', 'ButtonText']);
+		await page.getByRole('button', { name: /^Needs attention/ }).click();
+		const on = page.getByRole('button', { name: /^Needs attention/ });
+		const off = page.getByRole('button', { name: /^Deploying/ });
+		await expect(on).toContainText('✓');
+		await expect(off).not.toContainText('✓');
+		const w = (l: typeof on) => l.evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth));
+		expect(await w(on)).toBeGreaterThan(await w(off));
 	});
 });

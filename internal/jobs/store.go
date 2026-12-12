@@ -472,7 +472,7 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 // longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
 // restore, the daily housekeeping): at most one of them runs at a time, so of the two
 // workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping')"
+const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping', 'autoupdate')"
 
 // Pick moves the next due job to running, or returns (zero, false). A job is due
 // when its run_after has passed, no job with the same lock key is running and, for a
@@ -620,6 +620,17 @@ func endDeployTx(ctx context.Context, tx *sql.Tx, job int64, state, errText stri
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
+	}
+	if status == "failed" {
+		// An automatic update the runner could not record: its policy's marker never stays
+		// running, and the policy pauses until a human looks (plan 0021 D11). A superseded or
+		// cancelled one is settled by the trigger of migration 0015.
+		if _, err := tx.ExecContext(ctx, `UPDATE auto_update_policies SET last_outcome = 'failed', last_at = MAX(?, COALESCE(candidate_checked_at, 0)),
+			last_detail = ?, paused_at = COALESCE(paused_at, ?), paused_reason = COALESCE(paused_reason, 'the last automatic update failed; look at the deploy, then resume')
+			WHERE last_outcome = 'running' AND last_deploy_id IN (SELECT id FROM deploys WHERE job_id = ? AND kind = 'auto_update')`,
+			now.Unix(), clip(reason, 512), now.Unix(), job); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE deploy_stages SET state = 'failed', finished_at = ?, detail = 'ended with its job'
 		WHERE state = 'running' AND deploy_id IN (SELECT id FROM deploys WHERE job_id = ?)`, ts, job); err != nil {

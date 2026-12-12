@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -45,7 +48,7 @@ func (in DeploysListIn) Validate() error {
 // DeployItem is one deploy of a service.
 type DeployItem struct {
 	Number     int    `json:"number"`
-	Kind       string `json:"kind" doc:"deploy, redeploy or rollback"`
+	Kind       string `json:"kind" doc:"deploy, redeploy, rollback or auto_update (an automatic update the system queued)"`
 	Status     string `json:"status" doc:"queued, running, succeeded, failed, cancelled or superseded"`
 	Stage      string `json:"stage,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`
@@ -54,9 +57,13 @@ type DeployItem struct {
 	ImageRef   string `json:"image_ref,omitempty"`
 	ImageID    string `json:"image_id,omitempty"`
 	RepoDigest string `json:"repo_digest,omitempty"`
-	Active     bool   `json:"active" doc:"this is the service's live deploy"`
-	WasLive    bool   `json:"was_live" doc:"the deploy committed once: it can be rolled back to"`
-	LogKept    bool   `json:"log_kept" doc:"a deploy log file exists (read it with deploys.log)"`
+	// ImageRemoved: ServerDock removed this deploy's image (cleanup or a version delete).
+	ImageRemoved bool `json:"image_removed" doc:"ServerDock removed this deploy's image from the server (disk cleanup or a version delete)"`
+	// Rollback is present only for a deploy that was live once and is not live now.
+	Rollback string `json:"rollback,omitempty" doc:"present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)"`
+	Active   bool   `json:"active" doc:"this is the service's live deploy"`
+	WasLive  bool   `json:"was_live" doc:"the deploy committed once: it can be rolled back to"`
+	LogKept  bool   `json:"log_kept" doc:"a deploy log file exists (read it with deploys.log)"`
 	// TriggeredBy is the kind of caller that queued the deploy: user, token, mcp,
 	// webhook or system. It never names a user or a token.
 	TriggeredBy  string `json:"triggered_by,omitempty" doc:"who queued it: user, token, mcp, webhook or system"`
@@ -184,7 +191,8 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 
 const deployItemCols = `d.id, d.service_id, d.number, d.kind, d.status, d.stage, d.reason_code, d.reason, d.app_safe, json_extract(d.snapshot_json, '$.image_ref'),
 	d.image_id, d.repo_digest, COALESCE(d.id = s.active_deploy_id, 0), d.committed_at IS NOT NULL, d.created_at, d.started_at, d.finished_at,
-	d.actor_kind, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), '')`
+	d.actor_kind, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), ''),
+	d.image_removed_at IS NOT NULL, CASE WHEN d.image_removed_at IS NOT NULL THEN d.snapshot_json END`
 
 type itemRow struct {
 	id, service int64
@@ -194,15 +202,20 @@ type itemRow struct {
 func scanItem(s rowScanner, extra ...any) (itemRow, error) {
 	var r itemRow
 	var stage, code, reason, safe, image, imageID, digest, started, finished sql.NullString
-	var active, was bool
+	var active, was, removed bool
+	var removedSnap sql.NullString
 	dst := append([]any{&r.id, &r.service, &r.item.Number, &r.item.Kind, &r.item.Status, &stage, &code, &reason, &safe, &image, &imageID, &digest,
-		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.item.SupersededBy, &r.item.Strategy}, extra...)
+		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap}, extra...)
 	if err := s.Scan(dst...); err != nil {
 		return r, err
 	}
 	r.item.Stage, r.item.ReasonCode, r.item.Reason, r.item.AppSafe = stage.String, code.String, reason.String, safe.String
 	r.item.ImageRef, r.item.ImageID, r.item.RepoDigest = image.String, imageID.String, digest.String
 	r.item.Active, r.item.WasLive, r.item.StartedAt, r.item.FinishedAt = active, was, started.String, finished.String
+	r.item.ImageRemoved = removed
+	if was && !active {
+		r.item.Rollback = rollbackState(removed, removedSnap, imageID, digest)
+	}
 	return r, nil
 }
 
@@ -348,4 +361,39 @@ func (d *deployReads) log(ctx context.Context, in DeploysGetIn) (DeploysLogOut, 
 		}
 	}
 	return out, nil
+}
+
+// Rollback states of a version that was live once (plan 0019 D6).
+const (
+	RollbackReady       = "ready"
+	RollbackPullAgain   = "pull_again"
+	RollbackUnavailable = "unavailable"
+)
+
+// rollbackState says what a rollback to the deploy can count on, from the database alone.
+// An image removed outside ServerDock is not known until a rollback tries it, so ready
+// means only that ServerDock did not remove it.
+func rollbackState(removed bool, snapshot, imageID, digest sql.NullString) string {
+	if !removed {
+		return RollbackReady
+	}
+	if digestPullable(snapshot.String, imageID, digest) {
+		return RollbackPullAgain
+	}
+	return RollbackUnavailable
+}
+
+// digestPullable: the deploy has a repo digest that passes the snapshot's validation
+// (the same check pinned makes) and is not an image built on this server, which no
+// registry has.
+func digestPullable(snapshot string, imageID, digest sql.NullString) bool {
+	snap, err := pinned(snapshot, imageID, digest)
+	if err != nil || snap.RepoDigest == "" {
+		return false
+	}
+	r, err := policy.ParseRef(snap.RepoDigest)
+	if err != nil || strings.EqualFold(r.Host, build.ImageHost) {
+		return false
+	}
+	return true
 }

@@ -61,10 +61,14 @@ function fromB64url(s: string): ArrayBuffer {
 	return out.buffer;
 }
 
-/** Thrown when the person closed the browser's passkey dialog or it timed out: not an error to report loudly. */
+/** Thrown when the passkey request ended without an answer: Cancel, the person closing the browser's dialog, or a timeout. Not an error to report loudly. */
 export class PasskeyCancelled extends Error {
-	constructor() {
+	/** True when the page's own Cancel ended it; false when the browser did (the person closed its sheet, or it timed out). */
+	readonly ours: boolean;
+	constructor(ours = false) {
+		ours;
 		super('The passkey request was cancelled.');
+		this.ours = ours;
 		this.name = 'PasskeyCancelled';
 	}
 }
@@ -114,8 +118,11 @@ export async function createPasskey(o: PasskeyCreation): Promise<PasskeyRegistra
 	};
 }
 
-/** Runs navigator.credentials.get for the server's request. */
-export async function getPasskey(o: PasskeyRequest, userVerification: UserVerificationRequirement): Promise<PasskeyAssertion> {
+/**
+ * Runs navigator.credentials.get for the server's request. `signal` ends the browser's ceremony (the page's Cancel calls
+ * abort() with no reason, so the browser rejects with an AbortError); whatever the rejection, an aborted signal is a cancel.
+ */
+export async function getPasskey(o: PasskeyRequest, userVerification: UserVerificationRequirement, signal?: AbortSignal): Promise<PasskeyAssertion> {
 	let cred: PublicKeyCredential | null;
 	try {
 		cred = (await navigator.credentials.get({
@@ -125,11 +132,14 @@ export async function getPasskey(o: PasskeyRequest, userVerification: UserVerifi
 				allowCredentials: o.allow_credentials.map((id) => ({ type: 'public-key', id: fromB64url(id) })),
 				userVerification,
 				timeout: o.timeout_ms
-			}
+			},
+			signal
 		})) as PublicKeyCredential | null;
 	} catch (e) {
+		if (signal?.aborted) throw new PasskeyCancelled(true);
 		browserError(e);
 	}
+	if (signal?.aborted) throw new PasskeyCancelled(true);
 	if (!cred) throw new PasskeyCancelled();
 	const r = cred.response as AuthenticatorAssertionResponse;
 	const out: PasskeyAssertion = {

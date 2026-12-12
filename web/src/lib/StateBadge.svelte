@@ -7,4 +7,4 @@
 	const tone = $derived(state === 'restarting' || state === 'exited' ? 'strong' : state === 'unknown' ? 'dashed' : 'normal');
 </script>
 
-<Badge symbol={info.symbol} word={info.word} {tone} class="state state-{state}" />
+<Badge symbol={info.symbol} icon={info.icon} word={info.word} {tone} class="state state-{state}" />

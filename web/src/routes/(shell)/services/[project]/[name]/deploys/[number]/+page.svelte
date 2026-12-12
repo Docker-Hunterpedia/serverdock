@@ -1,4 +1,6 @@
 <script lang="ts">
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
+	import Mark from '../../../../../../../lib/Mark.svelte';
 	// The Deploy detail page (plan 0004 step 14): what a deploy did, its stages, the pull's
 	// progress, the container log and the actions that apply. While the deploy runs and
 	// the page is visible it asks deploys.get every 2 s (5 s once a pull has run 2 minutes);
@@ -245,7 +247,7 @@
 				Deploy #{page.params.number}
 				{#if !watch.loading || watch.unknown}
 					<span data-testid="deploy-status">
-						{#if watch.unknown || !result}<Badge symbol="◌" word="Unknown" tone="dashed" />{:else}<Badge symbol={result.symbol} word={result.word} tone={d?.status === 'failed' ? 'strong' : 'normal'} />{/if}
+						{#if watch.unknown || !result}<Badge symbol="◌" word="Unknown" tone="dashed" />{:else}<Badge symbol={result.symbol} icon={result.icon} word={result.word} tone={d?.status === 'failed' ? 'strong' : 'normal'} />{/if}
 					</span>
 				{/if}
 			</PageHeading>
@@ -257,14 +259,14 @@
 		<p class="note">This deploy was just queued and runs in the background.</p>
 		{#if just.applied === false}
 			<div class="banner" data-testid="not-applied">
-				<p><span aria-hidden="true">▲</span> {just.notice || 'Saved, but not applied yet: the public port is not being served yet.'}</p>
+				<p><StatusIcon name="warn" /> {just.notice || 'Saved, but not applied yet: the public port is not being served yet.'}</p>
 			</div>
 		{/if}
 	{/if}
 	{#each warnings as w (w.code)}
 		<div class="banner">
 			<p>
-				<span aria-hidden="true">▲</span>
+				<StatusIcon name="warn" />
 				{w.code === 'shares_panel_address' ? sharesPanelText(w.message, just?.port ?? null) : w.message}
 				{#if w.code === 'shares_panel_address'}<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>{/if}
 			</p>
@@ -274,7 +276,7 @@
 	<Alerts error={watch.alert} status={watch.status} bind:this={alerts} />
 
 	{#if watch.refused}
-		<p class="unknown-note" data-testid="status-refused"><span aria-hidden="true">▲</span> The server refused to show this deploy: {watch.refused} This page does not ask again.</p>
+		<p class="unknown-note" data-testid="status-refused"><StatusIcon name="error" /> The server refused to show this deploy: {watch.refused} This page does not ask again.</p>
 	{:else if watch.unknown || (!d && !watch.loading)}
 		<div data-vanishes>
 			<p class="unknown-note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not reach the server.{#if d}{' '}What is shown below may be out of date.{/if}</p>
@@ -290,9 +292,9 @@
 		<Card id="what" title="What happened" testid="what-happened" strong={d.status === 'failed'}>
 			<dl class="kv">
 				<dt>Result</dt>
-				<dd data-testid="deploy-result"><span aria-hidden="true">{result?.symbol}</span> {result?.word}</dd>
+				<dd data-testid="deploy-result"><Mark symbol={result?.symbol} icon={result?.icon} /> {result?.word}</dd>
 				<dt>Your app</dt>
-				<dd data-testid="app-safety"><span aria-hidden="true">{safety.symbol}</span> {safety.text}</dd>
+				<dd data-testid="app-safety"><Mark symbol={safety.symbol} icon={safety.icon} /> {safety.text}</dd>
 				<dt>New container</dt>
 				<dd data-testid="new-container">{newContainerText(watch.data)}</dd>
 				{#if d.status === 'superseded'}
@@ -308,7 +310,7 @@
 			</dl>
 			<div class="cardtext">
 			{#if d.reason_code === 'disk_full'}
-				<p class="warn" data-testid="disk-full"><span aria-hidden="true">▲</span> The server's disk is full. Free some space on the server (for example remove unused images and stopped containers), then deploy again. The app was not changed by running out of space.</p>
+				<p class="warn" data-testid="disk-full"><StatusIcon name="error" /> The server's disk is full. Free some space on the server (for example remove unused images and stopped containers), then deploy again. The app was not changed by running out of space.</p>
 			{/if}
 			{#if d.reason_code === 'interrupted'}
 				<p class="warn" data-testid="interrupted"><span aria-hidden="true">◌</span> ServerDock stopped while this deploy was running, so it cannot say how far it got. Check the service, then deploy again if needed.</p>
@@ -363,7 +365,7 @@
 						{@const v = stageView(s, !unfinished)}
 						<li data-testid="stage-{s.stage}" data-state={s.state} class:skip={v.word === 'Skipped'} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
 							<span class="small">{i + 1} · {stageLabel(s.stage)}<span class="sr">: </span></span>
-							<strong><span aria-hidden="true">{v.symbol}</span> {v.word}</strong>
+							<strong><Mark symbol={v.symbol} icon={v.icon} /> {v.word}</strong>
 							{#if s.detail}<span class="small">{s.detail}</span>{/if}
 						</li>
 					{/each}

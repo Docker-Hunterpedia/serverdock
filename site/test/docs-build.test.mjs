@@ -179,6 +179,8 @@ const OLD_SECURITY_ANCHORS = [
 // The sections that moved to docs/security-evidence.md. The model page keeps a stub heading with
 // the old id and a link to the new location.
 const MOVED_TO_EVIDENCE = OLD_SECURITY_ANCHORS.filter((id) => /^m\d[ab]?-(surface|close-out)/.test(id));
+// The three sections that moved to docs/security-risks.md (same stub rule).
+const MOVED_TO_RISKS = ['gaps', 'accepted-risks-phase-1', 'open-items-from-the-phase-0-review'];
 
 test('every old /docs/security/ anchor resolves: on the model page, or as a stub that links to a real id on the evidence page', () => {
 	const model = read(pageOf('docs/security.md'));
@@ -189,6 +191,12 @@ test('every old /docs/security/ anchor resolves: on the model page, or as a stub
 	assert.equal(MOVED_TO_EVIDENCE.length, 9, 'four surface sections and five close-out statuses moved');
 	for (const id of OLD_SECURITY_ANCHORS) {
 		assert.ok(modelIds.has(id), `the old anchor #${id} is missing from /docs/security/`);
+		if (MOVED_TO_RISKS.includes(id)) {
+			const risks = read(pageOf('docs/security-risks.md'));
+			assert.ok(ids(risks).has(id), `#${id} moved, but the risks page has no such id`);
+			assert.ok(model.includes(`href="/docs/security-risks/#${id}"`), `the stub for #${id} does not link to the risks page`);
+			continue;
+		}
 		if (!MOVED_TO_EVIDENCE.includes(id)) {
 			assert.ok(!evidenceIds.has(id), `#${id} did not move, but the evidence page has it too`);
 			continue;
@@ -236,7 +244,7 @@ test('/roadmap/ carries the status block, #status, the full roadmap and the same
 	const order = [...html.matchAll(/<li><b>(M\d[ab]?)<\/b>/g)].map((m) => m[1]);
 	const status = JSON.parse(read(join(root, 'src/data/status.json')));
 	assert.deepEqual(order, status.milestones.map((m) => m.id));
-	assert.match(html, /Install script<\/dt><dd>Not yet\./);
+	assert.match(html, status.release ? /Release<\/dt><dd>v\d/ : /Release<\/dt><dd data-release="pre">Not published yet\./);
 	assert.match(html, /<h2 id="phase-1--mvp-solo-on-one-server">/);
 	assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
 });
@@ -265,15 +273,14 @@ test('/security/ and /contributing/ are the root files, with the threat model on
 	assert.match(read(join(out, 'sitemap.xml')), /<loc>https:\/\/serverdock\.oday-bakkour\.com\/docs\/decisions\/0001-license\/<\/loc>/);
 });
 
-test('budgets.json: the only HTML exception is /docs/security/, within the plan 0014 cap, and every page passes', async () => {
+test('budgets.json: no page needs an exception (the threat model was split into a risks page), and every page passes', async () => {
 	const { measure, validateExceptions } = await import('../scripts/page-weight.mjs');
 	const ex = JSON.parse(read(join(root, 'budgets.json'))).exceptions;
 	assert.deepEqual(validateExceptions(ex), []);
 	// An exception is allowed only for a page over 60 KB, with footprint sign-off (plan 0014
-	// section 4). /docs/security/ crossed 60 KB with the M3b threat-model additions; no other
-	// page may gain one without the same sign-off.
-	assert.deepEqual(ex.map((e) => e.page), ['/docs/security/']);
-	assert.ok(ex[0].html_kb <= 100);
+	// section 4). /docs/security/ needed one until the gaps, accepted risks and open items moved
+	// to /docs/security-risks/; a new exception needs the same sign-off.
+	assert.deepEqual(ex, []);
 	assert.deepEqual(measure(out, ex).errs, []);
 });
 

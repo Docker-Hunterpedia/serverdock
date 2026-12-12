@@ -1,8 +1,7 @@
 import { expect, test } from './fixtures';
 
 // The drift pin (plan 0014 R4-12): computed values on Home, not pixels, so fonts cannot make it flaky.
-// Home's h1 has its own clamp (site redesign): its maximum is 68 px (4.25rem), below the shared --fs-hero (76 px),
-// because the hero is two columns and the h1 shares its row with the screenshot.
+// Home is the approved 2026-12-12 design: a centred hero, then bands. Its h1 clamp has a 4.75rem (76 px) maximum.
 test.describe('design drift pin', () => {
 	test.beforeEach(({}, info) => test.skip(info.project.name !== 'desktop', 'desktop project only'));
 
@@ -13,30 +12,27 @@ test.describe('design drift pin', () => {
 			const m = await page.evaluate(() => {
 				const px = (s: string, p: string) => parseFloat(getComputedStyle(document.querySelector(s)!).getPropertyValue(p));
 				const lefts = (sel: string) => new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().left))).size;
-				const tops = (sel: string) => new Set([...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().top))).size;
-				const main = document.querySelector('main')!;
-				const cs = getComputedStyle(main);
+				const inner = document.querySelector('.hm-shot')!;
+				const cs = getComputedStyle(inner);
 				return {
 					h1: px('h1', 'font-size'),
 					h2: px('section h2', 'font-size'),
-					mainBox: main.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
-					hero: document.querySelector('.hero-fig')!.getBoundingClientRect().width,
-					bandRows: tops('.band > li'),
-					cardCols: lefts('.features > li'),
-					heroCols: lefts('.hero > *'),
-					hoodCols: lefts('.hood > *'),
+					box: inner.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+					flowCols: lefts('.flow > *'),
+					gridCols: lefts('.hm-grid > li'),
+					stripCols: lefts('.hm-strip > figure'),
+					footerCols: lefts('.site-footer-in > *:not(.footer-base)'),
+					overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
 				};
 			});
-			// At 1280 and 1440 the preferred value is above the maximum, so Home's own clamp stops at 4.25rem.
-			expect(m.h1, "the Home h1 is at its own maximum, 4.25rem").toBe(68);
-			// main h2 is clamp(1.625rem, ..., 2.25rem): at 1280 and 1440 it is at its 2.25rem maximum.
-			expect(m.h2, 'an h2 is 36 px').toBe(36);
-			expect(m.mainBox).toBeLessThanOrEqual(1200);
-			expect(m.hero).toBeLessThanOrEqual(800);
-			expect(m.bandRows, 'the band items share one row').toBe(1);
-			expect(m.cardCols, 'the feature grid has 3 columns').toBe(3);
-			expect(m.heroCols, 'the hero has 2 columns: copy and screenshot').toBe(2);
-			expect(m.hoodCols, 'the architecture section has 2 columns').toBe(2);
+			expect(m.h1, 'the Home h1 is at its maximum, 4.75rem').toBe(76);
+			expect(m.h2, 'an h2 is 44 px (2.75rem)').toBe(44);
+			expect(m.box, 'the content column is at most 1136 px').toBeLessThanOrEqual(1136);
+			expect(m.flowCols, 'the flow is five columns: sources, line, ServerDock, line, server').toBe(5);
+			expect(m.gridCols, 'the feature grid has 4 columns').toBe(4);
+			expect(m.stripCols, 'the screenshot strip has 3 columns').toBe(3);
+			expect(m.footerCols, 'the footer has 4 columns').toBe(4);
+			expect(m.overflow, 'no sideways scroll').toBeLessThanOrEqual(0);
 		});
 	}
 });

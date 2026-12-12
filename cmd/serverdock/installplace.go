@@ -197,6 +197,7 @@ func (e *installEnv) groupFromChecks(ctx context.Context) (string, *checks.Repor
 // runInstall is `serverdock install` without --check, up to the end of D5a step 6.
 // Prompts, the start and the printout belong to step 6b. It returns the exit status.
 func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
+	e.started = e.now()
 	if e.EUID != e.RootUID {
 		e.say("serverdock install: it must run as root (sudo). Nothing was changed.")
 		return 1

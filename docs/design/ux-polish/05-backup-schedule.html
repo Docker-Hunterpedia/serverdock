@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Database backup schedule presets (plan 0020 D5) mockup</title>
+<style>
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root,.light{--bg:#F4F4F2;--surface:#FFFFFF;--soft:#FAFAF8;--s2:#ECECE8;--line:#E2E2DE;--line2:#CFCFCA;--field:#85857F;--text:#141414;--muted:#3A3A3A;--faint:#666662;--accent:#141414;--on-accent:#FFFFFF;color-scheme:light}
+.dark{--bg:#121212;--surface:#1C1C1C;--soft:#181818;--s2:#262626;--line:#2E2E2E;--line2:#3A3A3A;--field:#8A8A85;--text:#F2F2F0;--muted:#D0D0CC;--faint:#A3A39E;--accent:#F2F2F0;--on-accent:#121212;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9E9E5;color:#141414;font:15px/1.5 var(--sans);padding:28px}
+a{color:inherit;text-underline-offset:3px}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.page-h{max-width:1240px;margin:0 auto 18px}.page-h h1{font-size:22px;margin-bottom:4px}.page-h p{color:#3A3A3A;font-size:14px;max-width:90ch}
+.pair{display:flex;gap:24px;flex-wrap:wrap;max-width:1240px;margin:0 auto 28px;align-items:flex-start}
+.tag{font-weight:600;font-size:13px;color:#3A3A3A;margin-bottom:6px}
+.frame{width:600px;max-width:100%;background:var(--bg);color:var(--text);border:1px solid #CFCFCA;border-radius:12px;overflow:hidden;padding:22px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.card-h{padding:16px 18px 6px}.card-h h2{font-size:16px}
+.card-b{padding:4px 18px 18px;font-size:14px}
+fieldset{border:0;margin:0 0 14px}
+legend{font-weight:600;font-size:14px;margin-bottom:4px}
+.choice{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:10px 0 6px;border-top:1px solid var(--line);cursor:pointer}
+.choice:first-of-type{border-top:0}
+.choice input{width:20px;height:20px;margin:1px 0 0;accent-color:var(--text);flex:none}
+.choice b{font-weight:600}
+.choice .hint{display:block}
+.choice.on b{font-weight:700}
+.hint{color:var(--faint);font-size:13px}
+.field{display:grid;gap:5px;margin:0 0 14px}
+.field label{font-weight:600;font-size:14px}
+.in{font:14px var(--sans);color:var(--text);background:var(--surface);min-height:44px;padding:0 12px;border:1px solid var(--field);border-radius:9px;width:100%}
+.in.mono{font-family:var(--mono);font-size:13px}
+.in[aria-invalid=true]{border:2px solid var(--text)}
+.err{font-weight:600;font-size:13px}
+.indent{margin:2px 0 6px 30px}
+.next{margin:4px 0 14px;font-size:14px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font:600 14px var(--sans);padding:0 16px;border-radius:10px;border:1px solid var(--text);background:transparent;color:var(--text)}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.note{max-width:1240px;margin:0 auto 32px;padding:14px 16px;border:1px dashed #666662;border-radius:12px;color:#3A3A3A;font-size:13.5px;background:#FAFAF8}
+.note b{color:#141414}.note ul{margin:6px 0 0 18px}.note code{font-family:var(--mono);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="page-h">
+  <h1>Database backup schedule: presets</h1>
+  <p>Plan 0020 D5, on a database's page (<code>/databases/shop/db</code>). The raw cron field becomes a choice of four presets plus "Custom (cron)". Only Custom shows the cron field. The server is unchanged: each preset is saved as a fixed cron expression in the chosen timezone.</p>
+</div>
+
+<div class="pair">
+  <div>
+    <p class="tag">Light: Daily at 03:00 chosen</p>
+    <div class="frame light">
+      <section class="card" aria-labelledby="l-sch">
+        <div class="card-h"><h2 id="l-sch">Backup schedule</h2></div>
+        <div class="card-b">
+          <form>
+            <fieldset>
+              <legend>When to back up</legend>
+              <label class="choice on"><input type="radio" name="p1" checked><span><b>Daily at 03:00</b><span class="hint">Once a day. Recommended for most databases.</span></span></label>
+              <label class="choice"><input type="radio" name="p1"><span><b>Every 6 hours</b><span class="hint">At 00:00, 06:00, 12:00 and 18:00.</span></span></label>
+              <label class="choice"><input type="radio" name="p1"><span><b>Weekly on Sunday at 03:00</b></span></label>
+              <label class="choice"><input type="radio" name="p1"><span><b>Off</b><span class="hint">No scheduled backups. Back up now still works.</span></span></label>
+              <label class="choice"><input type="radio" name="p1"><span><b>Custom (cron)</b><span class="hint">Five fields, for advanced schedules.</span></span></label>
+            </fieldset>
+            <div class="row2">
+              <div class="field"><label for="l-tz">Timezone</label><input class="in" id="l-tz" value="Europe/Berlin" aria-describedby="l-tz-h"><span class="hint" id="l-tz-h">The times above are in this timezone.</span></div>
+              <div class="field"><label for="l-keep">Backups to keep</label><input class="in" id="l-keep" value="7" inputmode="numeric" aria-describedby="l-keep-h"><span class="hint" id="l-keep-h">1 to 90. Older ones are deleted from the bucket.</span></div>
+            </div>
+            <p class="next">Next scheduled backup: <time datetime="2026-12-10T02:00:00Z">2026-12-10 02:00 UTC</time> (03:00 Europe/Berlin).</p>
+            <div class="actions"><button class="btn primary" type="button">Save schedule</button><button class="btn" type="button">Back up now</button></div>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div>
+    <p class="tag">Dark: Custom chosen, with a field error</p>
+    <div class="frame dark">
+      <section class="card" aria-labelledby="d-sch">
+        <div class="card-h"><h2 id="d-sch">Backup schedule</h2></div>
+        <div class="card-b">
+          <form>
+            <fieldset>
+              <legend>When to back up</legend>
+              <label class="choice"><input type="radio" name="p2"><span><b>Daily at 03:00</b><span class="hint">Once a day. Recommended for most databases.</span></span></label>
+              <label class="choice"><input type="radio" name="p2"><span><b>Every 6 hours</b><span class="hint">At 00:00, 06:00, 12:00 and 18:00.</span></span></label>
+              <label class="choice"><input type="radio" name="p2"><span><b>Weekly on Sunday at 03:00</b></span></label>
+              <label class="choice"><input type="radio" name="p2"><span><b>Off</b><span class="hint">No scheduled backups. Back up now still works.</span></span></label>
+              <label class="choice on"><input type="radio" name="p2" checked><span><b>Custom (cron)</b><span class="hint">Five fields, for advanced schedules.</span></span></label>
+              <div class="field indent">
+                <label for="d-cron">Cron expression</label>
+                <input class="in mono" id="d-cron" value="30 2 * *" aria-invalid="true" aria-describedby="d-cron-e d-cron-h">
+                <span class="err" id="d-cron-e"><span aria-hidden="true">▲</span> Five fields: minute hour day-of-month month day-of-week.</span>
+                <span class="hint" id="d-cron-h">For example <code>30 2 * * 1-5</code> for 02:30 on weekdays, or <code>@daily</code> for midnight.</span>
+              </div>
+            </fieldset>
+            <div class="row2">
+              <div class="field"><label for="d-tz">Timezone</label><input class="in" id="d-tz" value="UTC"></div>
+              <div class="field"><label for="d-keep">Backups to keep</label><input class="in" id="d-keep" value="14" inputmode="numeric"></div>
+            </div>
+            <div class="actions"><button class="btn primary" type="button">Save schedule</button><button class="btn" type="button">Back up now</button></div>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  <b>Mockup only.</b>
+  <ul>
+    <li>Presets save exactly: Daily <code>0 3 * * *</code>, Every 6 hours <code>0 */6 * * *</code>, Weekly <code>0 3 * * 0</code>, Off <code>""</code> (empty, as today).</li>
+    <li>On load, a saved expression that equals a preset selects it; anything else (including <code>@daily</code>) selects Custom with the expression in the field, so nothing is ever rewritten silently.</li>
+    <li>Choosing Custom moves focus nowhere; the field appears right under it and is the next Tab stop. An error inside Custom selects Custom and links from the error summary, as today.</li>
+    <li>"Next scheduled backup" is the server's answer after Save (unchanged).</li>
+  </ul>
+</div>
+</body>
+</html>

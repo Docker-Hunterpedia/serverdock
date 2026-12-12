@@ -44,6 +44,8 @@ type DomainOut struct {
 	NotAfter         string `json:"not_after,omitempty"`
 	SHA256           string `json:"sha256,omitempty"`
 	CloudflareOrigin bool   `json:"cloudflare_origin,omitempty"`
+	CertificateID    int64  `json:"certificate_id,omitempty" doc:"upload: the stored certificate the domain uses"`
+	CertificateName  string `json:"certificate_name,omitempty"`
 	ObtainedAt       string `json:"obtained_at,omitempty"`
 	PausedUntil      string `json:"paused_until,omitempty" doc:"when ServerDock tries again (UTC); empty for a name Let's Encrypt paused"`
 	RetryAvailableAt string `json:"retry_available_at,omitempty" doc:"when Try again now becomes available, if it is not available now"`
@@ -161,30 +163,6 @@ type DomainTestIn struct {
 // Validate implements actions.Validator.
 func (in DomainTestIn) Validate() error { return DomainRefIn{Name: in.Name}.Validate() }
 
-// DomainCertIn is the input of domains.set_certificate. Both PEM fields are secret as
-// far as the audit trail is concerned: neither is ever recorded; the audit row carries
-// the leaf's SHA-256, issuer and names instead.
-type DomainCertIn struct {
-	Name     string `json:"name"`
-	ChainPEM string `json:"chain_pem" sd:"secret" doc:"the certificate and any intermediates, PEM, no private key"`
-	KeyPEM   string `json:"key_pem" sd:"secret" doc:"the private key, PEM, without a passphrase; stored encrypted and never shown again"`
-}
-
-// Validate implements actions.Validator. It checks the sizes only: the certificate
-// checks need the clock and the database.
-func (in DomainCertIn) Validate() error {
-	if err := (DomainRefIn{Name: in.Name}).Validate(); err != nil {
-		return err
-	}
-	if in.ChainPEM == "" || in.KeyPEM == "" {
-		return errors.New("a certificate chain and a private key are both needed")
-	}
-	if len(in.ChainPEM) > domains.MaxChainPEM || len(in.KeyPEM) > domains.MaxKeyPEM {
-		return errors.New("the certificate or the key is too large")
-	}
-	return nil
-}
-
 // CertEventIn is the input of domains.record_cert_event (console and system only).
 type CertEventIn struct {
 	Kind        string `json:"kind" doc:"obtained or failed"`
@@ -218,20 +196,16 @@ type CertEventOut struct {
 
 // UploadGateMessage is why removing or replacing an uploaded certificate is refused to
 // a token or without fresh two-factor confirmation.
-const UploadGateMessage = "this domain has an uploaded certificate, so removing it needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+const UploadGateMessage = "this domain uses a stored certificate, so changing it needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
 
 // uploadGate is the inside-the-action check (QM3b-11's pattern): when an upload
 // exists, a user with fresh two-factor, and no token or MCP client.
 func (d *svcDeps) uploadGate(ctx context.Context, c actions.Call, name string) error {
-	ups, err := d.DomainStore.Uploads(ctx)
+	has, err := d.DomainStore.HasUpload(ctx, name)
 	if err != nil {
 		return err
 	}
-	key, err := domains.ParseName(name)
-	if err != nil {
-		return nil
-	}
-	if _, ok := ups[key.ASCII]; !ok {
+	if !has {
 		return nil
 	}
 	if c.Actor.Kind() != actions.KindUser {
@@ -374,6 +348,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			if u, ok := ups[r.Name]; ok {
 				f.HasUploadedCert, f.UploadNotAfter = true, u.NotAfter
 				o.Issuer, o.SHA256, o.CloudflareOrigin = u.Issuer, u.SHA256, u.Origin
+				o.CertificateID, o.CertificateName = u.CertID, u.CertName
 				o.NotAfter = u.NotAfter.Format(time.RFC3339)
 			}
 		} else if st, ok := statuses[r.Name]; ok && known {
@@ -581,7 +556,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[DomainRefIn, DomainChangeOut]{
-		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept; an uploaded certificate and its key are deleted, which needs fresh two-factor confirmation (tokens cannot).",
+		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: nameTarget,
 		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
@@ -594,6 +569,10 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
 			}
+			var usedCert int64
+			if row, gerr := d.DomainStore.Get(ctx, in.Name); gerr == nil {
+				usedCert = row.CertificateID
+			}
 			applied, notice, sendErr, err := d.applyDomainChangeSend(ctx, func() error {
 				// The gate again, under the route lock: the earlier check may be minutes old, and
 				// RemoveTx refuses a domain with a certificate unless the caller says it passed.
@@ -605,8 +584,10 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
+			d.resolveAlert("cert_expiring:" + before.Name)
+			d.resolveIfUnused(ctx, usedCert) // the certificate may have lost its last user
 			if sendErr != nil && d.Routes.dom != nil {
-				// The key is gone from the database but the proxy could not be told: the entry
+				// The domain no longer uses the key but the proxy could not be told: the entry
 				// the old config serves is a retired key. Fail closed: drop it (an unlisted name
 				// meets the manager's panel leaf).
 				d.Routes.dom.dropRemoved(ctx, before.Name)
@@ -683,21 +664,8 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			return DomainChangeOut{Domain: out, Applied: applied, Notice: notice}, err
 		},
 	})
-	actions.Register(r, actions.Def[DomainCertIn, DomainChangeOut]{
-		Name: "domains.set_certificate", Summary: "Upload a certificate and private key for a domain, or replace the one it has. Switches the domain to an uploaded certificate. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in DomainCertIn) string { return in.Name },
-		AuditExtra: func(in DomainCertIn) map[string]any {
-			if f, ok := domains.Describe([]byte(in.ChainPEM)); ok {
-				return map[string]any{"certificate": f}
-			}
-			return nil
-		},
-		Execute: func(ctx context.Context, c actions.Call, in DomainCertIn) (DomainChangeOut, error) {
-			return d.setCertificate(ctx, c, in)
-		},
-	})
 	actions.Register(r, actions.Def[DomainRefIn, DomainChangeOut]{
-		Name: "domains.use_automatic", Summary: "Switch a domain from an uploaded certificate to an automatic one. The uploaded certificate and its key are deleted (the proxy keeps serving them until the new configuration loads), which needs fresh two-factor confirmation; API tokens cannot.",
+		Name: "domains.use_automatic", Summary: "Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: nameTarget,
 		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
@@ -713,10 +681,11 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.uploadGate(ctx, c, cur.Name); err != nil {
 				return DomainChangeOut{}, err
 			}
-			// The certificate row is deleted FIRST, in the same transaction as the switch; the
-			// agent's map keeps serving the upload until the load succeeds, and the drop follows
-			// the apply (reconciliation), so there is no window. The gate is checked again under
-			// the route lock.
+			// Detach, in one transaction and in this order: the leftover old-table row is deleted
+			// FIRST (a trigger refuses the switch while one exists), then certificate_id is cleared
+			// and the source switched. The stored certificate stays. The agent's map keeps serving
+			// the upload until the load succeeds, and the drop follows the apply (reconciliation),
+			// so there is no window. The gate is checked again under the route lock.
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				if err := d.uploadGate(ctx, c, cur.Name); err != nil {
 					return err
@@ -726,6 +695,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
+			d.resolveIfUnused(ctx, cur.CertificateID)
 			out, err := d.oneDomainOut(ctx, cur.Name)
 			return DomainChangeOut{Domain: out, Applied: applied, Notice: notice}, err
 		},
@@ -783,62 +753,6 @@ func (d *svcDeps) agentStatus(ctx context.Context, name string) (st agentops.Hos
 		return agentops.HostCertStatus{}, false
 	}
 	return sts[0], true
-}
-
-func (d *svcDeps) setCertificate(ctx context.Context, c actions.Call, in DomainCertIn) (DomainChangeOut, error) {
-	if err := d.needDomains(); err != nil {
-		return DomainChangeOut{}, err
-	}
-	cur, err := d.DomainStore.Get(ctx, in.Name)
-	if err != nil {
-		return DomainChangeOut{}, mapDomainErr(err)
-	}
-	if cur.Kind != domainstore.KindApp {
-		return DomainChangeOut{}, actions.Conflict("an uploaded certificate is for an app domain")
-	}
-	v, err := domains.Validate(domains.Params{Domain: cur.Name, ChainPEM: []byte(in.ChainPEM), KeyPEM: []byte(in.KeyPEM), Now: d.Now()})
-	if err != nil {
-		if r, ok := domains.IsRefusal(err); ok {
-			return DomainChangeOut{}, actions.InvalidInput("%s", r.Msg)
-		}
-		return DomainChangeOut{}, actions.InvalidInput("the certificate could not be read")
-	}
-	who := domainstore.Actor{Kind: string(c.Actor.Kind()), ID: c.Actor.ID()}
-	var putErr error
-	applied, notice, err := d.applyDomainChange(ctx, func() error {
-		// One transaction: the source switch and the sealed certificate. Then, still under
-		// the route lock and right before the apply that lists the name, the put: no other
-		// apply can fall between them (an apply that does not list the name would mark the
-		// fresh entry stale).
-		if err := d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			if cur.CertSource == domainstore.SourceACME {
-				if err := d.DomainStore.SwitchToUploadTx(ctx, tx, cur.Name); err != nil {
-					return err
-				}
-			}
-			return d.DomainStore.PutCertificateTx(ctx, tx, cur.Name, v, who)
-		}); err != nil {
-			return err
-		}
-		putErr = d.Routes.dom.putUpload(ctx, cur.Name)
-		return nil
-	}, "")
-	if err != nil {
-		return DomainChangeOut{}, err
-	}
-	if putErr != nil {
-		applied = false
-		notice = "Saved, but the proxy could not load the certificate. ServerDock tries again the next time it updates the proxy, and at start. Until then visitors get this server's own certificate: a browser warning, or Cloudflare error 526."
-	}
-	out, err := d.oneDomainOut(ctx, cur.Name)
-	if err != nil {
-		return DomainChangeOut{}, err
-	}
-	o := DomainChangeOut{Domain: out, Applied: applied, Notice: notice}
-	for _, w := range v.Warnings {
-		o.Warnings = append(o.Warnings, w.Msg)
-	}
-	return o, nil
 }
 
 func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, error) {

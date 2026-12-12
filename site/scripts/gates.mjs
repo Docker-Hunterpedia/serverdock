@@ -315,13 +315,16 @@ export function gateLinks(dist) {
 
 // ---- Gate 10: screenshots (plan 0014, Revision 3) -------------------------------------------------
 
-/** The code-owned allowlist of captured route ids. Nothing under (auth)/ or settings/ may ever be added. */
+/** The code-owned allowlist of captured route ids. Under (auth)/ only the sign-in page (plan 0025); never setup or two-factor. Nothing under settings/ may ever be added. */
 export const SCREEN_ROUTES = [
 	'(shell)',
 	'(shell)/services/[project]/[name]/deploys/[number]',
 	'(shell)/services',
 	'(shell)/services/[project]/[name]/(service)',
 	'(shell)/services/new',
+	'(shell)/docker/containers',
+	'(shell)/shield',
+	'(auth)/login',
 ];
 /** The last sentence of every screenshot caption. */
 export const DEMO_SENTENCE = 'Demo data: the states are staged with seeded rows and mocked API responses.';
@@ -418,7 +421,7 @@ export function gateScreens(siteDir, dist) {
 						}
 						if (!/^[a-z0-9-]+$/.test(e.id)) errs.push(`manifest.json: bad id "${e.id}"`);
 						ids.add(e.id);
-						if (typeof e.route !== 'string' || e.route.includes('..') || e.route.startsWith('(auth)/') || e.route.includes('settings/') || !SCREEN_ROUTES.includes(e.route)) errs.push(`manifest.json: route "${e.route}" is not in the allowlist`);
+						if (typeof e.route !== 'string' || e.route.includes('..') || (e.route.startsWith('(auth)/') && e.route !== '(auth)/login') || e.route.includes('settings/') || !SCREEN_ROUTES.includes(e.route)) errs.push(`manifest.json: route "${e.route}" is not in the allowlist`);
 						else if (!existsSync(join(repoRoot, 'web', 'src', 'routes', e.route, '+page.svelte'))) errs.push(`manifest.json: web/src/routes/${e.route}/+page.svelte does not exist`);
 						if (!['desktop', 'phone'].includes(e.viewport)) errs.push(`manifest.json: viewport of ${e.id} must be desktop or phone`);
 						if (!['dark', 'light'].includes(e.theme)) errs.push(`manifest.json: theme of ${e.id} must be dark or light`);
@@ -858,6 +861,69 @@ export function gateWireframes(siteDir, dist) {
 }
 
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
+// ---- Gate 14: the release switch (plan 0024 D7) ----
+// One flag, status.json "release". While it is null every marked file keeps its pre-release
+// notice; once it is set no notice may be left anywhere. Both directions fail the build.
+export const RELEASE_MARKED = ['README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'docs/install.md', 'docs/guides/first-deploy.md'];
+const SWITCH_OPEN = '<!-- release-switch:pre -->';
+const SWITCH_CLOSE = '<!-- /release-switch:pre -->';
+
+function htmlFiles(dir, out = []) {
+	for (const e of readdirSync(dir, { withFileTypes: true })) {
+		const p = join(dir, e.name);
+		if (e.isDirectory()) htmlFiles(p, out);
+		else if (e.name.endsWith('.html')) out.push(p);
+	}
+	return out;
+}
+
+export function gateReleaseSwitch(siteDir, dist) {
+	const errs = [];
+	const repo = resolve(siteDir, '..');
+	let status;
+	try {
+		status = JSON.parse(readFileSync(join(siteDir, 'src', 'data', 'status.json'), 'utf8'));
+	} catch (e) {
+		return [`cannot read status.json: ${e.message}`];
+	}
+	if (!('release' in status)) return ['status.json has no "release" field (null before the first release)'];
+	const read = (f) => { try { return readFileSync(join(repo, f), 'utf8'); } catch { return null; } };
+	const rel = status.release;
+	const changelog = read('CHANGELOG.md') ?? '';
+	const finals = [...changelog.matchAll(/^## v(\d+\.\d+\.\d+)(?=\s|$)/gm)].map((m) => m[1]);
+	for (const f of RELEASE_MARKED) {
+		const text = read(f);
+		if (text === null) { errs.push(`${f}: cannot be read`); continue; }
+		const opens = text.split(SWITCH_OPEN).length - 1;
+		const closes = text.split(SWITCH_CLOSE).length - 1;
+		if (opens !== closes) errs.push(`${f}: ${opens} release-switch markers open but ${closes} close`);
+		if (rel === null && opens === 0) errs.push(`${f}: no release is published, but the file has no release-switch:pre notice`);
+		if (rel !== null && (opens > 0 || closes > 0)) errs.push(`${f}: a release is published, but a release-switch:pre notice is still there`);
+	}
+	if (rel === null) {
+		if (status.stage !== 'Pre-release') errs.push(`status.json: stage is "${status.stage}" but no release is published (it must be "Pre-release")`);
+		if (finals.length > 0) errs.push(`CHANGELOG.md claims a release (## v${finals[0]}) but status.json has release: null`);
+		return errs;
+	}
+	if (status.stage === 'Pre-release') errs.push('status.json: a release is published, so stage must not be "Pre-release"');
+	if (typeof rel.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(rel.version)) errs.push('status.json: release.version must look like 0.1.0');
+	if (typeof rel.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rel.date)) errs.push('status.json: release.date must be a date (YYYY-MM-DD)');
+	const ids = Array.isArray(rel.key_ids) ? rel.key_ids : [];
+	if (ids.length !== 2 || ids.some((k) => !/^[0-9a-f]{16}$/.test(k))) errs.push('status.json: release.key_ids must be two key ids of 16 hex digits');
+	const sec = read('SECURITY.md') ?? '';
+	for (const k of ids) if (!sec.includes(k)) errs.push(`SECURITY.md does not contain the release key id ${k}`);
+	if (!(read('README.md') ?? '').includes(String(rel.version))) errs.push(`README.md does not mention the released version ${rel.version}`);
+	const n = finals.filter((v) => v === rel.version).length;
+	if (n !== 1) errs.push(`CHANGELOG.md has ${n} "## v${rel.version}" sections (it needs exactly one)`);
+	if (dist && existsSync(dist)) {
+		for (const f of htmlFiles(dist)) {
+			if (f.includes(`${sep}styleguide${sep}`)) continue;
+			if (readFileSync(f, 'utf8').includes('data-release="pre"')) errs.push(`${relative(dist, f)}: a pre-release notice is still in the built page`);
+		}
+	}
+	return errs;
+}
+
 export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
 		['1 no inline code', gateNoInlineCode(dist)],
@@ -875,6 +941,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 			out.push(['10 stages', gateStages(siteDir)]);
 			out.push(['12 benchmarks', gateBenchmarks(siteDir)]);
 			out.push(['13 wireframes', gateWireframes(siteDir, dist)]);
+			out.push(['14 release switch', gateReleaseSwitch(siteDir, dist)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));

@@ -1,13 +1,14 @@
 // Fixed English words for the Overview (plan 0016 D12, D16). A leaf file with no imports, so a plain node test can load it.
 // Every table is read through own(): a key such as "constructor" or "__proto__" from the server finds nothing, and never
 // reaches Object.prototype.
+import type { Mark } from './mark';
 function own<T>(table: Record<string, T>, key: string | undefined): T | undefined {
 	return key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 
-const CHECK_STATE: Record<string, { symbol: string; word: string }> = {
+const CHECK_STATE: Record<string, Mark> = {
 	ok: { symbol: '●', word: 'OK' },
-	warning: { symbol: '▲', word: 'Warning' },
+	warning: { icon: 'warn', word: 'Warning' },
 	problem: { symbol: '✕', word: 'Problem' },
 	unknown: { symbol: '◌', word: 'Unknown' }
 };
@@ -47,7 +48,10 @@ const KINDS: Record<string, string> = {
 	registry_saved: 'registry saved',
 	registry_deleted: 'registry deleted',
 	docker_acknowledged: 'Docker version acknowledged',
-	lifecycle: 'ServerDock installed or upgraded'
+	lifecycle: 'ServerDock installed or upgraded',
+	docker_restarted: 'Docker restarted',
+	docker_reconnected: 'Docker connection lost and restored (ServerDock could not tell whether Docker restarted)',
+	server_restarted: 'Server restarted'
 };
 
 /** One fixed short label per deploy failure code; a code this panel does not know gets no extra line. */
@@ -82,7 +86,7 @@ const REASONS: Record<string, string> = {
 };
 const BY: Record<string, string> = { you: 'by you', api_token: 'by an API token', serverdock: 'by ServerDock', password_only: 'by someone with your password' };
 const STATUS: Record<string, string> = { succeeded: 'succeeded', failed: 'failed', running: 'is running', queued: 'is queued', cancelled: 'was cancelled', superseded: 'was superseded' };
-const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy', rollback: 'rollback' };
+const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy', rollback: 'rollback', auto_update: 'auto-update' };
 
 export const kindLabel = (k: string | undefined) => own(KINDS, k);
 export const reasonLabel = (code: string | undefined) => own(REASONS, code);
