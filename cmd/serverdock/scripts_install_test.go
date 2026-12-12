@@ -961,7 +961,7 @@ func TestScriptCompleteMessagePointsToTheSetupTokenFile(t *testing.T) {
 		if strings.Contains(r.text("without"), "setup-token") {
 			t.Errorf("no token file, so no hint: %s", r.text("without"))
 		}
-		wantRefused(t, r, "with", "is installed and complete", "sudo cat /var/lib/serverdock/setup-token", "https://serverdock.oday-bakkour.com/install/")
+		wantRefused(t, r, "with", "is installed and complete", "sudo cat /var/lib/serverdock/setup-token", "docs/install.md")
 		if strings.Contains(r.text("with"), "SECRET-TOKEN-VALUE") {
 			t.Error("the setup token was printed")
 		}
