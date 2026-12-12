@@ -6,7 +6,7 @@ import { expect, test } from './fixtures';
 // Desktop, phone and 320 px only (plan 0014, footprint rule 3); axe, structure and forced-colours specs cover the rest.
 const EXTRA = ['desktop', 'phone', 'phone-320'];
 type Milestone = { id: string; title: string; state: string };
-const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { stage: string; phase: string; as_of: string; early_usable: string; install_script: string; milestones: Milestone[] };
+const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { stage: string; phase: string; as_of: string; early_usable: string; release: null | { version: string; date: string }; milestones: Milestone[] };
 // Done, Built (not closed) and Next, by state; a column with no milestone is left out (src/lib/status.ts).
 const COLUMNS = [['done', 'Done'], ['built', 'Built, not closed'], ['next', 'Next']] as const;
 const columns = COLUMNS.map(([state, title]) => [title, status.milestones.filter((m) => m.state === state)] as const).filter(([, items]) => items.length > 0);
@@ -67,10 +67,10 @@ test.describe('redesigned pages', () => {
 	test('Roadmap: the facts come from status.json, the cards hold every milestone once, and the early usable one is marked', async ({ page }) => {
 		await page.goto('/roadmap/');
 		const facts = page.locator('section[aria-labelledby="status"] dl.facts');
-		await expect(facts.locator('dt')).toHaveText(['Stage', 'Phase', 'Install script', 'As of']);
+		await expect(facts.locator('dt')).toHaveText(['Stage', 'Phase', 'Release', 'As of']);
 		await expect(facts.locator('dd').nth(0)).toHaveText(status.stage);
 		await expect(facts.locator('dd').nth(1)).toContainText(status.phase);
-		await expect(facts.locator('dd').nth(2)).toContainText(`${status.install_script[0].toUpperCase()}${status.install_script.slice(1)}. The installer and signed releases are built (milestone ${status.early_usable}), but no release is published, so there is nothing to install.`);
+		await expect(facts.locator('dd').nth(2)).toContainText(status.release ? `v${status.release.version}, published ${status.release.date}` : `Not published yet. The installer and signed releases are built (milestone ${status.early_usable}), but no release is published, so there is nothing to install.`);
 		await expect(facts.locator('dd time')).toHaveAttribute('datetime', status.as_of);
 		const cards = page.locator('ol.road > li.road-card');
 		await expect(cards).toHaveCount(columns.length);

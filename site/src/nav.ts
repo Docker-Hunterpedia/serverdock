@@ -1,5 +1,6 @@
 // The main navigation, rendered twice (wide and narrow) by Header.astro.
 export const MAIN_NAV = [
+	{ href: '/install/', label: 'Install' },
 	{ href: '/features/', label: 'Features' },
 	{ href: '/benchmarks/', label: 'Benchmarks' },
 	{ href: '/roadmap/', label: 'Roadmap' },
@@ -10,6 +11,8 @@ export const MAIN_NAV = [
 // Labels differ from the main nav's (Features, Roadmap), so one link name never has two destinations.
 export const DOCS_NAV = [
 	{ href: '/docs/', label: 'Docs overview' },
+	{ href: '/docs/install/', label: 'Install (full reference)' },
+	{ href: '/docs/guides/first-deploy/', label: 'Your first deploy' },
 	{ href: '/docs/vision/', label: 'Vision' },
 	{ href: '/docs/features/', label: 'Feature list' },
 	{ href: '/docs/architecture/', label: 'Architecture' },

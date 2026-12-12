@@ -3,7 +3,7 @@
   "phase": "Phase 1",
   "phase_title": "MVP: Solo on one server",
   "stage": "Pre-release",
-  "install_script": "not yet",
+  "release": null,
   "early_usable": "M7a",
   "source": "docs/roadmap.md",
   "milestones": [

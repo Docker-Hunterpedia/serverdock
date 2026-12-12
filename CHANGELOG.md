@@ -4,6 +4,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Install page and release readiness (plan 0024)
+
+- **A website page for installing:** `/install/` has the one command, the requirements, what the command does, how to verify the release first, the first ten minutes, and the five most common problems. The README has a quick start near the top.
+- **Friendlier installer output:** it ends with a three-line "Next:" block, says how long the install took, gives the download size in MB, and links to the install page instead of a repository path. `install.sh --help` works without root.
+- **Fixed:** the first-run text no longer says ServerDock has no backups of its own state. The first-deploy guide had the wrong setup-token path, and the install reference said self-update starts at 0.2.
+- **One release switch:** every "not released yet" notice hangs on `release` in the site's `status.json`, and a build gate fails if a notice is left after the release or removed before it.
+
 ### Sign-in, setup and status icons (plan 0025)
 - **Status icons.** The text marker for warnings is gone. Five inline icons, one meaning each: error (red), warning and high (amber), info (blue) and ok (green), with four new colour tokens in every theme, including increased contrast and forced colours. Every state still has a word beside its icon. Amber, blue and green are for icons and borders only, never text: `web/scripts/contrast-check.mjs` checks the contrast of every token and fails when one of them is used as a text colour. A test (`no-triangle.test.mjs`) keeps the old marker from coming back.
 - **Field errors** are red text with a red 2 px border, `aria-invalid` and `aria-describedby`, with no icon. The error summary box has the error icon; one link in it is drawn inline after the message ("Type the password again"), two or more stay a list.

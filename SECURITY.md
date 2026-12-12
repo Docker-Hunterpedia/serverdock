@@ -15,7 +15,9 @@ Include what you found, how to reproduce it, the affected version, and its impac
 
 ## Supported versions
 
+<!-- release-switch:pre -->
 ServerDock is pre-release (Phase 1) and has no releases yet. Once releases begin, the latest minor release gets security fixes.
+<!-- /release-switch:pre -->
 
 ## Scope
 

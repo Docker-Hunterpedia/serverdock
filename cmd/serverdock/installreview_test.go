@@ -567,7 +567,7 @@ func TestCompleteMessagePointsToTheSetupToken(t *testing.T) {
 	}
 	os.WriteFile(h.p(instData+"/setup-token"), []byte(sentinel+"\n"), 0o600)
 	code, out = h.run(h.release("0.1.0", "0.1.0"))
-	if code != 0 || !strings.Contains(out, "installed and complete") || !strings.Contains(out, "sudo cat /var/lib/serverdock/setup-token") || !strings.Contains(out, "docs/install.md") {
+	if code != 0 || !strings.Contains(out, "installed and complete") || !strings.Contains(out, "sudo cat /var/lib/serverdock/setup-token") || !strings.Contains(out, "https://serverdock.oday-bakkour.com/install/") {
 		t.Fatalf("%d\n%s", code, out)
 	}
 	if strings.Contains(out, "SENTINEL") {
