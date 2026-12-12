@@ -678,7 +678,7 @@ func TestScriptDockerOfferDefaultsNo(t *testing.T) {
 			answer("yes", "y\\n")).run(t, img)
 		wantRefused(t, r, "notty", "--install-docker", "Nothing was installed")
 		for _, n := range []string{"empty", "no", "other"} {
-			if r.status(n) == 0 || !strings.Contains(r.text(n), "Install Docker Engine now from Docker's own apt repository (docker-ce, containerd.io and the buildx and compose plugins; usually 1 to 2 minutes)?") {
+			if r.status(n) == 0 || !strings.Contains(r.text(n), "Install Docker Engine now from Docker's own apt repository (usually 1 to 2 minutes)?") {
 				t.Errorf("%s: the offer must be shown and declined: %d %s", n, r.status(n), r.text(n))
 			}
 		}
@@ -1008,8 +1008,7 @@ func TestScriptHelpNeedsNothing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", flag, err, out)
 		}
-		for _, want := range []string{"--install-docker", "--skip-check NAME", "https://serverdock.oday-bakkour.com/install/",
-			"curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh"} {
+		for _, want := range []string{"--install-docker", "--skip-check NAME", "https://serverdock.oday-bakkour.com/install/", "sudo sh -s -- [options]"} {
 			if !strings.Contains(string(out), want) {
 				t.Errorf("%s: the usage lacks %q:\n%s", flag, want, out)
 			}

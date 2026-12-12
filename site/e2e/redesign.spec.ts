@@ -137,13 +137,12 @@ test.describe('redesigned pages', () => {
 		for (const b of await btns.all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(48);
 	});
 
-	test('footer: brand, "Product" and "Project" navs named by their h2s, a base row, and the honest hosting and tracking line', async ({ page }) => {
+	test('footer: brand, "Product", "Documentation" and "Trust" navs named by their h2s, a base row, and the honest hosting and tracking line', async ({ page }) => {
 		await page.goto('/');
 		const foot = page.locator('footer.site-footer');
-		await expect(foot.locator('nav')).toHaveCount(2);
-		await expect(foot.getByRole('navigation', { name: 'Product' })).toHaveCount(1);
-		await expect(foot.getByRole('navigation', { name: 'Project' })).toHaveCount(1);
-		await expect(foot.locator('nav h2')).toHaveText(['Product', 'Project']);
+		await expect(foot.locator('nav')).toHaveCount(3);
+		for (const name of ['Product', 'Documentation', 'Trust']) await expect(foot.getByRole('navigation', { name })).toHaveCount(1);
+		await expect(foot.locator('nav h2')).toHaveText(['Product', 'Documentation', 'Trust']);
 		await expect(foot.locator('.footer-base')).toContainText('No tracking, no cookies, no third-party scripts.');
 		for (const a of await foot.locator('a[href^="https://github.com"]').all()) await expect(a.locator('.sr-only')).toHaveText(' (on GitHub)');
 	});

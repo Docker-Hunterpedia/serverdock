@@ -32,25 +32,27 @@ const NOW = new Date(DEMO.at);
 const iso = (minutesAgo: number) => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString();
 
 type Viewport = 'desktop' | 'phone';
-/** `clipHeight`: CSS px of the main content that are captured. `scrollTo`: a heading to bring to the top first. */
+/** `clipHeight`: CSS px of the main content that are captured on a phone; a desktop view is always the whole 1440 x 900 window, sidebar included (2026-12-12 rebrand). `scrollTo`: a heading to bring to the top first. */
 type View = { id: string; route: string; viewport: Viewport; title: string; clipHeight: number; scrollTo?: string };
 
 /** The route allowlist: the only views this spec can capture. The one (auth) route is the sign-in page; setup, two-factor and settings/ are never in it. */
 export const VIEWS: View[] = [
-	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 1380 },
-	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 820 },
-	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 600 },
-	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 1000, scrollTo: 'Deploys' },
-	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 760 },
-	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 560 },
+	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 900 },
+	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 900 },
+	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 900 },
+	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 900, scrollTo: 'Deploys' },
+	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 900 },
+	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 900 },
 	{ id: 'docker-containers', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the Docker page, Containers tab', clipHeight: 900 },
 	{ id: 'docker-prune', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the stopped-containers clean-up preview', clipHeight: 900 },
-	{ id: 'shield-restart', route: '(shell)/shield', viewport: 'desktop', title: 'ShieldDock with Restart needed in the Warning state', clipHeight: 760, scrollTo: 'Host checks' },
-	{ id: 'sign-in', route: '(auth)/login', viewport: 'desktop', title: 'the sign-in page with a passkey offered', clipHeight: 640 },
+	{ id: 'shield-restart', route: '(shell)/shield', viewport: 'desktop', title: 'ShieldDock with Restart needed in the Warning state', clipHeight: 900, scrollTo: 'Host checks' },
+	{ id: 'sign-in', route: '(auth)/login', viewport: 'desktop', title: 'the sign-in page with a passkey offered', clipHeight: 900 },
 	{ id: 'phone-deploy', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'phone', title: 'the live deploy page on a phone', clipHeight: 560, scrollTo: 'Stages' }
 ];
 
 const THEMES = ['dark', 'light'] as const;
+/** The desktop capture window (2026-12-12 rebrand): the whole app shell at 1440 x 900, shown in a browser frame on the website. */
+const DESKTOP = { width: 1440, height: 900 };
 // Display widths: desktop figures show at up to 800 CSS px (files at 800 w and 1600 w); phone figures at 300 (300 w, 600 w).
 const WIDTHS: Record<Viewport, [number, number]> = { desktop: [800, 1600], phone: [300, 600] };
 // Per-file ceilings in bytes (plan section 4): desktop 1x 50 KB, 2x 120 KB; phone 1x 25 KB, 2x 60 KB.
@@ -431,6 +433,8 @@ export function findLeaks(text: string, secrets: Secrets, allowDigests: string[]
 		for (const m of scrubbed.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))) {
 			// a host name is fine when it is under example.test (or one of our own demo names without a dot)
 			if (name.startsWith('a host name') && /\.test$/i.test(m[0])) continue;
+			// example.com, .org and .net are reserved for documentation (RFC 2606): the form's own help text says "shop.example.com"
+			if (name.startsWith('a host name') && /(^|\.)example\.(com|org|net)$/i.test(m[0])) continue;
 			if (name.startsWith('a host name') && !/[a-z]{2,}$/i.test(m[0])) continue;
 			hits.push(name);
 			break;
@@ -684,8 +688,9 @@ async function capture(page: Page, server: TestServer, secrets: Secrets, view: V
 	// the clip is inside <main>: the status footer (the capture server's real RAM, CPU and version) is never in it
 	const box = (await main.boundingBox())!;
 	const top = Math.max(Math.round(box.y), 0);
-	const clip = { x: Math.round(box.x), y: top, width: Math.round(box.width), height: view.clipHeight };
-	expect(clip.y + clip.height, `${view.id}: the main content ends above the clip`).toBeLessThanOrEqual(Math.round(box.y + box.height));
+	// Desktop views are the whole window: the sidebar (with its mocked status block) and the page. The leak check below scans all of it.
+	const clip = view.viewport === 'desktop' ? { x: 0, y: 0, width: DESKTOP.width, height: DESKTOP.height } : { x: Math.round(box.x), y: top, width: Math.round(box.width), height: view.clipHeight };
+	if (view.viewport === 'phone') expect(clip.y + clip.height, `${view.id}: the main content ends above the clip`).toBeLessThanOrEqual(Math.round(box.y + box.height));
 	for (const theme of THEMES) {
 		await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
 		await page.waitForTimeout(150);
@@ -706,7 +711,7 @@ async function capture(page: Page, server: TestServer, secrets: Secrets, view: V
 const byId = (id: string) => VIEWS.find((v) => v.id === id)!;
 
 test.describe('desktop views', () => {
-	test.use({ viewport: { width: 1040, height: 1000 }, deviceScaleFactor: 2 });
+	test.use({ viewport: DESKTOP, deviceScaleFactor: 2 });
 
 	test('overview', async ({ page }) => {
 		const server = await startServer();
@@ -906,7 +911,23 @@ test.describe('desktop views', () => {
 			await page.getByLabel('Name', { exact: true }).fill('web');
 			await page.getByLabel('Image', { exact: true }).fill(`${DEMO.registry}/web:2.1.0`);
 			await page.getByLabel('Port your app listens on (optional)').fill('8080');
-			await capture(page, server, secrets, byId('new-service'));
+			// The form prints the address the panel was opened on (the capture server's 127.0.0.1) in the shared-address note under the
+			// public port. The whole window is captured now, so that note is in the picture: show a demo host name there, as a mocked
+			// answer shows a demo value. Nothing but that text changes, and the check fails if the note is not there.
+			await capture(page, server, secrets, byId('new-service'), async () => {
+				const replaced = await page.evaluate(() => {
+					let n = 0;
+					const walker = document.createTreeWalker(document.querySelector('main')!, NodeFilter.SHOW_TEXT);
+					for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+						if (t.textContent?.includes(location.hostname)) {
+							t.textContent = t.textContent.split(location.hostname).join('panel.example.test');
+							n++;
+						}
+					}
+					return n;
+				});
+				expect(replaced, 'the shared-address note shows the address the panel was opened on').toBeGreaterThan(0);
+			});
 		} finally {
 			await server.stop();
 		}

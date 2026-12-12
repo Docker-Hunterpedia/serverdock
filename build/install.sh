@@ -1,7 +1,6 @@
 #!/bin/sh
 # ServerDock installer (plan 0009, D2, D4, D12, D22). POSIX sh. What it does and why you can trust it: docs/install.md.
 #   curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
-# With options, end the command with: | sudo sh -s -- [options]
 # It downloads the release manifest and its signature, checks the signature with the keys stamped below,
 # downloads the binary, checks its size and SHA-256 against the manifest, and runs that verified binary.
 # Options: --version V  --yes  --install-docker  --reinstall  --downgrade-to V  --allow-below-floor
@@ -242,7 +241,6 @@ download_and_verify() {
 		timeout 30 "$WRAPPER" verify-manifest "$@" </dev/null >/dev/null 2>"$STAGE/vm.err" ||
 			refuse "the installed ServerDock does not accept this release: $(head -c 300 "$STAGE/vm.err")"
 	fi
-	# A size people can read (1 MB = 1,000,000 bytes); the byte count stays when awk is missing.
 	mb=$(awk -v s="$SIZE" 'BEGIN { printf "%.1f MB", s / 1000000 }' 2>/dev/null) || mb=
 	say "Downloading serverdock-linux-$ARCH (${mb:-$SIZE bytes}) ..."
 	fetch "$DIR/serverdock-linux-$ARCH" "$STAGE/serverdock" "$SIZE" 1800 || refuse "could not download the binary."
@@ -295,26 +293,12 @@ install_docker() {
 	DOCKER_DONE=1
 }
 
-# usage prints fixed text only: it reads no file and nothing from the environment, and needs no root.
+# usage prints fixed text only: it reads nothing and needs no root.
 usage() {
-	say "ServerDock installer. Run it on your server as a user who can use sudo:"
-	say "  curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh"
-	say "With options, end the command with: | sudo sh -s -- [options]"
-	say ""
-	say "Options:"
-	say "  --version V            install version V (for example 0.1.0), not the latest"
-	say "  --yes                  answer yes to the installer's own questions"
-	say "  --install-docker       install Docker Engine from Docker's apt repository if it is missing"
-	say "  --reinstall            install the same version again (a repair)"
-	say "  --downgrade-to V       go back to version V"
-	say "  --allow-below-floor    allow a version below this server's security floor"
-	say "  --skip-check NAME      skip one pre-flight check, such as os (it is recorded)"
-	say "  --docker-group NAME    the group that may use Docker's socket"
-	say "  --base-url URL         download from another release location (https only)"
-	say "  --help, -h             show this text and change nothing"
-	say ""
-	say "Requirements, what it does, and how to verify it first:"
-	say "  https://serverdock.oday-bakkour.com/install/"
+	say "ServerDock installer. With options, end the command with: | sudo sh -s -- [options]"
+	say "Options: --version V --yes --install-docker --reinstall --downgrade-to V --allow-below-floor"
+	say "         --skip-check NAME --docker-group NAME --base-url URL --help"
+	say "Details: https://serverdock.oday-bakkour.com/install/"
 }
 
 main() {
@@ -342,7 +326,7 @@ main() {
 				else die "--base-url must be an https URL (http only for localhost)"; fi ;;
 			esac ;;
 		"$END_MARK") [ "$n" -eq 0 ] || die "unexpected text after the end of the script"; SEEN_END=1 ;;
-		*) die "unknown option: $a (options: --version --yes --install-docker --reinstall --downgrade-to --allow-below-floor --skip-check --docker-group --base-url)" ;;
+		*) die "unknown option: $a (--help lists the options)" ;;
 		esac
 	done
 	[ "$SEEN_END" -eq 1 ] || die "this script was cut off while it was downloaded, so nothing was run. Download it again."
@@ -360,7 +344,7 @@ main() {
 	fi
 	if [ "$rc" -eq 10 ]; then
 		if [ "$INSTALL_DOCKER" -eq 1 ]; then :
-		elif has_tty && ask "Docker is not installed. Install Docker Engine now from Docker's own apt repository (docker-ce, containerd.io and the buildx and compose plugins; usually 1 to 2 minutes)?"; then :
+		elif has_tty && ask "Docker is not installed. Install Docker Engine now from Docker's own apt repository (usually 1 to 2 minutes)?"; then :
 		else die "Docker is not installed. Install it yourself (https://docs.docker.com/engine/install/) or run this script again with --install-docker. Nothing was installed."; fi
 		install_docker
 		rc=0

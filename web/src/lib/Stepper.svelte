@@ -64,7 +64,7 @@
 	}
 	li.done .n {
 		background: var(--accent);
-		border-color: var(--accent);
+		border-color: var(--accent-border);
 		color: var(--on-accent);
 	}
 	li[aria-current] .n {

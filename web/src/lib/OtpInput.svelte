@@ -106,8 +106,8 @@
 		border-color: var(--text);
 	}
 	.cell.cur {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 2px var(--accent);
+		border-color: var(--accent-mark);
+		box-shadow: 0 0 0 2px var(--accent-mark);
 	}
 	.cell.cur::after {
 		content: '';

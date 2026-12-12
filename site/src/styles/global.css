@@ -167,6 +167,8 @@ main { --section-gap: var(--space-9); }
 	font-weight: 600;
 }
 .btn-github svg { flex: none; }
+.btn-github .star { fill: var(--accent); }
+main.main-bare { max-inline-size: none; padding: 0; }
 .nav-narrow { display: none; margin-inline-start: auto; }
 .nav-narrow nav { padding-block: 0.25rem; }
 .nav-narrow ul { display: grid; }
@@ -188,7 +190,7 @@ summary {
 summary::-webkit-details-marker { display: none; }
 summary::after { content: "+"; content: "+" / ""; font-weight: 800; font-size: 1.2em; line-height: 1; }
 details[open] > summary::after { content: "\2212"; content: "\2212" / ""; }
-@media (max-width: 47.99rem) {
+@media (max-width: 63.99rem) {
 	.nav-wide { display: none; }
 	.nav-narrow { display: block; }
 	/* One row: logo, "Pre-release", Menu. The open menu is a full-width panel in the flow, below that row, so it pushes the page down and never covers a focused element. The Menu button stays where it was. */
@@ -243,7 +245,7 @@ details[open] > summary::after { content: "\2212"; content: "\2212" / ""; }
 	margin-inline: auto;
 	padding: var(--space-7) var(--gutter) var(--space-5);
 }
-@media (min-width: 48rem) { .site-footer-in { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-7); } }
+@media (min-width: 48rem) { .site-footer-in { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: var(--space-7); } }
 .site-footer p { margin: 0; }
 .footer-brand p { margin-block-start: var(--space-2); max-inline-size: 22rem; line-height: 1.6; }
 .footer-col h2 { margin: 0 0 var(--space-2); font-size: var(--fs-small); font-weight: 700; letter-spacing: 0; color: var(--text); }

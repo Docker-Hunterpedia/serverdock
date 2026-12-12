@@ -1,11 +1,20 @@
 // The main navigation, rendered twice (wide and narrow) by Header.astro.
-export const MAIN_NAV = [
+import { REPO } from './config';
+
+// Features, Docs, Security, Philosophy, Compare, Roadmap, Changelog and Contact (the approved 2026-12-12 designs). Changelog and Contact live on GitHub:
+// Contact is the repository's Discussions (no e-mail address is published). Benchmarks stays in the footer.
+export interface NavItem { href: string; label: string; external?: boolean }
+export const MAIN_NAV: readonly NavItem[] = [
 	{ href: '/install/', label: 'Install' },
 	{ href: '/features/', label: 'Features' },
-	{ href: '/benchmarks/', label: 'Benchmarks' },
-	{ href: '/roadmap/', label: 'Roadmap' },
 	{ href: '/docs/', label: 'Docs' },
-] as const;
+	{ href: '/security/', label: 'Security' },
+	{ href: '/philosophy/', label: 'Philosophy' },
+	{ href: '/compare/', label: 'Compare' },
+	{ href: '/roadmap/', label: 'Roadmap' },
+	{ href: `${REPO}/blob/main/CHANGELOG.md`, label: 'Changelog', external: true },
+	{ href: `${REPO}/discussions`, label: 'Contact', external: true },
+];
 
 // The docs sidebar (plan 0014 section 3.2). Decisions are one entry: the ADR list is on the docs index.
 // Labels differ from the main nav's (Features, Roadmap), so one link name never has two destinations.

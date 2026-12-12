@@ -1,5 +1,4 @@
 ---
-import { MAIN_NAV } from '../nav';
 import { REPO } from '../config';
 import Logo from './Logo.astro';
 ---
@@ -13,16 +12,28 @@ import Logo from './Logo.astro';
 		<nav class="footer-col" aria-labelledby="footer-product">
 			<h2 id="footer-product">Product</h2>
 			<ul>
-				{MAIN_NAV.map((i) => <li><a href={i.href}>{i.label}</a></li>)}
+				<li><a href="/features/">Features</a></li>
+				<li><a href="/philosophy/">Philosophy</a></li>
+				<li><a href="/compare/">Compare</a></li>
+				<li><a href="/roadmap/">Roadmap</a></li>
+				<li><a href={`${REPO}/blob/main/CHANGELOG.md`}>Changelog<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
 			</ul>
 		</nav>
-		<nav class="footer-col" aria-labelledby="footer-project">
-			<h2 id="footer-project">Project</h2>
+		<nav class="footer-col" aria-labelledby="footer-docs">
+			<h2 id="footer-docs">Documentation</h2>
 			<ul>
-				<li><a href="/security/">Security</a></li>
+				<li><a href="/docs/install/">Install guide</a></li>
+				<li><a href="/docs/architecture/">Architecture</a></li>
+				<li><a href="/docs/ui/">UI guide</a></li>
+			</ul>
+		</nav>
+		<nav class="footer-col" aria-labelledby="footer-trust">
+			<h2 id="footer-trust">Trust</h2>
+			<ul>
+				<li><a href="/security/">Security model</a></li>
+				<li><a href="/benchmarks/">Benchmarks</a></li>
 				<li><a href="/contributing/">Contributing</a></li>
 				<li><a href={REPO}>GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
-				<li><a href={`${REPO}/tree/main/site`}>Site source<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
 			</ul>
 		</nav>
 		<div class="footer-base">

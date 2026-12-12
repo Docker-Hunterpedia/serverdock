@@ -16,8 +16,10 @@ interface Props {
 	docs?: boolean;
 	/** Path of the page this one duplicates; its canonical link points there. */
 	canonicalPath?: string;
+	/** Home only: <main> has no width or padding of its own, so full-width bands can use the whole window. */
+	bare?: boolean;
 }
-const { title, description, path, noindex = false, docs = false, canonicalPath = path } = Astro.props;
+const { title, description, path, noindex = false, docs = false, canonicalPath = path, bare = false } = Astro.props;
 const fullTitle = `${title} · ServerDock`;
 const canonical = SITE + canonicalPath;
 ---
@@ -46,7 +48,7 @@ const canonical = SITE + canonicalPath;
 		<Header />
 		<div class={docs ? 'page page--docs' : 'page'}>
 			<slot name="sidebar" />
-			<main id="main" tabindex="-1">
+			<main id="main" tabindex="-1" class={bare ? 'main-bare' : undefined}>
 				<slot />
 			</main>
 		</div>

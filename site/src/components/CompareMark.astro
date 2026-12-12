@@ -1,0 +1,11 @@
+---
+// The mark of a Compare cell: a drawn check, half circle or dash. Decoration only: the words beside it carry the meaning.
+interface Props { kind: 'yes' | 'part' | 'no' }
+const { kind } = Astro.props;
+---
+
+<svg class="cmp-mark" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+	{kind === 'yes' && <path d="m3 8.5 3.2 3.2L13 4.6" />}
+	{kind === 'part' && <><circle cx="8" cy="8" r="6" /><path class="half" d="M8 2a6 6 0 0 1 0 12Z" /></>}
+	{kind === 'no' && <path d="M3.5 8h9" />}
+</svg>

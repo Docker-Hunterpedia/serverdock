@@ -6,7 +6,7 @@ import Logo from './Logo.astro';
 // DOM order is logo, "Pre-release", nav (wide) and menu (narrow) at every width: no CSS order is used.
 const here = Astro.url.pathname;
 const current = (href: string) => (here === href || here.startsWith(href) ? 'page' : undefined);
-const ICON = 'M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.2-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.5.1 2.7.6.7 1 1.600 1 2.700 0 3.900-2.400 4.700-4.600 5 .4.3.7.9.7 1.900v2.800c0 .3.2.6.7.5A10 10 0 0 0 12 2z';
+const STAR = 'M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z';
 ---
 
 <header class="site-header">
@@ -15,16 +15,16 @@ const ICON = 'M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.3-3.4-
 		<a class="prerelease" href="/roadmap/#status"><span class="dot-amber" aria-hidden="true"></span>Pre-release<span class="sr-only">. See project status</span></a>
 		<nav class="nav-wide" aria-label="Main">
 			<ul>
-				{MAIN_NAV.map((i) => <li><a href={i.href} aria-current={current(i.href)}>{i.label}</a></li>)}
-				<li><a class="btn-github" href={REPO}><svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d={ICON}></path></svg>GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
+				{MAIN_NAV.map((i) => <li><a href={i.href} aria-current={i.external ? undefined : current(i.href)}>{i.label}{i.external && <><span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></>}</a></li>)}
+				<li><a class="btn-github" href={REPO}><svg class="star" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16"><path d={STAR}></path></svg>Star on GitHub</a></li>
 			</ul>
 		</nav>
 		<details class="nav-narrow">
 			<summary>Menu</summary>
 			<nav aria-label="Main menu">
 				<ul>
-					{MAIN_NAV.map((i) => <li><a href={i.href} aria-current={current(i.href)}>{i.label}</a></li>)}
-					<li><a class="btn-github" href={REPO}>GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
+					{MAIN_NAV.map((i) => <li><a href={i.href} aria-current={i.external ? undefined : current(i.href)}>{i.label}{i.external && <><span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></>}</a></li>)}
+					<li><a class="btn-github" href={REPO}><svg class="star" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16"><path d={STAR}></path></svg>Star on GitHub</a></li>
 				</ul>
 			</nav>
 		</details>

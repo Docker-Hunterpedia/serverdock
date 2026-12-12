@@ -8,7 +8,7 @@
 	let { symbol, icon, word, tone = 'normal', class: extra = '' }: Props = $props();
 </script>
 
-<span class="badge {tone} {extra}"><Mark {symbol} {icon} /> {word}</span>
+<span class="badge {tone} {extra}" class:run={word === 'Running' && symbol === '●'}><Mark {symbol} {icon} /> {word}</span>
 
 <style>
 	.badge {
@@ -34,6 +34,10 @@
 		.badge {
 			white-space: nowrap;
 		}
+	}
+	/* The Running dot is the accent (deep green on light): the word beside it still carries the meaning. */
+	.run :global([aria-hidden='true']) {
+		color: var(--accent-mark);
 	}
 	.strong {
 		border-width: 2px;
