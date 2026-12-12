@@ -4,8 +4,8 @@ import { expect, expectNoAxeViolations, isPhone, test } from './fixtures';
 // Plan 0020 D3 and D4: the theme switch, its no-flash script under the CSP, and the /settings redirect.
 
 const token = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
-const LIGHT_BG = '#f4f4f2';
-const DARK_BG = '#121212';
+const LIGHT_BG = '#f5f7fa';
+const DARK_BG = '#090d12';
 
 async function openMenuIfPhone(page: Page) {
 	if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();

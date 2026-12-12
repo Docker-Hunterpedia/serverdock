@@ -2,30 +2,36 @@
    docs/design/panel-v2/. Components use only the custom properties below: no literal colours
    anywhere else (plan 0003 A4, plan 0016 R6; web/scripts/contrast-check.mjs enforces it and checks
    the contrast of the pairs that matter in every theme). */
+/* Colours: the approved rebrand of 2026-12-12 (docs/design/rebrand/): the public site's blue-black dark theme with one lime
+   accent, and a cool off-white light theme. Lime marks only the primary button fill, the usage-ring arc, the Running dot, the
+   current navigation item and focus (--accent-mark and --focus). On white lime is under 2:1, so the light theme draws
+   those marks in deep green #0a6b45 and gives the lime button a 1 px darker border. */
 :root {
 	color-scheme: light dark;
 
-	--bg: #f4f4f2; /* the page */
+	--bg: #f5f7fa; /* the page */
 	--surface: #ffffff; /* cards, fields, dialogs */
-	--surface-soft: #fafaf8; /* sidebar, notes, collapsed cards */
-	--surface-2: #ecece8; /* hover and current navigation item */
-	--line: #e2e2de; /* decorative card and row borders: never carries meaning alone */
-	--line-2: #cfcfca; /* decorative table header rule */
-	--field: #85857f; /* borders of inputs and other controls (3:1 or more) */
-	--text: #141414;
-	--muted: #3a3a3a;
-	--faint: #666662; /* the lightest text colour allowed */
-	--accent: #141414; /* primary buttons */
-	--on-accent: #ffffff;
-	--focus: var(--text);
+	--surface-soft: #ffffff; /* sidebar, notes, collapsed cards */
+	--surface-2: #edf1f5; /* hover and current navigation item */
+	--line: #e6ebf0; /* decorative card and row borders: never carries meaning alone */
+	--line-2: #dce2e9; /* decorative table header rule */
+	--field: #7a8594; /* borders of inputs and other controls (3:1 or more) */
+	--text: #0e141b;
+	--muted: #3d4752;
+	--faint: #5e6875; /* the lightest text colour allowed */
+	--accent: #c8f36a; /* the primary button fill */
+	--on-accent: #11170b;
+	--accent-border: #7fa62b; /* the primary button border: lime on white is under 2:1 */
+	--accent-mark: #0a6b45; /* ring arc, Running dot, current navigation marker, meter bar */
+	--focus: #0a6b45;
 	--focus-width: 3px;
 	--red: #b42318; /* error: the icon, field-error text and border. The only status colour allowed as text. */
 	--amber: #a15c00; /* warning and high: icon and border only, never text (4.4:1 on surface-2) */
 	--info: #1d4ed8; /* info: icon only */
 	--ok: #137333; /* ok: icon only */
 	--danger: var(--red); /* errors are red text, a 2 px border and a word, never colour alone */
-	--code-bg: #141414; /* the dark block of .codeblock, in every theme */
-	--code-text: #f4f4f2;
+	--code-bg: #0e141b; /* the dark block of .codeblock, in every theme */
+	--code-text: #e8ecf1;
 
 	--bar-height: 3.5rem;
 	--target: 2.75rem; /* 44 px at the default size */
@@ -34,26 +40,29 @@
 	--mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
-/* Dark variant of the same style (QPV-1): same layout, tokens mapped; white primary buttons.
+/* Dark variant of the same style (QPV-1): same layout, tokens mapped; lime primary buttons.
    The theme switch (plan 0020 D4) sets data-theme on <html>: "light" opts out of the system's dark
    tokens, "dark" brings them in on a light system. With no attribute the system decides. The dark
    tokens appear twice because a media query and an attribute cannot share one rule. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme='light']) {
-		--bg: #121212;
-		--surface: #1c1c1c;
-		--surface-soft: #181818;
-		--surface-2: #262626;
-		--line: #2e2e2e;
-		--line-2: #3a3a3a;
-		--field: #8a8a85;
-		--text: #f2f2f0;
-		--muted: #d0d0cc;
-		--faint: #a3a39e;
-		--accent: #f2f2f0;
-		--on-accent: #121212;
-		--code-bg: #0a0a0a;
-		--code-text: #f2f2f0;
+		--bg: #090d12;
+		--surface: #101720;
+		--surface-soft: #0c1219;
+		--surface-2: #141e29;
+		--line: #1d2730;
+		--line-2: #25313d;
+		--field: #5b6b80;
+		--text: #e8ecf1;
+		--muted: #a6b0bc;
+		--faint: #8a94a1;
+		--accent: #c8f36a;
+		--on-accent: #11170b;
+		--accent-border: #c8f36a;
+		--accent-mark: #c8f36a;
+		--focus: #c8f36a;
+		--code-bg: #05080b;
+		--code-text: #e8ecf1;
 		--red: #ff7b72;
 		--amber: #f5b83d;
 		--info: #8ab4f8;
@@ -61,20 +70,23 @@
 	}
 }
 :root[data-theme='dark'] {
-	--bg: #121212;
-	--surface: #1c1c1c;
-	--surface-soft: #181818;
-	--surface-2: #262626;
-	--line: #2e2e2e;
-	--line-2: #3a3a3a;
-	--field: #8a8a85;
-	--text: #f2f2f0;
-	--muted: #d0d0cc;
-	--faint: #a3a39e;
-	--accent: #f2f2f0;
-	--on-accent: #121212;
-	--code-bg: #0a0a0a;
-	--code-text: #f2f2f0;
+	--bg: #090d12;
+	--surface: #101720;
+	--surface-soft: #0c1219;
+	--surface-2: #141e29;
+	--line: #1d2730;
+	--line-2: #25313d;
+	--field: #5b6b80;
+	--text: #e8ecf1;
+	--muted: #a6b0bc;
+	--faint: #8a94a1;
+	--accent: #c8f36a;
+	--on-accent: #11170b;
+	--accent-border: #c8f36a;
+	--accent-mark: #c8f36a;
+	--focus: #c8f36a;
+	--code-bg: #05080b;
+	--code-text: #e8ecf1;
 	--red: #ff7b72;
 	--amber: #f5b83d;
 	--info: #8ab4f8;
@@ -97,6 +109,9 @@
 		--line-2: #595959;
 		--accent: #000000;
 		--on-accent: #ffffff;
+		--accent-border: #000000;
+		--accent-mark: #000000;
+		--focus: #000000;
 		--red: #8a1c12;
 		--amber: #7a4500;
 		--info: #1e3a8a;
@@ -113,6 +128,9 @@
 			--line-2: #a3a3a3;
 			--accent: #ffffff;
 			--on-accent: #000000;
+			--accent-border: #ffffff;
+			--accent-mark: #ffffff;
+			--focus: #ffffff;
 			--red: #ffa198;
 			--amber: #ffd27a;
 			--info: #b4d0ff;
@@ -128,6 +146,9 @@
 		--line-2: #a3a3a3;
 		--accent: #ffffff;
 		--on-accent: #000000;
+		--accent-border: #ffffff;
+		--accent-mark: #ffffff;
+		--focus: #ffffff;
 		--red: #ffa198;
 		--amber: #ffd27a;
 		--info: #b4d0ff;
@@ -151,6 +172,8 @@
 		--faint: CanvasText;
 		--accent: ButtonText;
 		--on-accent: ButtonFace;
+		--accent-border: ButtonText;
+		--accent-mark: CanvasText;
 		--focus: Highlight;
 		--danger: CanvasText;
 		--red: CanvasText;
@@ -600,7 +623,7 @@ a.primary {
 	font-weight: 700;
 	color: var(--on-accent);
 	background: var(--accent);
-	border: 2px solid var(--accent);
+	border: 2px solid var(--accent-border);
 	border-radius: 0.625rem;
 	text-decoration: none;
 	cursor: pointer;
@@ -965,11 +988,11 @@ meter {
 	meter::-webkit-meter-optimum-value,
 	meter::-webkit-meter-suboptimum-value,
 	meter::-webkit-meter-even-less-good-value {
-		background: var(--accent);
+		background: var(--accent-mark);
 		border-radius: 0.25rem;
 	}
 	meter::-moz-meter-bar {
-		background: var(--accent);
+		background: var(--accent-mark);
 		border-radius: 0.25rem;
 	}
 }

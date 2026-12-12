@@ -93,7 +93,9 @@ export const JS_TRACKS = {
 	// Plan 0025 (sign-in, setup and status icons): measured +7,761 B after the review fixes, rounded up to 7,800 B; approved by the maintainer 2026-12-12.
 	signInSetupIcons: 7_800,
 	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps); approved by the maintainer 2026-12-12.
-	smallItems: 500
+	smallItems: 500,
+	// Rebrand (2026-12-12, colour tokens): one Badge class for the Running dot, measured about +100 B (297.5 -> 297.6 KB gzip); approved by the maintainer 2026-12-12.
+	rebrand: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

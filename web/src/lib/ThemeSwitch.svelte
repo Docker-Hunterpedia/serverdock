@@ -17,7 +17,7 @@
 	let choice: Choice = $state(current());
 
 	// The browser bar colour follows the choice: both theme-color metas get the forced colour, System restores its own.
-	const BAR = { light: '#f4f4f2', dark: '#121212' };
+	const BAR = { light: '#f5f7fa', dark: '#090d12' };
 	function paintBar(c: Choice) {
 		for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
 			const own = m.getAttribute('media')?.includes('dark') ? BAR.dark : BAR.light;

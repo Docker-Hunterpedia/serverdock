@@ -54,7 +54,7 @@
 		stroke: var(--line-2);
 	}
 	.arc {
-		stroke: var(--text);
+		stroke: var(--accent-mark);
 	}
 	.rt {
 		display: flex;
