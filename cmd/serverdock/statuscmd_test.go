@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -175,5 +176,35 @@ func TestReadOnlyOptionsNameTheOwnerOfDataForRoot(t *testing.T) {
 		}
 	} else if o.RequireOwner {
 		t.Errorf("a non-root caller needs no owner rule: %+v", o)
+	}
+}
+
+// A queued job whose time has not come (the daily housekeeping right after an install)
+// is counted as scheduled, not queued: bench would otherwise call an idle server busy.
+func TestStatusCountsFutureJobsAsScheduled(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ins := `INSERT INTO jobs (kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES (?, ?, 'queued', 'system', '', '{}', '2026-12-07T10:00:00.000Z', '{}', ?, 60, '2026-12-07T10:00:00.000Z')`
+	if _, err := s.W.Exec(ins, "housekeeping", "install:housekeeping", jobs.FormatTime(time.Now().Add(24*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.W.Exec(ins, "deploy", "service:1", "2026-12-07T10:00:00.000Z"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	db, err := statusDatabase(dir, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Queued != 1 || db.Scheduled != 1 {
+		t.Errorf("queued %d, scheduled %d; want 1 and 1", db.Queued, db.Scheduled)
 	}
 }
