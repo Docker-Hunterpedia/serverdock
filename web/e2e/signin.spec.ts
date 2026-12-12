@@ -81,28 +81,28 @@ test.describe('sign-in card', () => {
 		await pw.fill('not the password');
 		await toggle.click();
 		await expect(pw).toHaveAttribute('type', 'text');
-		await expect(page.getByRole('button', { name: 'Hide password' })).toHaveAttribute('aria-pressed', 'true');
+		await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 		await page.getByLabel('Username').fill('admin');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toContainText('Wrong username or password.');
 		await expect(pw).toHaveAttribute('type', 'password');
-		await expect(page.getByRole('button', { name: 'Show password' })).toHaveAttribute('aria-pressed', 'false');
+		await expect(toggle).toHaveAttribute('aria-pressed', 'false'); // the name never changes; aria-pressed carries the state
 	});
 
-	test('Caps Lock: a described hint with the warning icon, not a live region', async ({ page, server }) => {
+	test('Caps Lock: a persistent polite status region, filled only while Caps Lock is on, and described', async ({ page, server }) => {
 		await page.goto(url(server, '/login'));
 		const pw = page.getByLabel('Password');
 		await pw.focus();
-		await expect(page.locator('#password-caps')).toHaveCount(0);
-		await pw.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', modifierCapsLock: true, bubbles: true })));
 		const hint = page.locator('#password-caps');
+		await expect(hint).toHaveAttribute('role', 'status');
+		await expect(hint).toBeEmpty();
+		await pw.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', modifierCapsLock: true, bubbles: true })));
 		await expect(hint).toHaveText('Caps Lock is on');
 		await expect(hint.locator('[data-icon="warn"]')).toHaveCount(1);
 		await expect(pw).toHaveAccessibleDescription(/Caps Lock is on/);
-		expect(await hint.evaluate((el) => el.closest('[aria-live], [role="status"], [role="alert"]') === null)).toBe(true);
 		await expectNoAxeViolations(page, 'sign-in, Caps Lock hint');
 		await pw.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', modifierCapsLock: false, bubbles: true })));
-		await expect(hint).toHaveCount(0);
+		await expect(hint).toBeEmpty();
 	});
 
 	test('wrong password: one inline link that focuses the password field; username kept; no backticks', async ({ page, server }) => {
@@ -163,11 +163,14 @@ test.describe('passkey on the sign-in card', () => {
 			});
 			await page.goto(url(server, '/login'));
 			const btn = page.getByRole('button', { name: 'Sign in with a passkey' });
+			await page.locator('.alerts [role="status"]').evaluate((e) => (e.dataset.keep = '1'));
 			await btn.click();
 			await expect(h1(page, 'Waiting for your passkey')).toBeVisible();
+			await expect(page.locator('.alerts [role="status"][data-keep="1"]')).toHaveCount(1); // the same region, not a new one
 			await expect(status(page)).toHaveText('Waiting for your passkey…');
 			const cancel = page.getByRole('button', { name: 'Cancel' });
 			await expect(cancel).toBeFocused();
+			await expect(cancel).toHaveAccessibleDescription(/Follow your browser's prompt/);
 			await expect(page.locator('.waiting [data-icon="fingerprint"]')).toHaveCount(1);
 			await expectNoAxeViolations(page, 'sign-in, waiting for a passkey');
 			await cancel.click();
@@ -182,6 +185,20 @@ test.describe('passkey on the sign-in card', () => {
 			await expectNoAxeViolations(page, 'sign-in, passkey cancelled');
 		});
 	}
+});
+
+test.describe('a passkey request the browser ends', () => {
+	test('a timeout or a closed sheet says so, and not "cancelled"', async ({ page, server }) => {
+		await offerPasskey(page);
+		await page.addInitScript(() => {
+			Object.defineProperty(window, 'PublicKeyCredential', { value: function PublicKeyCredential() {}, configurable: true });
+			Object.defineProperty(navigator, 'credentials', { value: { get: () => Promise.reject(new DOMException('timed out', 'NotAllowedError')) }, configurable: true });
+		});
+		await page.goto(url(server, '/login'));
+		await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
+		await expect(status(page)).toHaveText('The passkey request timed out or was closed. Nothing was sent.');
+		await expect(page.getByRole('button', { name: 'Sign in with a passkey' })).toBeFocused();
+	});
 });
 
 test.describe('signed out', () => {
@@ -226,11 +243,19 @@ test.describe('two-factor step', () => {
 		else await expect(cells.nth(3)).toHaveCSS('outline-width', '2px');
 		const box = (await cells.nth(0).boundingBox())!;
 		const narrow = page.viewportSize()!.width <= 360;
-		expect(Math.round(box.width)).toBe(narrow ? 42 : 48);
+		if (narrow) expect(box.width).toBeGreaterThanOrEqual(34); // the cells shrink with the card instead of overflowing it
+		else expect(Math.round(box.width)).toBe(48);
+		expect(box.width).toBeLessThanOrEqual(48);
 		expect(Math.round(box.height)).toBe(narrow ? 52 : 56);
 		const gap = (await cells.nth(3).boundingBox())!.x - (await cells.nth(2).boundingBox())!.x - (await cells.nth(2).boundingBox())!.width;
 		expect(gap).toBeGreaterThanOrEqual(8); // the group gap is wider than the 6 px between cells
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll').toBe(true);
+		await code.click(); // the drawn cells have no caret: the real one stays at the end, wherever it is tapped
+		expect(await code.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd])).toEqual([3, 3]);
+		await expect(code).not.toHaveAttribute('maxlength', /.+/);
+		await code.fill('4829137'); // a seventh digit (a paste with a stray one) is cut to six
+		await expect(code).toHaveValue('482913');
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll at any width').toBe(true);
 		await expectNoAxeViolations(page, 'two-factor, typing');
 	});
 

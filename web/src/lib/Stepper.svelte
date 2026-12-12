@@ -6,11 +6,11 @@
 </script>
 
 <nav aria-label="Setup progress">
-	<ol class="steps">
+	<ol class="steps" role="list">
 		{#each steps as s, i (s.label)}
 			<li class:done={i < current} class:opt={s.optional} aria-current={i === current ? 'step' : undefined}>
 				<span class="n" aria-hidden="true">{i < current ? '✓' : i + 1}</span>
-				<span class="t">{s.label}<span class="sr">{i < current ? ', done' : i === current ? ', current step' : ''}{s.optional ? ', optional' : ''}</span></span>
+				<span class="t">{s.label}{#if s.optional}{' '}<span class="opt-word">(optional)</span>{/if}<span class="sr">{i < current ? ', done' : i === current ? ', current step' : ''}</span></span>
 			</li>
 		{/each}
 	</ol>
@@ -86,9 +86,18 @@
 		font-weight: 600;
 		color: var(--muted);
 	}
+	/* On a phone six labels do not fit at 12 px: only the current step shows its words; the others keep them for screen readers. */
 	@media (max-width: 30rem) {
-		.t {
-			font-size: 0.6875rem;
+		li:not([aria-current]) .t {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		li:not([aria-current]) .t :global(.sr) {
+			position: static;
 		}
 	}
 </style>

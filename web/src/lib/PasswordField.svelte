@@ -1,7 +1,7 @@
 <script lang="ts">
 	// A password field (plan 0025 D7): the Field markup plus a Show/Hide button inside the right edge and a Caps Lock hint.
 	// The Show button is a real button (aria-pressed, aria-controls, a visible word, 44 px). The Caps Lock hint is read from the
-	// key events' modifier state while the field has focus; it is described, not a live region, so it never interrupts typing.
+	// key events' modifier state while the field has focus; it is described, and a polite status region that is empty until Caps Lock is on (a region must exist before its text changes).
 	// A page calls hide() after a submit or a failure: the password is never left showing. Nothing here logs or stores a value.
 	import type { HTMLInputAttributes } from 'svelte/elements';
 	import StatusIcon from './StatusIcon.svelte';
@@ -24,7 +24,7 @@
 	export function hide() {
 		shown = false;
 	}
-	const describedBy = $derived([hint ? `${id}-hint` : '', extra ?? '', caps ? `${id}-caps` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined);
+	const describedBy = $derived([hint ? `${id}-hint` : '', extra ?? '', `${id}-caps`, error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined);
 	const track = (e: KeyboardEvent) => (caps = e.getModifierState?.('CapsLock') === true);
 </script>
 
@@ -47,9 +47,9 @@
 			aria-describedby={describedBy}
 			aria-invalid={error || invalid ? 'true' : undefined}
 		/>
-		<button type="button" class="toggle" aria-pressed={shown} aria-controls={id} onclick={() => (shown = !shown)}>{shown ? 'Hide' : 'Show'}<span class="sr"> password</span></button>
+		<button type="button" class="toggle" aria-pressed={shown} aria-controls={id} onclick={() => (shown = !shown)}>Show<span class="sr"> password</span></button>
 	</div>
-	{#if caps}<p id="{id}-caps" class="caps"><StatusIcon name="warn" /> Caps Lock is on</p>{/if}
+	<p id="{id}-caps" class="caps" role="status">{#if caps}<StatusIcon name="warn" /> Caps Lock is on{/if}</p>
 	{#if error}<p id="{id}-error" class="error">{error}</p>{/if}
 </div>
 
@@ -81,5 +81,8 @@
 		margin: 0.375rem 0 0;
 		font-size: 0.8125rem;
 		font-weight: 700;
+	}
+	.caps:empty {
+		margin: 0;
 	}
 </style>

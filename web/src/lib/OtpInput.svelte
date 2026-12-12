@@ -21,6 +21,11 @@
 		value = normaliseCode(e.currentTarget.value);
 		e.currentTarget.value = value;
 	}
+	/** The drawn cells have no caret of their own: keep the real one at the end, so a tap or Tab never lands mid-code. */
+	function toEnd(e: Event & { currentTarget: HTMLInputElement }) {
+		const n = e.currentTarget.value.length;
+		e.currentTarget.setSelectionRange(n, n);
+	}
 </script>
 
 <div class="field">
@@ -31,11 +36,14 @@
 			{id}
 			{value}
 			oninput={input}
-			onfocus={() => (focused = true)}
+			onfocus={(e) => {
+				focused = true;
+				toEnd(e);
+			}}
+			onclick={toEnd}
 			onblur={() => (focused = false)}
 			inputmode="numeric"
 			autocomplete="one-time-code"
-			maxlength="7"
 			spellcheck="false"
 			aria-describedby={describedby}
 			aria-invalid={invalid ? 'true' : undefined}
@@ -56,10 +64,13 @@
 		display: flex;
 		justify-content: center;
 		gap: 0.75rem;
+		max-width: 100%;
 	}
 	.grp {
 		display: flex;
 		gap: 0.375rem;
+		flex: 0 1 auto;
+		min-width: 0;
 	}
 	/* The real input covers the cells and is invisible; 16 px keeps iOS from zooming on focus. The cell draws the focus ring. */
 	.otp input {
@@ -78,6 +89,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		flex: 1 1 0;
+		min-width: 0;
+		max-width: 3rem;
 		width: 3rem;
 		height: 3.5rem;
 		border: 1.5px solid var(--field);
@@ -116,7 +130,7 @@
 	}
 	@media (max-width: 22.5rem) {
 		.cell {
-			width: 2.625rem;
+			width: auto;
 			height: 3.25rem;
 			font-size: 1.5rem;
 		}

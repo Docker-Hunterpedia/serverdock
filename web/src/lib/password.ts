@@ -5,7 +5,7 @@ export type Strength = { segments: 0 | 1 | 2 | 3 | 4; word: string; count: numbe
 export function passwordStrength(password: string, username: string): Strength {
 	const count = [...password].length;
 	const segments = count === 0 ? 0 : count < 12 ? 1 : count < 16 ? 2 : count < 20 ? 3 : 4;
-	const word = count === 0 ? '' : count < 12 ? 'Too short' : count < 20 ? 'Good' : 'Strong';
+	const word = count === 0 ? '' : count < 12 ? 'Too short' : count < 20 ? 'Long enough' : 'Longer';
 	const same = username.trim() !== '' && password.toLowerCase() === username.trim().toLowerCase();
 	return {
 		segments: segments as Strength['segments'],

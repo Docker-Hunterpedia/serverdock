@@ -13,7 +13,7 @@ test('words and rules', () => {
 	const s = passwordStrength('sample-pw', 'admin');
 	assert.equal(s.word, 'Too short');
 	assert.deepEqual(s.rules.map((r) => r.met), [false, true]);
-	assert.equal(passwordStrength('a'.repeat(25), 'admin').word, 'Strong');
+	assert.equal(passwordStrength('a'.repeat(25), 'admin').word, 'Longer');
 });
 test('the username as the password is not different', () => {
 	const s = passwordStrength('ADMINADMINADMIN', 'adminadminadmin');

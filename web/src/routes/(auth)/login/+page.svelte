@@ -35,7 +35,10 @@
 	// 403 sign_in_elsewhere: signing in on this address is switched off; the secure address is the way in.
 	let elsewhere: { url?: string } | undefined = $state();
 	const countdown = new Countdown((m) => (status = m));
-	onDestroy(() => countdown.stop());
+	onDestroy(() => {
+		countdown.stop();
+		cancel?.abort(); // leaving the page ends a passkey request that is still waiting
+	});
 	const locked = $derived(busy || countdown.active);
 	function refuse(): boolean {
 		if (countdown.active) status = `Try again in ${humanDuration(countdown.remaining)}.`;
@@ -53,6 +56,7 @@
 
 	async function submit(e: SubmitEvent) {
 		e.preventDefault();
+		pw?.hide(); // never left showing after a press of Sign in, even when the press is refused or rate limited
 		if (refuse()) return;
 		error = null;
 		links = [];
@@ -120,7 +124,10 @@
 		cancelButton?.focus();
 		try {
 			const assertion = await getPasskey(await passkeyBegin(), 'required', ctrl.signal);
+			waiting = false; // answered: Cancel has nothing left to cancel
 			status = 'Signing in…';
+			await tick();
+			passkeyButton?.focus();
 			const r = await passkeyLogin(assertion);
 			flash.notice = r.notice;
 			flash.audit = r.audit;
@@ -130,7 +137,7 @@
 			status = '';
 			waiting = false;
 			if (err instanceof PasskeyCancelled) {
-				status = 'The passkey request was cancelled. Nothing was sent.';
+				status = err.ours ? 'The passkey request was cancelled. Nothing was sent.' : 'The passkey request timed out or was closed. Nothing was sent.';
 				statusIcon = 'info';
 				await tick();
 				passkeyButton?.focus();
@@ -155,14 +162,18 @@
 {#if waiting}
 	<div class="waiting" aria-hidden="true"><StatusIcon name="fingerprint" /></div>
 	<PageHeading>Waiting for your passkey</PageHeading>
-	<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
-	<p class="lede">Follow your browser's prompt. It may ask for a fingerprint, your face, the device's PIN, your phone or a security key.</p>
-	<p class="submit"><button type="button" class="block" bind:this={cancelButton} onclick={cancelPasskey}>Cancel</button></p>
-	<p class="hint center passkey-hint">Nothing is sent until your device answers. The request ends by itself after 2 minutes.</p>
 {:else}
-<PageHeading>Sign in</PageHeading>
+	<PageHeading>Sign in</PageHeading>
+{/if}
 
-{#if elsewhere}
+<!-- One status region for the whole page, never inside the if: a region that is added with its text is often not announced. -->
+<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
+
+{#if waiting}
+	<p class="lede" id="waiting-lede">Follow your browser's prompt. It may ask for a fingerprint, your face, the device's PIN, your phone or a security key.</p>
+	<p class="submit"><button type="button" class="block" bind:this={cancelButton} onclick={cancelPasskey} aria-describedby="waiting-lede">Cancel</button></p>
+	<p class="hint center passkey-hint">Nothing is sent until your device answers. The request ends by itself after 2 minutes.</p>
+{:else if elsewhere}
 	<section class="banner" data-testid="sign-in-elsewhere" aria-labelledby="elsewhere-h">
 		<h2 id="elsewhere-h" tabindex="-1">The panel's secure address</h2>
 		<p>We did not sign you in. Sign in at the panel's secure address.</p>
@@ -170,7 +181,6 @@
 		<p class="hint">Signing in on the IP address is switched off while the secure address works. You can still sign in on this server itself, for example through an SSH tunnel to https://localhost.</p>
 	</section>
 {:else}
-<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
 {#if countdown.active}
 	<div class="banner countdown"><p><StatusIcon name="warn" /> <span>Too many tries. Try again in {countdown.text} (minutes:seconds)</span></p></div>
 {/if}
@@ -191,7 +201,5 @@
 	<summary>Can't sign in?</summary>
 	<p>Ask the server's operator to run <code>serverdock admin reset</code> on the server.</p>
 </details>
-<p class="foot"><span class="host" data-testid="auth-host">{location.host}</span><span aria-hidden="true">·</span><a href={CERT_CHECK_URL} target="_blank" rel="noopener noreferrer">How to check this page is your server</a></p>
+<p class="foot"><span class="host" data-testid="auth-host">{location.host}</span><span aria-hidden="true">·</span><a href={CERT_CHECK_URL} target="_blank" rel="noopener noreferrer">How to check this page is your server (opens GitHub)</a></p>
 {/if}
-{/if}
-

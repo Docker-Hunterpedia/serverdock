@@ -78,7 +78,7 @@
 <style>
 	.codes {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
 		gap: 0.375rem 0.875rem;
 		padding: 0.875rem 0.875rem 0.875rem 2.5rem;
 		margin: 0 0 1rem;

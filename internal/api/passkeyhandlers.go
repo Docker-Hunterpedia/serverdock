@@ -51,6 +51,10 @@ func (a *authAPI) passkeyBegin(w http.ResponseWriter, r *http.Request) {
 	if !a.checkIP(w, r, false) {
 		return
 	}
+	// Every request, answered or refused as busy, counts: a challenge costs a slot for 2 minutes (at most 32 live), so every one counts against the address like a failed
+	// sign-in does; a passkey sign-in that works resets it. No SignInFailed hook: opening the sheet is not a wrong answer.
+	a.Limits.IP64.Fail(limits.ClientIP(r), false)
+	a.Limits.IP48.Fail(limits.ClientIP48(r), false)
 	req, err := a.Auth.PasskeyBeginLogin(rpID, limits.ClientIP(r))
 	if errors.Is(err, auth.ErrPasskeyBusy) {
 		w.Header().Set("Retry-After", "5")

@@ -118,7 +118,7 @@ If the maintainer wants v0.1.0 sooner, batch B alone (sign-in) has the least ove
   - The seven field errors lose the marker (D5).
   - Two comments are updated.
   - One line is logic (D4).
-- **A gate stops "▲" from coming back:** `scripts/no-triangle.test.mjs` fails if "▲" appears anywhere under `web/src`, apart from the server-heading mapping in `domains.ts`.
+- **A gate stops "▲" from coming back:** `scripts/no-triangle.test.mjs` fails if "▲" appears anywhere under `web/src`, apart from the server-heading mapping in `heading.ts`.
 - **Line numbers in the table are from `keep` at the time of writing.** Plan 0020 will move them, so the implementer matches by content and text, not by line number. Lines that 0020 deletes need no change. Lines that 0020 adds with "▲" follow the same rules, and the gate catches any that are missed.
 
 ### D4. Server headings and the DNS note (batch A)
@@ -256,7 +256,7 @@ If the maintainer wants v0.1.0 sooner, batch B alone (sign-in) has the least ove
 ### D12. The `invalid_credentials` message (batch B, Go)
 
 - `internal/api/authhandlers.go:458` changes to: "Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run serverdock admin reset."
-- The response stays identical for an unknown user and a wrong password: same status, code, body and timing path. The Go test asserts both bodies are byte-equal and contain no backtick.
+- The response stays identical for an unknown user and a wrong password: same status, code and body (timing is not claimed or tested). The Go test asserts both bodies are byte-equal and contain no backtick.
 - `setup.spec.ts` and any Go test that matches the old text are updated. CHANGELOG notes the wording change.
 
 ### API, RPC and message summary
@@ -289,7 +289,7 @@ There are no agent and control-plane messages and no data-model changes.
   - It is still plain text, rendered as text by the client.
 - **Passkey Cancel (D9):**
   - It is client-only. `abort()` ends the browser ceremony, and nothing is sent.
-  - The server challenge stays in memory until it is used or expires (2 minutes, at most 64 live, ADR 0020 D5). Cancel doesn't free a slot, and doesn't make begin/cancel loops any cheaper than today's begin/close loops.
+  - The server challenge stays in memory until it is used or expires (2 minutes, at most 32 live (`maxLiveChallenges`), ADR 0020 D5). Cancel doesn't free a slot, and doesn't make begin/cancel loops any cheaper than today's begin/close loops.
   - The security reviewer confirms that the existing limit on `passkey/begin` covers repeated begin and cancel, and that an aborted assertion can never be completed later, because the client discards the promise.
 - **The panel step in setup (D11):**
   - It runs after `setup.complete` with the new session and CSRF token. It uses the existing Sensitive `panel.set` (fresh two-factor, audited intent first) and the rate-limited `domains.check`. There is no setup-only bypass, and a stale window falls back to the step-up dialog.

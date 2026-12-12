@@ -48,7 +48,7 @@
 	let tokenEl: HTMLInputElement | undefined = $state();
 	const countdown = new Countdown((m) => (status = m));
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(`to set ${panelDomain.trim().toLowerCase()} as the panel address`, 'Use this domain'));
+		setStepUpHandler(() => stepUp?.ask(`to set ${panelDomain.trim().toLowerCase()} as the panel address`, 'Use this domain') ?? Promise.resolve(false));
 		if (data.loadError) error = data.loadError; // the page's one assertive region
 	});
 	onDestroy(() => {
@@ -349,7 +349,7 @@
 			{#each [1, 2, 3, 4] as n (n)}<i class:on={strength.segments >= n}></i>{/each}
 		</div>
 		<p class="hint" id="pw-strength">{#if strength.count}<b>{strength.word}:</b> {strength.count} {strength.count === 1 ? 'character' : 'characters'}.{' '}{/if}A few ordinary words work well.</p>
-		<ul class="rules" id="pw-rules" aria-label="Password rules">
+		<ul class="rules" role="list" id="pw-rules" aria-label="Password rules">
 			{#each strength.rules as r (r.text)}
 				<li class:met={r.met}>
 					{#if r.met}<StatusIcon name="ok" />{:else}<span class="g" aria-hidden="true">○</span>{/if}
@@ -430,12 +430,16 @@
 		</div>
 	</form>
 {:else if stage === 'done'}
-	<ul class="summary" aria-label="What was set up">
+	<ul class="summary" role="list" aria-label="What was set up">
 		<li><span class="st"><StatusIcon name="ok" /> Done</span><span>Admin account <b>{username}</b></span></li>
 		<li><span class="st"><StatusIcon name="ok" /> Done</span><span>Two-factor with an authenticator app</span></li>
-		<li><span class="st"><StatusIcon name="ok" /> Done</span><span>{recoveryCount} recovery codes saved</span></li>
+		{#if recoveryCount > 0}
+			<li><span class="st"><StatusIcon name="ok" /> Done</span><span>{recoveryCount} recovery codes saved</span></li>
+		{:else}
+			<li><span class="st"><StatusIcon name="error" /> Problem</span><span>No recovery codes were shown<small>Make new ones in Settings › Security before you rely on this account.</small></span></li>
+		{/if}
 		{#if saved}
-			<li><span class="st"><span aria-hidden="true">…</span> Waiting</span><span>Panel domain <b>{saved}</b><small>Getting a certificate. The IP address keeps working until it arrives.</small></span></li>
+			<li><span class="st"><span aria-hidden="true">…</span> Waiting</span><span>Panel domain <b>{saved}</b><small>Getting a certificate. The IP address keeps working until it arrives. Check progress in Settings › Panel.</small></span></li>
 		{:else}
 			<li><span class="st"><span aria-hidden="true">○</span> Skipped</span><span>Panel domain<small>Not set. Set it later in Settings › Panel.</small></span></li>
 		{/if}

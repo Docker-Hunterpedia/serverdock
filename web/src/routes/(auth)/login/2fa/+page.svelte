@@ -61,6 +61,7 @@
 		clearTimeout(warnTimer);
 		clearTimeout(endTimer);
 		countdown.stop();
+		cancel?.abort();
 	});
 	async function expire() {
 		expired = true;
@@ -110,7 +111,10 @@
 		cancelButton?.focus();
 		try {
 			const assertion = await getPasskey(await twoFactorPasskeyBegin(), 'preferred', ctrl.signal);
+			waiting = false;
 			status = 'Checking…';
+			await tick();
+			passkeyButton?.focus();
 			const r = await twoFactor({ passkey: assertion });
 			flash.notice = r.notice;
 			flash.audit = r.audit;
@@ -120,7 +124,7 @@
 			status = '';
 			waiting = false;
 			if (err instanceof PasskeyCancelled) {
-				status = 'The passkey request was cancelled. Nothing was sent.';
+				status = err.ours ? 'The passkey request was cancelled. Nothing was sent.' : 'The passkey request timed out or was closed. Nothing was sent.';
 				statusIcon = 'info';
 				await tick();
 				passkeyButton?.focus();
@@ -209,19 +213,22 @@
 {#if waiting}
 	<div class="waiting" aria-hidden="true"><StatusIcon name="fingerprint" /></div>
 	<PageHeading>Waiting for your passkey</PageHeading>
-	<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
-	<p class="lede">Follow your browser's prompt. It may ask for a fingerprint, your face, the device's PIN, your phone or a security key.</p>
-	<p class="submit"><button type="button" class="block" bind:this={cancelButton} onclick={cancelPasskey}>Cancel</button></p>
+{:else}
+	<PageHeading>Two-factor sign-in</PageHeading>
+	<p class="lede">
+		{#if flow.username}Signing in as <strong>{flow.username}</strong>. {/if}
+		{#if flow.pendingUntil > 0}You have 5 minutes to finish this step.{:else}This step is time-limited. If it runs out you will be asked to sign in again.{/if}
+	</p>
+{/if}
+
+<!-- One status region for the whole page, never inside the if. -->
+<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
+
+{#if waiting}
+	<p class="lede" id="waiting-lede">Follow your browser's prompt. It may ask for a fingerprint, your face, the device's PIN, your phone or a security key.</p>
+	<p class="submit"><button type="button" class="block" bind:this={cancelButton} onclick={cancelPasskey} aria-describedby="waiting-lede">Cancel</button></p>
 	<p class="hint center passkey-hint">Nothing is sent until your device answers. The request ends by itself after 2 minutes.</p>
 {:else}
-<PageHeading>Two-factor sign-in</PageHeading>
-
-<p class="lede">
-	{#if flow.username}Signing in as <strong>{flow.username}</strong>. {/if}
-	{#if flow.pendingUntil > 0}You have 5 minutes to finish this step.{:else}This step is time-limited. If it runs out you will be asked to sign in again.{/if}
-</p>
-
-<Alerts bind:this={alerts} {error} {links} {status} {statusIcon} />
 {#if countdown.active}
 	<div class="banner countdown"><p><StatusIcon name="warn" /> <span>Too many tries. Try again in {countdown.text} (minutes:seconds)</span></p></div>
 {/if}
