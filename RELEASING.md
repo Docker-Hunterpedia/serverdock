@@ -178,7 +178,7 @@ Every "not released yet" notice in the README, the docs and the website hangs on
 
 **The CHANGELOG.** A tag needs its own `## v<version>` section on the tagged commit:
 - for `v0.1.0-rc.1`, add `## v0.1.0-rc.1 — <date>` with a short note ("Release candidate for v0.1.0, for the rehearsal; not for production. Everything under Unreleased below is in it.") above `## Unreleased`;
-- for `v0.1.0`, turn `## Unreleased` into `## v0.1.0 — <date>` with a short top part (what you get, breaking changes, known limits, the two key ids), and add a new empty `## Unreleased` above it after the tag. Gate 14 refuses a `## v0.1.0` heading while `release` is still `null`, so this heading and the flip go in together.
+- for `v0.1.0`, turn `## Unreleased` into `## v0.1.0 — <date>` with a short top part (what you get, breaking changes, known limits, the two key ids), and add a new empty `## Unreleased` above it after the tag. Gate 14 allows that one `## v0.1.0` section while `release` is still `null` (the tag needs it on main before the flip), and refuses a second.
 
 ## Bumping the build image
 

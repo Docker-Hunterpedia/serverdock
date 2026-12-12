@@ -2,11 +2,23 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## v0.1.0-rc.1 — 2026-12-12
+## v0.1.0 — 2026-12-12
 
-Release candidate for v0.1.0, for the rehearsal; not for production. Everything under Unreleased below is in it.
+The first release: ServerDock for one server (Phase 1, "Solo on one server").
 
-## Unreleased
+**What you get.** A one-command install on Debian 12 or 13 and Ubuntu 22.04, 24.04 or 26.04 (amd64 and arm64). After it, a web panel to deploy apps from a Docker image, a git repository or a Compose file; databases with scheduled backups; domains with automatic HTTPS; passkeys and two-factor sign-in; ShieldDock alerts; an encrypted daily backup of ServerDock's own state; signed self-updates; an API and an MCP server. On the rehearsal server it used about 56–64 MiB of memory and close to 0 % CPU.
+
+**Breaking changes.** None: this is the first release. An install of `v0.1.0-rc.1` upgrades with `sudo serverdock upgrade`.
+
+**Known limits.**
+- One server only; more servers are Phase 2 on the roadmap.
+- No browser terminal yet: open a shell with `docker exec` over SSH (the panel shows the command).
+- Other systemd distributions are refused unless you pass `--skip-check os` (untested).
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
+### status and bench: jobs scheduled for later
+- `serverdock status` counts a queued job whose time has not come (the daily housekeeping) as **scheduled**, not queued (`jobs.scheduled` in the JSON), and `serverdock bench` no longer calls an idle server busy because of it. Found in the rc rehearsal.
 
 ### Settings home and stored certificates (plan 0027, ADR 0026)
 - **Settings is a home page.** `/settings` shows 12 cards in four groups (Account and security, Server and network, Apps and builds, Backups and maintenance), each with a one-line status from one new session-only read, `settings.summary` (counts and dates from stored values; no network, Docker or agent call; no secret opened; a section that cannot be read says "Status unavailable" and the others still answer). The second sidebar is gone: every section page has a breadcrumb back to the home, and the main sidebar keeps one Settings item.
@@ -254,3 +266,7 @@ Release candidate for v0.1.0, for the rehearsal; not for production. Everything 
 - ADRs 0001–0006 (AGPL-3.0, Go, outbound agent, embedded Caddy, SvelteKit, MCP-first AI); ADR 0007 accepted (no telemetry).
 - Roadmap phase chart (`docs/diagrams/`).
 - Claude Code agent team (`.claude/agents/`).
+
+## v0.1.0-rc.1 — 2026-12-12
+
+Release candidate for v0.1.0, for the rehearsal; not for production. It had everything in v0.1.0 above except the status and bench fix for jobs scheduled for later.
