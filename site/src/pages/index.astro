@@ -3,7 +3,7 @@ import Base from '../layouts/Base.astro';
 import Screen from '../components/Screen.astro';
 import { IDLE_RAM_MB, INSTALL_CMD, REPO } from '../config';
 import { getScreen } from '../lib/screens';
-import { STATUS } from '../lib/status';
+import { RELEASE, STATUS } from '../lib/status';
 
 // The home page of the approved 2026-12-12 design (docs/design/rebrand/Main.dc.html). No client JavaScript: the site's
 // Content-Security-Policy is script-src 'none', so the install command is text to select, not a Copy button.
@@ -38,11 +38,11 @@ const features = [
 ];
 ---
 
-<Base bare title="Home" description="ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. Pre-release: no release is published yet." path="/">
+<Base bare title="Home" description={RELEASE ? `ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. v${RELEASE.version} installs with one command.` : "ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. Pre-release: no release is published yet."} path="/">
 	<div class="hm">
 		<section class="hm-hero">
 			<div class="hm-in">
-				<p class="pill-status"><span class="dot-lime" aria-hidden="true"></span>Pre-release · open source · AGPL-3.0</p>
+				<p class="pill-status"><span class="dot-lime" aria-hidden="true"></span>{RELEASE ? `v${RELEASE.version}` : 'Pre-release'} · open source · AGPL-3.0</p>
 				<h1>Your own PaaS, on the server <span class="hm-accent">you already pay for.</span></h1>
 				<p class="lead">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and one-click rollback. A self-hosted alternative to Heroku, Render and Railway that idles at about {IDLE_RAM_MB}&nbsp;MB in our CI benchmark.</p>
 				<div class="cta">
@@ -53,7 +53,7 @@ const features = [
 					<span class="hm-prompt" aria-hidden="true">$</span>
 					<div class="hm-cmd" role="region" aria-label="Install command" tabindex="0"><code>{INSTALL}</code></div>
 				</div>
-				<p class="hm-note">Click the command to select it, then copy it. No release is published yet: it works once the first release is out (milestone {early.id}: {early.title}).</p>
+				<p class="hm-note">Click the command to select it, then copy it.{RELEASE ? <> It installs v{RELEASE.version}, the latest signed release.</> : <span data-release="pre"> No release is published yet: it works once the first release is out (milestone {early.id}: {early.title}).</span>}</p>
 			</div>
 		</section>
 

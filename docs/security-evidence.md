@@ -113,7 +113,7 @@ What plan 0007 adds (branch `p1-m5`, merge pending; ADR 0021). **For `security` 
 | **GitHub App** | Manifest flow with a one-time, hashed, 10-minute state compared in constant time; push events only; installation tokens asked per use with the narrowest permission | `TestManifestFlowSealsTheSecrets`, `TestInstallationTokenAndStatus`, `TestJWT` |
 ## M7a surface (as built, with the tests that pin it)
 
-What plan 0009 adds. Not released: the release gates of plan 0009 step 16 are open.
+What plan 0009 adds. Released in v0.1.0 (2026-12-12).
 
 | Surface | Rule | Tests |
 |---|---|---|

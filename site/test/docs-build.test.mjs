@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { DOC_PATTERNS, ROOT_ROUTES } from '../src/docs.config.ts';
 import { REPO_ROOT, expandPatterns, expectedDocSlugs, routeFor } from '../src/lib/docs.mjs';
 import { gateDocsRoutes, gateLinks, gateNoInlineCode, runGates } from '../scripts/gates.mjs';
+const status = JSON.parse(readFileSync(new URL('../src/data/status.json', import.meta.url), 'utf8'));
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 let out;
@@ -295,7 +296,7 @@ test('review fixes: roadmap duplicate is canonical to /roadmap/, GitHub links sh
 	assert.match(rm, /or pinch to zoom\./);
 	assert.match(read(join(out, 'security/index.html')), /The contact details are also in <a href="\/\.well-known\/security\.txt">security\.txt<\/a>\./);
 	const road = read(join(out, 'roadmap/index.html'));
-	assert.match(road, /name="description" content="[^"]*no release is published yet, so there is no install script to run/);
+	assert.match(road, status.release ? /name="description" content="[^"]*v\d+\.\d+\.\d+ is published/ : /name="description" content="[^"]*no release is published yet, so there is no install script to run/);
 	assert.match(road, /<ol class="milestones" role="list">/);
 	assert.deepEqual(readdirSync(join(out, 'docs-assets/diagrams')), ['roadmap-phases.svg']);
 });
