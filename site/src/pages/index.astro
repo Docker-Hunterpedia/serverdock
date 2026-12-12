@@ -58,7 +58,7 @@ const features = [
 		</section>
 
 		<section class="hm-in hm-shot" aria-label="The ServerDock Overview">
-			<Screen screen={hero} eager frame="window" path="panel.example.com" sizes="(min-width: 75rem) 72rem, 100vw" fullLink={false} />
+			<Screen screen={hero} eager frame="window" path="panel.example.com" sizes="(min-width: 75rem) 72rem, 100vw" fullLink={false} zoom />
 		</section>
 
 		<section class="hm-band hm-how" aria-labelledby="how">
@@ -96,7 +96,7 @@ const features = [
 			<div class="hm-in">
 				<h2 id="see">See it before you install it</h2>
 				<div class="hm-strip">
-					{strip.map((s) => <Screen screen={s.screen} theme={s.theme} label={s.label} widths={[800]} sizes="(min-width: 75rem) 24rem, (min-width: 48rem) 33vw, 100vw" fullLink={false} />)}
+					{strip.map((s) => <Screen screen={s.screen} theme={s.theme} label={s.label} widths={[800]} sizes="(min-width: 75rem) 24rem, (min-width: 48rem) 33vw, 100vw" fullLink={false} zoom />)}
 				</div>
 			</div>
 		</section>

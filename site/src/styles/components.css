@@ -536,3 +536,7 @@ main h2 { font-size: clamp(1.625rem, 1.2rem + 1.6vw, 2.25rem); }
 	.fl-sd::before, .fl-server::before { content: "\2193" / ""; position: absolute; inset-block-start: -2rem; inset-inline: 0; text-align: center; color: var(--muted); font-size: 1.5rem; line-height: 1.5rem; }
 }
 @media (forced-colors: active) { .fl-box, .fl-server, .fl-server li { border-color: CanvasText; } .fl-sd { border-color: ButtonText; } .fl-conn { stroke: CanvasText; } .fl-ico { stroke: CanvasText; } .fl-dot { border-color: CanvasText; } }
+
+/* A screenshot that opens its full-size file (Home). The frame keeps its border; the focus ring sits inside it. */
+.screen-zoom { display: block; cursor: zoom-in; }
+.screen-zoom:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
