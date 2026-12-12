@@ -1,14 +1,14 @@
 {
   "overview": {
-    "alt": "ServerDock's Overview of the server demo-server: a Needs attention card names demo/worker, This server shows memory, disk and Docker 29.7.2 with 2 of 3 services running, Server checks are all OK, and the Services card starts with web, api and worker.",
-    "shows": "The Overview page: the server's facts, its checks, the services and what happened lately."
+    "alt": "ServerDock's Overview of the server demo-server, with the sidebar: a Getting started checklist with 2 of 5 steps done, four usage rings (CPU 12%, memory 48%, disk 41%, swap 20%), and a row of facts: 2 of 3 services running, no databases, Docker 29.7.2, HTTPS with a self-signed certificate, and 3 days of uptime.",
+    "shows": "The Overview page: the getting-started checklist, the server's CPU, memory, disk and swap use, and its key facts."
   },
   "deploy-live": {
     "alt": "Deploy #7 of demo/api in ServerDock: Pull the image, Checks and Start the new version are done, Health check is running, and the four stages from Switch traffic on are waiting.",
     "shows": "A deploy in progress: deploy #7 of the demo service api."
   },
   "services": {
-    "alt": "ServerDock's Services page for project demo: web is Running, api is Running with deploy #7 running, and worker is Unknown.",
+    "alt": "ServerDock's Services page for project demo, with the sidebar: web is Running, api is Running with deploy #7 in progress, and worker is Unknown; filters above the list count 1 needing attention and 1 deploying.",
     "shows": "The services page of the demo project, with one service in an unknown state."
   },
   "service-detail": {

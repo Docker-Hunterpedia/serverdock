@@ -323,6 +323,7 @@ export const SCREEN_ROUTES = [
 	'(shell)/services/[project]/[name]/(service)',
 	'(shell)/services/new',
 	'(shell)/docker/containers',
+	'(shell)/shield',
 	'(auth)/login',
 ];
 /** The last sentence of every screenshot caption. */
