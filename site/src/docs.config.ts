@@ -15,6 +15,7 @@ export const DOC_PATTERNS = [
 	'docs/features.md',
 	'docs/architecture.md',
 	'docs/install.md',
+	'docs/guides/first-deploy.md',
 	'docs/roadmap.md',
 	'docs/security.md',
 	'docs/security-evidence.md',

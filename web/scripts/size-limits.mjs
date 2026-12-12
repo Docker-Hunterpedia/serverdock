@@ -94,6 +94,8 @@ export const JS_TRACKS = {
 	signInSetupIcons: 7_800,
 	// Plan 0026 (small items): the DNS provider help link and the "Gone from the bucket" row, measured +438 B on the merged build (289,334 B -> 289,772 B), rounded up to 500 B (100 B steps); approved by the maintainer 2026-12-12.
 	smallItems: 500,
+	// Rebrand (2026-12-12, colour tokens): one Badge class for the Running dot, measured about +100 B (297.5 -> 297.6 KB gzip); approved by the maintainer 2026-12-12.
+	rebrand: 100,
 	// Plan 0027 (Settings home, section pages, dialogs, stored certificates): measured +23,695 B JS against a fresh build of the
 	// parent commit (297,647 B -> 321,342 B), rounded up to 23,700 B (100 B steps). The plan approved about +15 KB, so this is
 	// 8.7 KB over; the maintainer approved the 23.7 KB on 2026-12-12 (the 350 KB ceiling still holds). CSS: +2,847 B

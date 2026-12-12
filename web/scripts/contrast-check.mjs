@@ -37,9 +37,9 @@ export const PAIRS = [
 	['field', 'surface-soft', UI, 'field border on surface-soft'],
 	['field', 'surface-2', UI, 'field border on surface-2'],
 	['field', 'bg', UI, 'field border on bg'],
-	['focus', 'surface', UI, 'focus ring on surface'],
-	['focus', 'bg', UI, 'focus ring on bg'],
-	['accent', 'bg', UI, 'primary button on bg'],
+	// The lime fill is not a boundary the control depends on: its dark label (above, 4.5:1) names it. The marks drawn in the accent are checked.
+	...SURFACES.map((bg) => ['accent-mark', bg, UI, `ring arc, Running dot, nav marker and meter on ${bg}`]),
+	...SURFACES.map((bg) => ['focus', bg, UI, `focus ring on ${bg}`]),
 	// The status tones (plan 0025 D1): red is also text (field errors); all four are icons and borders at 3:1.
 	...SURFACES.map((bg) => ['red', bg, TEXT, `red text (field errors) on ${bg}`]),
 	...['red', 'amber', 'info', 'ok'].flatMap((fg) => SURFACES.map((bg) => [fg, bg, UI, `${fg} icon and border on ${bg}`]))

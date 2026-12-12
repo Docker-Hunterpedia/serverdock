@@ -1,6 +1,10 @@
 # Install, update and recover ServerDock
 
+<!-- release-switch:pre -->
 > **Not released yet.** No signed release exists, so nothing on this page can be run yet. The commands describe how the first release (v0.1.0, plan 0009) and the self-update (plan 0010) work as built. This notice goes away when v0.1.0 is published.
+<!-- /release-switch:pre -->
+
+The short version is on the install page: <https://serverdock.oday-bakkour.com/install/>. This page is the full reference.
 
 ServerDock is early software (pre-1.0). Use it only for apps whose data is disposable or backed up elsewhere, until app-data backups arrive (M6).
 
@@ -15,7 +19,7 @@ ServerDock is early software (pre-1.0). Use it only for apps whose data is dispo
 | Ports | 80 and 443 free |
 | Memory | 1 GB is the target host size; ServerDock itself uses about 50 to 60 MB |
 
-## Install
+## Install in one command
 
 One command, as root, on a fresh server:
 
@@ -54,7 +58,7 @@ See [architecture.md, Install shape](architecture.md#install-shape-m7a) for the 
 
 ### First run
 
-Open `https://SERVER-IP/` (a self-signed certificate: compare its fingerprint with the one in `journalctl -u serverdock`). The setup token is in `/var/lib/serverdock/setup-token` (read it with `sudo cat`); it is never printed. Create the admin, scan the authenticator code, and keep the recovery codes.
+Open `https://SERVER-IP/setup` (a self-signed certificate: compare its fingerprint with the one in `journalctl -u serverdock`). The setup token is in `/var/lib/serverdock/setup-token` (read it with `sudo cat`); it is never printed. Create the admin, scan the authenticator code, and keep the recovery codes.
 
 ### The panel domain
 
@@ -99,7 +103,7 @@ The passphrase is read from the terminal (or the first line of standard input). 
 
 ## Update
 
-Once ServerDock 0.2 or later is installed it updates itself: open Settings > Backups and updates and choose **Update now** (it asks for a fresh two-factor code). The daily update check (on by default, one download of the signed release manifest; turn it off on the same page) shows when a release is available. `sudo serverdock update` on the server prints the update state and where to start one.
+ServerDock updates itself from v0.1.0 on: open Settings > Backups and updates and choose **Update now** (it asks for a fresh two-factor code). The daily update check (on by default, one download of the signed release manifest; turn it off on the same page) shows when a release is available. `sudo serverdock update` on the server prints the update state and where to start one.
 
 What an update does:
 
@@ -111,8 +115,6 @@ What an update does:
 Apps keep running during an update; the proxy and the panel are away for a few seconds.
 
 **Stored certificates (plan 0027).** The first start after this upgrade moves every certificate you uploaded for a domain into a stored certificate named after the domain (a clash becomes `-2`, `-3`), seals its key again under the new id and checks that it opens, all in one step; the log says "moved uploaded certificates into stored certificates" and Recent activity records it. Your domains keep serving the same certificate. The old `domain_certificates` rows are kept until the proxy has accepted every moved certificate, then dropped, so a failed first start loses nothing. The upgrade is one-way: to go back to an earlier version restore the state archive made before it. `domains.set_certificate` no longer exists; use `certificates.add` then `domains.use_certificate`.
-
-**From 0.1 (M7a) to the first self-updating release**, update once the old way: `sudo serverdock upgrade`. That also rewrites the unit with what the self-update needs.
 
 Updating an install that cannot update itself, or repairing a working install: `sudo serverdock upgrade` (`--reinstall` to repair with the same version). `install.sh --reinstall` is only for an install whose binary is missing or fails the wrapper's check.
 

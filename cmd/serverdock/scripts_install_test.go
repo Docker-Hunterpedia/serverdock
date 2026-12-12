@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -677,7 +678,7 @@ func TestScriptDockerOfferDefaultsNo(t *testing.T) {
 			answer("yes", "y\\n")).run(t, img)
 		wantRefused(t, r, "notty", "--install-docker", "Nothing was installed")
 		for _, n := range []string{"empty", "no", "other"} {
-			if r.status(n) == 0 || !strings.Contains(r.text(n), "Install Docker Engine") {
+			if r.status(n) == 0 || !strings.Contains(r.text(n), "Install Docker Engine now from Docker's own apt repository (usually 1 to 2 minutes)?") {
 				t.Errorf("%s: the offer must be shown and declined: %d %s", n, r.status(n), r.text(n))
 			}
 		}
@@ -960,7 +961,7 @@ func TestScriptCompleteMessagePointsToTheSetupTokenFile(t *testing.T) {
 		if strings.Contains(r.text("without"), "setup-token") {
 			t.Errorf("no token file, so no hint: %s", r.text("without"))
 		}
-		wantRefused(t, r, "with", "is installed and complete", "sudo cat /var/lib/serverdock/setup-token", "docs/install.md")
+		wantRefused(t, r, "with", "is installed and complete", "sudo cat /var/lib/serverdock/setup-token", "https://serverdock.oday-bakkour.com/install/")
 		if strings.Contains(r.text("with"), "SECRET-TOKEN-VALUE") {
 			t.Error("the setup token was printed")
 		}
@@ -993,6 +994,48 @@ func TestScriptReadsTheRetiredFileLikeTheWrapper(t *testing.T) {
 			if r.status(n) != 0 {
 				t.Errorf("%s: the key is not retired and must verify: %s", n, r.text(n))
 			}
+		}
+	})
+}
+
+// --help needs no root, no stamped keys and no network: it prints fixed text and exits 0
+// (plan 0024 F5). It runs the repository's own unstamped script on this machine.
+func TestScriptHelpNeedsNothing(t *testing.T) {
+	for _, flag := range []string{"--help", "-h"} {
+		cmd := exec.Command("sh", "../../build/install.sh", flag)
+		cmd.Env = []string{}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", flag, err, out)
+		}
+		for _, want := range []string{"--install-docker", "--skip-check NAME", "https://serverdock.oday-bakkour.com/install/", "sudo sh -s -- [options]"} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("%s: the usage lacks %q:\n%s", flag, want, out)
+			}
+		}
+	}
+	// An unknown option beside --help is still refused.
+	cmd := exec.Command("sh", "../../build/install.sh", "--help", "--frobnicate")
+	cmd.Env = []string{}
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "unknown option") {
+		t.Errorf("--help with an unknown option must be refused: %v\n%s", err, out)
+	}
+}
+
+// The download line gives the size in MB, not a raw byte count (plan 0024 F4), and --help
+// in the stamped script downloads nothing.
+func TestScriptSizeInMBAndHelpDownloadsNothing(t *testing.T) {
+	forEachImage(t, func(t *testing.T, img string) {
+		srv := newRelServer(t, newTestRelease(t, releaseOpts{}))
+		r := srv.scenario(srv.step("help", "--help")).run(t, img)
+		if r.status("help") != 0 || !strings.Contains(r.text("help"), "--install-docker") || len(srv.requests()) != 0 {
+			t.Errorf("--help: status %d, requests %v\n%s", r.status("help"), srv.requests(), r.text("help"))
+		}
+		// A new server: one release server serves one scenario.
+		srv = newRelServer(t, newTestRelease(t, releaseOpts{}))
+		r = srv.scenario(srv.step("ok")).run(t, img)
+		if !regexp.MustCompile(`Downloading serverdock-linux-[a-z0-9]+ \([0-9]+\.[0-9] MB\)`).MatchString(r.text("ok")) {
+			t.Errorf("the download line should give the size in MB:\n%s", r.text("ok"))
 		}
 	})
 }

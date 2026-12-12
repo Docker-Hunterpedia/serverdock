@@ -1,6 +1,8 @@
 # Contributing to ServerDock
 
+<!-- release-switch:pre -->
 Thanks for your interest. ServerDock is **pre-release, in Phase 1**: deploying from an image is built and tested, and there is no install script yet. See the [roadmap](docs/roadmap.md).
+<!-- /release-switch:pre -->
 
 ## Before you start
 
@@ -60,7 +62,9 @@ The maintainer ticks these in the release pull request. CI cannot do them.
 The release itself is run from [RELEASING.md](RELEASING.md). These gates are read before `v0.1.0` and recorded in the release pull request; a failed gate blocks the release, and its fix is its own reviewed change and a new release candidate.
 
 - [ ] **Release candidate through the whole pipeline.** `v0.1.0-rc.1` was tagged locally (signed), rebuilt from that clone, `make release-verify` said OK, the manifest was signed, `release-preflight.yml` was green on amd64 and arm64, it was published as a pre-release, and `release-check.yml` was green.
-- [ ] **Fresh installs recorded** on fresh VMs (Debian 12 with Docker through the offer, Debian 13, Ubuntu 22.04, 24.04 and 26.04, one arm64), each pair in `docs/research/07-phase1-vps-bench.md`'s "Install evidence" table.
+- [ ] **Fresh installs recorded** on fresh VMs (Debian 12 with Docker through the offer, Debian 13, Ubuntu 22.04, 24.04 and 26.04, one arm64), each pair in `docs/research/09-phase1-vps-bench.md`'s "Install evidence" table.
+- [ ] **Rehearsal from the install page:** a fresh 1 GB VPS installed with the rc command, then the "first ten minutes" steps followed word for word from `/install/`, each timed (plan 0024 D10).
+- [ ] **The release switch:** the flip pull request (RELEASING.md step 7) is merged only after `release-check.yml` is green on the published release.
 - [ ] **An update recorded** (`rc.1` to `rc.2` with `serverdock upgrade`) with an administrator, an app and a domain.
 - [ ] **The M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains).
 - [ ] **The VPS bench:** the full `bench/run.sh`, `serverdock bench` on the systemd install, the cut-down loaded run with its issuer named, the host facts.

@@ -2,7 +2,11 @@ import status from '../data/status.json';
 
 /** done: closed. built: built and merged, but its reviews or real-host checks are still open. next: not built yet. */
 export interface Milestone { id: string; title: string; state: 'done' | 'built' | 'next'; }
-export const STATUS = status as typeof status & { milestones: Milestone[] };
+/** A published release. null until v0.1.0 is published: every "not released" notice on the site hangs on it (plan 0024 D7). */
+export interface Release { version: string; date: string; key_ids: string[]; tested?: { os: string; arch: string }[]; minutes_to_panel?: number; }
+export const STATUS = status as Omit<typeof status, 'release'> & { milestones: Milestone[]; release: Release | null };
+export const RELEASE: Release | null = STATUS.release;
+export const RELEASED = RELEASE !== null;
 export const DONE = STATUS.milestones.filter((m) => m.state === 'done');
 export const BUILT = STATUS.milestones.filter((m) => m.state === 'built');
 export const NEXT = STATUS.milestones.filter((m) => m.state === 'next');

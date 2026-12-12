@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
@@ -322,6 +323,9 @@ func (e *installEnv) printSuccess(ctx context.Context, pl plan, tgt target) {
 	switch pl.Case {
 	case caseFresh:
 		e.say("ServerDock %s is installed and running.", tgt.Version)
+		if !e.started.IsZero() {
+			e.say("%s", elapsedLine(e.now().Sub(e.started)))
+		}
 		e.firstRun()
 	case caseRepair:
 		e.say("ServerDock %s is repaired and running.", tgt.Version)
@@ -420,7 +424,7 @@ func (e *installEnv) completeFirstRunPointer() {
 	e.say("")
 	e.say("The first sign-in may not be done yet: the setup token is in a file, and is not printed here:")
 	e.say("  sudo cat %s/%s", instData, setupTokenFile)
-	e.say("It lasts one hour; a restart writes a new one while no administrator exists. The first-run steps (the SSH tunnel, the panel's fingerprint) are in docs/install.md, under First run.")
+	e.say("It lasts one hour; a restart writes a new one while no administrator exists. The first-run steps (the SSH tunnel, the panel's fingerprint) are at %s", installPageURL)
 }
 
 // firstRun is what a person needs after a fresh install. It never contains the setup
@@ -431,7 +435,8 @@ func (e *installEnv) firstRun() {
 	e.say("  Safest: an SSH tunnel from your own computer:")
 	e.say("    ssh -L 8443:127.0.0.1:443 you@this-server")
 	e.say("  then open https://localhost:8443/setup")
-	if urls := e.panelURLs(); len(urls) > 0 {
+	urls := e.panelURLs()
+	if len(urls) > 0 {
 		e.say("  Or on this server's own public address:")
 		for _, u := range urls {
 			e.say("    %s", u)
@@ -453,9 +458,36 @@ func (e *installEnv) firstRun() {
 	e.say("")
 	e.say("To give the panel a domain: point an A or AAAA record at this server, keep ports 80 and 443 open, then use Settings > Panel address after you sign in.")
 	e.say("")
-	e.say("Early use: keep apps whose data is disposable or backed up elsewhere, because ServerDock has no backups of its own state yet.")
-	e.say("Copy DATA off the server before each update, check free space with df -h, and prune old images by hand with care for rollback images.")
-	e.say("More: docs/install.md")
+	e.say("Back up: set a backup passphrase in Settings > Backups and updates, and ServerDock backs up its own state every day. Database backups need an S3 target (Settings > Backups).")
+	e.say("Early use: keep apps whose data is disposable or backed up elsewhere until your backups are set.")
+	e.say("More: %s", installPageURL)
+	e.say("")
+	e.say("Next:")
+	if len(urls) > 0 {
+		e.say("  1. Open %s (or the tunnel address above)", urls[0])
+	} else {
+		e.say("  1. Open https://<your server's public address>/setup (or the tunnel address above)")
+	}
+	e.say("  2. Paste the setup token: sudo cat %s/setup-token (valid for one hour)", instData)
+	e.say("  3. Check that the browser's certificate fingerprint matches the one above")
+}
+
+// installPageURL is the page a person can open from anywhere; a repository path is no use
+// on a server's terminal.
+const installPageURL = "https://serverdock.oday-bakkour.com/install/"
+
+// elapsedLine says how long a fresh install took, rounded down to 10 seconds.
+func elapsedLine(d time.Duration) string {
+	sec := int(d.Seconds()) / 10 * 10
+	switch {
+	case sec < 10:
+		return "Done in under 10 s."
+	case sec < 60:
+		return fmt.Sprintf("Done in %d s.", sec)
+	case sec%60 == 0:
+		return fmt.Sprintf("Done in %d min.", sec/60)
+	}
+	return fmt.Sprintf("Done in %d min %d s.", sec/60, sec%60)
 }
 
 // ---- the staging directory (SEC L7) ----

@@ -244,7 +244,7 @@ test('/roadmap/ carries the status block, #status, the full roadmap and the same
 	const order = [...html.matchAll(/<li><b>(M\d[ab]?)<\/b>/g)].map((m) => m[1]);
 	const status = JSON.parse(read(join(root, 'src/data/status.json')));
 	assert.deepEqual(order, status.milestones.map((m) => m.id));
-	assert.match(html, /Install script<\/dt><dd>Not yet\./);
+	assert.match(html, status.release ? /Release<\/dt><dd>v\d/ : /Release<\/dt><dd data-release="pre">Not published yet\./);
 	assert.match(html, /<h2 id="phase-1--mvp-solo-on-one-server">/);
 	assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
 });

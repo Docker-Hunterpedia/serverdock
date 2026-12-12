@@ -4,7 +4,9 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
+  <!-- release-switch:pre -->
   <img src="https://img.shields.io/badge/status-phase%201%20%C2%B7%20pre--release-orange.svg" alt="Status: phase 1, pre-release">
+  <!-- /release-switch:pre -->
   <img src="https://img.shields.io/badge/idle%20RAM-54%20MB-c8f36a.svg" alt="Idle RAM: 54 MB">
   <img src="https://img.shields.io/badge/idle%20CPU-0.00%25-c8f36a.svg" alt="Idle CPU: 0.00%">
 </p>
@@ -17,7 +19,26 @@ There are plenty of self-hosted panels, and today an AI can write a new one over
 
 ServerDock is a self-hosted PaaS and server manager built around those details. It runs on a **1 GB VPS beside your apps**.
 
-> **Status: pre-release.** Phase 1 is in progress. Every Phase 1 milestone is built and merged, but none beyond M3b is closed: reviews and checks on a real host are still open. Nothing is released yet, so there is nothing to install. The first release, v0.1.0, comes with milestone M7a ([install notes](docs/install.md)). See [what works today](#what-works-today).
+## Quick start
+
+<!-- release-switch:pre -->
+> Works once v0.1.0 is published (not yet). Until then, see [Build from source](#build-from-source).
+<!-- /release-switch:pre -->
+
+On a fresh Debian or Ubuntu server with 1 GB of RAM:
+
+    curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
+
+What you get:
+- A panel at `https://<your server>` with two-factor sign-in, in about 54 MB of RAM.
+- Deploys from an image, a git repository or a Compose file, with blue-green switches and automatic rollback.
+- HTTPS for your domains, database backups to S3, and alerts when something breaks.
+
+Requirements, what the command does, and verifying it first: **[the install page](https://serverdock.oday-bakkour.com/install/)**.
+
+<!-- release-switch:pre -->
+> **Status: pre-release.** Every Phase 1 milestone is built and merged; v0.1.0 is not published yet, so there is nothing to install. See [what works today](#what-works-today).
+<!-- /release-switch:pre -->
 
 Website: [serverdock.oday-bakkour.com](https://serverdock.oday-bakkour.com) (the same docs, rendered, with the benchmark evidence).
 Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).

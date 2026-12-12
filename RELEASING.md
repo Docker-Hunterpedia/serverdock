@@ -163,6 +163,23 @@ Only now: edit the draft in the GitHub UI (or `gh release edit vX.Y.Z --draft=fa
 
 Then, once: key ids in the README and site are already published; for the first release also flip the docs and the site (plan 0009 step 17).
 
+### 7. Flip the release switch
+
+Every "not released yet" notice in the README, the docs and the website hangs on one flag: `release` in `site/src/data/status.json` (plan 0024 D7). Gate 14 of the site build fails if a notice is left behind after the flip, or removed before it.
+
+**Never merge the flip before the release is published.**
+
+1. Prepare the flip as a draft pull request during the rc rehearsal:
+   - set `release` to `{ "version": "0.1.0", "date": "YYYY-MM-DD", "key_ids": ["…", "…"] }` (add `tested` and `minutes_to_panel` only from the rehearsal record) and `stage` to `"Early"`;
+   - replace each `<!-- release-switch:pre -->` block in `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/install.md` and `docs/guides/first-deploy.md` with its released text, and delete the markers;
+   - tick the roadmap items whose gates are met.
+2. After step 6 (Publish) and a green `release-check.yml` on the **published** release: fill in the date, run `npm --prefix site test` and the site gates, and merge.
+3. The site deploys from `main` as usual. Until that merge every surface still says "not published", which is true for the few minutes in between.
+
+**The CHANGELOG.** A tag needs its own `## v<version>` section on the tagged commit:
+- for `v0.1.0-rc.1`, add `## v0.1.0-rc.1 — <date>` with a short note ("Release candidate for v0.1.0, for the rehearsal; not for production. Everything under Unreleased below is in it.") above `## Unreleased`;
+- for `v0.1.0`, turn `## Unreleased` into `## v0.1.0 — <date>` with a short top part (what you get, breaking changes, known limits, the two key ids), and add a new empty `## Unreleased` above it after the tag. Gate 14 refuses a `## v0.1.0` heading while `release` is still `null`, so this heading and the flip go in together.
+
 ## Bumping the build image
 
 `build/release.Dockerfile` pins the Debian base by the digest of its **linux/amd64** image manifest, and Go and Node by SHA-256. Any bump is a pull request of its own, reviewed by `security`:

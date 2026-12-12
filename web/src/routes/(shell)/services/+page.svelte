@@ -363,7 +363,7 @@
 		border-width: 2px;
 		background: var(--accent);
 		color: var(--on-accent);
-		border-color: var(--accent);
+		border-color: var(--accent-border);
 	}
 	.chip .n {
 		font-family: var(--mono);

@@ -413,3 +413,126 @@ main h2 { font-size: clamp(1.625rem, 1.2rem + 1.6vw, 2.25rem); }
 
 /* Long doc titles (ADR h1s) wrap instead of widening the page at 320 px with text spacing. */
 .doc-head h1, .page-head h1 { overflow-wrap: anywhere; }
+
+/* The install command (plan 0024 D2): no script, so one click selects all of it. */
+.cmd-label { margin: var(--space-5) 0 var(--space-2); font-weight: 700; }
+.cmd { margin: 0; border-color: var(--accent); white-space: pre; }
+.cmd code { user-select: all; -webkit-user-select: all; }
+.cmd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cmd-hint { margin: var(--space-2) 0 var(--space-5); color: var(--muted); font-size: var(--fs-small); }
+@media (forced-colors: active) { .cmd { border-color: CanvasText; } .cmd:focus-visible { outline-color: CanvasText; } }
+/* ---- Home, the approved 2026-12-12 design (docs/design/rebrand/Main.dc.html). <main> is bare on Home: each block sets its own width. ---- */
+.hm-in { max-inline-size: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+.hm-hero { padding-block: clamp(3rem, 2rem + 5vw, 5.5rem) 2.5rem; text-align: center; }
+.hm-hero .pill-status { margin-block-end: 1.75rem; }
+.dot-lime { display: inline-block; flex: none; inline-size: 0; block-size: 0; border: 0.25rem solid var(--accent); border-radius: 50%; }
+.hm-hero h1 { margin: 0 auto; max-inline-size: 56rem; font-size: clamp(2.25rem, 1rem + 5vw, 4.75rem); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800; }
+.hm-accent { color: var(--accent-ink); }
+.hm-hero .lead { margin: 1.5rem auto 0; max-inline-size: 41rem; font-size: clamp(1.0625rem, 1rem + 0.5vw, 1.25rem); }
+.hm-hero .cta, .hm-open .cta { justify-content: center; margin-block-start: 2.25rem; }
+.hm-install { display: flex; align-items: center; gap: var(--space-3); max-inline-size: 47.5rem; margin: 2rem auto 0; padding: 0.875rem 1.125rem; background: var(--surface); border: 1px solid var(--line-frame); border-radius: var(--r-md); text-align: start; }
+.hm-prompt { font-family: var(--font-mono); color: var(--accent-ink); }
+.hm-cmd { flex: 1 1 auto; min-inline-size: 0; overflow-x: auto; padding-block: 0.75rem; }
+.hm-cmd code { white-space: nowrap; font-family: var(--font-mono); font-size: 0.875rem; color: var(--text); user-select: all; }
+.hm-note { max-inline-size: 47.5rem; margin: var(--space-3) auto 0; color: var(--faint); font-size: var(--fs-small); line-height: 1.5; }
+.hm-shot { padding-block: 2rem 4.5rem; }
+.hm-shot .frame { padding: 0.625rem; background: var(--surface); border-radius: 1rem; box-shadow: var(--glow); }
+.hm-shot .frame-head { border-block-end: 0; padding: 0 0.25rem 0.5rem; justify-content: flex-end; }
+.hm-shot img { border-radius: var(--r-sm); }
+.hm-shot figcaption { text-align: center; }
+.hm-band { background: var(--band); border-block: 1px solid var(--line); padding-block: clamp(3rem, 2rem + 3vw, 4.5rem); }
+.hm-band--top { border-block-end: 0; }
+.hm-kicker { margin: 0; font-size: var(--fs-small); font-weight: 600; color: var(--accent-ink); }
+.hm-band h2, .hm-feat h2 { margin: 0.625rem 0 0; font-size: var(--fs-h2); letter-spacing: -0.02em; line-height: 1.1; max-inline-size: 45rem; }
+.hm-num { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--faint); }
+.hm-feat { padding-block: clamp(3.5rem, 2rem + 5vw, 5.5rem); }
+.hm-grid { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 1px; grid-template-columns: repeat(auto-fill, minmax(min(16.25rem, 100%), 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.hm-grid li { padding: 1.625rem; background: var(--bg); }
+.hm-grid h3 { margin: 0 0 var(--space-2); font-size: 1.0625rem; }
+.hm-grid p { margin: 0; color: var(--muted); line-height: 1.55; font-size: 0.9375rem; }
+.hm-band--top h2 { font-size: clamp(1.625rem, 1.2rem + 1.6vw, 2.125rem); }
+.hm-strip { display: grid; gap: 1rem; margin-block-start: 1.75rem; grid-template-columns: repeat(auto-fit, minmax(min(18.75rem, 100%), 1fr)); }
+.hm-strip .frame { border-radius: var(--r-md); }
+.hm-strip .frame-head { padding: 0.375rem 0.75rem; }
+.hm-strip figcaption { background: none; margin-block-start: var(--space-2); font-size: var(--fs-label); line-height: 1.5; }
+.hm-open { padding-block: clamp(3.5rem, 2rem + 5vw, 5.5rem); text-align: center; }
+.hm-open h2 { margin: 0; font-size: var(--fs-h2); letter-spacing: -0.02em; }
+.hm-open p { margin: 1rem auto 0; max-inline-size: 37.5rem; color: var(--muted); font-size: 1.125rem; line-height: 1.55; }
+@media (max-width: 29.99rem) { .hm-hero .cta, .hm-open .cta { flex-direction: column; align-items: stretch; } .hm-install { flex-wrap: wrap; } }
+@media (forced-colors: active) { .hm-install, .hm-grid, .hm-band { border-color: CanvasText; } .dot-lime { border-color: CanvasText; } }
+@media print { .hm-cmd code { white-space: normal; overflow-wrap: anywhere; } }
+
+/* ---- Philosophy and Compare (approved 2026-12-12; docs/design/rebrand/Philosophy.dc.html, Compare.dc.html) ---- */
+.pg { max-inline-size: 51.25rem; margin-inline: auto; padding: clamp(2.5rem, 1.5rem + 4vw, 5rem) var(--gutter) var(--space-8); }
+.pg--wide { max-inline-size: 68.75rem; }
+.pg a { text-decoration: underline; text-underline-offset: 0.2em; }
+.pg-head h1 { margin: 0.75rem 0 0; font-size: clamp(2.25rem, 1.2rem + 3.6vw, 3.75rem); line-height: 1.05; letter-spacing: -0.03em; font-weight: 800; max-inline-size: 51rem; }
+.pg-head .lead { margin: 1.375rem 0 0; font-size: clamp(1.0625rem, 1rem + 0.4vw, 1.25rem); line-height: 1.6; }
+.muted { color: var(--muted); line-height: 1.6; }
+.pg-rules { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 0.875rem; }
+.pg-rules li { display: flex; gap: 1.25rem; padding: 1.5rem; background: var(--surface); border: 1px solid var(--line-frame); border-radius: var(--r-lg); }
+.pg-rules .hm-num { padding-block-start: 0.25rem; color: var(--accent-ink); font-size: var(--fs-small); }
+.pg-rules h2 { margin: 0; font-size: 1.3125rem; }
+.pg-rules p { margin: 0.5rem 0 0; color: var(--muted); line-height: 1.6; }
+.pg-sec { margin-block-start: clamp(2.5rem, 2rem + 3vw, 4rem); }
+.pg-sec h2 { margin: 0; font-size: clamp(1.5rem, 1.2rem + 1.2vw, 1.875rem); letter-spacing: -0.02em; }
+.pg-sec > .muted { margin: 0.625rem 0 0; }
+.pg-wont { margin: 1.25rem 0 0; padding-inline-start: 1.375rem; line-height: 1.9; }
+.pg-wont span { color: var(--muted); }
+.pg-tiles { list-style: none; margin: 1.375rem 0 0; padding: 0; display: grid; gap: 0.875rem; grid-template-columns: repeat(auto-fit, minmax(min(12.5rem, 100%), 1fr)); }
+.pg-tiles li { padding: 1.375rem; background: var(--surface); border: 1px solid var(--line-frame); border-radius: var(--r-lg); }
+.pg-tiles span { display: block; margin-block-start: 0.375rem; color: var(--muted); }
+.pg-picks { list-style: none; margin: 2rem 0 0; padding: 0; display: grid; gap: 0.875rem; grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr)); }
+.pg-picks li { padding: 1.375rem; background: var(--surface); border: 1px solid var(--line-frame); border-radius: var(--r-lg); }
+.pg-picks h2 { margin: 0; font-size: 1.125rem; }
+.pg-picks p { margin: 0.5rem 0 0; color: var(--muted); line-height: 1.6; }
+.cmp-region { position: relative; overflow: auto; margin-block-start: 1.5rem; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.cmp { border-collapse: collapse; inline-size: 100%; min-inline-size: 47.5rem; font-size: 0.9375rem; }
+.cmp caption { text-align: start; padding: 1rem 1.25rem; font-size: var(--fs-small); color: var(--muted); border-block-end: 1px solid var(--line); }
+.cmp thead th { text-align: start; padding: 0.875rem 1rem; font-size: 1rem; background: var(--surface); }
+.cmp thead th:first-child { inline-size: 28%; }
+.cmp .cmp-sd { box-shadow: inset 0 3px 0 var(--accent); }
+.cmp .cmp-group { text-align: start; padding: 1.125rem 1.25rem 0.5rem; font-size: var(--fs-label); font-weight: 600; color: var(--accent-ink); }
+.cmp tbody th[scope="row"] { text-align: start; padding: 0.75rem 1.25rem; font-weight: 500; border-block-start: 1px solid var(--line); vertical-align: top; }
+.cmp td { padding: 0.75rem 1rem; border-block-start: 1px solid var(--line); vertical-align: top; }
+.cmp-mark { display: inline-block; inline-size: 0.9em; block-size: 0.9em; vertical-align: -0.1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cmp-mark .half { fill: currentColor; }
+.cmp-note { color: var(--faint); }
+.cmp-key { margin: 0.875rem 0 0; font-size: var(--fs-small); color: var(--faint); }
+.cmp-key a { color: var(--muted); }
+.cmp-sources { list-style: none; margin: 1.25rem 0; padding: 0; display: grid; gap: 0.25rem; color: var(--muted); line-height: 1.7; font-size: var(--fs-small); }
+.cmp-sources a { display: inline-block; padding-block: 0.4rem; }
+.pg-cta { text-align: center; }
+.pg-cta .cta { justify-content: center; margin-block-start: 1.625rem; }
+@media (max-width: 29.99rem) { .pg-rules li { flex-direction: column; gap: 0.5rem; padding: 1.125rem; } .pg-cta .cta { flex-direction: column; align-items: stretch; } }
+@media (forced-colors: active) { .pg-rules li, .pg-tiles li, .pg-picks li, .cmp-region { border-color: CanvasText; } }
+
+/* ---- Home: "How it works" flow (Home-v2): real HTML boxes with drawn connectors, so the text is text (zoom, contrast checks). One server on purpose. ---- */
+.hm-how .hm-in { text-align: center; }
+.hm-how h2 { margin-inline: auto; max-inline-size: 47.5rem; }
+.hm-how-lead { margin: 1rem auto 0; max-inline-size: 40rem; color: var(--muted); font-size: 1.125rem; line-height: 1.55; }
+.flow { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(2rem, 1fr) minmax(0, 1.9fr) minmax(2rem, 1fr) minmax(0, 2.2fr); align-items: stretch; margin-block-start: 3rem; text-align: start; }
+.fl-src, .fl-server ul { list-style: none; margin: 0; padding: 0; }
+.fl-src { display: flex; flex-direction: column; justify-content: space-around; gap: 1.5rem; }
+.fl-box { display: flex; align-items: center; gap: 0.875rem; min-block-size: 4rem; padding: 0 1.25rem; background: var(--surface); border: 1px solid var(--line-frame); border-radius: var(--r-md); font-family: var(--font-mono); }
+.fl-ico { flex: none; inline-size: 1.5rem; block-size: 1.5rem; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fl-conn { inline-size: 100%; block-size: 100%; min-block-size: 8rem; fill: none; stroke: var(--line-2); stroke-width: 1.5; stroke-dasharray: 5 7; }
+.fl-conn path { vector-effect: non-scaling-stroke; }
+.fl-sd { align-self: center; display: grid; gap: 0.5rem; justify-items: center; padding: 1.75rem 1rem; background: var(--surface); border: 2px solid var(--accent); border-radius: var(--r-lg); text-align: center; }
+.fl-sd strong { font-size: 1.625rem; font-weight: 800; }
+.fl-sd span { color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-label); }
+.fl-server { padding: 1.25rem; background: var(--bg); border: 1px solid var(--line-frame); border-radius: var(--r-lg); }
+.fl-server p { margin: 0 0 0.875rem; color: var(--faint); font-family: var(--font-mono); font-size: var(--fs-label); }
+.fl-server ul { display: grid; gap: 0.75rem; }
+.fl-server li { display: grid; grid-template-columns: auto 1fr; column-gap: 0.625rem; row-gap: 0.125rem; align-items: center; padding: 0.875rem 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); }
+.fl-server li span:last-child { grid-column: 1 / -1; color: var(--faint); font-family: var(--font-mono); font-size: var(--fs-label); overflow-wrap: anywhere; }
+.fl-dot { inline-size: 0; block-size: 0; border: 0.28rem solid var(--accent); border-radius: 50%; }
+.hm-shot .frame--window .frame-head { border-block-end: 1px solid var(--line); background: var(--band); margin: -0.625rem -0.625rem 0.625rem; padding: 0.625rem 0.875rem; }
+@media (max-width: 43.99rem) {
+	.flow { grid-template-columns: minmax(0, 1fr); max-inline-size: 26rem; margin-inline: auto; row-gap: 0.25rem; }
+	.fl-src { gap: 0.5rem; }
+	.fl-conn { display: none; }
+	.fl-sd, .fl-server { position: relative; margin-block-start: 2.25rem; }
+	.fl-sd::before, .fl-server::before { content: "\2193" / ""; position: absolute; inset-block-start: -2rem; inset-inline: 0; text-align: center; color: var(--muted); font-size: 1.5rem; line-height: 1.5rem; }
+}
+@media (forced-colors: active) { .fl-box, .fl-server, .fl-server li { border-color: CanvasText; } .fl-sd { border-color: ButtonText; } .fl-conn { stroke: CanvasText; } .fl-ico { stroke: CanvasText; } .fl-dot { border-color: CanvasText; } }

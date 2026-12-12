@@ -259,8 +259,8 @@
 		background: var(--surface-2);
 		color: var(--text);
 		font-weight: 700;
-		/* The background alone is faint (about 1.15:1); a 3 px bar in the text colour marks the current item. */
-		box-shadow: inset 3px 0 0 var(--text);
+		/* The background alone is faint (about 1.15:1); an inset 3 px bar in the accent marks the current item. */
+		box-shadow: inset 3px 0 0 var(--accent-mark);
 	}
 	/* The separator before Sign out is the border of its list item (a role=presentation item would break the list). */
 	.sep {

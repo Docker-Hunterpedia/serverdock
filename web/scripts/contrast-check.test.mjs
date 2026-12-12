@@ -19,11 +19,11 @@ test('the real app.css and components pass every check', () => {
 
 test('the dark and increased-contrast token sets are read, not just the light one', () => {
 	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-	assert.equal(tokens(css).bg, '#f4f4f2');
-	assert.equal(tokens(css, { dark: true }).bg, '#121212');
+	assert.equal(tokens(css).bg, '#f5f7fa');
+	assert.equal(tokens(css, { dark: true }).bg, '#090d12');
 	assert.equal(tokens(css, { more: true }).text, '#000000');
 	assert.equal(tokens(css, { dark: true, more: true }).text, '#ffffff');
-	assert.equal(tokens(css, { dark: true, more: true }).bg, '#121212'); // inherited from the dark block
+	assert.equal(tokens(css, { dark: true, more: true }).bg, '#090d12'); // inherited from the dark block
 });
 
 test('a deliberately bad pair in a fixture fails', () => {
