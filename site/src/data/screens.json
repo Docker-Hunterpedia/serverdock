@@ -1,6 +1,6 @@
 {
   "overview": {
-    "alt": "ServerDock's Overview of the server demo-server, with the sidebar: a Getting started checklist with 2 of 5 steps done, four usage rings (CPU 12%, memory 48%, disk 41%, swap 20%), and a row of facts: 2 of 3 services running, no databases, Docker 29.7.2, HTTPS with a self-signed certificate, and 3 days of uptime.",
+    "alt": "ServerDock's Overview of demo-server: a Getting started checklist with 2 of 5 steps done, usage rings for CPU (12%), memory (48%), disk (41%) and swap (20%), and facts below: 2 of 3 services running, Docker 29.7.2, a self-signed certificate.",
     "shows": "The Overview page: the getting-started checklist, the server's CPU, memory, disk and swap use, and its key facts."
   },
   "deploy-live": {
