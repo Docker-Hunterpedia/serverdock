@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## v0.1.0-rc.1 — 2026-12-12
+
+Release candidate for v0.1.0, for the rehearsal; not for production. Everything under Unreleased below is in it.
+
 ## Unreleased
 
 ### Settings home and stored certificates (plan 0027, ADR 0026)
