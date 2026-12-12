@@ -103,7 +103,7 @@ type ArchiveOut struct {
 type BackupStatusOut struct {
 	PassphraseSet bool           `json:"passphrase_set"`
 	DailyOn       bool           `json:"daily_on"`
-	LocalOnly     bool           `json:"local_only" doc:"archives are stored only on this server (no remote target until M6)"`
+	LocalOnly     bool           `json:"local_only" doc:"no verified copy in the S3 target: archives are stored only on this server"`
 	Directory     string         `json:"directory"`
 	Archives      []ArchiveOut   `json:"archives"`
 	Newest        *time.Time     `json:"newest,omitempty"`

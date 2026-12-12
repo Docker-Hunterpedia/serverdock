@@ -32,9 +32,17 @@ type Fake struct {
 	DeleteStatus map[string]int
 	// Deleted lists the keys a DELETE removed or was refused for, in order.
 	Deleted []string
+	// HeadStatus makes a HEAD of a key answer with that HTTP status (a 500 or a 403).
+	HeadStatus map[string]int
+	// Heads lists the keys a HEAD asked for, in order.
+	Heads []string
 	// MaxPart is the largest part or single body received.
 	MaxPart int
 }
+
+// Lock and Unlock let a test change Objects while the server may be serving.
+func (f *Fake) Lock()   { f.mu.Lock() }
+func (f *Fake) Unlock() { f.mu.Unlock() }
 
 // New returns an empty bucket.
 func New() *Fake {
@@ -117,6 +125,15 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	case r.Method == http.MethodPut:
 		f.Objects[key] = body
+	case r.Method == http.MethodHead:
+		f.Heads = append(f.Heads, key)
+		if st := f.HeadStatus[key]; st != 0 {
+			w.WriteHeader(st)
+			return
+		}
+		if _, ok := f.Objects[key]; !ok {
+			w.WriteHeader(404)
+		}
 	case r.Method == http.MethodGet:
 		b, ok := f.Objects[key]
 		if !ok {

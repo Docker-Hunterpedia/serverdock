@@ -95,6 +95,19 @@ test.describe('Domain details (faked states)', () => {
 		await expectNoAxeViolations(page, 'Domain details, switch refused');
 	});
 
+	test('Check again shows the provider help link when the server names one (plan 0026 A); axe', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		await mockDomains(page, [SECURE]);
+		await mockAction(page, 'domains.check', { name: 'shop.example.com', checked_at: '2026-12-02T14:05:00Z', code: 'dns_elsewhere', stored: true, server_addrs: ['203.0.113.7'], provider: { name: 'Cloudflare', help_url: 'https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/' }, message: msg('dns_elsewhere', '▲ Points to another server', 'shop.example.com points to 198.51.100.20, which is not this server.', 'Change the A record to 203.0.113.7.'), findings: [] });
+		await page.goto(`${server.baseURL}${DETAIL('shop.example.com')}`);
+		await page.getByRole('button', { name: 'Check again for shop.example.com' }).click();
+		const link = page.getByRole('link', { name: "How to add a record at Cloudflare (opens Cloudflare's docs)" });
+		await expect(link).toBeVisible();
+		await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+		await expectNoAxeViolations(page, 'domain details, help link');
+	});
+
 	test('Check again: the result is announced once, focus stays, every finding shows', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);

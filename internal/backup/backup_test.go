@@ -54,12 +54,17 @@ type fakeOps struct {
 	runErr    error
 	verifyErr error
 	restErr   error
+	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
+	onRun func(key string)
 }
 
 func (f *fakeOps) BackupRun(_ context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, a)
+	if f.onRun != nil {
+		f.onRun(a.Key)
+	}
 	if f.runErr != nil {
 		return agentops.BackupResult{}, f.runErr
 	}
@@ -183,6 +188,26 @@ func (g *rig) database(engine string) {
 	}
 	g.st.W.Exec(`UPDATE services SET active_deploy_id = 7 WHERE id = 1`)
 	g.ops.deploy = "7"
+}
+
+// seedBucket puts an object in the fake bucket for every verified backup row that has
+// none (the fake ops upload nothing), so the post-backup HEAD pass finds them.
+func (g *rig) seedBucket(b *s3test.Fake) {
+	g.t.Helper()
+	rows, err := g.st.R.Query(`SELECT object_key FROM backups WHERE state = 'verified'`)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer rows.Close()
+	b.Lock()
+	defer b.Unlock()
+	for rows.Next() {
+		var k string
+		rows.Scan(&k)
+		if _, ok := b.Objects[k]; !ok {
+			b.Objects[k] = []byte("x")
+		}
+	}
 }
 
 func (g *rig) target() {
@@ -593,6 +618,7 @@ func TestPreUpdateBackupAndRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	g.seedBucket(bucket) // the fake ops upload nothing: the copies must exist for the HEAD pass
 	// A manual backup runs the retention pass.
 	out, err := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
 	if err != nil {

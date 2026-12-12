@@ -37,6 +37,9 @@ type fakeResolver struct {
 	caa      map[string][]CAA
 	caaErr   error
 	caaAsked []string
+	ns       map[string][]string
+	nsErr    error
+	nsAsked  []string
 }
 
 func (f *fakeResolver) LookupAddrs(_ context.Context, name string, v6 bool) ([]netip.Addr, Status, error) {
@@ -66,6 +69,16 @@ func (f *fakeResolver) LookupCAA(_ context.Context, name string) ([]CAA, error) 
 	f.calls++
 	f.caaAsked = append(f.caaAsked, name)
 	return f.caa[name], f.caaErr
+}
+
+func (f *fakeResolver) LookupNS(_ context.Context, name string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nsAsked = append(f.nsAsked, name)
+	if f.nsErr != nil {
+		return nil, f.nsErr
+	}
+	return f.ns[name], nil
 }
 
 func (f *fakeResolver) count() int {

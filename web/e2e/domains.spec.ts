@@ -102,6 +102,28 @@ test.describe('Service > Domains', () => {
 		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	});
 
+	test('a finding shows the provider help link only when the server names a provider (plan 0026 A); axe', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		await mockDomains(page, [PAUSED]);
+		const check = (provider?: { name: string; help_url: string }) =>
+			mockAction(page, 'domains.check', { name: 'shop.example.com', checked_at: '2026-12-02T14:00:00Z', code: 'dns_none', stored: false, findings: [], server_addrs: ['203.0.113.7'], ...(provider ? { provider } : {}), message: msg('dns_none', '▲ No address records', 'shop.example.com has no A or AAAA record yet.', 'At your DNS provider, add an A record for shop.example.com pointing to 203.0.113.7.') });
+		await check({ name: 'Cloudflare', help_url: 'https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/' });
+		await page.goto(`${server.baseURL}/services/shop/api/domains/new`);
+		await page.getByLabel('Domain name').fill('shop.example.com');
+		await page.getByRole('button', { name: 'Check DNS' }).click();
+		const link = page.getByRole('link', { name: "How to add a record at Cloudflare (opens Cloudflare's docs)" });
+		await expect(link).toBeVisible();
+		await expect(link).toHaveAttribute('href', 'https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/');
+		await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+		await expectNoAxeViolations(page, 'domain finding with a help link');
+		await page.unroute('**/api/v1/actions/domains.check');
+		await check();
+		await page.getByRole('button', { name: 'Check DNS' }).click();
+		await expect(page.getByTestId('dns-result')).toContainText('No address records');
+		await expect(page.getByRole('link', { name: /How to add a record/ })).toHaveCount(0);
+	});
+
 	test('Check DNS: one announcement, focus stays on the button, a rate limit goes to the alert', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);

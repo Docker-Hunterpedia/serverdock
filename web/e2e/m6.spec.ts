@@ -60,6 +60,7 @@ test.describe('Databases', () => {
 			service: 'shop/db', engine: 'postgres', schedule: '30 3 * * *', timezone: 'UTC', keep: 7, next_run: '2026-12-11T03:30:00.000Z', target: true,
 			backups: [
 				{ id: 2, kind: 'scheduled', state: 'failed', error: 'the backup failed: the dump command failed (exit 1): connection refused', started_at: '2026-12-10T03:30:00.000Z' },
+				{ id: 3, kind: 'manual', state: 'missing', dump_bytes: 1200, stored_bytes: 2_500_000, started_at: '2026-12-08T10:00:00.000Z' },
 				{ id: 1, kind: 'manual', state: 'verified', dump_bytes: 1200, stored_bytes: 2_500_000, sha256: 'ab'.repeat(32), started_at: '2026-12-09T10:00:00.000Z', finished_at: '2026-12-09T10:00:05.000Z' }
 			],
 			restores: [],
@@ -69,6 +70,7 @@ test.describe('Databases', () => {
 		await expect(page.getByText('A restore did not finish')).toBeVisible();
 		const backups = page.getByRole('region', { name: 'Backups' });
 		await expect(backups.getByText('Failed').filter({ visible: true }).first()).toBeVisible();
+		await expect(backups.getByText('Gone from the bucket').filter({ visible: true }).first()).toBeVisible();
 		await expect(backups.getByText('Verified').filter({ visible: true }).first()).toBeVisible();
 		await expect(backups.getByText('unknown').filter({ visible: true }).first()).toBeVisible(); // the failed one has no size: never 0
 		await expect(backups.getByText('2.4 MB').filter({ visible: true }).first()).toBeVisible();

@@ -289,6 +289,22 @@ func (s *S3) DeleteObject(ctx context.Context, key string) error {
 	return nil
 }
 
+// HeadObject reports whether an object exists: 200 is found, 404 is not found, and
+// anything else (a 403, a 500, a network error) is an error, so a broken network never
+// reads as "gone".
+func (s *S3) HeadObject(ctx context.Context, key string) (bool, error) {
+	resp, err := s.do(ctx, "head object", http.MethodHead, s.objectURL(key, nil), nil)
+	if err != nil {
+		var se *StatusError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	resp.Body.Close()
+	return true, nil
+}
+
 // GetObject streams an object. The caller closes the body.
 func (s *S3) GetObject(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	resp, err := s.do(ctx, "get object", http.MethodGet, s.objectURL(key, nil), nil)

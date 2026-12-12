@@ -2919,7 +2919,7 @@ export interface components {
                 /** @description of the compressed dump inside the encrypted object */
                 sha256?: string;
                 started_at: string;
-                /** @description running, verified, failed or deleted (by retention) */
+                /** @description running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed) */
                 state: string;
                 stored_bytes?: number;
             }[];
@@ -3868,6 +3868,12 @@ export interface components {
                 todo: string;
             };
             name: string;
+            provider?: {
+                /** @description the provider's help page for adding a DNS record (a fixed address) */
+                help_url: string;
+                /** @description the DNS provider, from the domain's name servers */
+                name: string;
+            } | null;
             served?: {
                 covers: boolean;
                 sans?: string[];
@@ -8242,7 +8248,7 @@ export interface components {
                     /** @description ok, failed or skipped */
                     outcome: string;
                 } | null;
-                /** @description archives are stored only on this server (no remote target until M6) */
+                /** @description no verified copy in the S3 target: archives are stored only on this server */
                 local_only: boolean;
                 /** Format: date-time */
                 newest?: string | null;

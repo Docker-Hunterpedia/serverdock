@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -32,6 +33,9 @@ type Resolver interface {
 	LookupAddrs(ctx context.Context, name string, v6 bool) ([]netip.Addr, Status, error)
 	// LookupCAA returns the CAA records at name (none is not an error).
 	LookupCAA(ctx context.Context, name string) ([]CAA, error)
+	// LookupNS returns the NS host names at name (none, including NXDOMAIN, is not an
+	// error). Used only for the provider help link.
+	LookupNS(ctx context.Context, name string) ([]string, error)
 }
 
 // SystemResolver asks the resolvers listed in a resolv.conf file with miekg/dns (the
@@ -160,6 +164,31 @@ func (r SystemResolver) LookupCAA(ctx context.Context, name string) ([]CAA, erro
 	for _, rr := range in.Answer {
 		if c, ok := rr.(*dns.CAA); ok {
 			out = append(out, CAA{Flag: c.Flag, Tag: c.Tag, Value: c.Value})
+			if len(out) == maxAnswers {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// LookupNS implements Resolver.
+func (r SystemResolver) LookupNS(ctx context.Context, name string) ([]string, error) {
+	in, err := r.exchange(ctx, name, dns.TypeNS)
+	if err != nil {
+		return nil, err
+	}
+	switch in.Rcode {
+	case dns.RcodeSuccess, dns.RcodeNameError:
+	default:
+		return nil, errors.New("the resolver answered " + dns.RcodeToString[in.Rcode])
+	}
+	var out []string
+	owner := dns.Fqdn(name)
+	for _, rr := range in.Answer {
+		// Only records owned by the name asked about: a resolver's answer may carry others.
+		if n, ok := rr.(*dns.NS); ok && strings.EqualFold(n.Hdr.Name, owner) {
+			out = append(out, n.Ns)
 			if len(out) == maxAnswers {
 				break
 			}
