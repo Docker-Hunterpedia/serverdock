@@ -93,7 +93,13 @@ func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
 	if err := one(`SELECT COUNT(*) FROM jobs WHERE state = 'running'`, &out.Running); err != nil {
 		return checks.StatusDB{}, err
 	}
-	if err := one(`SELECT COUNT(*) FROM jobs WHERE state = 'queued'`, &out.Queued); err != nil {
+	// A queued job whose run_after is still ahead (the daily housekeeping, the next
+	// scheduled backup) is waiting for its time, not work in hand: count it apart.
+	nowTS := jobs.FormatTime(time.Now())
+	if err := one(`SELECT COUNT(*) FROM jobs WHERE state = 'queued' AND run_after <= ?`, &out.Queued, nowTS); err != nil {
+		return checks.StatusDB{}, err
+	}
+	if err := one(`SELECT COUNT(*) FROM jobs WHERE state = 'queued' AND run_after > ?`, &out.Scheduled, nowTS); err != nil {
 		return checks.StatusDB{}, err
 	}
 	if err := one(`SELECT COUNT(*) FROM services`, &out.Services); err != nil {

@@ -48,7 +48,8 @@ type StatusDB struct {
 	AdminSetUp   bool
 	SetupPending bool
 	Running      int
-	Queued       int
+	Queued       int       // queued and due now
+	Scheduled    int       // queued for a later time (the daily housekeeping, the next backup)
 	RunningJobs  []JobInfo // at most 20
 	Services     int
 	Domains      int
@@ -330,12 +331,14 @@ type DatabaseView struct {
 
 // JobsView lists the jobs that are running or queued.
 type JobsView struct {
-	Known   bool      `json:"known"` // false when the database could not be read
-	Running int       `json:"running"`
-	Queued  int       `json:"queued"`
-	Stale   bool      `json:"stale"` // running jobs while the service is not running: left over from before it stopped
-	List    []JobInfo `json:"list"`
-	Meaning string    `json:"meaning"`
+	Known   bool `json:"known"` // false when the database could not be read
+	Running int  `json:"running"`
+	Queued  int  `json:"queued"`
+	// Scheduled is the queued jobs waiting for a later time; they are not work in hand.
+	Scheduled int       `json:"scheduled"`
+	Stale     bool      `json:"stale"` // running jobs while the service is not running: left over from before it stopped
+	List      []JobInfo `json:"list"`
+	Meaning   string    `json:"meaning"`
 }
 
 // StatusReport is `serverdock status --json`.
@@ -528,7 +531,7 @@ func Status(ctx context.Context, env Env) *StatusReport {
 	if db.Unclean {
 		rep.Jobs.Meaning = "Not known: " + uncleanText
 	} else if dbOK {
-		rep.Jobs.Known, rep.Jobs.Running, rep.Jobs.Queued = true, db.Running, db.Queued
+		rep.Jobs.Known, rep.Jobs.Running, rep.Jobs.Queued, rep.Jobs.Scheduled = true, db.Running, db.Queued, db.Scheduled
 		for _, j := range db.RunningJobs {
 			rep.Jobs.List = append(rep.Jobs.List, JobInfo{ID: j.ID, Kind: clean(j.Kind, 30), StartedAt: clean(j.StartedAt, 40)})
 		}
@@ -551,6 +554,9 @@ func Status(ctx context.Context, env Env) *StatusReport {
 			rep.Jobs.Meaning = fmt.Sprintf("%d running, %d queued.", db.Running, db.Queued)
 		default:
 			rep.Jobs.Meaning = "No job is running or queued."
+		}
+		if db.Scheduled > 0 {
+			rep.Jobs.Meaning += fmt.Sprintf(" %d scheduled for later.", db.Scheduled)
 		}
 	} else {
 		rep.Jobs.Meaning = "Not known: the database could not be read."
