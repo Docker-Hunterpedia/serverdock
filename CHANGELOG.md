@@ -4,6 +4,12 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### New look (approved by the maintainer 2026-12-12)
+- **Panel colours.** The panel takes the public site's blue-black dark theme and a cool off-white light theme, with one lime accent for the primary button, the usage rings, the Running dot, the current navigation item and focus (deep green in the light theme, where lime fails contrast). New tokens `--accent-mark` and `--accent-border`; the contrast check covers the new pairs. The light `--field` border is `#7A8594`, not the mockup's `#8792A0`, which is 2.8:1 on raised surfaces. The mockups and tokens are in `docs/design/rebrand/`.
+- **Website.** A new home page (centred hero, the install command as selectable text, a framed Overview, a "from a push to a live app" diagram of one server, twelve features, a screenshot strip), a new header (Philosophy, Compare, Changelog, Contact, "Star on GitHub") and a four-column footer. There is no Copy button because the site's Content-Security-Policy allows no script. New pages: **Philosophy** and **Compare** (ServerDock, Coolify and Dokploy, with its sources and method). The "uninstalling leaves your apps running" claim now says the apps keep running but nothing manages them and their domains stop answering, and "no call home" now names the one outbound call ServerDock makes on its own, the daily update check, which can be turned off.
+- **Screenshots** for the site are captured at 1440 x 900 with the sidebar; the images come from the CI artifact.
+- JS budget: track `rebrand`, 100 B.
+
 ### Sign-in, setup and status icons (plan 0025)
 - **Status icons.** The text marker for warnings is gone. Five inline icons, one meaning each: error (red), warning and high (amber), info (blue) and ok (green), with four new colour tokens in every theme, including increased contrast and forced colours. Every state still has a word beside its icon. Amber, blue and green are for icons and borders only, never text: `web/scripts/contrast-check.mjs` checks the contrast of every token and fails when one of them is used as a text colour. A test (`no-triangle.test.mjs`) keeps the old marker from coming back.
 - **Field errors** are red text with a red 2 px border, `aria-invalid` and `aria-describedby`, with no icon. The error summary box has the error icon; one link in it is drawn inline after the message ("Type the password again"), two or more stay a list.
