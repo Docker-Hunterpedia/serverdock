@@ -81,7 +81,7 @@ test.describe('sign-in', () => {
 		});
 		await page.goto(`${server.baseURL}/login`);
 		await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
-		await expect(status(page)).toContainText('The passkey request was cancelled. Nothing was sent.');
+		await expect(status(page)).toContainText('The passkey request timed out or was closed. Nothing was sent.');
 		expect(logins).toBe(0);
 		// Now an authenticator that answers, and a server that refuses.
 		await page.evaluate(() => {

@@ -10,7 +10,7 @@ const url = (s: TestServer, path: string) => s.baseURL + path;
 const projectIn = (names: string[]) => (_: unknown, info: { project: { name: string } }) => names.includes(info.project.name);
 const h1 = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 const alert = (page: Page) => page.getByRole('alert');
-const status = (page: Page) => page.getByRole('status');
+const status = (page: Page) => page.locator('.alerts [role="status"]');
 
 async function startSetup(page: Page, server: TestServer) {
 	await page.goto(url(server, '/setup'));
@@ -403,6 +403,7 @@ test.describe('setup, step 5: the panel address', () => {
 		await dialog.getByRole('button', { name: 'Cancel' }).click();
 		await expect(dialog).toBeHidden();
 		await expect(save).toBeFocused();
+		await expect(status(page)).toHaveText('Cancelled. Nothing was changed.');
 		await expect(h1(page, 'Give the panel an address')).toBeVisible(); // still here: nothing was saved
 	});
 

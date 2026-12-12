@@ -278,7 +278,7 @@
 				fieldError = { panel: err.message };
 				await fail('The panel domain was not changed.', [{ id: 'panel', text: `Panel domain: ${err.message}` }]);
 			} else if (err instanceof ApiError) await fail(err.message);
-			else if (err instanceof Cancelled) await fail('Cancelled. Nothing was changed.');
+			else if (err instanceof Cancelled) status = 'Cancelled. Nothing was changed.'; // the dialog already returned focus to the button
 			else throw err;
 		} finally {
 			busy = false;

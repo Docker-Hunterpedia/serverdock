@@ -69,7 +69,8 @@
 	.grp {
 		display: flex;
 		gap: 0.375rem;
-		flex: 0 1 auto;
+		flex: 1 1 0;
+		justify-content: center;
 		min-width: 0;
 	}
 	/* The real input covers the cells and is invisible; 16 px keeps iOS from zooming on focus. The cell draws the focus ring. */
