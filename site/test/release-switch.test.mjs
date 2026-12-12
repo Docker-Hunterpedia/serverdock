@@ -33,7 +33,9 @@ test('gate 14, no release: marked notices and the Pre-release stage pass', () =>
 test('gate 14, no release: a missing notice, another stage, or a claimed release each fail', () => {
 	assert.match(run({ release: null, stage: 'Pre-release', files: { 'README.md': '# no notice\n' } }).join('\n'), /README\.md: no release is published/);
 	assert.match(run({ release: null, stage: 'Early' }).join('\n'), /must be "Pre-release"/);
-	assert.match(run({ release: null, stage: 'Pre-release', changelog: '## v0.1.0 — 2026-12-20\n' }).join('\n'), /claims a release/);
+	assert.match(run({ release: null, stage: 'Pre-release', changelog: '## v0.1.1 — 2026-12-21\n\n## v0.1.0 — 2026-12-20\n' }).join('\n'), /claims a release/);
+	// The tagged, not yet published first release: its section waits for the flip.
+	assert.deepEqual(run({ release: null, stage: 'Pre-release', changelog: '## v0.1.0 — 2026-12-20\n\n## v0.1.0-rc.1 — 2026-12-14\n' }), []);
 	// A release candidate heading claims only the rc.
 	assert.deepEqual(run({ release: null, stage: 'Pre-release', changelog: '## v0.1.0-rc.1 — 2026-12-14\n\n## Unreleased\n' }), []);
 });

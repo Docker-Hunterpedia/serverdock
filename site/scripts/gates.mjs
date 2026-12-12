@@ -902,7 +902,10 @@ export function gateReleaseSwitch(siteDir, dist) {
 	}
 	if (rel === null) {
 		if (status.stage !== 'Pre-release') errs.push(`status.json: stage is "${status.stage}" but no release is published (it must be "Pre-release")`);
-		if (finals.length > 0) errs.push(`CHANGELOG.md claims a release (## v${finals[0]}) but status.json has release: null`);
+		// The commit you tag for the first release carries its `## vX.Y.Z` section (release.yml
+		// takes the notes from it), and the flip comes only after the release is published
+		// (RELEASING.md step 7). So one final section may wait for the flip; two cannot.
+		if (finals.length > 1) errs.push(`CHANGELOG.md claims a release (## v${finals[1]}) but status.json has release: null`);
 		return errs;
 	}
 	if (status.stage === 'Pre-release') errs.push('status.json: a release is published, so stage must not be "Pre-release"');
