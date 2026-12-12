@@ -18,6 +18,12 @@ import (
 func seedLegacy(t *testing.T, s *Store, domain string, v *domains.Validated, origin int) {
 	t.Helper()
 	uploadDomain(t, s, domain)
+	seedLegacyRow(t, s, domain, v, origin)
+}
+
+// seedLegacyRow is the old-table row alone, for a domain that already exists.
+func seedLegacyRow(t *testing.T, s *Store, domain string, v *domains.Validated, origin int) {
+	t.Helper()
 	ct, err := s.Box.Seal(legacyKeyAAD(domain), v.KeyPEM())
 	if err != nil {
 		t.Fatal(err)
@@ -96,8 +102,8 @@ func TestMoveLegacyCertificatesFromAPopulatedDatabase(t *testing.T) {
 	if d, _ := s.Get(ctx, "lost.example.com"); d.CertificateID != 0 || !d.CertKeyLost {
 		t.Errorf("%+v", d)
 	}
-	// The old rows stay until the proxy accepts the certificate.
-	if n := legacyCount(t, s); n != 3 {
+	// The old rows of the moved domains are gone (deleted in the move transaction).
+	if n := legacyCount(t, s); n != 0 {
 		t.Errorf("%d old rows", n)
 	}
 	// Running it twice changes nothing.
@@ -190,8 +196,8 @@ func TestMoveDamagedRowFlagsItsDomainOnly(t *testing.T) {
 	if d, _ := s.Get(ctx, "good.example.com"); d.CertKeyLost || d.CertificateID == 0 {
 		t.Errorf("%+v", d)
 	}
-	if legacyCount(t, s) != 2 {
-		t.Error("the damaged row was deleted")
+	if legacyCount(t, s) != 1 {
+		t.Error("the damaged row was deleted, or the moved one kept")
 	}
 	// No box at all: refused, nothing changes.
 	s3 := &Store{DB: s.DB, Now: s.Now}
@@ -228,68 +234,101 @@ func TestMoveVerifyMismatchRollsEverythingBack(t *testing.T) {
 	}
 }
 
-// BootPutReport.Accepted lists exactly the accepted domains, and the old rows go only for a
-// domain that was accepted, not in Mismatch, and whose stored sha256 equals the old row's.
-func TestDropMovedLegacyKeepsWhatWasNotVerifiedByUse(t *testing.T) {
+// The move deletes a moved domain's old row in its own transaction, right after the new copy
+// verified; a domain it could not move keeps its row. Then the boot put pass, across a
+// simulated restart between the steps, finds the moved certificate and its report is exact.
+func TestMoveDeletesTheOldRowThenBootPutWorksAfterARestart(t *testing.T) {
 	s := newStore(t, 1)
 	ctx := context.Background()
-	names := []string{"ok.example.com", "refused.example.com", "mismatch.example.com", "down.example.com", "diff.example.com", "lost.example.com"}
-	for _, n := range names[:5] {
+	for _, n := range []string{"ok.example.com", "refused.example.com", "down.example.com"} {
 		seedLegacy(t, s, n, validated(t, n), 0)
 	}
 	seedLegacy(t, s, "lost.example.com", validated(t, "lost.example.com"), 0)
 	exec(t, s.DB, `UPDATE domain_certificates SET key_ciphertext = x'00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff'
 		WHERE domain_id = (SELECT id FROM domains WHERE name = 'lost.example.com')`)
-	if rep, err := s.MoveLegacyCertificates(ctx); err != nil || rep.Moved != 5 || len(rep.KeyLost) != 1 {
+	if rep, err := s.MoveLegacyCertificates(ctx); err != nil || rep.Moved != 3 || len(rep.KeyLost) != 1 {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	// diff: the stored certificate's sha256 differs from the old row's (it was changed after the move).
-	exec(t, s.DB, `UPDATE certificates SET sha256 = 'changed' WHERE moved_from = 'diff.example.com'`)
+	if legacyCount(t, s) != 1 {
+		t.Fatalf("%d old rows after the move, want only the damaged one", legacyCount(t, s))
+	}
+	// Restart between the move and the boot put: a new Store over the same database; the move
+	// finds nothing new to do (the damaged row's domain is flagged again, nothing else).
+	s2 := &Store{DB: s.DB, Box: s.Box, Now: s.Now}
+	if rep, err := s2.MoveLegacyCertificates(ctx); err != nil || rep.Moved != 0 || len(rep.KeyLost) != 1 {
+		t.Fatalf("second start: %+v %v", rep, err)
+	}
 	put := func(_ context.Context, host, chain, key string) (string, error) {
 		switch host {
 		case "refused.example.com":
 			return "", ErrPutRefused
 		case "down.example.com":
 			return "", errors.New("agent unreachable")
-		case "mismatch.example.com":
-			return "00", nil
 		}
-		c, _ := s.LoadCertificate(ctx, host)
+		c, _ := s2.LoadCertificate(ctx, host)
 		return c.SHA256, nil
 	}
-	rep, err := s.BootPutPass(ctx, put)
+	rep, err := s2.BootPutPass(ctx, put)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(sorted(rep.Accepted), ",") != "diff.example.com,ok.example.com" || rep.Put != 2 || len(rep.Mismatch) != 1 || rep.Mismatch[0] != "mismatch.example.com" {
+	if strings.Join(rep.Accepted, ",") != "ok.example.com" || rep.Put != 1 || len(rep.Refused) != 1 || len(rep.Failed) != 1 {
 		t.Fatalf("%+v", rep)
 	}
-	// diff's put "succeeded" (the fake answers the stored sha), but the old row differs: kept.
-	dropped, err := s.DropMovedLegacy(ctx, append(rep.Accepted, "mismatch.example.com"), rep.Mismatch)
-	if err != nil || dropped != 1 {
-		t.Fatalf("dropped %d %v", dropped, err)
+	if d, _ := s2.Get(ctx, "refused.example.com"); !d.CertPutRefused || d.CertificateID == 0 {
+		t.Errorf("%+v", d)
 	}
-	var left []string
-	rows, err := s.DB.R.Query(`SELECT d.name FROM domain_certificates c JOIN domains d ON d.id = c.domain_id ORDER BY d.name`)
-	if err != nil {
+	if legacyCount(t, s2) != 1 {
+		t.Error("an old row came back or went missing")
+	}
+}
+
+// One unreadable row (a bad names list, a bad date) is flagged and kept, and the good row
+// beside it still moves: the server starts.
+func TestMoveOneUnreadableRowDoesNotStopTheMove(t *testing.T) {
+	for _, tc := range []struct{ name, set string }{
+		{"names", `sans_json = 'not json'`},
+		{"date", `not_after = 'yesterday'`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStore(t, 1)
+			ctx := context.Background()
+			seedLegacy(t, s, "bad.example.com", validated(t, "bad.example.com"), 0)
+			seedLegacy(t, s, "good.example.com", validated(t, "good.example.com"), 0)
+			exec(t, s.DB, `UPDATE domain_certificates SET `+tc.set+` WHERE domain_id = (SELECT id FROM domains WHERE name = 'bad.example.com')`)
+			rep, err := s.MoveLegacyCertificates(ctx)
+			if err != nil || rep.Moved != 1 || len(rep.KeyLost) != 1 || rep.KeyLost[0] != "bad.example.com" {
+				t.Fatalf("%+v %v", rep, err)
+			}
+			if d, _ := s.Get(ctx, "bad.example.com"); !d.CertKeyLost || d.CertificateID != 0 {
+				t.Errorf("%+v", d)
+			}
+			if d, _ := s.Get(ctx, "good.example.com"); d.CertKeyLost || d.CertificateID == 0 {
+				t.Errorf("%+v", d)
+			}
+			var n int
+			if err := s.DB.R.QueryRow(`SELECT count(*) FROM certificates`).Scan(&n); err != nil || n != 1 {
+				t.Errorf("%d certificates, a half-moved row was left behind", n)
+			}
+			if legacyCount(t, s) != 1 {
+				t.Error("the unreadable row was deleted, or the good one kept")
+			}
+		})
+	}
+}
+
+// A malformed stored date is shown as unknown, not as an expired certificate.
+func TestStoredMalformedDateIsUnknown(t *testing.T) {
+	s := newStore(t, 1)
+	ctx := context.Background()
+	seedLegacy(t, s, "a.example.com", validated(t, "a.example.com"), 0)
+	if _, err := s.MoveLegacyCertificates(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for rows.Next() {
-		var n string
-		_ = rows.Scan(&n)
-		left = append(left, n)
-	}
-	rows.Close()
-	if strings.Join(left, ",") != "diff.example.com,down.example.com,lost.example.com,mismatch.example.com,refused.example.com" {
-		t.Errorf("rows left: %v", left)
-	}
-	// Refused domains get cert_put_refused as before; the drop is retried at the next start.
-	if d, _ := s.Get(ctx, "refused.example.com"); !d.CertPutRefused {
-		t.Error("refused flag not set")
-	}
-	again, err := s.DropMovedLegacy(ctx, nil, nil)
-	if err != nil || again != 0 {
-		t.Errorf("%d %v", again, err)
+	exec(t, s.DB, `UPDATE certificates SET not_after = 'garbage'`)
+	si, err := s.GetStored(ctx, "a.example.com")
+	if err != nil || !si.DatesUnknown || !si.NotAfter.IsZero() {
+		t.Fatalf("%+v %v", si, err)
 	}
 }
 
@@ -315,9 +354,10 @@ func TestRestoredOldDatabaseMovesAgain(t *testing.T) {
 	if rep, err := s.MoveLegacyCertificates(ctx); err != nil || rep.Moved != 1 {
 		t.Fatalf("%+v %v", rep, err)
 	}
-	// What the restored archive looks like to the new binary.
+	// What the restored archive looks like to the new binary: the old row is back too.
 	exec(t, s.DB, `UPDATE domains SET certificate_id = NULL`)
 	exec(t, s.DB, `DELETE FROM certificates`)
+	seedLegacyRow(t, s, "files.example.com", validated(t, "files.example.com"), 0)
 	rep, err := s.MoveLegacyCertificates(ctx)
 	if err != nil || rep.Moved != 1 {
 		t.Fatalf("%+v %v", rep, err)
@@ -329,5 +369,64 @@ func TestRestoredOldDatabaseMovesAgain(t *testing.T) {
 	// The AUTOINCREMENT id is not reused, so the old AAD cannot meet a new row.
 	if si.ID < 2 {
 		t.Errorf("id %d reused", si.ID)
+	}
+}
+
+// The two orders of a use and a replace that would uncover the domain (plan 0027 review fix 1
+// and 2), driven one after the other through the store functions: whichever commits second
+// re-reads the other's result inside its own transaction and is refused, changing nothing.
+func TestUseAndReplaceInEitherOrderNeverLeaveAnUncoveredDomain(t *testing.T) {
+	setup := func(t *testing.T) (*Store, int64) {
+		s := newStore(t, 1)
+		ctx := context.Background()
+		uploadDomain(t, s, "files.example.com")
+		var id int64
+		if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+			id, err = s.PutStoredTx(ctx, tx, "shared", validated(t, "files.example.com"), actor)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s, id
+	}
+	ctx := context.Background()
+	other := func(t *testing.T) *domains.Validated { return validated(t, "other.example.com") }
+
+	t.Run("use commits first, then the replace is refused", func(t *testing.T) {
+		s, id := setup(t)
+		if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error { return s.UseStoredTx(ctx, tx, "files.example.com", id) }); err != nil {
+			t.Fatal(err)
+		}
+		var unc *ErrCertUncovered
+		err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error { _, err := s.ReplaceStoredTx(ctx, tx, id, other(t), actor); return err })
+		if !errors.As(err, &unc) || len(unc.Domains) != 1 || unc.Domains[0] != "files.example.com" {
+			t.Fatalf("%v", err)
+		}
+		si, _ := s.GetStored(ctx, "shared")
+		if strings.Join(si.SANs, ",") != "files.example.com" || len(si.UsedBy) != 1 {
+			t.Errorf("the refused replace changed the row: %+v", si)
+		}
+	})
+	t.Run("replace commits first, then the use is refused", func(t *testing.T) {
+		s, id := setup(t)
+		if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error { _, err := s.ReplaceStoredTx(ctx, tx, id, other(t), actor); return err }); err != nil {
+			t.Fatal(err) // no user yet: the replace is allowed
+		}
+		var unc *ErrCertUncovered
+		err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error { return s.UseStoredTx(ctx, tx, "files.example.com", id) })
+		if !errors.As(err, &unc) {
+			t.Fatalf("%v", err)
+		}
+		if d, _ := s.Get(ctx, "files.example.com"); d.CertificateID != 0 {
+			t.Errorf("the domain points at an uncovering certificate: %+v", d)
+		}
+	})
+}
+
+func TestValidNameNeedsAFinalLetterOrDigit(t *testing.T) {
+	for n, want := range map[string]bool{"a": true, "a-b": true, "a.b": true, "a-": false, "a.": false, "-a": false, "A": false, "example.com-2": true} {
+		if ValidCertName(n) != want {
+			t.Errorf("%q: want %v", n, want)
+		}
 	}
 }

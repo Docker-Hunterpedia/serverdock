@@ -556,7 +556,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[DomainRefIn, DomainChangeOut]{
-		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept; an uploaded certificate and its key are deleted, which needs fresh two-factor confirmation (tokens cannot).",
+		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: nameTarget,
 		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
@@ -569,6 +569,10 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
 			}
+			var usedCert int64
+			if row, gerr := d.DomainStore.Get(ctx, in.Name); gerr == nil {
+				usedCert = row.CertificateID
+			}
 			applied, notice, sendErr, err := d.applyDomainChangeSend(ctx, func() error {
 				// The gate again, under the route lock: the earlier check may be minutes old, and
 				// RemoveTx refuses a domain with a certificate unless the caller says it passed.
@@ -580,6 +584,8 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
+			d.resolveAlert("cert_expiring:" + before.Name)
+			d.resolveIfUnused(ctx, usedCert) // the certificate may have lost its last user
 			if sendErr != nil && d.Routes.dom != nil {
 				// The key is gone from the database but the proxy could not be told: the entry
 				// the old config serves is a retired key. Fail closed: drop it (an unlisted name

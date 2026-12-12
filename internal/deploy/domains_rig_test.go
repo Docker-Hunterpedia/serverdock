@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -50,7 +51,9 @@ type fakeAgentCerts struct {
 	failDrop  bool
 	failList  bool
 	failPut   bool
+	putRefuse bool // the put is refused by the agent (code invalid), not just unreachable
 	puts      []string
+	lists     int                        // CertList calls
 	everServe map[string]map[string]bool // name -> sha -> served at some apply boundary
 }
 
@@ -61,6 +64,9 @@ func newFakeCerts() *fakeAgentCerts {
 func (f *fakeAgentCerts) CertPut(_ context.Context, host, chainPEM, keyPEM string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.putRefuse {
+		return "", &agent.OpError{Code: agent.CodeInvalid, Msg: "refused"}
+	}
 	if f.failPut {
 		return "", errors.New("agent unreachable")
 	}
@@ -91,6 +97,7 @@ func (f *fakeAgentCerts) CertDrop(_ context.Context, host string) error {
 func (f *fakeAgentCerts) CertList(context.Context) ([]agentops.CertListed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lists++
 	if f.failList {
 		return nil, errors.New("list failed")
 	}

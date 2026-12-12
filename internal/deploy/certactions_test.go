@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
 func (g *domRig) addCert(name string, names []string, valid time.Duration) CertificateOut {
@@ -194,38 +193,32 @@ func TestReplacePutsEveryUsingDomainThenAppliesOnce(t *testing.T) {
 	g.useCert("a.example.com", c.ID)
 	g.certs.mu.Lock()
 	g.certs.puts = nil
+	g.certs.lists = 0
 	g.certs.mu.Unlock()
 	callsBefore := len(g.px.calls())
-	var putsAtApply []string
-	g.px.enterHook = func(agentops.ApplyArgs) {
-		g.certs.mu.Lock()
-		putsAtApply = append([]string(nil), g.certs.puts...)
-		g.certs.mu.Unlock()
-	}
 	chain, key := g.selfSignedFor([]string{"*.example.com", "example.com"}, 120*24*time.Hour)
 	out := g.must(g.user(true), "certificates.replace", CertificateAddIn{Name: "wild", ChainPEM: chain, KeyPEM: key}).(CertificateChangeOut)
 	if !out.Applied || out.Switched != 2 || out.Certificate.ID != c.ID || out.Certificate.SHA256 == c.SHA256 {
 		t.Fatalf("%+v", out)
 	}
-	// One apply at most (none when the proxy's configuration is unchanged: the agent's map
-	// already holds the new certificates). When there is one, both puts came before it.
-	calls := g.px.calls()
-	if len(calls) > callsBefore+1 {
-		t.Errorf("%d applies for one replace", len(calls)-callsBefore)
+	// The route list is unchanged by a replace, so the one pass through the apply path sends
+	// nothing (the hash short-circuit): never more than one apply, and here exactly none.
+	// Each put reached the agent before that pass, in name order, after ONE certificate list read.
+	g.certs.mu.Lock()
+	lists := g.certs.lists
+	g.certs.mu.Unlock()
+	if lists != 1 {
+		t.Errorf("%d certificate list reads for one replace, want 1", lists)
 	}
-	if len(calls) == callsBefore+1 {
-		if up := calls[len(calls)-1].Uploaded; len(up) != 2 {
-			t.Errorf("the apply lists %v", up)
-		}
-		if n := len(putsAtApply); n < 2 || strings.Join(putsAtApply[n-2:], ",") != "a.example.com,b.example.com" {
-			t.Errorf("puts before the apply: %v", putsAtApply)
-		}
+	calls := g.px.calls()
+	if len(calls)-callsBefore != 0 {
+		t.Fatalf("%d applies for one replace, want 0 (the route list is unchanged)", len(calls)-callsBefore)
 	}
 	g.certs.mu.Lock()
 	puts := append([]string(nil), g.certs.puts...)
 	g.certs.mu.Unlock()
-	// putUpload reconciles first (it puts what differs from the database), so the first domain's
-	// reconcile may also put the second one: the last puts are in name order, each domain at least once.
+	// One reconcile, then one put per domain, in name order. The reconcile may also put what
+	// differs from the database, so the last two puts are the pair.
 	if n := len(puts); n < 2 || strings.Join(puts[n-2:], ",") != "a.example.com,b.example.com" {
 		t.Errorf("puts in name order: %v", puts)
 	}
@@ -258,12 +251,17 @@ func TestReplaceRefusedWhenItWouldUncoverADomainAndReportsARefusedPut(t *testing
 	}
 	// A put the agent refuses: applied false, the notice names the domain, the flag is set.
 	g.certs.mu.Lock()
-	g.certs.failPut = true
+	g.certs.putRefuse = true
 	g.certs.mu.Unlock()
 	chain, key = g.selfSignedFor([]string{"*.example.com"}, 120*24*time.Hour)
 	out := g.must(g.user(true), "certificates.replace", CertificateAddIn{Name: "wild", ChainPEM: chain, KeyPEM: key}).(CertificateChangeOut)
 	if out.Applied || !strings.Contains(out.Notice, "a.example.com") || !strings.Contains(out.Notice, "b.example.com") || !strings.Contains(out.Notice, "526") {
 		t.Errorf("%+v", out)
+	}
+	for _, n := range []string{"a.example.com", "b.example.com"} {
+		if d, err := g.ds.Get(context.Background(), n); err != nil || !d.CertPutRefused {
+			t.Errorf("%s: cert_put_refused not set: %+v %v", n, d, err)
+		}
 	}
 }
 
@@ -417,5 +415,41 @@ func TestCertificateStatesAndAuditNeverHoldPEM(t *testing.T) {
 		if strings.Contains(s, "BEGIN") || strings.Contains(s, "PRIVATE") {
 			t.Errorf("audit row holds PEM: %.200s", s)
 		}
+	}
+}
+
+// A replace with a certificate that is not near its end resolves the certificate's alert, and
+// removing the last domain that uses a certificate resolves it too (review fix 7).
+func TestReplaceAndRemoveResolveTheCertificateAlert(t *testing.T) {
+	g := newDomRig(t)
+	g.add("a.example.com")
+	c := g.addCert("wild", []string{"*.example.com"}, 10*24*time.Hour) // near its end
+	g.useCert("a.example.com", c.ID)
+	count := func() int {
+		n := 0
+		for _, k := range g.resolvedKeys() {
+			if k == certAlertKey(c.ID) {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	chain, key := g.selfSignedFor([]string{"*.example.com"}, 10*24*time.Hour)
+	g.must(g.user(true), "certificates.replace", CertificateAddIn{Name: "wild", ChainPEM: chain, KeyPEM: key})
+	if count() != before {
+		t.Error("a replace that is still near expiry resolved the alert")
+	}
+	chain, key = g.selfSignedFor([]string{"*.example.com"}, 120*24*time.Hour)
+	g.must(g.user(true), "certificates.replace", CertificateAddIn{Name: "wild", ChainPEM: chain, KeyPEM: key})
+	if count() != before+1 {
+		t.Errorf("a replace with a fresh certificate did not resolve the alert: %v", g.resolvedKeys())
+	}
+	g.must(g.user(true), "domains.remove", DomainRefIn{Name: "a.example.com"})
+	if count() != before+2 {
+		t.Errorf("removing the last user did not resolve the alert: %v", g.resolvedKeys())
+	}
+	if _, err := g.ds.GetStored(context.Background(), "wild"); err != nil {
+		t.Errorf("the stored certificate must stay: %v", err)
 	}
 }

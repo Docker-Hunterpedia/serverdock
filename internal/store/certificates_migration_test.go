@@ -84,13 +84,10 @@ func TestUpgradeFromV6KeepsTheUploadAndTheMoveReSealsIt(t *testing.T) {
 	if _, err := box.Open("domain_certificates/"+fixtureUploadDom+"/key", ct); err == nil {
 		t.Error("the re-sealed key still opens under the old AAD")
 	}
-	// The old row is kept until the proxy accepts the certificate; the key there still opens.
-	var old []byte
-	if err := s.R.QueryRow(`SELECT key_ciphertext FROM domain_certificates`).Scan(&old); err != nil {
-		t.Fatalf("the old row is gone before the proxy accepted it: %v", err)
-	}
-	if _, err := box.Open("domain_certificates/"+fixtureUploadDom+"/key", old); err != nil {
-		t.Errorf("the old key no longer opens: %v", err)
+	// The old row went in the move transaction, right after the new copy verified.
+	var n int
+	if err := s.R.QueryRow(`SELECT count(*) FROM domain_certificates`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the old row is still there after the move: %d %v", n, err)
 	}
 	// A second run finds nothing to do.
 	if rep, err := ds.MoveLegacyCertificates(ctx); err != nil || rep.Moved != 0 {

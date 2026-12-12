@@ -15,7 +15,9 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Sentinels: one for each thing the bundle must never hold.
@@ -329,5 +331,41 @@ func TestAppSecretValuesFromARealDatabase(t *testing.T) {
 	}
 	if !strings.Contains(files["README.txt"], "journal is left out") {
 		t.Fatalf("%s", files["README.txt"])
+	}
+}
+
+// A damaged old certificate row that the start-up move flagged cert_key_lost does not stop the
+// bundle from checking its journal; the same row unflagged still fails closed.
+func TestAppSecretValuesSkipsAFlaggedDamagedCertificateRow(t *testing.T) {
+	a := seedAdmin(t)
+	seedAppSecrets(t, a.data)
+	ctx := context.Background()
+	st, err := store.Open(ctx, a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := domainstore.New(st, nil)
+	if _, err := ds.Add(ctx, domainstore.AddIn{Raw: "lost.example.com", ServiceID: 1, Source: domainstore.SourceUpload}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO domain_certificates(domain_id, chain_pem, key_ciphertext, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, actor_kind, actor_id, uploaded_at)
+		VALUES ((SELECT id FROM domains WHERE name = 'lost.example.com'), 'x', x'00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff', 'h', 'i', '[]', 'a', 'b', 0, 'user', '1', 't')`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, err := appSecretValues(a.data); err == nil {
+		t.Fatal("an unflagged damaged row must fail closed")
+	}
+	st, err = store.Open(ctx, a.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.W.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 1 WHERE name = 'lost.example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	vals, err := appSecretValues(a.data)
+	if err != nil || !strings.Contains(strings.Join(vals, "\n"), "secret-sentinel-value") {
+		t.Fatalf("%v", err)
 	}
 }

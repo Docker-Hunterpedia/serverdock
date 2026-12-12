@@ -30,7 +30,7 @@ type CertificateOut struct {
 	CloudflareOrigin bool     `json:"cloudflare_origin,omitempty"`
 	UploadedAt       string   `json:"uploaded_at"`
 	MovedFrom        string   `json:"moved_from,omitempty" doc:"the domain a certificate uploaded before stored certificates came from"`
-	State            string   `json:"state" doc:"valid, expiring (30 days or fewer left) or expired"`
+	State            string   `json:"state" doc:"valid, expiring (30 days or fewer left), expired, or unknown (the stored end date could not be read)"`
 	DaysLeft         int      `json:"days_left" doc:"whole days left; negative when expired"`
 	UsedBy           []string `json:"used_by" doc:"the domains that use it"`
 	Covers           []string `json:"covers" doc:"the app domains of this server whose names the certificate covers"`
@@ -190,6 +190,8 @@ func (d *svcDeps) certOut(si domainstore.StoredInfo, apps []string) CertificateO
 	}
 	state := "valid"
 	switch {
+	case si.DatesUnknown:
+		state, days = "unknown", 0
 	case !si.NotAfter.After(now):
 		state = "expired"
 	case left <= CertExpiringDays*24*time.Hour:
@@ -207,15 +209,23 @@ func (d *svcDeps) certOut(si domainstore.StoredInfo, apps []string) CertificateO
 	if cov == nil {
 		cov = []string{}
 	}
-	return CertificateOut{ID: si.ID, Name: si.Name, Issuer: si.Issuer, SANs: sans, NotBefore: si.NotBefore.Format(time.RFC3339), NotAfter: si.NotAfter.Format(time.RFC3339),
+	nb, na := si.NotBefore.Format(time.RFC3339), si.NotAfter.Format(time.RFC3339)
+	if si.DatesUnknown {
+		nb, na = "", ""
+	}
+	return CertificateOut{ID: si.ID, Name: si.Name, Issuer: si.Issuer, SANs: sans, NotBefore: nb, NotAfter: na,
 		SHA256: si.SHA256, CloudflareOrigin: si.CloudflareOrigin, UploadedAt: si.UploadedAt, MovedFrom: si.MovedFrom, State: state, DaysLeft: days, UsedBy: used, Covers: cov}
 }
 
 func mapCertErr(err error) error {
 	var inUse *domainstore.ErrCertInUse
+	var unc *domainstore.ErrCertUncovered
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &unc):
+		return actions.Conflict("the new certificate doesn't cover %s, which uses this certificate. Switch %s to another certificate first, or use a certificate that covers %s.",
+			strings.Join(unc.Domains, ", "), pluralThem(len(unc.Domains)), pluralThem(len(unc.Domains)))
 	case errors.As(err, &inUse):
 		if len(inUse.Domains) == 0 {
 			return actions.Conflict("this certificate is in use by a domain")
@@ -302,7 +312,7 @@ func registerCertificateActions(r *actions.Registry, d *svcDeps) {
 			for _, n := range si.UsedBy {
 				o, err := d.oneDomainOut(ctx, n)
 				if err != nil {
-					continue
+					return CertificateGetOut{}, err // a domain left out would hide a user of the certificate
 				}
 				out.Domains = append(out.Domains, CertificateUseOut{Domain: o})
 			}
@@ -425,11 +435,7 @@ func (d *svcDeps) useCertificate(ctx context.Context, in DomainUseCertIn) (Domai
 		return DomainChangeOut{}, mapCertErr(err)
 	}
 	if !domains.Covers(si.SANs, cur.Name) {
-		covers := si.SANs
-		if len(covers) > 5 {
-			covers = covers[:5]
-		}
-		return DomainChangeOut{}, actions.Conflict("the certificate %s doesn't cover %s. It covers: %s.", si.Name, cur.Name, strings.Join(covers, ", "))
+		return DomainChangeOut{}, actions.Conflict("the certificate %s doesn't cover %s. It covers: %s.", si.Name, cur.Name, strings.Join(firstN(si.SANs, 5), ", "))
 	}
 	prev := cur.CertificateID
 	var putErr error
@@ -443,6 +449,11 @@ func (d *svcDeps) useCertificate(ctx context.Context, in DomainUseCertIn) (Domai
 		putErr = d.Routes.dom.putUpload(ctx, cur.Name)
 		return nil
 	}, "")
+	var unc *domainstore.ErrCertUncovered
+	if errors.As(err, &unc) {
+		// Raised inside the transaction: the certificate was replaced after the check above.
+		return DomainChangeOut{}, actions.Conflict("the certificate %s doesn't cover %s. It covers: %s.", si.Name, cur.Name, strings.Join(firstN(unc.SANs, 5), ", "))
+	}
 	if err != nil {
 		return DomainChangeOut{}, mapCertErr(err)
 	}
@@ -457,6 +468,13 @@ func (d *svcDeps) useCertificate(ctx context.Context, in DomainUseCertIn) (Domai
 		return DomainChangeOut{}, err
 	}
 	return DomainChangeOut{Domain: out, Applied: applied, Notice: notice}, nil
+}
+
+func firstN(s []string, n int) []string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 // resolveIfUnused resolves the alert of a stored certificate that no domain uses any more
@@ -485,57 +503,47 @@ func (d *svcDeps) replaceCertificate(ctx context.Context, c actions.Call, in Cer
 	if err != nil {
 		return CertificateChangeOut{}, err
 	}
-	var uncovered []string
-	for _, n := range si.UsedBy {
-		if !domains.Covers(v.SANs, n) {
-			uncovered = append(uncovered, n)
-		}
-	}
-	if len(uncovered) > 0 {
-		return CertificateChangeOut{}, actions.Conflict("the new certificate doesn't cover %s, which uses this certificate. Switch %s to another certificate first, or use a certificate that covers %s.",
-			strings.Join(uncovered, ", "), pluralThem(len(uncovered)), pluralThem(len(uncovered)))
-	}
 	who := domainstore.Actor{Kind: string(c.Actor.Kind()), ID: c.Actor.ID()}
-	save := func() error {
-		return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.ReplaceStoredTx(ctx, tx, si.ID, v, who) })
-	}
-	out := CertificateChangeOut{Applied: true, Switched: len(si.UsedBy)}
+	out := CertificateChangeOut{Applied: true}
 	for _, w := range v.Warnings {
 		out.Warnings = append(out.Warnings, w.Msg)
 	}
-	if len(si.UsedBy) == 0 {
-		if err := save(); err != nil {
-			return CertificateChangeOut{}, mapCertErr(err)
-		}
-	} else {
-		if err := d.needDomains(); err != nil {
-			return CertificateChangeOut{}, err
-		}
+	// The users and the coverage check are read inside the write transaction (ReplaceStoredTx),
+	// so a domain that chose this certificate a moment ago is counted and a refusal changes nothing.
+	var users []string
+	save := func() error {
+		return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+			users, err = d.DomainStore.ReplaceStoredTx(ctx, tx, si.ID, v, who)
+			return err
+		})
+	}
+	if d.Routes != nil && d.Routes.Domains() {
 		// D10: under the route lock, update the row, then put to the agent once for EACH domain
-		// using the certificate (it holds one copy per host), in name order, then one apply that
-		// lists them all: no other apply falls between a put and its apply.
-		var refused []string
+		// using the certificate (it holds one copy per host), in name order, with one
+		// reconcile, then one apply that lists them all: no other apply falls between a put and
+		// its apply. With no user the apply is a no-op the proxy accepts, and the lock still
+		// serialises this with every other domain change.
+		var failed []string
 		applied, notice, err := d.applyDomainChange(ctx, func() error {
 			if err := save(); err != nil {
 				return err
 			}
-			for _, n := range si.UsedBy {
-				if perr := d.Routes.dom.putUpload(ctx, n); perr != nil {
-					refused = append(refused, n)
-				}
-			}
+			failed = d.Routes.dom.putUploads(ctx, users)
 			return nil
 		}, "")
 		if err != nil {
 			return CertificateChangeOut{}, mapCertErr(err)
 		}
 		out.Applied, out.Notice = applied, notice
-		if len(refused) > 0 {
+		if len(failed) > 0 {
 			out.Applied = false
-			out.Notice = "Saved, but the proxy could not load the certificate for " + strings.Join(refused, ", ") +
+			out.Notice = "Saved, but the proxy could not load the certificate for " + strings.Join(failed, ", ") +
 				". ServerDock tries again the next time it updates the proxy, and at start. Until then visitors get this server's own certificate: a browser warning, or Cloudflare error 526."
 		}
+	} else if err := save(); err != nil { // no proxy: nothing is served, only the row changes
+		return CertificateChangeOut{}, mapCertErr(err)
 	}
+	out.Switched = len(users)
 	now, err := d.DomainStore.GetStoredByID(ctx, si.ID)
 	if err != nil {
 		return CertificateChangeOut{}, err
@@ -545,5 +553,8 @@ func (d *svcDeps) replaceCertificate(ctx context.Context, c actions.Call, in Cer
 		return CertificateChangeOut{}, err
 	}
 	out.Certificate = d.certOut(now, apps)
+	if out.Certificate.State == "valid" {
+		d.resolveAlert(certAlertKey(si.ID)) // the new certificate is no longer near its end
+	}
 	return out, nil
 }

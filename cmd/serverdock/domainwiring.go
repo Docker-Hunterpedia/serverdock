@@ -59,12 +59,6 @@ func bootDomains(ctx context.Context, st *store.Store, acme acmeFlags, routes *d
 	if err != nil {
 		log.Warn("the uploaded certificates could not all be loaded at start", "err", err.Error())
 	}
-	// Old rows of moved uploads go only for a domain the proxy accepted unchanged (plan 0027, D7).
-	if dropped, derr := ds.DropMovedLegacy(ctx, rep.Accepted, rep.Mismatch); derr != nil {
-		log.Warn("the old certificate rows could not be removed at start; they are kept and tried again at the next start", "err", derr.Error())
-	} else if dropped > 0 {
-		log.Info("removed the old certificate rows of moved uploads", "count", dropped)
-	}
 	if n := len(rep.KeyLost) + len(rep.Refused); n > 0 {
 		log.Warn("some uploaded certificates are not served: see the domains list", "key_lost", len(rep.KeyLost), "refused", len(rep.Refused))
 	}
@@ -183,7 +177,7 @@ func moveLegacyCertificates(ctx context.Context, ds *domainstore.Store, aud audi
 	rep, err := ds.MoveLegacyCertificates(ctx)
 	if err != nil {
 		if errors.Is(err, domainstore.ErrMoveVerify) {
-			return errors.New("moving the uploaded certificates into stored certificates failed its check and was undone; nothing was changed. Restore the previous version or ask for help: " + err.Error())
+			return errors.New("moving the uploaded certificates into stored certificates failed its check and was undone; nothing was changed, and the next start tries again. To go back to the previous version, stop the server, put back the newest matching backup, DATA/backups/pre-migrate-*-v0016-v0017.db (DATA is the data directory), as the database file together with the previous binary (an older binary refuses to start on a migrated database), then start it. Or ask for help: " + err.Error())
 		}
 		return fmt.Errorf("moving the uploaded certificates into stored certificates: %w", err)
 	}

@@ -28,10 +28,11 @@ func (s *Store) certExists(ctx context.Context, tx *sql.Tx, key string) (bool, e
 	return n, err
 }
 
-// RemoveTx deletes the domain row (and, by cascade, a leftover old-table row) in tx. A
-// stored certificate the domain used stays (plan 0027). The
-// restart log is never touched. gated says the caller ran the upload gate; without it
-// a domain that has a certificate is refused (ErrNeedsGate).
+// RemoveTx deletes the domain row in tx; a leftover row of the old table goes with it, by
+// cascade. A stored certificate the domain used stays (plan 0027): only the choice goes, and
+// the certificate can be deleted on its own. The restart log is never touched. gated says
+// the caller ran the upload gate; without it a domain that has a certificate or a leftover
+// key is refused (ErrNeedsGate).
 func (s *Store) RemoveTx(ctx context.Context, tx *sql.Tx, name string, gated bool) error {
 	key, err := dbName(name)
 	if err != nil {

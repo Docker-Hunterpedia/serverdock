@@ -665,6 +665,7 @@ func (d *domainRoutes) putFromDB(ctx context.Context, host string) error {
 		return err
 	}
 	_, err = d.cfg.Certs.CertPut(ctx, host, c.ChainPEM, string(c.KeyPEM()))
+	c.Wipe()
 	return err
 }
 
@@ -741,6 +742,32 @@ func (d *domainRoutes) putUpload(ctx context.Context, host string) error {
 		return errors.New("no proxy")
 	}
 	d.reconcile(ctx, d.listedUploads(ctx))
+	return d.putOne(ctx, host)
+}
+
+// putUploads is putUpload for several hosts with ONE reconcile (one certificate list read
+// and one pass over the stale entries) instead of one per host. It returns the hosts whose
+// put failed, in the order given.
+func (d *domainRoutes) putUploads(ctx context.Context, hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	if d.cfg.Certs == nil {
+		return append([]string(nil), hosts...)
+	}
+	d.reconcile(ctx, d.listedUploads(ctx))
+	var failed []string
+	for _, h := range hosts {
+		if d.putOne(ctx, h) != nil {
+			failed = append(failed, h)
+		}
+	}
+	return failed
+}
+
+// putOne is one host's put without the reconcile: success clears its flags; a failure
+// sets the matching flag, is remembered and drops the host's old entry (fail closed).
+func (d *domainRoutes) putOne(ctx context.Context, host string) error {
 	err := d.putFromDB(ctx, host)
 	if err == nil {
 		d.setPutFailed(host, "")

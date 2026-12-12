@@ -90,7 +90,8 @@ func (s *Store) putFor(ctx context.Context, domain string, v *domains.Validated,
 			return ErrNotUploadDomain
 		}
 		if id.Valid {
-			return s.ReplaceStoredTx(ctx, tx, id.Int64, v, who)
+			_, err := s.ReplaceStoredTx(ctx, tx, id.Int64, v, who)
+			return err
 		}
 		nid, err := s.PutStoredTx(ctx, tx, key, v, who)
 		if err != nil {

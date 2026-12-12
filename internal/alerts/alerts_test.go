@@ -459,3 +459,18 @@ func TestStoredCertificateAlertsAndTheResolveRule(t *testing.T) {
 		t.Errorf("%q %v", title, err)
 	}
 }
+
+// An upload domain with no stored certificate (its key was lost at the move) has no end date:
+// the per-domain alert an older run raised is resolved, and an automatic domain with an unknown
+// date keeps its alert untouched.
+func TestUploadDomainWithoutAStoredCertificateResolvesItsOldAlert(t *testing.T) {
+	e, _, _, st := rig(t)
+	e.Raise(Alert{Key: "cert_expiring:lost.example.com", Kind: KindCertExpiring, Title: "old"})
+	e.Raise(Alert{Key: "cert_expiring:auto.example.com", Kind: KindCertExpiring, Title: "old"})
+	e.Wait()
+	e.Certs([]Cert{{Domain: "lost.example.com", Upload: true}, {Domain: "auto.example.com"}})
+	e.Wait()
+	if got := openAlertKeys(t, st); got != "cert_expiring:auto.example.com" {
+		t.Errorf("open alerts: %s", got)
+	}
+}

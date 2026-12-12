@@ -807,7 +807,15 @@ func (e *Engine) Certs(cs []Cert) {
 			g.domains = append(g.domains, c.Domain)
 		}
 		for _, c := range cp {
-			if c.StoredID != 0 || c.NotAfter.IsZero() {
+			if c.StoredID != 0 {
+				continue
+			}
+			if c.NotAfter.IsZero() {
+				if c.Upload {
+					// An upload domain with no stored certificate (its key was lost at the move,
+					// or it waits for one) has nothing that expires: an older per-domain alert goes.
+					e.resolve(ctx, KindCertExpiring+":"+c.Domain)
+				}
 				continue
 			}
 			key := KindCertExpiring + ":" + c.Domain

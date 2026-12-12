@@ -32,6 +32,19 @@ var (
 	ErrCertName      = errors.New("domainstore: a certificate name is lowercase letters, digits, dots and dashes, and starts with a letter or digit")
 )
 
+// ErrCertUncovered is the refusal of ReplaceStoredTx and UseStoredTx when the certificate's
+// names do not cover a domain that uses it (or would). It is raised inside the write
+// transaction, from the rows as they are there, so a domain that started to use the
+// certificate after the caller looked is still counted. SANs is what the certificate covers.
+type ErrCertUncovered struct {
+	Domains []string
+	SANs    []string
+}
+
+func (e *ErrCertUncovered) Error() string {
+	return "domainstore: the certificate does not cover a domain that uses it"
+}
+
 // ErrCertInUse is Delete's refusal: domains still use the certificate.
 type ErrCertInUse struct{ Domains []string }
 
@@ -44,6 +57,9 @@ func ValidCertName(s string) bool { return validName(s, MaxCertName) }
 func validName(s string, max int) bool {
 	if s == "" || len(s) > max {
 		return false
+	}
+	if last := s[len(s)-1]; last == '.' || last == '-' {
+		return false // the web's NAME_RE: a letter or digit first and last
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -64,6 +80,9 @@ type StoredInfo struct {
 	ActorID   string
 	CertInfo
 	UsedBy []string // domain names, by name
+	// DatesUnknown: a stored date could not be read; NotBefore and NotAfter are then zero and
+	// the certificate is not described as expired.
+	DatesUnknown bool
 }
 
 const storedCols = `id, name, chain_pem, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, COALESCE(moved_from, ''), actor_kind, actor_id, uploaded_at`
@@ -78,7 +97,10 @@ func scanStored(r rowScanner) (StoredInfo, string, error) {
 	if err := json.Unmarshal([]byte(sans), &si.SANs); err != nil {
 		return si, "", err
 	}
-	si.NotBefore, si.NotAfter = parseT(nb), parseT(na)
+	var e1, e2 error
+	si.NotBefore, e1 = parseStrictT(nb)
+	si.NotAfter, e2 = parseStrictT(na)
+	si.DatesUnknown = e1 != nil || e2 != nil
 	si.CloudflareOrigin = origin == 1
 	return si, chain, nil
 }
@@ -250,21 +272,44 @@ func (s *Store) PutStoredTx(ctx context.Context, tx *sql.Tx, name string, v *dom
 
 // ReplaceStoredTx replaces a stored certificate's chain, key and facts, keeping its id,
 // name and AAD. The domains that use it keep pointing at it; the flags that described the
-// old certificate are cleared on them. ErrCertNotFound when the id is gone.
-func (s *Store) ReplaceStoredTx(ctx context.Context, tx *sql.Tx, id int64, v *domains.Validated, who Actor) error {
+// old certificate are cleared on them. It reads the users inside the transaction and
+// refuses with *ErrCertUncovered, changing nothing, when the new names do not cover one of
+// them; it returns those users, in name order, for the puts that follow. ErrCertNotFound
+// when the id is gone.
+func (s *Store) ReplaceStoredTx(ctx context.Context, tx *sql.Tx, id int64, v *domains.Validated, who Actor) ([]string, error) {
 	if v == nil || len(v.KeyPEM()) == 0 || v.ChainPEM == "" || who.Kind == "" || who.ID == "" {
-		return errors.New("domainstore: a stored certificate needs a validated certificate and an actor")
+		return nil, errors.New("domainstore: a stored certificate needs a validated certificate and an actor")
 	}
 	if s.Box == nil {
-		return ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM certificates WHERE id = ?)`, id).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrCertNotFound
+	}
+	users, err := s.usedBy(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	var uncovered []string
+	for _, n := range users {
+		if !domains.Covers(v.SANs, n) {
+			uncovered = append(uncovered, n)
+		}
+	}
+	if len(uncovered) > 0 {
+		return nil, &ErrCertUncovered{Domains: uncovered, SANs: v.SANs}
 	}
 	ct, err := s.Box.Seal(keyAAD(id), v.KeyPEM())
 	if err != nil {
-		return ErrKeyUnavailable
+		return nil, ErrKeyUnavailable
 	}
 	sj, err := json.Marshal(append([]string{}, v.SANs...))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	origin := 0
 	if v.CloudflareOrigin {
@@ -277,13 +322,15 @@ func (s *Store) ReplaceStoredTx(ctx context.Context, tx *sql.Tx, id int64, v *do
 		v.ChainPEM, ct, v.SHA256, v.Issuer, string(sj), v.NotBefore.UTC().Format(TimeLayout), v.NotAfter.UTC().Format(TimeLayout),
 		origin, who.Kind, who.ID, s.stamp(), id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrCertNotFound
+		return nil, ErrCertNotFound
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 0, cert_put_refused = 0 WHERE certificate_id = ?`, id)
-	return err
+	if _, err := tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 0, cert_put_refused = 0 WHERE certificate_id = ?`, id); err != nil {
+		return nil, err
+	}
+	return users, nil
 }
 
 // DeleteStoredTx deletes a stored certificate that no domain uses (*ErrCertInUse
@@ -310,19 +357,26 @@ func (s *Store) DeleteStoredTx(ctx context.Context, tx *sql.Tx, id int64) error 
 // UseStoredTx makes an app domain use a stored certificate: an automatic domain is
 // switched to the upload source first, then certificate_id is set and the upload flags
 // (cert_key_lost, cert_put_refused) are cleared, and a leftover row of the old
-// domain_certificates table is deleted. It does not check that the certificate covers the
-// domain (the action does) and does not touch the proxy.
+// domain_certificates table is deleted. It checks inside the transaction, from the
+// certificate's names as they are there, that the certificate covers the domain
+// (*ErrCertUncovered otherwise), so a replace that committed first is seen. It does not
+// touch the proxy.
 func (s *Store) UseStoredTx(ctx context.Context, tx *sql.Tx, name string, id int64) error {
 	key, err := dbName(name)
 	if err != nil {
 		return err
 	}
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM certificates WHERE id = ?)`, id).Scan(&exists); err != nil {
+	var sansJSON string
+	err = tx.QueryRowContext(ctx, `SELECT sans_json FROM certificates WHERE id = ?`, id).Scan(&sansJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCertNotFound
+	}
+	if err != nil {
 		return err
 	}
-	if !exists {
-		return ErrCertNotFound
+	var sans []string
+	if err := json.Unmarshal([]byte(sansJSON), &sans); err != nil {
+		return err
 	}
 	var kind, source string
 	err = tx.QueryRowContext(ctx, `SELECT kind, cert_source FROM domains WHERE name = ?`, key).Scan(&kind, &source)
@@ -334,6 +388,9 @@ func (s *Store) UseStoredTx(ctx context.Context, tx *sql.Tx, name string, id int
 	}
 	if kind != KindApp {
 		return ErrNotUploadDomain
+	}
+	if !domains.Covers(sans, key) {
+		return &ErrCertUncovered{Domains: []string{key}, SANs: sans}
 	}
 	if source == SourceACME {
 		if err := s.SwitchToUploadTx(ctx, tx, key); err != nil {

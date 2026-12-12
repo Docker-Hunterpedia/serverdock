@@ -37,16 +37,19 @@ type legacyRow struct {
 // MoveLegacyCertificates is the move, in one write transaction (BEGIN IMMEDIATE):
 //  1. every domain_certificates row of an upload domain that has no certificate_id yet
 //     (so a second start finds nothing to do);
-//  2. the old key is opened with the old AAD; a row that fails flags its domain
-//     cert_key_lost, keeps its row and the others carry on;
+//  2. the old key is opened with the old AAD; a row that fails, or whose facts cannot be
+//     read (a bad names list or date, a name or key that cannot be stored), flags its
+//     domain cert_key_lost, keeps its row and the others carry on (one damaged row never
+//     stops the server from starting);
 //  3. a certificates row is inserted, named after the domain (or "<domain>-2", "-3" ...
 //     when the name is taken), with every fact copied and the original actor and time;
 //  4. the key is sealed under the new AAD and opened again in the same transaction; a
 //     difference aborts the whole move (ErrMoveVerify);
-//  5. domains.certificate_id is set; the plaintext buffers are wiped.
+//  5. domains.certificate_id is set, the old domain_certificates row is deleted (the new
+//     copy has just verified, so nothing retired stays behind, with or without the proxy)
+//     and the plaintext buffers are wiped.
 //
-// The old rows are not deleted here: DropMovedLegacy does that once the proxy has accepted
-// the certificate.
+// Only ErrMoveVerify and a real database error stop the move, and roll all of it back.
 func (s *Store) MoveLegacyCertificates(ctx context.Context) (MoveReport, error) {
 	var rep MoveReport
 	if s.Box == nil {
@@ -74,21 +77,47 @@ func (s *Store) MoveLegacyCertificates(ctx context.Context) (MoveReport, error) 
 			return err
 		}
 		for _, r := range todo {
-			pt, err := s.Box.Open(legacyKeyAAD(r.domain), r.ct)
-			if err != nil {
+			lost := func() error {
 				// One damaged row: the existing "Lost: save it again" state; the row stays.
 				if _, err := tx.ExecContext(ctx, `UPDATE domains SET cert_key_lost = 1 WHERE id = ?`, r.domainID); err != nil {
 					return err
 				}
 				rep.KeyLost = append(rep.KeyLost, r.domain)
+				return nil
+			}
+			pt, err := s.Box.Open(legacyKeyAAD(r.domain), r.ct)
+			if err != nil {
+				if err := lost(); err != nil {
+					return err
+				}
 				continue
+			}
+			// A savepoint, so a row that is refused part-way leaves nothing of itself behind.
+			if _, err := tx.ExecContext(ctx, `SAVEPOINT move_row`); err != nil {
+				wipe(pt)
+				return err
 			}
 			err = s.moveOne(ctx, tx, r, pt)
 			wipe(pt)
-			if err != nil {
+			switch {
+			case err == nil:
+				if _, err := tx.ExecContext(ctx, `RELEASE move_row`); err != nil {
+					return err
+				}
+				rep.Moved++
+			case errors.Is(err, errRowUnreadable):
+				if _, err := tx.ExecContext(ctx, `ROLLBACK TO move_row`); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `RELEASE move_row`); err != nil {
+					return err
+				}
+				if err := lost(); err != nil {
+					return err
+				}
+			default:
 				return err
 			}
-			rep.Moved++
 		}
 		return nil
 	})
@@ -98,6 +127,10 @@ func (s *Store) MoveLegacyCertificates(ctx context.Context) (MoveReport, error) 
 	return rep, nil
 }
 
+// errRowUnreadable marks a row the move cannot carry over (not a database failure): the
+// caller flags the domain and keeps the row.
+var errRowUnreadable = errors.New("domainstore: a certificate row could not be read")
+
 func (s *Store) moveOne(ctx context.Context, tx *sql.Tx, r legacyRow, key []byte) error {
 	name, err := s.freeMovedName(ctx, tx, r.domain, r.domainID)
 	if err != nil {
@@ -105,10 +138,18 @@ func (s *Store) moveOne(ctx context.Context, tx *sql.Tx, r legacyRow, key []byte
 	}
 	var sans []string
 	if err := jsonUnmarshalStrings(r.sans, &sans); err != nil {
-		return err
+		return errRowUnreadable
+	}
+	nb, err1 := parseStrictT(r.nb)
+	na, err2 := parseStrictT(r.na)
+	if err1 != nil || err2 != nil {
+		return errRowUnreadable
 	}
 	id, ct, err := s.insertStored(ctx, tx, storedRow{name: name, movedFrom: r.domain, chain: r.chain, sha: r.sha, issuer: r.issuer, sans: sans,
-		notBefore: parseT(r.nb), notAfter: parseT(r.na), origin: r.origin == 1, who: Actor{Kind: r.actorKind, ID: r.actorID}, uploadedAt: r.uploadedAt}, key)
+		notBefore: nb, notAfter: na, origin: r.origin == 1, who: Actor{Kind: r.actorKind, ID: r.actorID}, uploadedAt: r.uploadedAt}, key)
+	if errors.Is(err, ErrCertNameTaken) || errors.Is(err, ErrKeyUnavailable) {
+		return errRowUnreadable
+	}
 	if err != nil {
 		return err
 	}
@@ -119,7 +160,11 @@ func (s *Store) moveOne(ctx context.Context, tx *sql.Tx, r legacyRow, key []byte
 		return ErrMoveVerify
 	}
 	wipe(back)
-	_, err = tx.ExecContext(ctx, `UPDATE domains SET certificate_id = ? WHERE id = ?`, id, r.domainID)
+	if _, err := tx.ExecContext(ctx, `UPDATE domains SET certificate_id = ? WHERE id = ?`, id, r.domainID); err != nil {
+		return err
+	}
+	// The new copy verified: the old row (and its key) goes in the same transaction.
+	_, err = tx.ExecContext(ctx, `DELETE FROM domain_certificates WHERE domain_id = ?`, r.domainID)
 	return err
 }
 
@@ -150,40 +195,6 @@ func (s *Store) freeMovedName(ctx context.Context, tx *sql.Tx, domain string, do
 		}
 	}
 	return "cert-" + strconv.FormatInt(domainID, 10), nil // not reachable for a valid domain name
-}
-
-// DropMovedLegacy deletes a moved domain's old domain_certificates row, but only when all
-// three hold (plan 0027, D7): the agent accepted the put (the domain is in accepted), it
-// is not in mismatch (the agent's SHA-256 differs from the stored one), and the stored
-// certificate's sha256 equals the old row's. Any other domain keeps its row, and the drop
-// is retried at the next start. It returns how many rows it deleted.
-func (s *Store) DropMovedLegacy(ctx context.Context, accepted, mismatch []string) (int, error) {
-	bad := map[string]bool{}
-	for _, m := range mismatch {
-		bad[m] = true
-	}
-	dropped := 0
-	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		dropped = 0
-		for _, name := range accepted {
-			if bad[name] {
-				continue
-			}
-			res, err := tx.ExecContext(ctx, `DELETE FROM domain_certificates WHERE domain_id = (SELECT d.id FROM domains d
-					JOIN certificates c ON c.id = d.certificate_id
-					WHERE d.name = ? AND c.sha256 = (SELECT sha256 FROM domain_certificates WHERE domain_id = d.id))`, name)
-			if err != nil {
-				return err
-			}
-			n, _ := res.RowsAffected()
-			dropped += int(n)
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return dropped, nil
 }
 
 func jsonUnmarshalStrings(s string, out *[]string) error { return json.Unmarshal([]byte(s), out) }
