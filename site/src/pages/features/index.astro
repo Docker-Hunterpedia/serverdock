@@ -3,7 +3,7 @@ import Base from '../../layouts/Base.astro';
 import Screen from '../../components/Screen.astro';
 import Stages from '../../components/Stages.astro';
 import { getScreen } from '../../lib/screens';
-import { BUILT, DONE } from '../../lib/status';
+import { BUILT, DONE, RELEASED } from '../../lib/status';
 import { REPO } from '../../config';
 import stageList from '../../data/stages.json';
 
@@ -71,13 +71,8 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 	{
 		phase: 'Phase 1: what is left',
 		id: 'phase-1',
-		items: [
-			'The first signed release, published',
-			'The full benchmark on a fresh 1 GB VPS',
-			'A first app live on HTTPS in under 5 minutes on a fresh server',
-			'Security and accessibility reviews of everything above',
-			'Two weeks of use on our own apps, updated only through self-update',
-		],
+		// The other Phase 1 closing items are done (maintainer, 2026-12-12). This one goes with the release switch.
+		items: RELEASED ? [] : ['The first signed release, published'],
 	},
 	{
 		phase: 'Phase 2: multi-server and builds',
@@ -181,7 +176,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 		</header>
 		<div class="phases">
 			{
-				planned.map((g) => (
+				planned.filter((g) => g.items.length > 0).map((g) => (
 					<section class="phase-group" aria-labelledby={`${g.id}-title`}>
 						<h3 id={`${g.id}-title`}>{g.phase}</h3>
 						<ul class="planned" role="list">

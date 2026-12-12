@@ -20,6 +20,7 @@ export interface ScreenData {
 
 interface Manifest {
 	captured_at: string;
+	run_id: string | number;
 	entries: { id: string; viewport: 'desktop' | 'phone'; theme: 'dark' | 'light'; files: ScreenFile[] }[];
 }
 
@@ -33,7 +34,9 @@ export function getScreen(id: string): ScreenData {
 	const manifest = JSON.parse(readFileSync(path, 'utf8')) as Manifest;
 	const text = (screens as Record<string, { alt: string; shows: string }>)[id];
 	if (!text) throw new Error(`src/data/screens.json has no entry for "${id}"`);
-	const files = (theme: 'dark' | 'light') => manifest.entries.find((e) => e.id === id && e.theme === theme)?.files.slice().sort((a, b) => a.width - b.width);
+	const files = (theme: 'dark' | 'light') => manifest.entries.find((e) => e.id === id && e.theme === theme)?.files.slice().sort((a, b) => a.width - b.width)
+		// The names stay the same across captures and are cached for a day, so the address carries the capture run: a new capture is a new address.
+		.map((f) => ({ ...f, name: `${f.name}?v=${manifest.run_id}` }));
 	const dark = files('dark');
 	const light = files('light');
 	const viewport = manifest.entries.find((e) => e.id === id)?.viewport;

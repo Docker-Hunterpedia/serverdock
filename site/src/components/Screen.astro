@@ -22,8 +22,10 @@ interface Props {
 	theme?: 'dark' | 'light';
 	/** A short phrase put before the caption, e.g. "Light theme." */
 	label?: string;
+	/** The image itself links to its full-size file (Home, where there is no "Open the full-size image file" line). */
+	zoom?: boolean;
 }
-const { screen, eager = false, frame = 'plain', path, widths, sizes: sizesProp, fullLink = true, theme = 'dark', label } = Astro.props;
+const { screen, eager = false, frame = 'plain', path, widths, sizes: sizesProp, fullLink = true, theme = 'dark', label, zoom = false } = Astro.props;
 const phone = screen.viewport === 'phone';
 const sizes = sizesProp ?? (phone ? '300px' : '(min-width: 64rem) 50rem, 100vw');
 const pick = (files: typeof screen.dark) => (widths ? files.filter((f) => widths.includes(f.width)) : files);
@@ -48,20 +50,40 @@ const day = screen.capturedAt.slice(0, 10);
 			{frame === 'window' && path && <span class="frame-path">{path}</span>}
 			<span class="badge-demo">Demo data</span>
 		</div>
-		<picture>
-			<source media="print" type="image/webp" srcset={srcset(light)} sizes={sizes} />
-			<img
-				src={`${screen.base}${first.name}`}
-				srcset={srcset(dark)}
-				sizes={sizes}
-				width={first.width}
-				height={first.height}
-				alt={label ? `${label} ${screen.alt}` : screen.alt}
-				decoding="async"
-				loading={eager ? undefined : 'lazy'}
-				fetchpriority={eager ? 'high' : undefined}
-			/>
-		</picture>
+		{zoom && !phone ? (
+			<a class="screen-zoom" href={`${screen.base}${full.name}`}>
+				<picture>
+					<source media="print" type="image/webp" srcset={srcset(light)} sizes={sizes} />
+					<img
+						src={`${screen.base}${first.name}`}
+						srcset={srcset(dark)}
+						sizes={sizes}
+						width={first.width}
+						height={first.height}
+						alt={label ? `${label} ${screen.alt}` : screen.alt}
+						decoding="async"
+						loading={eager ? undefined : 'lazy'}
+						fetchpriority={eager ? 'high' : undefined}
+					/>
+				</picture>
+				<span class="sr-only"> Open the full-size image{label ? ` (${label.replace(/\.$/, '').toLowerCase()})` : ''}: {screen.shows.replace(/\.$/, '')}.</span>
+			</a>
+		) : (
+			<picture>
+				<source media="print" type="image/webp" srcset={srcset(light)} sizes={sizes} />
+				<img
+					src={`${screen.base}${first.name}`}
+					srcset={srcset(dark)}
+					sizes={sizes}
+					width={first.width}
+					height={first.height}
+					alt={label ? `${label} ${screen.alt}` : screen.alt}
+					decoding="async"
+					loading={eager ? undefined : 'lazy'}
+					fetchpriority={eager ? 'high' : undefined}
+				/>
+			</picture>
+		)}
 	</div>
 	<figcaption>{label && <>{label}{' '}</>}{screen.shows} Captured <time datetime={day}>{date}</time>. {DEMO_SENTENCE}</figcaption>
 	{
