@@ -96,7 +96,7 @@ export const JS_TRACKS = {
 	smallItems: 500,
 	// Plan 0027 (Settings home, section pages, dialogs, stored certificates): measured +23,695 B JS against a fresh build of the
 	// parent commit (297,647 B -> 321,342 B), rounded up to 23,700 B (100 B steps). The plan approved about +15 KB, so this is
-	// 8.7 KB over: it needs the maintainer's written approval before merge (the 350 KB ceiling still holds). CSS: +2,847 B
+	// 8.7 KB over; the maintainer approved the 23.7 KB on 2026-12-12 (the 350 KB ceiling still holds). CSS: +2,847 B
 	// (23,333 B -> 26,180 B), inside the 20 KB allowance.
 	settingsCerts: 23_700
 };
