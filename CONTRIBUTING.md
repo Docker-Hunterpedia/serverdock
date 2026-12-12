@@ -1,8 +1,6 @@
 # Contributing to ServerDock
 
-<!-- release-switch:pre -->
-Thanks for your interest. ServerDock is **pre-release, in Phase 1**: deploying from an image is built and tested, and there is no install script yet. See the [roadmap](docs/roadmap.md).
-<!-- /release-switch:pre -->
+Thanks for your interest. ServerDock's first release, **v0.1.0**, is out: Phase 1, one server. See the [roadmap](docs/roadmap.md).
 
 ## Before you start
 

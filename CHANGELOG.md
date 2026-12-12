@@ -2,6 +2,8 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## Unreleased
+
 ## v0.1.0 — 2026-12-12
 
 The first release: ServerDock for one server (Phase 1, "Solo on one server").

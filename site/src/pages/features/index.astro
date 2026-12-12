@@ -3,7 +3,7 @@ import Base from '../../layouts/Base.astro';
 import Screen from '../../components/Screen.astro';
 import Stages from '../../components/Stages.astro';
 import { getScreen } from '../../lib/screens';
-import { BUILT, DONE, RELEASED } from '../../lib/status';
+import { BUILT, DONE, RELEASE, RELEASED } from '../../lib/status';
 import { REPO } from '../../config';
 import stageList from '../../data/stages.json';
 
@@ -53,7 +53,7 @@ const safety = [
 // Built and merged, not closed: each one names what is still open (docs/roadmap.md, CHANGELOG.md). Nothing here is released.
 const built: { id: string; title: string; text: string; open: string }[] = [
 	{ id: 'M4a', title: 'Domains and automatic HTTPS', text: 'Explicit domain names served by the embedded Caddy proxy, your own certificates stored once and used by any domain they cover, clear diagnostics, and a panel domain. TLS problems never take a running app down.', open: 'The check on a real domain has not been done.' },
-	{ id: 'M7a', title: 'Install, lifecycle and signed releases', text: 'An install script with pre-flight checks, start, stop, status, uninstall and a diagnostics bundle, and a release process with signed manifests.', open: 'No release is published, so nothing can be installed yet.' },
+	{ id: 'M7a', title: 'Install, lifecycle and signed releases', text: 'An install script with pre-flight checks, start, stop, status, uninstall and a diagnostics bundle, and a release process with signed manifests.', open: RELEASE ? `Released in v${RELEASE.version}; its closing reviews are still open.` : 'No release is published, so nothing can be installed yet.' },
 	{ id: 'M7b', title: 'State backup and self-update', text: 'An encrypted daily backup of ServerDock’s own state (kept on the server), a restore you can rehearse, and a self-update that rolls back by itself when the new version fails.', open: 'Not reviewed yet, and a recorded update, rollback and restore on a real host is still to do.' },
 	{ id: 'M5', title: 'Git builds and push-to-deploy', text: 'Builds from a Dockerfile in a Git repository with memory, CPU and process caps, live build logs, GitHub push-to-deploy with commit statuses, and a signed generic webhook.', open: 'Push, build, deploy and status on a real repository is not verified end to end.' },
 	{ id: 'M6', title: 'Compose, databases and backups', text: 'Policy-checked Compose stacks, one-click PostgreSQL, MySQL and Redis, and encrypted, verified S3 backups with a typed-confirmation restore.', open: 'Not run against real databases and a real S3 target yet.' },
@@ -109,10 +109,10 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 ];
 ---
 
-<Base title="Features" description={`What ServerDock does today (milestones ${doneRange}), what is built but not closed, and what is planned, by phase. Pre-release: nothing is published to install yet.`} path="/features/">
+<Base title="Features" description={`What ServerDock does today (milestones ${doneRange}), what is built but not closed, and what is planned, by phase. ${RELEASE ? `v${RELEASE.version} is the current release.` : 'Pre-release: nothing is published to install yet.'}`} path="/features/">
 	<div class="page-head">
 		<h1>Features</h1>
-		<p class="lead">ServerDock is pre-release. This page lists what is built and tested today, then what is built but not closed, then what is planned. Nothing planned is shown as available.</p>
+		<p class="lead">{RELEASE ? `ServerDock v${RELEASE.version} is the first release.` : 'ServerDock is pre-release.'} This page lists what is built and tested today, then what is built but not closed, then what is planned. Nothing planned is shown as available.</p>
 	</div>
 
 	<section class="section" aria-labelledby="today-title">
@@ -162,7 +162,7 @@ const planned: { phase: string; id: string; items: string[] }[] = [
 	<section class="section" aria-labelledby="built-title">
 		<header class="section-head">
 			<h2 id="built-title">Built, not closed</h2>
-			<p class="section-lead">These are merged and tested, but not closed: each still has a review or a check on a real host open, named below. None is released, and none has a screenshot here yet.</p>
+			<p class="section-lead">These are merged and tested, but not closed: each still has a review or a check on a real host open, named below.{RELEASE ? ' They are in v' + RELEASE.version + '; none has a screenshot here yet.' : ' None is released, and none has a screenshot here yet.'}</p>
 		</header>
 		<ul class="card-grid" role="list">
 			{built.map((b) => <li class="card"><h3>{b.title}</h3><p>{b.text}</p><p><b>Still open:</b> {b.open}</p></li>)}

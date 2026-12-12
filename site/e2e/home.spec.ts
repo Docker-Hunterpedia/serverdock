@@ -7,7 +7,7 @@ import { expect, test } from './fixtures';
 // Extra per-page specs run on desktop and phone only (plan 0014, footprint rule 3); axe and structure.spec.ts
 // already run Home and Features in every project.
 const EXTRA = ['desktop', 'phone', 'phone-320'];
-const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { early_usable: string; milestones: { id: string; title: string; state: string }[] };
+const status = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/status.json'), 'utf8')) as { early_usable: string; release: null | { version: string; date: string }; milestones: { id: string; title: string; state: string }[] };
 const stages = JSON.parse(readFileSync(resolve(process.cwd(), 'src/data/stages.json'), 'utf8')) as { label: string }[];
 const early = status.milestones.find((m) => m.id === status.early_usable)!;
 // Done, Built (not closed) and Next, by state; a column with no milestone is left out (src/lib/status.ts).
@@ -42,14 +42,17 @@ test.describe('Home', () => {
 		for (let i = 1; i < tops.length; i++) expect(tops[i], `block ${i} comes after block ${i - 1}`).toBeGreaterThan(tops[i - 1]);
 	});
 
-	test('the hero says pre-release, names the idle RAM from the data, and links the install page and the docs', async ({ page }) => {
+	test('the hero says the release state, names the idle RAM from the data, and links the install page and the docs', async ({ page }) => {
 		await page.goto('/');
 		await expect(page.locator('.lead')).toContainText(`idles at about ${IDLE_RAM_MB}${nbsp}MB in our CI benchmark`);
-		await expect(page.locator('.pill-status')).toHaveText('Pre-release · open source · AGPL-3.0');
+		await expect(page.locator('.pill-status')).toHaveText(`${status.release ? `v${status.release.version}` : 'Pre-release'} · open source · AGPL-3.0`);
 		await expect(page.locator('.hm-hero .cta a')).toHaveText(['Install on your server', 'Read the docs']);
 		await expect(page.locator('.hm-hero .cta a').first()).toHaveAttribute('href', '/install/');
-		await expect(page.locator('.hm-note')).toContainText(`No release is published yet`);
-		await expect(page.locator('.hm-note')).toContainText(`milestone ${early.id}: ${early.title}`);
+		if (status.release) await expect(page.locator('.hm-note')).toContainText(`It installs v${status.release.version}, the latest signed release.`);
+		else {
+			await expect(page.locator('.hm-note')).toContainText(`No release is published yet`);
+			await expect(page.locator('.hm-note')).toContainText(`milestone ${early.id}: ${early.title}`);
+		}
 	});
 
 	test('the install command is the one in docs/install.md, as selectable text, and the site has no script', async ({ page }) => {
@@ -215,7 +218,7 @@ test('forced colours on Home: frames, the feature grid, the install box, bands a
 		const dot = (sel: string) => parseFloat(getComputedStyle(document.querySelector(sel)!).borderTopWidth);
 		return {
 			grid: border('.hm-grid'), install: border('.hm-install'), band: border('.hm-band'), frame: border('.frame'), primary: border('.btn-primary'), secondary: border('.btn-secondary'),
-			pillDot: dot('.pill-status .dot-lime'), headerDot: dot('.prerelease .dot-amber'),
+			pillDot: dot('.pill-status .dot-lime'), headerDot: dot('.prerelease :is(.dot-amber, .dot-lime)'),
 		};
 	});
 	expect(m).toMatchObject({ grid: true, install: true, band: true, frame: true, primary: true, secondary: true });

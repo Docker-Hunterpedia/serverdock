@@ -1,9 +1,5 @@
 # Install, update and recover ServerDock
 
-<!-- release-switch:pre -->
-> **Not released yet.** No signed release exists, so nothing on this page can be run yet. The commands describe how the first release (v0.1.0, plan 0009) and the self-update (plan 0010) work as built. This notice goes away when v0.1.0 is published.
-<!-- /release-switch:pre -->
-
 The short version is on the install page: <https://serverdock.oday-bakkour.com/install/>. This page is the full reference.
 
 ServerDock is early software (pre-1.0). Use it only for apps whose data is disposable or backed up elsewhere, until app-data backups arrive (M6).

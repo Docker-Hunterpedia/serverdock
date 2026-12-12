@@ -4,9 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
-  <!-- release-switch:pre -->
-  <img src="https://img.shields.io/badge/status-phase%201%20%C2%B7%20pre--release-orange.svg" alt="Status: phase 1, pre-release">
-  <!-- /release-switch:pre -->
+  <img src="https://img.shields.io/badge/release-v0.1.0-brightgreen.svg" alt="Release: v0.1.0">
   <img src="https://img.shields.io/badge/idle%20RAM-54%20MB-c8f36a.svg" alt="Idle RAM: 54 MB">
   <img src="https://img.shields.io/badge/idle%20CPU-0.00%25-c8f36a.svg" alt="Idle CPU: 0.00%">
 </p>
@@ -21,10 +19,6 @@ ServerDock is a self-hosted PaaS and server manager built around those details. 
 
 ## Quick start
 
-<!-- release-switch:pre -->
-> Works once v0.1.0 is published (not yet). Until then, see [Build from source](#build-from-source).
-<!-- /release-switch:pre -->
-
 On a fresh Debian or Ubuntu server with 1 GB of RAM:
 
     curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
@@ -36,9 +30,7 @@ What you get:
 
 Requirements, what the command does, and verifying it first: **[the install page](https://serverdock.oday-bakkour.com/install/)**.
 
-<!-- release-switch:pre -->
-> **Status: pre-release.** Every Phase 1 milestone is built and merged; v0.1.0 is not published yet, so there is nothing to install. See [what works today](#what-works-today).
-<!-- /release-switch:pre -->
+> **Status: early.** v0.1.0, the first release, was published on 2026-12-12. Use it for apps whose data is backed up elsewhere. See [what works today](#what-works-today) and the [release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0).
 
 Website: [serverdock.oday-bakkour.com](https://serverdock.oday-bakkour.com) (the same docs, rendered, with the benchmark evidence).
 Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).
@@ -87,7 +79,7 @@ Built and tested in milestones M1 to M3b:
 - **REST API** with an [OpenAPI document](docs/api/openapi.json), and an audit log of every action.
 - **A web UI** that works on desktop and phone.
 
-Also built and merged, but not closed (reviews and real-host checks are open, and nothing is released): domains with automatic HTTPS, the installer and signed releases, state backup and self-update, git builds and push-to-deploy, Compose, databases with S3 backups, passkeys, metrics, logs and alerts, a read-only MCP endpoint, the Overview with four usage rings, and ShieldDock (host checks, the panel IP allowlist, a check for changes that weaken protection, loud and quiet alerts with a daily digest, and warnings before you lock yourself out). See the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
+Also built and merged, but not closed (reviews and real-host checks are open): domains with automatic HTTPS, the installer and signed releases, state backup and self-update, git builds and push-to-deploy, Compose, databases with S3 backups, passkeys, metrics, logs and alerts, a read-only MCP endpoint, the Overview with four usage rings, and ShieldDock (host checks, the panel IP allowlist, a check for changes that weaken protection, loud and quiet alerts with a daily digest, and warnings before you lock yourself out). See the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
 
 ## What's next
 
@@ -99,7 +91,7 @@ Order and exit checks: [docs/roadmap.md](docs/roadmap.md).
 
 ## Build from source
 
-Running it is for contributors only until the install script lands.
+This is for working on ServerDock; to run it, use the [Quick start](#quick-start).
 
 ```sh
 make web     # build the web UI (needs Node; see web/.nvmrc)

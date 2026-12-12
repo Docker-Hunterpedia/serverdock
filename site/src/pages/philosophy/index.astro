@@ -1,6 +1,7 @@
 ---
 import Base from '../../layouts/Base.astro';
 import { IDLE_CPU, IDLE_RAM_MB } from '../../config';
+import { RELEASE } from '../../lib/status';
 
 // The approved 2026-12-12 design (docs/design/rebrand/Philosophy.dc.html). Figures come from benchmarks.json through config.ts, as on Home.
 // Two claims of the mockup were checked against the code and docs and reworded (see CHANGELOG): "uninstalling leaves your apps running"
@@ -21,7 +22,7 @@ const wont = [
 ];
 ---
 
-<Base title="Philosophy" description="The rules ServerDock is built on: small, safe, honest about state, easy to leave, fully open, and AI with guardrails. Pre-release." path="/philosophy/">
+<Base title="Philosophy" description="The rules ServerDock is built on: small, safe, honest about state, easy to leave, fully open, and AI with guardrails." path="/philosophy/">
 	<div class="pg">
 		<header class="pg-head">
 			<p class="hm-kicker">Philosophy</p>
@@ -46,7 +47,9 @@ const wont = [
 			<ul class="pg-tiles" role="list">
 				<li><strong class="stat">{IDLE_RAM_MB}&nbsp;MB</strong><span>idle memory, measured in CI</span></li>
 				<li><strong class="stat">{IDLE_CPU}</strong><span>idle CPU, measured in CI</span></li>
-				<li><strong class="stat">Pre-release</strong><span>the first release is not published yet; one server</span></li>
+				{RELEASE
+					? <li><strong class="stat">v{RELEASE.version}</strong><span>the first release; one server</span></li>
+					: <li><strong class="stat">Pre-release</strong><span>the first release is not published yet; one server</span></li>}
 			</ul>
 			<p class="muted">Multiple servers, templates and team roles are next. <a href="/roadmap/">See the roadmap</a> and <a href="/benchmarks/">how we measure</a>.</p>
 		</section>

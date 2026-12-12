@@ -2,8 +2,9 @@
 import { MAIN_NAV } from '../nav';
 import { REPO } from '../config';
 import Logo from './Logo.astro';
+import { RELEASE } from '../lib/status';
 
-// DOM order is logo, "Pre-release", nav (wide) and menu (narrow) at every width: no CSS order is used.
+// DOM order is logo, the status link ("Pre-release", or the released version), nav (wide) and menu (narrow) at every width: no CSS order is used.
 const here = Astro.url.pathname;
 const current = (href: string) => (here === href || here.startsWith(href) ? 'page' : undefined);
 const STAR = 'M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7-.7z';
@@ -12,7 +13,9 @@ const STAR = 'M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7L1.2 6.2l4.7
 <header class="site-header">
 	<div class="site-header-in">
 		<a class="brand" href="/"><Logo />ServerDock</a>
-		<a class="prerelease" href="/roadmap/#status"><span class="dot-amber" aria-hidden="true"></span>Pre-release<span class="sr-only">. See project status</span></a>
+		{RELEASE
+			? <a class="prerelease" href="/roadmap/#status"><span class="dot-lime" aria-hidden="true"></span>v{RELEASE.version}<span class="sr-only">. See project status</span></a>
+			: <a class="prerelease" href="/roadmap/#status" data-release="pre"><span class="dot-amber" aria-hidden="true"></span>Pre-release<span class="sr-only">. See project status</span></a>}
 		<nav class="nav-wide" aria-label="Main">
 			<ul>
 				{MAIN_NAV.map((i) => <li><a href={i.href} aria-current={i.external ? undefined : current(i.href)}>{i.label}{i.external && <><span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></>}</a></li>)}

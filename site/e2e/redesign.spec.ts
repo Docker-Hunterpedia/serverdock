@@ -39,7 +39,7 @@ test.describe('redesigned pages', () => {
 		await expect(safety.locator('ul.card-grid > li.card')).toHaveCount(6);
 		for (const c of await safety.locator('li.card').all()) await expect(c.locator('h3')).toHaveCount(1);
 		const groups = page.locator('section[aria-labelledby="planned-title"] .phase-group');
-		await expect(groups).toHaveCount(5);
+		await expect(groups).toHaveCount(status.release ? 4 : 5); // the Phase 1 group is empty once the first release is out
 		for (const g of await groups.all()) {
 			await expect(g.locator('h3')).toHaveCount(1);
 			await expect(g).toHaveAccessibleName(await g.locator('h3').innerText());
@@ -56,9 +56,9 @@ test.describe('redesigned pages', () => {
 		await expect(page.locator('main')).not.toContainText(/\b(install script is available|available now|download now)\b/i);
 	});
 
-	test('Features: the pre-release wording is on the page, and What’s next lists the built, not closed milestones in order', async ({ page }) => {
+	test('Features: the release wording is on the page, and What’s next lists the built, not closed milestones in order', async ({ page }) => {
 		await page.goto('/features/');
-		await expect(page.locator('.page-head .lead')).toContainText('ServerDock is pre-release.');
+		await expect(page.locator('.page-head .lead')).toContainText(status.release ? `ServerDock v${status.release.version} is the first release.` : 'ServerDock is pre-release.');
 		await expect(page.locator('.page-head .lead')).toContainText('Nothing planned is shown as available.');
 		const got = await page.locator('section[aria-labelledby="next-title"] ol.milestones li').evaluateAll((lis) => lis.map((l) => l.textContent!.replace(/\s+/g, ' ').trim()));
 		expect(got).toEqual(status.milestones.filter((m) => m.state === 'built').map((m) => `${m.id} ${m.title}`));
@@ -71,7 +71,7 @@ test.describe('redesigned pages', () => {
 		await expect(facts.locator('dd').nth(0)).toHaveText(status.stage);
 		await expect(facts.locator('dd').nth(1)).toContainText(status.phase);
 		await expect(facts.locator('dd').nth(2)).toContainText(status.release ? `v${status.release.version}, published ${status.release.date}` : `Not published yet. The installer and signed releases are built (milestone ${status.early_usable}), but no release is published, so there is nothing to install.`);
-		await expect(facts.locator('dd time')).toHaveAttribute('datetime', status.as_of);
+		await expect(facts.locator('dd').nth(3).locator('time')).toHaveAttribute('datetime', status.as_of);
 		const cards = page.locator('ol.road > li.road-card');
 		await expect(cards).toHaveCount(columns.length);
 		const want = columns;

@@ -2,10 +2,8 @@
 
 This guide takes a fresh server to a running app on HTTPS. It covers what ServerDock can do today: deploying a container image. Git builds (M5) and Compose (M6) get their own sections when they ship.
 
-<!-- release-switch:pre -->
-> [!note] Pre-release
-> ServerDock is in Phase 1 and v0.1.0 is not published yet. Use it for apps whose data is disposable or backed up elsewhere.
-<!-- /release-switch:pre -->
+> [!note] Early release
+> ServerDock v0.1.0 is the first release. Use it for apps whose data is disposable or backed up elsewhere.
 
 ## What you need
 
