@@ -3,7 +3,7 @@ import { SITE } from '../config';
 import { routeFor } from '../lib/docs.mjs';
 
 // The fixed pages, plus one entry per published doc (from the same collection that builds them).
-const PAGES = ['/', '/features/', '/benchmarks/', '/roadmap/', '/docs/'];
+const PAGES = ['/', '/features/', '/benchmarks/', '/philosophy/', '/compare/', '/roadmap/', '/docs/'];
 
 export async function GET() {
 	// /docs/roadmap/ duplicates /roadmap/ (its canonical page), so it is not listed.

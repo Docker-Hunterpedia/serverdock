@@ -18,17 +18,24 @@ interface Props {
 	sizes?: string;
 	/** Show the "Open the full-size image file" link (default true). */
 	fullLink?: boolean;
+	/** Which capture the screen shows. The site is dark; "light" is for a figure that says so in its caption (a print-only source offers the light files either way). */
+	theme?: 'dark' | 'light';
+	/** A short phrase put before the caption, e.g. "Light theme." */
+	label?: string;
 }
-const { screen, eager = false, frame = 'plain', path, widths, sizes: sizesProp, fullLink = true } = Astro.props;
+const { screen, eager = false, frame = 'plain', path, widths, sizes: sizesProp, fullLink = true, theme = 'dark', label } = Astro.props;
 const phone = screen.viewport === 'phone';
 const sizes = sizesProp ?? (phone ? '300px' : '(min-width: 64rem) 50rem, 100vw');
 const pick = (files: typeof screen.dark) => (widths ? files.filter((f) => widths.includes(f.width)) : files);
-const dark = pick(screen.dark);
-const light = pick(screen.light);
-if (dark.length === 0 || light.length === 0) throw new Error(`Screen "${screen.id}" has no file at widths ${widths}`);
+const darkFiles = pick(screen.dark);
+const lightFiles = pick(screen.light);
+const dark = theme === 'light' ? lightFiles : darkFiles;
+const light = lightFiles;
+if (darkFiles.length === 0 || lightFiles.length === 0) throw new Error(`Screen "${screen.id}" has no file at widths ${widths}`);
 const srcset = (files: typeof screen.dark) => files.map((f) => `${screen.base}${f.name} ${f.width}w`).join(', ');
 const first = dark[0];
-const full = screen.dark[screen.dark.length - 1];
+const fullFiles = theme === 'light' ? screen.light : screen.dark;
+const full = fullFiles[fullFiles.length - 1];
 const when = new Date(screen.capturedAt);
 const date = when.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const day = screen.capturedAt.slice(0, 10);
@@ -56,7 +63,7 @@ const day = screen.capturedAt.slice(0, 10);
 			/>
 		</picture>
 	</div>
-	<figcaption>{screen.shows} Captured <time datetime={day}>{date}</time>. {DEMO_SENTENCE}</figcaption>
+	<figcaption>{label && <>{label}{' '}</>}{screen.shows} Captured <time datetime={day}>{date}</time>. {DEMO_SENTENCE}</figcaption>
 	{
 		!phone && fullLink && (
 			<p class="screen-full">

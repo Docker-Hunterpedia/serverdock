@@ -8,6 +8,7 @@
 	--bg: #090D12;
 	--surface: #101720;
 	--surface-2: #141E29;
+	--band: #0C1218; /* the full-width bands of Home: between --bg and --surface */
 	--line: #1D2730; /* decorative only */
 	--line-frame: #25313D; /* decorative only */
 	--line-2: #35424E; /* decorative only */
@@ -87,6 +88,7 @@
 		--bg: #ffffff;
 		--surface: #ffffff;
 		--surface-2: #f4f6f8;
+		--band: #ffffff;
 		--text: #0b0f14;
 		--muted: #3d4a5c;
 		--faint: #52627a;
