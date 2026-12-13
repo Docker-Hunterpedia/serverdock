@@ -126,7 +126,11 @@ export const JS_TRACKS = {
 	// +5,500 B net of serversPage: this is 5.0 KB over it. Nothing was cut: every part is in D12. A lazily loaded route set, not
 	// first load (first load +0.1 KB). The 350 KB hard ceiling holds, but 0032 and 0033 (+2.1 KB together) now leave 5.4 KB.
 	// Needs the footprint review and the maintainer's written approval of the excess.
-	remoteServers: 10_500
+	// Plan 0032 (M10c) adds +1,400 B to this track: the SSH install command in the Add server dialog (how to install, edge hint),
+	// Upgrade agent with its confirmation, the "upgrading" status and its refusal text, worker or edge and the last upgrade on a
+	// server's page. The plan expected +1,200 B; the build measures +1.7 KB total (342.7 -> 344.4 KB), 1,400 B over the track
+	// after rounding. Nothing was cut. The 350 KB hard ceiling holds (5.6 KB left).
+	remoteServers: 11_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

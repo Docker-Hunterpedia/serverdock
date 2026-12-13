@@ -23,7 +23,8 @@ const STATUS: Record<string, Mark> = {
 	pending: { symbol: '○', word: 'Waiting to enroll' },
 	revoked: { symbol: '◌', word: 'Revoked' },
 	too_old: { icon: 'warn', word: 'Agent too old' },
-	instance_changed: { icon: 'error', word: 'Docker identity changed' }
+	instance_changed: { icon: 'error', word: 'Docker identity changed' },
+	upgrading: { symbol: '…', word: 'Upgrading agent' }
 };
 /** The icon and word of a status (never colour alone). A word this build does not know is shown as unknown. */
 export function statusMark(status: string, tokenExpired = false): Mark {
@@ -53,6 +54,9 @@ export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attenti
 			break;
 		case 'sync_failed':
 			out.push(`The last check of ${name} did not finish, so its state is not known. Deploys and changes are refused until a check finishes. Use Check now to try again.`);
+			break;
+		case 'upgrading':
+			out.push(`The agent on ${name} is upgrading itself and is unreachable for a short while. Its apps keep running. Deploys and changes wait until it is back and checked; this page shows how it went.`);
 			break;
 		case 'revoked':
 			out.push(`${name} was revoked: its certificate is refused. Its apps keep running there unmanaged. To manage it again, add it again with a new token.`);
@@ -85,6 +89,8 @@ export function refusalText(server: string, status: string | undefined): string 
 			return `The last check of ${server} did not finish. Deploys and changes are refused until a check finishes: use Check now on its page.`;
 		case 'offline':
 			return `${server} is offline. Deploys and changes are refused until it connects.`;
+		case 'upgrading':
+			return `The agent on ${server} is upgrading. Deploys and changes wait until it is back and checked: try again in a few minutes.`;
 		case 'revoked':
 			return `${server} was revoked. Its apps keep running there unmanaged; nothing can be deployed or changed.`;
 		case 'pending':
@@ -119,3 +125,21 @@ function absoluteText(iso: string): string {
 
 /** Days until a certificate expires; flagged at 30 days or less. */
 export const CERT_WARN_DAYS = 30;
+
+/** The SSH install command (run on a Linux machine that has serverdock): the token goes through a 0600 file, never the command line. */
+export function sshCommand(a: { token: string; server_url: string; ca_fingerprint: string }, edge: boolean): string {
+	return `umask 077\nT=$(mktemp) && cat > "$T" <<'EOF'\n${a.token}\nEOF\nserverdock servers install --ssh USER@HOST --host-key SHA256:... --server '${a.server_url || 'wss://HUB_ADDRESS:7443/agent/connect'}' --ca-fingerprint '${a.ca_fingerprint}' --enroll-token-file "$T"${edge ? ' --proxy' : ''}\nrm -f "$T"\n`;
+}
+
+/** Worker or edge, from what the agent says it can do. */
+export const agentShape = (caps?: string[]): string => (caps?.includes('proxy/1') ? 'Edge server: serves its own domains' : 'Worker: runs apps, no domains');
+
+/** Whether Upgrade agent is offered: connected, can upgrade itself and is not at the hub's version. */
+export const canUpgrade = (s: Pick<ServerDetail, 'kind' | 'status' | 'caps' | 'agent_version' | 'hub_version'>): boolean =>
+	s.kind !== 'local' && s.status === 'connected' && !!s.caps?.includes('upgrade/1') && !!s.agent_version && !!s.hub_version && s.agent_version !== s.hub_version;
+
+/** The agent's report of its last upgrade, in words (the text is the remote agent's). */
+export function lastUpgradeText(u: NonNullable<ServerDetail['last_upgrade']>): string {
+	const w: Record<string, string> = { done: 'done', trial: 'on trial', rolled_back: 'rolled back', hub_timeout: 'found no hub', kept_below_floor_risk: 'kept, no hub seen' };
+	return `${u.from} to ${u.to}: ${w[u.phase] ?? u.phase}${u.reason ? ` (${u.reason})` : ''}${u.at ? `, ${u.at.slice(0, 16).replace('T', ' ')} UTC` : ''}`;
+}

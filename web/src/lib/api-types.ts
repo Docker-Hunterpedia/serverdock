@@ -1823,6 +1823,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/servers.upgrade_agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upgrade the agent on a server to this hub's version. Its session drops for a few seconds; on an edge server its sites are unreachable for those seconds. */
+        post: operations["servers.upgrade_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.auto_update_off": {
         parameters: {
             query?: never;
@@ -5512,6 +5529,8 @@ export interface components {
             expires_at: string;
             name: string;
             reenroll: boolean;
+            /** @description the address agents dial, as the hub knows it; the panel puts it in the SSH command */
+            server_url: string;
             /** @description the one-time enrollment token, shown once; it is never stored or shown again */
             token: string;
         };
@@ -5551,6 +5570,14 @@ export interface components {
             /** @description local (this server) or remote (an enrolled agent) */
             kind: string;
             last_seen_at?: string;
+            last_upgrade?: {
+                at?: string;
+                from: string;
+                /** @description trial, done, hub_timeout, rolled_back or kept_below_floor_risk */
+                phase: string;
+                reason?: string;
+                to: string;
+            } | null;
             name: string;
             projects: number;
             /** @description saved, or why the server's routes are not saved on it (text from the remote server) */
@@ -5562,6 +5589,8 @@ export interface components {
             status: string;
             /** @description when the unused enrollment token stops working */
             token_expires_at?: string;
+            /** @description while the agent upgrades itself: until when the hub waits for it */
+            upgrading_until?: string;
         };
         ServersListInput: Record<string, never>;
         ServersListOutput: {
@@ -5592,6 +5621,14 @@ export interface components {
                 /** @description local (this server) or remote (an enrolled agent) */
                 kind: string;
                 last_seen_at?: string;
+                last_upgrade?: {
+                    at?: string;
+                    from: string;
+                    /** @description trial, done, hub_timeout, rolled_back or kept_below_floor_risk */
+                    phase: string;
+                    reason?: string;
+                    to: string;
+                } | null;
                 name: string;
                 projects: number;
                 services: number;
@@ -5601,6 +5638,8 @@ export interface components {
                 status: string;
                 /** @description when the unused enrollment token stops working */
                 token_expires_at?: string;
+                /** @description while the agent upgrades itself: until when the hub waits for it */
+                upgrading_until?: string;
             }[];
         };
         ServersRevokeInput: {
@@ -5622,6 +5661,18 @@ export interface components {
             reason?: string;
             /** @description true only when the check finished, the routes were applied and nothing needs attention */
             synced: boolean;
+        };
+        ServersUpgradeAgentInput: {
+            name: string;
+        };
+        ServersUpgradeAgentOutput: {
+            /** @description the agent's version before the upgrade */
+            from: string;
+            name: string;
+            /** @description the version it was asked to install: this hub's own */
+            to: string;
+            /** @description until when the server counts as upgrading; it is back sooner, once its new session has been checked */
+            upgrading_until: string;
         };
         ServicesAutoUpdateOffInput: {
             /** @description <project>/<service> */
@@ -21903,6 +21954,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServersSyncOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.upgrade_agent": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersUpgradeAgentInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersUpgradeAgentOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

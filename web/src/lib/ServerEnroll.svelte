@@ -10,10 +10,11 @@
 	import StatusIcon from './StatusIcon.svelte';
 	import { ApiError, runAction, signedOutReason, withStepUp } from './api';
 	import { copyText } from './copy';
+	import { sshCommand } from './servers';
 	import type { Registry } from './services';
 	import { absolute } from './time';
 
-	type Added = { name: string; token: string; expires_at: string; ca_fingerprint: string; command: string; reenroll: boolean };
+	type Added = { name: string; token: string; expires_at: string; ca_fingerprint: string; command: string; reenroll: boolean; server_url?: string };
 	type Props = { onadded?: (a: { name: string; reenroll: boolean }) => void };
 	let { onadded }: Props = $props();
 
@@ -30,6 +31,9 @@
 	let errors: Record<string, string> = $state({});
 	let added: Added | undefined = $state();
 	let busy = $state(false);
+	// How the command is shown: over SSH from a Linux machine with serverdock (the default), or typed on the server itself.
+	let how = $state('ssh');
+	let edge = $state(false);
 	// The dialog's name is fixed when it opens (it does not change while the box is ticked).
 	let heading = $state('Add server');
 	// The registries that may send their credentials to servers (read when the dialog opens). undefined: not read; null: could not be read.
@@ -74,6 +78,8 @@
 	/** The dialog went away: the token and command are wiped with it. */
 	function wipe() {
 		added = undefined;
+		how = 'ssh';
+		edge = false;
 		name = '';
 		reenroll = false;
 		minutes = '60';
@@ -133,8 +139,9 @@
 		await tick();
 		dlgStatus = 'The command is shown only once. Copy it, then choose “I have copied it”.';
 	}
+	const shown = $derived(added ? (how === 'ssh' ? sshCommand({ token: added.token, server_url: added.server_url ?? '', ca_fingerprint: added.ca_fingerprint }, edge) : added.command) : '');
 	async function copyCommand() {
-		dlgStatus = added && (await copyText(added.command)) ? 'Command copied.' : 'Could not copy. Select the command and copy it yourself.';
+		dlgStatus = added && (await copyText(shown)) ? 'Command copied.' : 'Could not copy. Select the command and copy it yourself.';
 	}
 </script>
 
@@ -144,9 +151,20 @@
 		<div role="group" aria-labelledby="enroll-heading">
 			<h3 id="enroll-heading" tabindex="-1">Run this on {added.name}</h3>
 			<p>It is shown only once. The token works once, until {absolute(added.expires_at)}.{added.reenroll ? ' Using it replaces the server’s current certificate.' : ''}</p>
-			<pre class="cmd"><code>{added.command}</code></pre>
+			<fieldset class="how">
+				<legend>How to install the agent</legend>
+				<label class="chk"><input type="radio" name="how" value="ssh" bind:group={how} /> Over SSH</label>
+				<label class="chk"><input type="radio" name="how" value="here" bind:group={how} /> On the server itself</label>
+			</fieldset>
+			{#if how === 'ssh'}
+				<p class="hint">Run this on a Linux machine that has <code>serverdock</code> (this server works), with your SSH access to {added.name}. Fill in USER@HOST, and the host key fingerprint from your provider's console (or drop <code>--host-key</code> if the host is already in your known_hosts). ServerDock never sees your SSH login: it only prints this command.</p>
+				<label class="chk"><input type="checkbox" bind:checked={edge} /> It serves domains (an edge server)</label>
+			{:else}
+				<p class="hint">Run this on {added.name}, as the user the agent runs as.</p>
+			{/if}
+			<pre class="cmd"><code>{shown}</code></pre>
 			<p><button type="button" onclick={copyCommand}>Copy command</button></p>
-			<p class="hint">Then start <code>serverdock agent</code> with the same <code>--server</code> and <code>--ca-fingerprint</code>. Hub CA: <code class="fp">{added.ca_fingerprint}</code></p>
+			<p class="hint">{how === 'ssh' ? 'The agent is installed as a service and starts by itself.' : 'Then start the agent with the same --server and --ca-fingerprint.'} Hub CA: <code class="fp">{added.ca_fingerprint}</code></p>
 		</div>
 		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
 	{:else}
@@ -192,6 +210,14 @@
 		border: 1px solid var(--line);
 		border-radius: 0.5625rem;
 		font-size: 0.875rem;
+	}
+	.how {
+		border: 0;
+		padding: 0;
+		margin: 0 0 0.5rem;
+	}
+	.how legend {
+		font-weight: 600;
 	}
 	.fp {
 		overflow-wrap: anywhere;

@@ -401,7 +401,7 @@
 						{:else if svc.state === 'restarting'}
 							<p class="warn"><StatusIcon name="warn" /> The live version keeps restarting. Check its health settings, or roll back.</p>
 						{:else if svc.state === 'unknown' && remote}
-							<p class="warn"><span aria-hidden="true">◌</span> The state is not known until {svc.server} has been checked.{#if svc.last_known_state} It was last seen as {svc.last_known_state}{#if svc.state_age_s != null}, {Math.max(1, Math.round(svc.state_age_s / 60))} min ago{/if}.{/if}</p>
+							<p class="warn"><span aria-hidden="true">◌</span> The state is not known until {svc.server} has been checked.{#if svc.last_known_state}{' '}It was last seen as {svc.last_known_state}{#if svc.state_age_s != null}, {Math.max(1, Math.round(svc.state_age_s / 60))} min ago{/if}.{/if}</p>
 						{:else if svc.state === 'unknown'}
 							<p class="warn"><span aria-hidden="true">◌</span> ServerDock cannot confirm the state with Docker right now. Use Refresh to ask again.</p>
 						{/if}

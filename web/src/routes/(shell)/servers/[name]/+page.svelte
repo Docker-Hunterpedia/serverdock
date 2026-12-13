@@ -13,8 +13,8 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
-	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
-	import { CERT_WARN_DAYS, getServer, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
+	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { agentShape, canUpgrade, CERT_WARN_DAYS, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute, daysUntil } from '../../../../lib/time';
 
@@ -109,6 +109,37 @@
 		}
 	}
 
+	/** Upgrade agent: the hub sends only its own version; the agent downloads, verifies and swaps its program. */
+	async function upgrade() {
+		if (!s || busy) return;
+		const n = s.name;
+		const edge = s.caps?.includes('proxy/1');
+		const ok = await confirmDialog?.ask({
+			title: `Upgrade the agent on ${n}?`,
+			lines: [
+				`Upgrades the agent on ${n} to ${s.hub_version ?? 'this server’s version'}. Its connection drops for a few seconds.${edge ? ` On an edge server its sites are unreachable for those seconds.` : ''}`,
+				'The agent checks the signed release itself and puts the old program back if the new one cannot start or cannot reach this server within five minutes.'
+			],
+			confirm: `Upgrade ${n}`
+		});
+		if (!ok) {
+			status = `Cancelled. The agent on ${n} was not upgraded.`;
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = `Asking the agent on ${n} to upgrade…`;
+		try {
+			const out = await withStepUp(() => runAction<{ name: string; from: string; to: string; upgrading_until: string }>('servers.upgrade_agent', { name: n }));
+			await load(false, true);
+			status = `The agent on ${out.name} accepted the upgrade from ${out.from} to ${out.to}. It is upgrading now; this page does not update by itself: use Refresh. The server stays upgrading until it is back and checked, or until ${absolute(out.upgrading_until)}.`;
+		} catch (err) {
+			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`);
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function revoke() {
 		if (!s) return;
 		const n = s.name;
@@ -169,6 +200,7 @@
 			<button type="button" onclick={() => load(true)}>Refresh</button>
 			{#if s && !local}
 				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
+				{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
 				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
@@ -206,6 +238,8 @@
 							{s.agent_version}<span class="sl">this server: {s.hub_version ?? 'unknown'}</span>{#if s.status === 'too_old'}{' '}<strong>Upgrade it.</strong>{/if}
 						{:else}{unknown(s.status === 'pending' ? 'it has not enrolled yet' : offlineWhy)}{/if}
 					</dd>
+					{#if s.caps?.length}<dt>Kind</dt><dd>{agentShape(s.caps)}</dd>{/if}
+					{#if s.last_upgrade}<dt>Last upgrade</dt><dd>{lastUpgradeText(s.last_upgrade)}</dd>{/if}
 					<dt>Docker</dt>
 					<dd>{s.docker_version ? s.docker_version : unknown(s.status === 'pending' ? 'it has not enrolled yet' : 'not read from it yet')}</dd>
 					<dt>Free disk</dt>

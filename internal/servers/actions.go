@@ -174,6 +174,7 @@ type AddOut struct {
 	CAFingerprint string `json:"ca_fingerprint"`
 	Command       string `json:"command" doc:"what to run on the new server (as the user the agent runs as); it reads the token from a file, never the command line"`
 	Reenroll      bool   `json:"reenroll"`
+	ServerURL     string `json:"server_url" doc:"the address agents dial, as the hub knows it; the panel puts it in the SSH command"`
 }
 
 // NameIn names a server.
@@ -261,7 +262,7 @@ func Register(r *actions.Registry, d Deps) {
 				d.Disconnect(a.Name)
 			}
 			return AddOut{Name: a.Name, Token: a.Token, ExpiresAt: stamp(a.ExpiresAt), CAFingerprint: d.CAFingerprint,
-				Command: EnrollCommand(d.ServerURL, d.CAFingerprint, a.Token, a.Reenroll), Reenroll: a.Reenroll}, nil
+				Command: EnrollCommand(d.ServerURL, d.CAFingerprint, a.Token, a.Reenroll), Reenroll: a.Reenroll, ServerURL: d.ServerURL}, nil
 		},
 	})
 	actions.Register(r, actions.Def[NameIn, SyncOut]{

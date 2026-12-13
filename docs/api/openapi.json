@@ -8519,6 +8519,10 @@
           "reenroll": {
             "type": "boolean"
           },
+          "server_url": {
+            "description": "the address agents dial, as the hub knows it; the panel puts it in the SSH command",
+            "type": "string"
+          },
           "token": {
             "description": "the one-time enrollment token, shown once; it is never stored or shown again",
             "type": "string"
@@ -8530,7 +8534,8 @@
           "expires_at",
           "ca_fingerprint",
           "command",
-          "reenroll"
+          "reenroll",
+          "server_url"
         ],
         "type": "object"
       },
