@@ -17,7 +17,7 @@
 **Consequences.**
 - A token holder can no longer impersonate or replace an enrolled server. The shared token remains for un-enrolled names (Phase 1 setups, the bench) and is deprecated; it was removed in M10b ([ADR 0030](0030-remote-servers-run-their-own-apps.md) decision 9).
 - Losing `DATA/pki/ca.key` still means re-enrolling every server (ADR 0009); the state backup covers it.
-- Certificates expire after a year. *(Amended by [ADR 0032](0032-agent-certificate-renewal.md): M10d renews them from 30 days before expiry; an expired certificate is still never renewed, and re-enrolling still replaces one.)* `servers list` shows the expiry.
+- Certificates expire after a year. *(Amended by [ADR 0032](0032-agent-certificate-renewal.md): M10d renews them from 120 days before expiry; an expired certificate is still never renewed, and re-enrolling still replaces one.)* `servers list` shows the expiry.
 - A registry that cannot be read is not a revocation: the op fails and the session stays; a connection waits (503).
 - A lost hub CA is refused at start while servers are enrolled with it: restore `DATA/pki` or revoke them.
 - A self-update that rolls back restores the database (ADR 0018), so a revoke or add made during its trial is undone: redo it.

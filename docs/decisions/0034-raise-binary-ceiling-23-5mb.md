@@ -32,5 +32,6 @@
 **Consequences.**
 
 - About 516 KB of headroom is left at 22.98 MB. That is enough for the rest of M10c and for M10d, with room for their estimates to be wrong in the same way M10b's and M10c's were.
+- **Measured after M10d** (local stdlib build, commit 01fe4dc): 23,089,228 B, about 410 KB under the ceiling. Over the window f324ef1..01fe4dc the binary grew by 95,823 B gzip: about 81 KB is M10d (the re-key and recovery tooling about 29 KB, certificate renewal about 33 KB) and about 15 KB is the M10c fixes. That is above plan 0033's +30 KB estimate because the re-key and recovery tooling is admin-only code in the hub binary; it needs no new module. The slim agent grew from 3,894,589 to 3,918,648 B (+24,059 B, against a plan limit of +8 KB) for the CSR, the identity install and the renewal dial loop. The idle memory of the slim agent was not measured, because it needs an enrolled host; it is a release check.
 - Measure again after M10c and after M10d. Any feature that would leave less than 100 KB needs its own written reason before it merges.
 - Before tagging, measure again with the pinned release container, as ADR 0029 says. The local figure is a stdlib build.
