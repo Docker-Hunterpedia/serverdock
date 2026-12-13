@@ -379,17 +379,23 @@ func UnitWantsPath(kind string) string {
 	return "/etc/systemd/system/paths.target.wants/serverdock-host-update-" + kind + ".path"
 }
 
-// HostUpdatesAvailability tells the four states apart from files only (no D-Bus).
-func HostUpdatesAvailability(fsys FS) string {
+// HostUpdatesSupported says the host is Debian or Ubuntu (or says it is like one) and
+// ServerDock does not run in a container: the only systems that get the units.
+func HostUpdatesSupported(fsys FS) bool {
 	if RunningInContainer(fsys) {
-		return HostUpdatesUnavailable
+		return false
 	}
 	b, err := fsys.ReadFile(osReleasePath, maxOSReleaseRead)
 	if err != nil {
-		return HostUpdatesUnavailable
+		return false
 	}
 	o := ParseOSRelease(b)
-	if !(o.ID == "ubuntu" || o.ID == "debian" || hasWord(o.IDLike, "ubuntu") || hasWord(o.IDLike, "debian")) {
+	return o.ID == "ubuntu" || o.ID == "debian" || hasWord(o.IDLike, "ubuntu") || hasWord(o.IDLike, "debian")
+}
+
+// HostUpdatesAvailability tells the four states apart from files only (no D-Bus).
+func HostUpdatesAvailability(fsys FS) string {
+	if !HostUpdatesSupported(fsys) {
 		return HostUpdatesUnavailable
 	}
 	if _, err := fsys.Lstat(HostUpdatesOffMarker); err == nil {

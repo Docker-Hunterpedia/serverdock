@@ -479,6 +479,7 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return e.writeSystemFile(instUnit, []byte(unitText(group)), 0o644)
 		}},
 		{"wrapper", func() error { return e.writeSystemFile(instWrapper, []byte(wrapperScript), 0o755) }},
+		{"host-units", func() error { return e.placeHostUnits(u, o) }},
 		{"apparmor", func() error { return e.ensureBuildKitProfile(ctx) }},
 		{"floor", func() error { return e.writeFloor(st, o, m) }},
 	}

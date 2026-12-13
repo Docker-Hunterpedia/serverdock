@@ -17,6 +17,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -106,20 +107,21 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 
 // uninstallPlan is what exists now and will be removed.
 type uninstallPlan struct {
-	Unit     bool     // our unit file
-	DropIns  bool     // left alone, only named
-	Bin      []string // names in DATA/bin to remove
-	Wrapper  bool
-	AppArmor bool // the BuildKit AppArmor profile (ours: it starts with our header)
-	Cache    bool
-	KeyFiles []string // names in /etc/serverdock/keys to remove
-	Data     bool     // purge
-	Etc      bool     // purge
-	User     bool     // purge
+	Unit      bool     // our unit file
+	HostUnits bool     // our server update units or the opt-out marker (plan 0030 D6)
+	DropIns   bool     // left alone, only named
+	Bin       []string // names in DATA/bin to remove
+	Wrapper   bool
+	AppArmor  bool // the BuildKit AppArmor profile (ours: it starts with our header)
+	Cache     bool
+	KeyFiles  []string // names in /etc/serverdock/keys to remove
+	Data      bool     // purge
+	Etc       bool     // purge
+	User      bool     // purge
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User
+	return !p.Unit && !p.HostUnits && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User
 }
 
 var (
@@ -180,6 +182,14 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 			}
 		}
 	}
+	for abs := range hostUnitFiles() {
+		if exists, ours := e.ourUnitFile(abs); exists && ours {
+			p.HostUnits = true
+		}
+	}
+	if e.hostMarker() {
+		p.HostUnits = true
+	}
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
@@ -203,6 +213,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	e.say("This will remove:")
 	if p.Unit {
 		e.say("  - the service: it is stopped and disabled, and %s is removed", instUnit)
+	}
+	if p.HostUnits {
+		e.say("  - the server update units (serverdock-host-update-*): their path units are stopped and disabled, the six unit files and %s are removed", checks.HostUpdatesOffMarker)
 	}
 	if len(p.Bin) > 0 && !p.Data {
 		e.say("  - the program and its signed manifests in %s/bin (%s)", instData, strings.Join(p.Bin, ", "))
@@ -234,6 +247,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if !o.Purge {
 		e.say("  - DATA (%s), %s and the user %s", instData, instServerEnv, serviceUser)
 		e.say("  - the security floor %s and the retired-keys list", instFloor)
+	}
+	if k, _, _ := lstatKind(e.p(checks.HostUpdatesDir)); k != "" {
+		e.say("  - the server update status and output in %s (root's own files, outside what uninstall removes). Remove them with: sudo rm -rf -- %s", checks.HostUpdatesDir, shQuote(checks.HostUpdatesDir))
 	}
 	if p.DropIns {
 		e.say("  - the drop-ins in %s (they are never touched)", instDropIns)
@@ -567,6 +583,14 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}},
 			step{name: "unit", fn: func() error { return removeIfExists(e.p(instUnit)) }},
 		)
+	}
+	if p.HostUnits {
+		steps = append(steps, step{name: "host-units", fn: func() error {
+			if err := e.hostUnitsOff(ctx); err != nil {
+				return err
+			}
+			return removeIfExists(e.p(checks.HostUpdatesOffMarker))
+		}})
 	}
 	if p.AppArmor {
 		steps = append(steps, step{name: "apparmor", fn: func() error {

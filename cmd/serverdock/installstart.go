@@ -272,6 +272,13 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 		e.say("%s", rerunNote)
 		return 1
 	}
+	// Server updates from the panel (plan 0030 D6): the path units are turned on (or off, with the
+	// opt-out marker) here, after the daemon-reload above; the Place step only wrote files.
+	e.hostUnitsStart(ctx)
+	if sig.Err() != nil {
+		e.say("%s", rerunNote)
+		return 1
+	}
 	env := checks.Env{Run: e.Run, Now: e.Now, Sleep: e.Sleep}
 	e.logf("restart")
 	// The request itself runs on ctx (a signal cannot cut it short, so whether it was issued is

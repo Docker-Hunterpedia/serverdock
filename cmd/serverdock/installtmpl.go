@@ -1,11 +1,15 @@
 package main
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+)
 
 // The files the installer writes: the unit, server.env and the root wrapper.
 
 // unitHeader is the first line of our unit. A unit without it is not ours and is never replaced.
-const unitHeader = "# Written by `serverdock install`; replaced on every install."
+const unitHeader = checks.UnitHeader
 
 // unitTemplate is the unit of plan 0009 (as step 1 tested it, with Type=notify and the
 // Revision 3 memory lines). GROUP is replaced by the checked Docker group; nothing else varies.
