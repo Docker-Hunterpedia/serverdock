@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/caddyserver/certmagic"
 
@@ -41,9 +42,14 @@ var (
 )
 
 // RegisterCertCheck gives proxyspec.ValidName certmagic's rule for a name that can get a public
-// certificate. It is wiring, called by the program's main and by NewApplier (no init(): the agent
+// certificate. It is wiring, called by the program's main, runServer and NewApplier (no init(): the agent
 // links this package and nothing may run at load). Until it is called ValidName fails closed.
-func RegisterCertCheck() { proxyspec.SetPublicCertCheck(certmagic.SubjectQualifiesForPublicCert) }
+// Only the first call writes: a later one (NewApplier's) never races a reader of the check.
+func RegisterCertCheck() {
+	registerCertCheck.Do(func() { proxyspec.SetPublicCertCheck(certmagic.SubjectQualifiesForPublicCert) })
+}
+
+var registerCertCheck sync.Once
 
 // ValidName is the check every domain name sent to the proxy passes (proxyspec.ValidName).
 func ValidName(s string) error { return proxyspec.ValidName(s) }

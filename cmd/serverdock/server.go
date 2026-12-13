@@ -424,6 +424,10 @@ func plural(n int, one, many string) string {
 // runServer runs the control plane until ctx is cancelled. Shutdown order:
 // the local agent (and with it Caddy) stops first, then the control plane.
 func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready func(serverAddrs)) (retErr error) {
+	// The boot domain part (bootDomains, before NewApplier) checks every name with
+	// proxy.ValidName, which refuses all names until the check is registered: register it
+	// here, not only in main, so the base config never drops every domain.
+	proxy.RegisterCertCheck()
 	if err := cfg.withDefaults(); err != nil {
 		return refuse(err)
 	}
