@@ -4,7 +4,8 @@
 	// registry. A saved password is never shown or returned: Edit keeps it unless Replace is chosen.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
+	import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { listServers, type ServerRow } from '../../../../lib/servers';
 	import { byteLength } from '../../../../lib/env';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
@@ -38,6 +39,17 @@
 	let busy = $state(false);
 	let opener: HTMLElement | null = null;
 
+	// Which servers a registry's credentials may be sent to (plan 0031 D5): this server always, others only when ticked.
+	let remotes: ServerRow[] = $state([]);
+	let srvDlg: Dialog | undefined = $state();
+	let srvAlerts: Alerts | undefined = $state();
+	let srvHost = $state('');
+	let srvTicked: string[] = $state([]);
+	let srvNames: string[] = $state([]);
+	let srvError: string | null = $state(null);
+	let srvBusy = $state(false);
+	let srvSaved = false;
+
 	async function load(announce = false) {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
@@ -53,8 +65,63 @@
 			if (msg !== undefined) loadError = msg;
 		}
 	}
-	onMount(() => void load());
+	onMount(() => {
+		void load();
+		// Only a convenience: without the list the servers control is not shown.
+		listServers().then((o) => (remotes = o.servers.filter((x) => x.kind !== 'local' && x.state === 'enrolled')), () => {});
+	});
 	onDestroy(() => ctrl?.abort());
+
+	const sentTo = (r: Registry) => r.servers ?? [];
+
+	function openServers(r: Registry) {
+		srvHost = r.host;
+		srvTicked = [...sentTo(r)];
+		// The enrolled servers, plus any the registry lists that are no longer enrolled (so they can be unticked).
+		srvNames = [...new Set([...remotes.map((x) => x.name), ...sentTo(r)])].sort((a, b) => a.localeCompare(b));
+		srvError = null;
+		status = '';
+		srvSaved = false;
+		srvDlg?.open();
+	}
+	async function srvClosed() {
+		srvError = null;
+		if (srvSaved) {
+			srvSaved = false;
+			await tick();
+			alerts?.focusStatus();
+		}
+	}
+	async function saveServers(e: SubmitEvent) {
+		e.preventDefault();
+		if (srvBusy) return;
+		srvBusy = true;
+		srvError = null;
+		const host = srvHost;
+		const names = srvNames.filter((n) => srvTicked.includes(n));
+		try {
+			const out = await withStepUp(() => runAction<{ host: string; servers: string[] }>('registries.set_servers', { host, servers: names }));
+			registries = (registries ?? []).map((r) => (r.host === host ? { ...r, servers: out.servers ?? [] } : r));
+			status = out.servers?.length ? `Saved. The credentials for ${host} may be sent to this server and ${out.servers.join(', ')}. It applies from the next pull there.` : `Saved. The credentials for ${host} go to this server only.`;
+			srvSaved = true;
+			srvDlg?.close();
+		} catch (err) {
+			if (err instanceof Cancelled) {
+				srvError = 'Cancelled. Nothing was changed.';
+			} else {
+				if (!(err instanceof ApiError)) throw err;
+				if (err.status === 401) {
+					await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
+					return;
+				}
+				srvError = err.code === 'network' ? 'Could not reach the server. The list may or may not have been saved: close this and use Refresh to check.' : `Not saved: ${err.message.replace(/^[a-z_.]+:\s*/i, '')}`;
+			}
+			await tick();
+			srvAlerts?.focus();
+		} finally {
+			srvBusy = false;
+		}
+	}
 
 	const idOf = (k: string) => `g-${k}`;
 	const LABELS: Record<string, string> = { host: 'Registry host', user: 'User name', pw: 'Password or token' };
@@ -245,6 +312,7 @@
 						<th scope="col">User</th>
 						<th scope="col">Password</th>
 						<th scope="col">Private addresses</th>
+						<th scope="col">Sent to</th>
 						<th scope="col">Updated</th>
 						<th scope="col"><span class="sr">Actions</span></th>
 					</tr>
@@ -256,9 +324,11 @@
 							<td data-label="User">{r.username || 'None'}</td>
 							<td data-label="Password"><span class="nowrap"><span aria-hidden="true">{r.has_secret ? '●' : '○'}</span> {r.has_secret ? 'Set' : 'Not set'}</span></td>
 							<td data-label="Private addresses"><span class="nowrap">{#if r.allow_private}<StatusIcon name="warn" />{:else}<span aria-hidden="true">●</span>{/if} {r.allow_private ? 'Allowed' : 'Blocked'}</span></td>
+							<td data-label="Sent to">{sentTo(r).length ? `This server, ${sentTo(r).join(', ')}` : 'This server only'}</td>
 							<td data-label="Updated">{absolute(r.updated_at)}</td>
 							<td class="nolabel">
-								<button type="button" onclick={(e) => { opener = e.currentTarget; void open('edit', r); }}>Edit<span class="sr"> {r.host}</span></button>
+								{#if remotes.length > 0 || sentTo(r).length > 0}<button type="button" onclick={(e) => { opener = e.currentTarget; openServers(r); }}>Servers<span class="sr"> for {r.host}</span></button>{/if}
+									<button type="button" onclick={(e) => { opener = e.currentTarget; void open('edit', r); }}>Edit<span class="sr"> {r.host}</span></button>
 								<button type="button" onclick={() => remove(r)}>Delete<span class="sr"> {r.host}</span></button>
 							</td>
 						</tr>
@@ -297,7 +367,39 @@
 			</form>
 </Dialog>
 
+<Dialog bind:this={srvDlg} title={`Servers allowed to use ${srvHost}`} onclose={srvClosed}>
+	<Alerts error={srvError} bind:this={srvAlerts} />
+	<form novalidate onsubmit={saveServers}>
+		<p class="hint">The credentials for {srvHost} are sealed on this server. They are sent to another server only when you tick it here, and only to pull an image for a service that runs there.</p>
+		<fieldset class="srv" data-testid="registry-servers">
+			<legend>Servers allowed to use these credentials</legend>
+			<label class="chk"><input type="checkbox" checked disabled aria-describedby="srv-local-h" /> This server</label>
+			<p id="srv-local-h" class="hint">Always allowed.</p>
+			{#each srvNames as n (n)}
+				<label class="chk"><input type="checkbox" value={n} bind:group={srvTicked} /> {n}{#if !remotes.some((x) => x.name === n)}{' '}<span class="hint">(no longer enrolled)</span>{/if}</label>
+			{/each}
+		</fieldset>
+		<div class="actions">
+			<button type="submit" class="primary" aria-disabled={srvBusy ? 'true' : undefined}>{srvBusy ? 'Saving…' : 'Save servers'}</button>
+			<button type="button" onclick={() => srvDlg?.close()}>Cancel</button>
+		</div>
+	</form>
+</Dialog>
+
 <style>
+	.srv {
+		border: 0;
+		padding: 0;
+		margin: 0 0 1rem;
+	}
+	.srv legend {
+		font-weight: 700;
+		padding: 0;
+		margin: 0 0 0.25rem;
+	}
+	.srv .chk {
+		display: flex;
+	}
 	.empty {
 		border: 1px dashed var(--faint);
 		border-radius: 0.75rem;

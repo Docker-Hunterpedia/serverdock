@@ -45,7 +45,7 @@ export const GROUPS: GroupDef[] = [
 			{ key: 'panel', title: 'Panel address', href: '/settings/panel', icon: 'globe', blurb: 'The domain of this panel, and whether the IP address still works.' },
 			{ key: 'https', title: 'HTTPS', href: '/settings/https', icon: 'lock', blurb: 'Certificates for your domains, the contact email and the authority.' },
 			{ key: 'certificates', title: 'Certificates', href: '/settings/certificates', icon: 'cert', blurb: 'Your own certificates, such as Cloudflare Origin CA, for domains to use.' },
-			{ key: 'servers', title: 'Servers', href: '/settings/servers', icon: 'servers', blurb: 'Connect more servers to this panel.' },
+			{ key: 'servers', title: 'Servers', href: '/servers', icon: 'servers', blurb: 'Connect more servers to this panel.' },
 			{ key: 'notifications', title: 'Notifications', href: '/settings/notifications', icon: 'bell', blurb: 'Where failed deploys and alerts are sent.' }
 		]
 	},

@@ -11,12 +11,14 @@
 	import { created } from '../../../../lib/flow.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import { recordsHint } from '../../../../lib/domains';
+	import { listServers, refusalText, statusMark, type ServerRow } from '../../../../lib/servers';
 	import {
 		SEC6_DOCS_URL,
 		actionMessage,
 		appAddress,
 		deployPath,
 		listProjects,
+		listServices,
 		panelHost,
 		servicePath,
 		sharesPanelDraft,
@@ -46,6 +48,10 @@
 	let envShowTyped = $state(false);
 
 	let projects: string[] = $state([]);
+	// Where each project with services runs ('local' or a server's name), and the enrolled servers to choose from.
+	let projectServer: Record<string, string> = $state({});
+	let remotes: ServerRow[] = $state([]);
+	let serverChoice = $state('local');
 	let errors: Record<string, string> = $state({});
 	let summary: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
@@ -61,6 +67,13 @@
 		} catch {
 			/* only a convenience: the field still takes any name */
 		}
+		try {
+			const [list, svs] = await Promise.all([listServices(ctrl.signal), listServers(ctrl.signal)]);
+			projectServer = Object.fromEntries(list.map((x) => [x.project, x.server || 'local']));
+			remotes = svs.servers.filter((x) => x.kind !== 'local' && x.state === 'enrolled' && x.status !== 'revoked');
+		} catch {
+			/* without them the form is the one for this server: the server is still the authority */
+		}
 	});
 	onDestroy(() => ctrl?.abort());
 
@@ -68,9 +81,18 @@
 	const effectiveKind = $derived(healthKind ?? (containerPort.trim() ? 'tcp' : 'running'));
 	const publicNumber = $derived(/^\d+$/.test(publicPort.trim()) ? Number(publicPort.trim()) : null);
 	const host = panelHost();
+	// An existing project (one with services) keeps its server for good; a new name may choose one. The select shows only when a
+	// server is enrolled and the name is new.
+	const existingServer = $derived(projectServer[project.trim()]);
+	const chooseServer = $derived(remotes.length > 0 && existingServer === undefined);
+	const targetServer = $derived(existingServer !== undefined ? existingServer : chooseServer ? serverChoice : 'local');
+	const onRemote = $derived(targetServer !== 'local');
+	const targetRow = $derived(remotes.find((r) => r.name === targetServer));
+	const serverNote = $derived(onRemote ? refusalText(targetServer, targetRow?.status) : '');
 
 	const FIELD_LABELS: Record<string, string> = {
 		project: 'Project',
+		server: 'Server',
 		name: 'Name',
 		image: 'Image',
 		containerPort: 'Port your app listens on',
@@ -84,6 +106,7 @@
 	};
 	const FIELD_IDS: Record<string, string> = {
 		project: 'f-project',
+		server: 'f-server',
 		name: 'f-name',
 		image: 'f-image',
 		containerPort: 'f-container-port',
@@ -95,6 +118,8 @@
 		drainS: 'f-drain',
 		graceS: 'f-grace'
 	};
+
+	const PROJECT_SERVER_HINT = 'A project’s server is fixed. If all its services are deleted, the name can be used again on another server.';
 
 	function int(v: string, lo: number, hi: number): number | 'bad' | undefined {
 		const t = v.trim();
@@ -112,10 +137,10 @@
 		if (!image.trim()) errs.image = 'Enter the image to run, for example nginx:1.27.';
 		const cp = int(containerPort, 1, 65535);
 		if (cp === 'bad') errs.containerPort = 'Enter a port from 1 to 65535, or leave it empty.';
-		const pp = int(publicPort, 1024, 65535);
+		const pp = onRemote ? undefined : int(publicPort, 1024, 65535);
 		if (pp === 'bad' || pp === 80 || pp === 443) errs.publicPort = 'Enter a port from 1024 to 65535 (not 80 or 443), or leave it empty.';
 		else if (pp !== undefined && cp === undefined) errs.publicPort = 'A public port needs the port your app listens on. Fill that in first.';
-		const dom = domain.trim().toLowerCase();
+		const dom = onRemote ? '' : domain.trim().toLowerCase();
 		if (dom && cp === undefined) errs.containerPort = 'A domain needs the port your app listens on. Fill that in first, or leave the domain empty.';
 		else if (dom && (dom.length > 253 || !dom.includes('.') || /\s|\//.test(dom))) errs.domain = 'Enter a domain name such as shop.example.com, or leave it empty.';
 		const t = int(timeoutS, 5, 600);
@@ -141,6 +166,7 @@
 			deploy: true,
 			health: { kind, ...(kind === 'http' ? { path: healthPath.trim() } : {}), ...(typeof t === 'number' ? { timeout_s: t } : {}), ...(typeof pa === 'number' ? { passes: pa } : {}) }
 		};
+		if (chooseServer && serverChoice !== 'local') input.server = serverChoice;
 		if (typeof cp === 'number') input.container_port = cp;
 		if (typeof pp === 'number') input.public_port = pp;
 		if (dom) input.domain = dom;
@@ -153,7 +179,8 @@
 	/** Which field a server message is about (its text starts with the field it checked). */
 	function fieldOf(msg: string): string | undefined {
 		const m = msg.toLowerCase();
-		if (m.startsWith('project:')) return 'project';
+		if (m.startsWith('project:') || (m.startsWith('project ') && m.includes(' is on '))) return 'project';
+		if (m.startsWith('server ') || m.startsWith('server:')) return 'server';
 		if (m.startsWith('name:') || m.startsWith('service ') && m.includes('already exists')) return 'name';
 		if (m.startsWith('image_ref:')) return 'image';
 		if (m.startsWith('domain:')) return 'domain';
@@ -248,7 +275,9 @@
 			const f = err.status === 400 || err.status === 409 ? fieldOf(err.message) : undefined;
 			if (f) {
 				// The field shows the server's words once; the summary only says where to look.
-				await fail('The service was not created. Fix the field below and try again.', { [f]: msg.replace(/^[a-z_.]+:\s*/i, '') });
+				const text = msg.replace(/^[a-z_.]+:\s*/i, '');
+				// A project's server is fixed: the refusal says where it is and how a name can be used again.
+				await fail('The service was not created. Fix the field below and try again.', { [f]: f === 'project' && err.status === 409 && / is on /.test(text) ? `${text}. ${PROJECT_SERVER_HINT}` : text });
 			} else await fail(msg, {});
 		} finally {
 			busy = false;
@@ -290,8 +319,27 @@
 <form novalidate onsubmit={submit} oninput={clearError} class="form">
 	<Card id="c-image" prefix="2 · " title="Image and name" landmark={false}>
 		<div class="formgrid">
-			<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} hint="Projects group services. A new name creates a project." />
-			<datalist id="project-list">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>
+			<div>
+				<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} describedby={remotes.length > 0 || existingServer !== undefined ? 'project-server-hint' : undefined} hint="Projects group services. A new name creates a project." />
+				<datalist id="project-list">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>
+				{#if remotes.length > 0 || (existingServer !== undefined && existingServer !== 'local')}<p id="project-server-hint" class="hint">{PROJECT_SERVER_HINT}</p>{/if}
+			</div>
+			{#if chooseServer}
+				<div class="field">
+					<label for="f-server">Server</label>
+					<select id="f-server" bind:value={serverChoice} aria-describedby="f-server-hint{errors.server ? ' f-server-error' : ''}" aria-invalid={errors.server ? 'true' : undefined}>
+						<option value="local">This server</option>
+						{#each remotes as r (r.name)}<option value={r.name}>{r.name} ({statusMark(r.status).word})</option>{/each}
+					</select>
+					<p id="f-server-hint" class="hint">Where the project runs. It cannot be changed later.{serverNote ? ` ${serverNote}` : ''}</p>
+					{#if errors.server}<p id="f-server-error" class="error">{errors.server}</p>{/if}
+				</div>
+			{:else if existingServer !== undefined}
+				<div>
+					<Field id="f-server-fixed" label="Server" value={existingServer === 'local' ? 'This server' : existingServer} readonly describedby="f-server-fixed-hint" />
+					<p id="f-server-fixed-hint" class="hint">The project already runs here, so its new services do too.{serverNote ? ` ${serverNote}` : ''}</p>
+				</div>
+			{/if}
 			<Field id="f-name" label="Name" bind:value={name} autocomplete="off" error={errors.name} hint="Lowercase letters, digits and -, for example web." />
 			<Field id="f-image" label="Image" bind:value={image} error={errors.image} hint="A tag or digest from a registry, for example nginx:1.27. Pin a version rather than latest." />
 			<div>
@@ -313,6 +361,9 @@
 					</p>
 				{/if}
 			</div>
+			{#if onRemote}
+				<p class="hint remote-note" id="remote-reason" data-testid="remote-hides">A public port and a domain are not set here for a server other than this one: its apps are served on their own domains, which you add after the service exists. Bind mounts are not available there either.</p>
+			{:else}
 			<div>
 				<Field
 					id="f-public-port"
@@ -340,6 +391,7 @@
 				error={errors.domain}
 				hint="Serve this service on its own name, for example shop.example.com. ServerDock sets up HTTPS with an automatic Let's Encrypt certificate; you can change that on the domain's page. Point the domain at this server first: {recordsHint()}. It needs the port your app listens on."
 			/>
+			{/if}
 		</div>
 	</Card>
 
@@ -416,6 +468,9 @@
 </form>
 
 <style>
+	.remote-note {
+		grid-column: 1 / -1;
+	}
 	.suggestion {
 		margin-top: -0.5rem;
 	}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { serverPath, statusMark } from '../../../lib/servers';
 	import Mark from '../../../lib/Mark.svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -259,7 +260,7 @@
 			<summary>
 				<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				<h2 class="pname"><span class="sr">Project </span>{project}</h2>
-				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}</span>
+				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}{#if all[0]?.server && all[0].server !== 'local'}{' · '}on {all[0].server}{/if}</span>
 				<span class="psum">
 					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
 				</span>
@@ -282,6 +283,7 @@
 						{:else if key === 'state'}
 							<StateBadge state={r.state} />
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
+							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
 						{:else if key === 'address'}
 							{@const ds = r.domains ?? []}
 							{#if ds.length > 0}

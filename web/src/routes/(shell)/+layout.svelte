@@ -75,7 +75,7 @@
 	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
 	const onDatabases = $derived(path.startsWith('/databases'));
 	const onDocker = $derived(path.startsWith('/docker'));
-	const onServers = $derived(path.startsWith('/settings/servers'));
+	const onServers = $derived(path.startsWith('/servers') || path.startsWith('/settings/servers'));
 	const onSettings = $derived(path.startsWith('/settings') && !onServers);
 	const onShield = $derived(path.startsWith('/shield'));
 
@@ -224,7 +224,7 @@
 		<ul aria-labelledby="g-infra">
 			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} data-tip={compact ? 'Docker' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" /><span class="label">Docker</span></a></li>
 			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} data-tip={compact ? 'ShieldDock' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" /><span class="label">ShieldDock</span></a></li>
-			<li><a href="/settings/servers" aria-current={onServers ? 'page' : undefined} data-tip={compact ? 'Servers' : undefined} onclick={() => closeMenu(false)}><Icon name="servers" /><span class="label">Servers</span></a></li>
+			<li><a href="/servers" aria-current={onServers ? 'page' : undefined} data-tip={compact ? 'Servers' : undefined} onclick={() => closeMenu(false)}><Icon name="servers" /><span class="label">Servers</span></a></li>
 		</ul>
 		<ul class="bottom" aria-label="Account and settings">
 			<li><a href="/settings" aria-current={onSettings ? 'page' : undefined} data-tip={compact ? 'Settings' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" /><span class="label">Settings</span></a></li>

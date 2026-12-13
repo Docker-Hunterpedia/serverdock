@@ -1,0 +1,115 @@
+// Servers (plan 0031 D12): the words for a server's status, the texts the Servers page, the service pages and the Overview
+// share. Every string from a remote agent (attention, versions, Docker) is rendered as text by the pages, never as markup.
+import { runAction } from './api';
+import type { components } from './api-types';
+import type { Mark } from './mark';
+
+type Schemas = components['schemas'];
+export type ServerRow = Schemas['ServersListOutput']['servers'][number];
+export type ServerDetail = Schemas['ServersGetOutput'];
+export type SyncResult = Schemas['ServersSyncOutput'];
+
+export const GUIDE_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/add-a-server.md';
+
+export const listServers = (signal?: AbortSignal) => runAction<{ servers: ServerRow[]; enabled: boolean }>('servers.list', {}, signal);
+export const getServer = (name: string, signal?: AbortSignal) => runAction<ServerDetail>('servers.get', { name }, signal);
+export const serverPath = (name: string) => `/servers/${encodeURIComponent(name)}`;
+
+const STATUS: Record<string, Mark> = {
+	connected: { icon: 'ok', word: 'Connected' },
+	syncing: { symbol: '…', word: 'Checking' },
+	offline: { icon: 'warn', word: 'Offline' },
+	pending: { symbol: '○', word: 'Waiting to enroll' },
+	revoked: { symbol: '◌', word: 'Revoked' },
+	too_old: { icon: 'warn', word: 'Agent too old' },
+	instance_changed: { icon: 'error', word: 'Docker identity changed' }
+};
+/** The icon and word of a status (never colour alone). A word this build does not know is shown as unknown. */
+export function statusMark(status: string, tokenExpired = false): Mark {
+	if (status === 'pending' && tokenExpired) return { symbol: '◌', word: 'Token expired' };
+	return STATUS[status] ?? { symbol: '◌', word: 'Unknown' };
+}
+
+/** Whether a server's status needs the user (the Overview lists these). */
+export const needsAttention = (r: Pick<ServerRow, 'status' | 'attention' | 'kind'>): boolean =>
+	r.kind !== 'local' && (r.status === 'offline' || r.status === 'too_old' || r.status === 'instance_changed' || (r.status === 'connected' && !!r.attention));
+
+/** What is wrong and what to do about it, one line per reason. The agent's own reason text is added when it sent one. */
+export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attention' | 'last_seen_at'>): string[] {
+	const out: string[] = [];
+	switch (r.status) {
+		case 'offline':
+			out.push(`${name} is not connected${r.last_seen_at ? `: last seen ${absoluteText(r.last_seen_at)}` : ' and has not been seen yet'}. Its apps keep running, but nothing can be deployed or changed on it until it connects. Check that serverdock agent is running there and can reach this server, then use Check now.`);
+			break;
+		case 'too_old':
+			out.push(`The agent on ${name} is older than this server and can only send logs. Upgrade serverdock there, restart the agent, then use Check now.`);
+			break;
+		case 'instance_changed':
+			out.push(`${name}'s Docker identity changed. Nothing is deployed or changed on it. If you did not reinstall or move it, revoke it; otherwise re-enroll it.`);
+			break;
+		case 'syncing':
+			out.push(`ServerDock is checking ${name} now. Deploys wait for it to finish. Use Check now to see the result.`);
+			break;
+		case 'revoked':
+			out.push(`${name} was revoked: its certificate is refused. Its apps keep running there unmanaged. To manage it again, add it again with a new token.`);
+			break;
+		default:
+			break;
+	}
+	if (r.attention && (r.status === 'connected' || r.status === 'instance_changed' || r.status === 'too_old' || r.status === 'offline')) out.push(`Reported: ${r.attention}`);
+	return out;
+}
+
+/** The honest result of Check now: only "synced" says everything is fine. */
+export function syncText(name: string, r: SyncResult): string {
+	if (r.synced) return `Checked ${name}: connected, its routes are applied and nothing needs attention.`;
+	if (r.reason) return `Checked ${name}, but it needs attention: ${r.reason}${r.applied ? ' Its routes were applied.' : ' Its routes were not applied.'}`;
+	return `Checked ${name}, but not everything is done: ${r.applied ? 'its routes were applied' : 'its routes were not applied'}. See Needs attention.`;
+}
+
+/** Why a deploy is refused on a server in this status (the banner and the disabled buttons). Empty: not refused. */
+export function refusalText(server: string, status: string | undefined): string {
+	switch (status) {
+		case undefined:
+		case '':
+		case 'connected':
+		case 'local':
+			return '';
+		case 'syncing':
+			return `${server} is being checked. Deploys and changes wait until the check ends: try again in a moment.`;
+		case 'offline':
+			return `${server} is offline. Deploys and changes are refused until it connects.`;
+		case 'revoked':
+			return `${server} was revoked. Its apps keep running there unmanaged; nothing can be deployed or changed.`;
+		case 'pending':
+			return `${server} has not finished enrolling.`;
+		case 'too_old':
+			return `The agent on ${server} is too old to deploy. Upgrade it first.`;
+		case 'instance_changed':
+			return `${server}'s Docker identity changed. Nothing can be deployed or changed until you revoke or re-enroll it.`;
+		default:
+			return `${server} is not ready (${status}). Deploys and changes are refused.`;
+	}
+}
+
+export const METRICS_TEXT = 'Not available for servers other than this one yet.';
+
+/** Bytes as a short size ("12.4 GB"). */
+export function size(n: number): string {
+	const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+	let v = n;
+	let i = 0;
+	while (v >= 1000 && i < u.length - 1) {
+		v /= 1000;
+		i++;
+	}
+	return `${i === 0 ? v : v.toFixed(1)} ${u[i]}`;
+}
+
+function absoluteText(iso: string): string {
+	const d = new Date(iso);
+	return Number.isNaN(d.getTime()) ? 'unknown' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/** Days until a certificate expires; flagged at 30 days or less. */
+export const CERT_WARN_DAYS = 30;

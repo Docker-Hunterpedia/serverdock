@@ -1,27 +1,71 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
-import { mockAction, mockActionError } from './seed';
+import { countApiRequests, expect, expectNoAxeViolations, signIn, tab, test } from './fixtures';
+import { mockAction, mockActionError, serviceFixture } from './seed';
 
-// Plan 0028 (M10a): Settings > Servers. The test server runs without --agent-listen, so the real answer is "off";
-// the other states are mocked.
+// Plans 0028 (M10a) and 0031 (M10b, D12): the Servers page and a server's page. The test server runs without --agent-listen,
+// so the real answer is "off"; every other state is mocked.
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const later = new Date(Date.now() + 3600_000).toISOString();
 const year = new Date(Date.now() + 360 * 86400_000).toISOString();
+const soon = new Date(Date.now() + 10 * 86400_000).toISOString();
+const SEEN = '2026-12-13T10:05:00Z';
+
+const local = { name: 'local', kind: 'local', state: 'enrolled', status: 'connected', connected: true, projects: 2, services: 3, hub_version: '0.3.0', created_at: '2026-12-01T00:00:00Z' };
+const remote = (over: Record<string, unknown>) => ({
+	kind: 'remote',
+	state: 'enrolled',
+	status: 'connected',
+	connected: true,
+	connected_since: '2026-12-13T10:01:00Z',
+	projects: 1,
+	services: 2,
+	agent_version: '0.3.0',
+	hub_version: '0.3.0',
+	cert_not_after: year,
+	enrolled_at: '2026-12-13T10:00:00Z',
+	enrolled_from: '203.0.113.7',
+	last_seen_at: SEEN,
+	created_at: '2026-12-13T09:00:00Z',
+	...over
+});
 
 const list = {
 	enabled: true,
 	servers: [
-		{ name: 'web-2', state: 'enrolled', cert_not_after: year, enrolled_at: '2026-12-13T10:00:00Z', enrolled_from: '203.0.113.7', connected: true, connected_since: '2026-12-13T10:01:00Z', agent_version: '0.2.0', created_at: '2026-12-13T09:00:00Z' },
-		{ name: 'db-1', state: 'pending', token_expires_at: later, connected: false, created_at: '2026-12-13T09:30:00Z' }
+		local,
+		remote({ name: 'web-2' }),
+		remote({ name: 'busy-1', status: 'syncing' }),
+		remote({ name: 'gone-1', status: 'offline', connected: false, connected_since: undefined }),
+		remote({ name: 'db-1', state: 'pending', status: 'pending', connected: false, token_expires_at: later, agent_version: undefined, cert_not_after: undefined, last_seen_at: undefined }),
+		remote({ name: 'old-1', state: 'revoked', status: 'revoked', connected: false }),
+		remote({ name: 'low-1', status: 'too_old', agent_version: '0.1.0', cert_not_after: soon, attention: 'the agent needs an upgrade (it can only send logs)' }),
+		remote({ name: 'moved-1', status: 'instance_changed', attention: 'moved-1’s Docker identity changed.' })
 	]
 };
 
-test.describe('Settings > Servers', () => {
+const detail = (over: Record<string, unknown> = {}) => ({
+	...remote({ name: 'web-2' }),
+	docker_version: '27.3.1',
+	docker_root_free_bytes: 12_400_000_000,
+	clock_offset_s: 0.4,
+	instance_id: 'inst-1234',
+	app_subnet: '10.233.4.0/24',
+	proxy_state: 'saved',
+	caps: ['deploy', 'proxy'],
+	apps: [{ service: 'shop/api' }, { service: 'shop/worker' }],
+	...over
+});
+
+const remoteServices = [serviceFixture({ project: 'shop', name: 'api', server: 'web-2', server_status: 'connected' }), serviceFixture({ project: 'shop', name: 'worker', server: 'web-2', server_status: 'connected', state: 'exited' }), serviceFixture({ project: 'blog', name: 'web', server: 'local' })];
+
+test.describe('Servers', () => {
 	test('remote servers off: the page says how to turn them on, and Add is disabled', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/servers`);
+		await page.goto(`${server.baseURL}/servers`);
 		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeVisible();
+		await expect(page.getByText('Where your apps run')).toBeVisible();
 		await expect(page.getByTestId('servers-off')).toContainText('--agent-listen');
+		await expect(page.locator('[data-row="local"]:visible')).toContainText('Connected');
 		const add = page.getByRole('button', { name: 'Add server…' });
 		await expect(add).toHaveAttribute('aria-disabled', 'true');
 		await expect(add).toHaveAccessibleDescription(/does not accept other servers/);
@@ -31,8 +75,48 @@ test.describe('Settings > Servers', () => {
 		await expectNoAxeViolations(page, 'Servers, off');
 	});
 
-	test('a list, then Add shows the command once and closing clears it', async ({ page, server, admin }) => {
+	test('every status is a word with its icon, this server is the first row, and nothing polls', async ({ page, server, admin }) => {
 		await mockAction(page, 'servers.list', list);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers`);
+		const rows = page.locator('[data-row]:visible');
+		await expect(rows).toHaveCount(8);
+		await expect(rows.first()).toHaveAttribute('data-row', 'local');
+		await expect(rows.first()).toContainText('This server');
+		const expected: Record<string, string> = {
+			'web-2': 'Connected',
+			'busy-1': 'Checking',
+			'gone-1': 'Offline',
+			'db-1': 'Waiting to enroll',
+			'old-1': 'Revoked',
+			'low-1': 'Agent too old',
+			'moved-1': 'Docker identity changed'
+		};
+		for (const [n, word] of Object.entries(expected)) await expect(page.locator(`[data-row="${n}"]:visible`)).toContainText(word);
+		await expect(page.locator('[data-row="low-1"]:visible')).toContainText('upgrade');
+		await expect(page.locator('[data-row="low-1"]:visible')).toContainText('Expires in');
+		await expect(page.locator('[data-row="gone-1"]:visible')).toContainText('2026-12-13 10:05 UTC');
+		await expect(page.locator('[data-row="db-1"]:visible')).toContainText('Never');
+		// the icons are decoration: every one is hidden from the accessibility tree
+		expect(await page.locator('[data-testid="servers"] svg.status-icon:not([aria-hidden="true"])').count()).toBe(0);
+		await expect(page.getByTestId('servers-empty')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'Servers, every status');
+		const reqs = countApiRequests(page);
+		await page.waitForTimeout(3000);
+		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);
+	});
+
+	test('only this server: the empty state says how to add one', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.list', { enabled: true, servers: [local] });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers`);
+		await expect(page.getByTestId('servers-empty')).toContainText('Only this server so far');
+		await expect(page.getByRole('link', { name: 'Read the guide (opens GitHub)' })).toBeVisible();
+	});
+
+	test('Add shows the command once and closing clears it', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.list', list);
+		await mockAction(page, 'registries.list', { registries: [] });
 		await mockAction(page, 'servers.add', {
 			name: 'cache-1',
 			token: 'sde_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
@@ -42,12 +126,7 @@ test.describe('Settings > Servers', () => {
 			reenroll: false
 		});
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/servers`);
-		const table = page.getByTestId('servers');
-		await expect(table).toContainText('Connected');
-		await expect(table).toContainText('Waiting to enroll');
-		await expectNoAxeViolations(page, 'Servers, list');
-
+		await page.goto(`${server.baseURL}/servers`);
 		await page.getByRole('button', { name: 'Add server…' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Add server' });
 		await dlg.getByLabel('Name').fill('local');
@@ -65,13 +144,15 @@ test.describe('Settings > Servers', () => {
 		await expect(shown.getByRole('status')).toContainText('shown only once');
 		await shown.getByRole('button', { name: 'I have copied it' }).click();
 		await expect(page.getByText('sde_AAAA')).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Add server…' })).toBeFocused();
 	});
 
 	test('an enrolled name without Re-enroll is refused and points at the checkbox', async ({ page, server, admin }) => {
 		await mockAction(page, 'servers.list', list);
+		await mockAction(page, 'registries.list', { registries: [] });
 		await mockActionError(page, 'servers.add', 409, 'conflict', 'servers.add: web-2 is enrolled: set reenroll to issue a token that replaces its certificate');
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/servers`);
+		await page.goto(`${server.baseURL}/servers`);
 		await page.getByRole('button', { name: 'Add server…' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Add server' });
 		await dlg.getByLabel('Name').fill('web-2');
@@ -81,14 +162,160 @@ test.describe('Settings > Servers', () => {
 		await expect(dlg.getByLabel('Re-enroll')).toBeFocused();
 	});
 
-	test('revoke asks first and reports what happened', async ({ page, server, admin }) => {
-		await mockAction(page, 'servers.list', list);
-		await mockAction(page, 'servers.revoke', { name: 'web-2', disconnected: true });
+	test('the server page: facts, unknown values with their reason, and what needs attention', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.get', detail({ status: 'offline', connected: false, connected_since: undefined, clock_offset_s: null, docker_root_free_bytes: undefined, cert_not_after: soon }));
+		await mockAction(page, 'services.list', { services: remoteServices });
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/settings/servers`);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		await expect(page.getByRole('heading', { name: /^web-2/, level: 1 })).toBeVisible();
+		const status = page.getByTestId('server-status');
+		await expect(status).toContainText('Offline');
+		await expect(status).toContainText('27.3.1');
+		await expect(status).toContainText('Unknown: not read from it yet'); // free disk
+		await expect(status).toContainText('Unknown: measured at each check while it is connected'); // clock
+		await expect(status).toContainText('re-enroll it'); // the certificate ends in 10 days
+		await expect(status).toContainText('10.233.4.0/24');
+		await expect(page.getByTestId('server-attention')).toContainText('web-2 is not connected: last seen 2026-12-13 10:05 UTC');
+		await expect(page.getByTestId('server-attention')).toContainText('use Check now');
+		const apps = page.getByTestId('server-apps');
+		await expect(apps).toContainText('1 project, 2 services');
+		await expect(apps.locator('[data-row="shop/worker"]:visible')).toContainText('Exited');
+		await expect(apps.getByText('blog/web')).toHaveCount(0); // a service on this server only
+		await expect(page.getByRole('status').filter({ hasText: 'web-2: Offline.' })).toBeVisible();
+		await expectNoAxeViolations(page, 'Server page, offline');
+	});
+
+	test('Check now says what it found: synced, needs attention, or refused', async ({ page, server, admin }) => {
+		let get = detail({ status: 'offline', connected: false });
+		await page.route('**/api/v1/actions/servers.get', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: get }) }));
+		await mockAction(page, 'services.list', { services: remoteServices });
+		const answers: unknown[] = [
+			{ status: 409, body: { error: { code: 'conflict', message: 'servers.sync: web-2 is offline' } } },
+			{ status: 200, body: { audit: 'not_audited', data: { name: 'web-2', applied: false, synced: false, reason: 'the routes could not be applied; nothing was removed or started' } } },
+			{ status: 200, body: { audit: 'not_audited', data: { name: 'web-2', applied: true, synced: true } } }
+		];
+		await page.route('**/api/v1/actions/servers.sync', (r) => {
+			const a = answers.shift() as { status: number; body: unknown };
+			if (a.status === 200) get = detail();
+			return r.fulfill({ status: a.status, contentType: 'application/json', body: JSON.stringify(a.body) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		const check = page.getByRole('button', { name: 'Check now' });
+		await check.focus();
+		await page.keyboard.press('Enter'); // the keyboard path
+		await expect(page.getByRole('alert').filter({ hasText: 'web-2 was not checked' })).toContainText('web-2 is offline');
+		await check.click();
+		const live = page.getByRole('status').filter({ hasText: 'Checked web-2' });
+		await expect(live).toContainText('but it needs attention: the routes could not be applied');
+		await expect(live).toContainText('Its routes were not applied.');
+		await expect(live).not.toContainText('nothing needs attention');
+		await check.click();
+		await expect(page.getByRole('status').filter({ hasText: 'Checked web-2' })).toContainText('connected, its routes are applied and nothing needs attention');
+		await expect(page.getByTestId('server-attention')).toHaveCount(0);
+		await expect(page.getByTestId('server-status')).toContainText('Connected');
+	});
+
+	test('Re-enroll names the registries it will clear', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.get', detail());
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await mockAction(page, 'registries.list', {
+			registries: [
+				{ host: 'ghcr.io', has_secret: true, allow_private: false, servers: ['web-2', 'other'], updated_at: SEEN, username: 'u' },
+				{ host: 'reg.example.com', has_secret: true, allow_private: false, servers: ['WEB-2'], updated_at: SEEN, username: 'u' },
+				{ host: 'quay.io', has_secret: false, allow_private: false, servers: ['other'], updated_at: SEEN }
+			]
+		});
+		await mockAction(page, 'servers.add', { name: 'web-2', token: 'sde_X', expires_at: later, ca_fingerprint: 'sha256:' + 'cd'.repeat(32), command: 'serverdock agent enroll …', reenroll: true });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		const open = page.getByRole('button', { name: 'Re-enroll web-2' });
+		await open.click();
+		const dlg = page.getByRole('dialog', { name: 'Re-enroll web-2' });
+		await expect(dlg.getByLabel('Re-enroll')).toBeChecked();
+		const clears = dlg.getByTestId('reenroll-clears');
+		await expect(clears).toContainText('ghcr.io, reg.example.com');
+		await expect(clears).not.toContainText('quay.io');
+		await expect(dlg.getByLabel('Re-enroll')).toHaveAccessibleDescription(/ghcr\.io/);
+		await expectNoAxeViolations(page, 'Re-enroll dialog');
+		await dlg.getByRole('button', { name: 'Make token…' }).click();
+		await expect(page.getByRole('dialog', { name: 'Enroll web-2' })).toContainText('replaces the server’s current certificate');
+		await page.getByRole('button', { name: 'I have copied it' }).click();
+		await expect(open).toBeFocused(); // focus returns to the trigger
+		// a name no registry lists clears none
+		await open.click();
+		await page.getByRole('dialog', { name: 'Re-enroll web-2' }).getByLabel('Name').fill('nobody');
+		await expect(page.getByTestId('reenroll-clears')).toContainText('No registry lists this server, so none is cleared.');
+	});
+
+	test('Re-enroll still warns when the registries cannot be read', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await mockAction(page, 'servers.get', detail());
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await mockActionError(page, 'registries.list', 500, 'internal', 'boom');
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		await page.getByRole('button', { name: 'Re-enroll web-2' }).click();
+		await expect(page.getByTestId('reenroll-clears')).toContainText('Could not read the registries');
+	});
+
+	test('Revoke names the projects on the server and reports what happened', async ({ page, server, admin }) => {
+		let revoked = false;
+		await page.route('**/api/v1/actions/servers.get', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: revoked ? detail({ state: 'revoked', status: 'revoked', connected: false }) : detail() }) }));
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await page.route('**/api/v1/actions/servers.revoke', (r) => {
+			revoked = true;
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { name: 'web-2', disconnected: true } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
 		await page.getByRole('button', { name: 'Revoke web-2' }).click();
 		const confirm = page.getByRole('dialog', { name: 'Revoke web-2?' });
+		await expect(confirm).toContainText('1 project with 2 services run on it. They keep running there, unmanaged');
 		await confirm.getByRole('button', { name: 'Revoke web-2' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Revoked web-2. Its connection was closed.' })).toBeVisible();
+		await expect(page.getByTestId('server-status')).toContainText('Revoked');
+		await expect(page.getByRole('button', { name: 'Revoke web-2' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'New token for web-2' })).toBeVisible();
+	});
+
+	test('an unknown server says so, and this server has a page', async ({ page, server, admin }) => {
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/nope`);
+		await expect(page.getByRole('heading', { name: 'Server not found', level: 1 })).toBeVisible();
+		await page.goto(`${server.baseURL}/servers/local`);
+		await expect(page.getByRole('heading', { name: /^This server/, level: 1 })).toBeVisible();
+		await expect(page.getByTestId('server-status')).toContainText('Connected');
+		await expect(page.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Check now' })).toHaveCount(0);
+	});
+
+	test('/settings/servers moves to /servers and focus lands on the new heading', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings/servers`);
+		await expect(page).toHaveURL(`${server.baseURL}/servers`);
+		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeFocused();
+		// the redirect replaced the old entry: Back does not come back to it
+		await page.goBack();
+		await expect(page).not.toHaveURL(/settings\/servers/);
+	});
+
+	test('the sidebar link and the Settings card go to /servers', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/settings`);
+		await expect(page.getByRole('link', { name: /^Servers/ }).first()).toHaveAttribute('href', '/servers');
+	});
+
+	test('the page can be used with the keyboard alone', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.list', list);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers`);
+		const link = page.locator('[data-row="web-2"]:visible').getByRole('link', { name: 'web-2' });
+		await link.focus();
+		await tab(page); // moves on without a trap
+		await link.focus();
+		await page.keyboard.press('Enter');
+		await expect(page).toHaveURL(/\/servers\/web-2$/);
 	});
 });

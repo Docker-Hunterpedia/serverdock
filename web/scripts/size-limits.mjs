@@ -117,7 +117,16 @@ export const JS_TRACKS = {
 	// expected about +2 KB; the cut order it names (disclosure, Copy output, row link) saves about 0.6 KB in all and the
 	// disclosure carries the "changed" review, so nothing was cut. A lazily loaded route, not first load. BUDGET and the
 	// first-load row are untouched. Needs the footprint review and the maintainer's written approval of the excess.
-	hostUpdatesRun: 5_100
+	hostUpdatesRun: 5_100,
+	// Plan 0031 (M10b, remote operations): the Servers page with every status (the moved Settings > Servers page extended), a
+	// server's page (facts, Needs attention, Check now, Revoke), the shared Add and Re-enroll dialog that names the registries it
+	// clears, the server choice on New service with its hidden settings and 409 text, the "on web1" line, banner, disabled deploy
+	// and "not available" metrics on a service, the server column on the Services list, the Overview entries and the registry
+	// servers dialog. +10,467 B on a fresh build of the parent (332,047 B -> 342,514 B), rounded up to 10,500 B. The plan's cap was
+	// +5,500 B net of serversPage: this is 5.0 KB over it. Nothing was cut: every part is in D12. A lazily loaded route set, not
+	// first load (first load +0.1 KB). The 350 KB hard ceiling holds, but 0032 and 0033 (+2.1 KB together) now leave 5.4 KB.
+	// Needs the footprint review and the maintainer's written approval of the excess.
+	remoteServers: 10_500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

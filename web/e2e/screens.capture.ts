@@ -64,6 +64,7 @@ const service = (name: string, over: Partial<Schemas['ServicesGetOutput']> = {})
 	service: `${DEMO.project}/${name}`,
 	project: DEMO.project,
 	name,
+	server: 'local',
 	image_ref: `${DEMO.registry}/${name}:1.4.0`,
 	container_port: 8080,
 	public_port: null,
@@ -276,6 +277,8 @@ async function mockShell(page: Page) {
 	// Plan 0020: the Overview's Getting started card is hidden unless a view shows it; the service page reads its runtime.
 	await mockAction(page, 'overview.setup', { hidden: true, steps: [] } satisfies Schemas['OverviewSetupOutput']);
 	await mockAction(page, 'services.runtime', RUNTIME);
+	// Plan 0031: the Overview and New service read the servers; only this one exists in the capture.
+	await mockAction(page, 'servers.list', { enabled: false, servers: [{ name: 'local', kind: 'local', state: 'enrolled', status: 'connected', connected: true, projects: 1, services: 1, created_at: iso(0) }] });
 }
 
 /** The service page's Running now and Runtime cards: a live container read at the capture clock (plan 0020 D2, D10). */
@@ -913,6 +916,7 @@ test.describe('desktop views', () => {
 		try {
 			await guardActions(page);
 			await mockShell(page);
+			await mockAction(page, 'services.list', { services: [] }); // the form reads where each project runs (plan 0031)
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/new`);
 			await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeVisible();

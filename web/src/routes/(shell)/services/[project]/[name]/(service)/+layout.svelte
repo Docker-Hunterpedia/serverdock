@@ -27,6 +27,7 @@
 		type QueuedDeploy
 	} from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
+	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 
@@ -129,6 +130,18 @@
 	const sectionTitle = $derived(section === 'settings' ? 'Settings' : section === 'environment' ? 'Environment' : section === 'domains' ? 'Domains' : section === 'builds' ? 'Builds' : section === 'logs' ? 'Logs' : 'Deploys');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const noLive = 'The service has no live version yet. Deploy it first.';
+	// A service on another server: while its server is not connected, deploys and changes are refused. The reason is visible text.
+	const remote = $derived(!!svc && !!svc.server && svc.server !== 'local');
+	const refusal = $derived(remote && svc ? refusalText(svc.server, svc.server_status) : '');
+	let lastSeen: string | undefined = $state();
+	$effect(() => {
+		const server = remote && refusal ? svc?.server : undefined;
+		lastSeen = undefined;
+		if (!server) return;
+		const c = new AbortController();
+		getServer(server, c.signal).then((d) => (lastSeen = d.last_seen_at), () => {});
+		return () => c.abort();
+	});
 	const pending = $derived(pendingText(svc?.pending_changes));
 	const forced = $derived(!!svc && svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
 
@@ -281,7 +294,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on <a href={serverPath(svc.server)}>{svc.server}</a></span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -289,11 +302,16 @@
 				void ctx.load(true);
 				ctx.extraRefresh?.();
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
-			<button type="button" onclick={() => (!live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Restart</button>
-			<button type="button" onclick={() => (!live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live ? 'true' : undefined} aria-describedby={svc && !live ? 'no-live' : undefined}>Redeploy</button>
-			<button type="button" class="primary" onclick={deploy} aria-disabled={!svc || ctx.busy ? 'true' : undefined}>Deploy</button>
+			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
+			<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal' : undefined}>Deploy</button>
 		</div>
 	</div>
+	{#if svc && refusal}
+		<div class="banner" data-testid="server-banner">
+			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> {refusal} The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now. <a href={serverPath(svc.server)}>See {svc.server}</a></p>
+		</div>
+	{/if}
 	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
@@ -353,6 +371,9 @@
 					</div>
 					<div class="grp">
 						<h3>Usage</h3>
+						{#if svc.metrics === 'not_available'}
+							<p class="hint" data-testid="metrics-na"><span aria-hidden="true">◌</span> {METRICS_TEXT}</p>
+						{:else}
 						<dl class="kv">
 							<dt>CPU</dt>
 							{#if rt?.cpu_pct !== undefined && rt.cpu_pct !== null}
@@ -370,6 +391,7 @@
 								<dd><span aria-hidden="true">◌</span> Unknown<span class="sl">no sample in the last minute yet{rt?.mem_limit_bytes ? `. Limit ${mem(rt.mem_limit_bytes)}` : ''}</span></dd>
 							{/if}
 						</dl>
+						{/if}
 					</div>
 					<div class="cardtext">
 						{#if svc.state === 'missing'}

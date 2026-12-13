@@ -12,6 +12,7 @@ export { checkState };
 import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, DOCKER_N13_URL, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
 import type { Database } from './databases';
 import type { ShieldStatus } from './shield';
+import { needsAttention, serverPath, statusMark, type ServerRow } from './servers';
 
 type Schemas = components['schemas'];
 export type SystemHost = Schemas['SystemHostOutput'];
@@ -37,7 +38,7 @@ export function clockText(iso: string, now: Date = new Date()): string {
 
 export type Entry = {
 	key: string;
-	kind: 'service' | 'docker' | 'engine' | 'check' | 'shield' | 'exposure' | 'domain' | 'proxy' | 'panel' | 'maintenance';
+	kind: 'service' | 'docker' | 'engine' | 'check' | 'shield' | 'exposure' | 'domain' | 'proxy' | 'panel' | 'maintenance' | 'server';
 	symbol?: string;
 	icon?: IconName;
 	text: string;
@@ -103,6 +104,8 @@ export type AttentionInput = {
 	maintenance?: Maintenance;
 	/** ShieldDock's checks and open alerts (plan 0017 D7). */
 	shield?: ShieldStatus;
+	/** The servers (plan 0031): one entry per server that needs attention. */
+	servers?: ServerRow[];
 };
 
 /**
@@ -112,7 +115,8 @@ export type AttentionInput = {
  */
 export function attentionEntries(i: AttentionInput): Entry[] {
 	const out: Entry[] = [];
-	for (const s of i.services ?? []) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
+	// A service on a server that is not connected has one entry for the server, not one per service (its state is not current).
+	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected') for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
 	if (i.docker?.changed && i.docker.engine) {
 		out.push({ key: 'docker', kind: 'docker', symbol: '◆', text: `Docker changed from ${i.docker.acknowledged || 'an earlier version'} to ${i.docker.engine} since you last acknowledged it. Check that your services still run as expected.` });
 	}
@@ -133,6 +137,12 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', icon: 'warn', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
 	if ((i.exposed ?? 0) > 0) {
 		out.push({ key: 'exposure', kind: 'exposure', icon: 'warn', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
+	}
+	for (const sv of i.servers ?? []) {
+		if (!needsAttention(sv)) continue;
+		const m = statusMark(sv.status);
+		const why = sv.attention ? `: ${sv.attention}` : sv.status === 'offline' ? ': not connected, so nothing can be deployed or changed on it' : sv.status === 'too_old' ? ': its agent needs an upgrade' : '';
+		out.push({ key: `server:${sv.name}`, kind: 'server', symbol: m.symbol, icon: m.icon, text: `Server ${sv.name} is ${m.word.toLowerCase()}${why}`, href: serverPath(sv.name), hrefText: `Open ${sv.name}` });
 	}
 	out.push(...domainEntries(i.domains));
 	const proxy = i.domains?.config_error || i.domains?.boot_error || '';
