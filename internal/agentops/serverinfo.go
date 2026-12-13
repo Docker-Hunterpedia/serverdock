@@ -42,6 +42,10 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.DockerRootFreeBytes = int64(free)
 		}
 	}
+	if h.Upgrade != nil {
+		r.Caps = append(r.Caps, agent.CapUpgrade)
+		r.LastUpgrade = h.Upgrade.Last()
+	}
 	if h.ProxyFacts.On {
 		r.Caps = append(r.Caps, agent.CapProxy)
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS

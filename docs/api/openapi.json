@@ -8633,6 +8633,36 @@
           "last_seen_at": {
             "type": "string"
           },
+          "last_upgrade": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "phase": {
+                "description": "trial, done, hub_timeout, rolled_back or kept_below_floor_risk",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "phase"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -8656,6 +8686,10 @@
           },
           "token_expires_at": {
             "description": "when the unused enrollment token stops working",
+            "type": "string"
+          },
+          "upgrading_until": {
+            "description": "while the agent upgrades itself: until when the hub waits for it",
             "type": "string"
           }
         },
@@ -8748,6 +8782,36 @@
                 "last_seen_at": {
                   "type": "string"
                 },
+                "last_upgrade": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "phase": {
+                      "description": "trial, done, hub_timeout, rolled_back or kept_below_floor_risk",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "phase"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -8767,6 +8831,10 @@
                 },
                 "token_expires_at": {
                   "description": "when the unused enrollment token stops working",
+                  "type": "string"
+                },
+                "upgrading_until": {
+                  "description": "while the agent upgrades itself: until when the hub waits for it",
                   "type": "string"
                 }
               },
@@ -8855,6 +8923,45 @@
           "name",
           "synced",
           "applied"
+        ],
+        "type": "object"
+      },
+      "ServersUpgradeAgentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServersUpgradeAgentOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "the agent's version before the upgrade",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "to": {
+            "description": "the version it was asked to install: this hub's own",
+            "type": "string"
+          },
+          "upgrading_until": {
+            "description": "until when the server counts as upgrading; it is back sooner, once its new session has been checked",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "from",
+          "to",
+          "upgrading_until"
         ],
         "type": "object"
       },
@@ -40041,6 +40148,185 @@
         "x-sd-scope": "write",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/servers.upgrade_agent": {
+      "post": {
+        "operationId": "servers.upgrade_agent",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServersUpgradeAgentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServersUpgradeAgentOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Upgrade the agent on a server to this hub's version. Its session drops for a few seconds; on an edge server its sites are unreachable for those seconds.",
+        "tags": [
+          "servers"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/services.auto_update_off": {

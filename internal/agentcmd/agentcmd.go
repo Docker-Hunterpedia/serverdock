@@ -20,6 +20,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -46,6 +47,7 @@ const ExitConfig = 78
 type Agent struct {
 	Prog    string // "serverdock agent" or "serverdock-agent"
 	Version string
+	Floor   string // this build's security floor (for the agent's own upgrade checks)
 	// StartEdge starts the edge proxy for cfg and returns what the ops need and a stop func.
 	StartEdge func(cfg Config, log *slog.Logger) (*Edge, func(), error)
 }
@@ -125,6 +127,12 @@ func (a Agent) Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "install" {
 		return a.Install(args[1:], stderr)
 	}
+	if len(args) > 0 && args[0] == "upgrade" {
+		return a.upgradeMain(args[1:], os.Stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "upgrade-guard" {
+		return a.guardMain(args[1:], stderr)
+	}
 	if len(args) > 0 && args[0] == "run" {
 		args = args[1:]
 	}
@@ -166,6 +174,9 @@ func (a Agent) startProcess(cfg Config, stderr io.Writer) int {
 		if errors.Is(err, errIdentityUnusable) {
 			return ExitConfig // restarting cannot help: enroll again
 		}
+		if errors.Is(err, errHubTimeout) {
+			return ExitHubTimeout // the guard decides (plan 0032 D5)
+		}
 		return 1
 	}
 	return 0
@@ -175,6 +186,9 @@ func (a Agent) startProcess(cfg Config, stderr io.Writer) int {
 // first starts the edge proxy and applies the routes it saved, so a server whose hub is
 // down serves its apps again; the agent's listening ports are those of that proxy only.
 func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var timedOut atomic.Bool
 	if cfg.Proxy && cfg.Cert == nil {
 		return errors.New("--proxy needs an enrolled server")
 	}
@@ -205,7 +219,14 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		Logs: dockerapi.NewOwnedLogs(docker, instance), Version: a.Version,
 	}
 	if cfg.Cert != nil {
-		ops, err := RemoteOps(docker, instance, cfg.Data, a.Version, log, edge)
+		deps := RemoteDeps(docker, instance, cfg.Data, a.Version, log, edge)
+		up, trial := a.startUpgrade(cfg.Data, log, cancel, &timedOut)
+		defer trial.Stop()
+		deps.Upgrade = up
+		if trial != nil {
+			cc.OnHello = trial.Hello
+		}
+		ops, err := agentops.Handlers(deps)
 		if err != nil {
 			return err
 		}
@@ -223,7 +244,12 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			return cert, name, nil
 		}
 	}
-	return agent.RunClient(ctx, cc)
+	notifyReady(log) // READY=1: everything above (identity, edge proxy, handlers) is up
+	err = agent.RunClient(ctx, cc)
+	if timedOut.Load() {
+		return errHubTimeout
+	}
+	return err
 }
 
 // Edge is what an agent started with --proxy wires into its handlers.

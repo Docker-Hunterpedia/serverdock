@@ -17,6 +17,8 @@ const (
 	CapDeploy = "deploy/1"
 	// CapProxy is the capability of proxy_apply and cert_status (edge mode on).
 	CapProxy = "proxy/1"
+	// CapUpgrade is the capability of agent_upgrade and the last_upgrade field of server_info.
+	CapUpgrade = "upgrade/1"
 	// MaxCaps and MaxCapLen bound the capability list.
 	MaxCaps   = 16
 	MaxCapLen = 32
@@ -49,7 +51,33 @@ type ServerInfoResult struct {
 		Reason string `json:"reason"`
 	} `json:"proxy_state"`
 	NowMS int64 `json:"now_ms"`
+	// LastUpgrade is the agent's last self-upgrade, sent only with CapUpgrade.
+	LastUpgrade *LastUpgrade `json:"last_upgrade,omitempty"`
 }
+
+// LastUpgrade is upgrade.json as the hub sees it (plan 0032 D5).
+type LastUpgrade struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Phase  string `json:"phase"`
+	Reason string `json:"reason,omitempty"`
+	At     string `json:"at,omitempty"`
+}
+
+// UpgradeResult is the agent_upgrade result.
+type UpgradeResult struct {
+	Accepted bool   `json:"accepted"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+}
+
+// UpgradeArgs is the agent_upgrade request: only a version. Where the program comes from is
+// the agent's own record, never the hub's word.
+type UpgradeArgs struct {
+	Version string `json:"version"`
+}
+
+var upgradePhases = map[string]bool{"trial": true, "done": true, "hub_timeout": true, "rolled_back": true, "kept_below_floor_risk": true}
 
 var capRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}/[0-9]{1,3}$`)
 
@@ -113,6 +141,14 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 	r.ProxyState.Reason = CleanText(r.ProxyState.Reason, 200)
 	if r.Caps == nil {
 		r.Caps = []string{}
+	}
+	if r.LastUpgrade != nil {
+		u := r.LastUpgrade
+		if !r.HasCap(CapUpgrade) || !upgradePhases[u.Phase] {
+			return ServerInfoResult{}, errors.New("server_info: last_upgrade without the capability or with an unknown phase")
+		}
+		u.From, u.To = CleanText(u.From, MaxAgentVersion), CleanText(u.To, MaxAgentVersion)
+		u.Reason, u.At = CleanText(u.Reason, 200), CleanText(u.At, 40)
 	}
 	if r.HasCap(CapProxy) != r.Proxy.On {
 		return ServerInfoResult{}, fmt.Errorf("server_info: capability %s and proxy.on disagree", CapProxy)

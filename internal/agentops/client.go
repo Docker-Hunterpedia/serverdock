@@ -563,3 +563,19 @@ func IsTooOld(err error) bool {
 	}
 	return false
 }
+
+// AgentUpgrade asks the agent to upgrade itself to version (plan 0032 D5). The request holds the
+// version and nothing else: where the program comes from is the agent's own record. The agent has
+// verified and swapped the program when this returns accepted; its session then ends.
+func (c *Client) AgentUpgrade(ctx context.Context, version string) (agent.UpgradeResult, error) {
+	raw, err := c.c.Call(ctx, agent.OpAgentUpgrade, agent.UpgradeArgs{Version: version}, nil)
+	if err != nil {
+		return agent.UpgradeResult{}, err
+	}
+	var r agent.UpgradeResult
+	if err := agent.DecodeArgs(raw, &r); err != nil {
+		return agent.UpgradeResult{}, bad(agent.OpAgentUpgrade, err.Error())
+	}
+	r.From, r.To = agent.CleanText(r.From, agent.MaxAgentVersion), agent.CleanText(r.To, agent.MaxAgentVersion)
+	return r, nil
+}

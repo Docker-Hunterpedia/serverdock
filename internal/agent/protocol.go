@@ -64,6 +64,9 @@ const (
 	OpDockerRemove       = "docker_remove_foreign"
 	// Plan 0031 (M10b): the server's own facts. EnrolledOK; see ServerInfoResult.
 	OpServerInfo = "server_info"
+	// Plan 0032 (M10c): the hub asks an enrolled agent to upgrade itself. EnrolledOK; the agent
+	// serves it only when it was built with an upgrader (a remote agent installed by serverdock).
+	OpAgentUpgrade = "agent_upgrade"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -102,6 +105,10 @@ var opSpecs = []OpSpec{
 
 	// EnrolledOK (plan 0031 D2): only for a session with a registry-held certificate.
 	{Name: OpServerInfo, EnrolledOK: true, MaxResult: MaxServerInfoResult, Timeout: serverInfoTimeout},
+
+	// Plan 0032 D5: the agent downloads, verifies and swaps its own program, then ends. The
+	// download of a program of 10 to 25 MB, its self-check and the swap fit in 10 minutes.
+	{Name: OpAgentUpgrade, EnrolledOK: true, MaxResult: MaxAgentUpgradeResult, Timeout: AgentUpgradeTimeout},
 
 	// Local-only (RemoteOK false): they change Docker state or read it widely.
 	// Every one except `events` has a Timeout; `events` is bounded by its
@@ -165,6 +172,10 @@ const (
 	// MaxPullProgressLines bounds the progress lines of one image_pull (the
 	// agent sends at most two a second, so this is far above a real pull).
 	MaxPullProgressLines = 20000
+	// MaxAgentUpgradeResult bounds the agent_upgrade result {accepted, from, to}.
+	MaxAgentUpgradeResult = 1 << 10
+	// AgentUpgradeTimeout bounds agent_upgrade.
+	AgentUpgradeTimeout = 10 * time.Minute
 	// serverInfoTimeout bounds server_info: a version read, an info read and a statfs.
 	serverInfoTimeout = 10 * time.Second
 	// certOpTimeout bounds the certificate ops (parsing at most 48 KiB of PEM).

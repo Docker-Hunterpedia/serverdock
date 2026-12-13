@@ -1057,6 +1057,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}}
 	if mgr != nil {
 		serverDeps.CAFingerprint, serverDeps.ServerURL = mgr.CAFingerprint(), agentConnectURL(cfg.AgentSANs, cfg.AgentListen)
+		up := &deploy.AgentUpgrader{Resolver: resolver, HubVersion: version, Disconnect: h.Disconnect}
+		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
 	}
 	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)

@@ -61,6 +61,9 @@ type ClientConfig struct {
 	httpClient *http.Client
 	cert       *atomic.Pointer[tls.Certificate] // set by RunClient
 
+	// OnHello is Config.OnHello for this client's sessions.
+	OnHello func()
+
 	// OnConnect, if set, is called after each successful handshake.
 	OnConnect func()
 }
@@ -227,7 +230,7 @@ func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	nc := websocket.NetConn(sctx, c, websocket.MessageBinary)
-	return connectedAt, Serve(sctx, nc, Config{Logs: cfg.Logs, Version: cfg.Version, Mode: modeFor(cfg), Ops: cfg.Ops}, cfg.KeepAlive, cfg.Log)
+	return connectedAt, Serve(sctx, nc, Config{Logs: cfg.Logs, Version: cfg.Version, Mode: modeFor(cfg), Ops: cfg.Ops, OnHello: cfg.OnHello}, cfg.KeepAlive, cfg.Log)
 }
 
 // modeFor chooses the serving mode from the identity: a dial-out agent with a

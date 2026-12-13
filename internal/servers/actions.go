@@ -55,6 +55,11 @@ type Deps struct {
 	Live func(name string, seq uint64) (Live, bool)
 	// HubVersion is this hub's version, for the local row.
 	HubVersion string
+	// Upgrade upgrades a connected server's agent to the hub's version (plan 0032 D5); nil: remote
+	// servers are off. It returns an *UpgradeRefusal for a refusal that is the operator's to read.
+	Upgrade func(ctx context.Context, name string) (UpgradeOut, error)
+	// Upgrading reports whether a server's agent is upgrading, and until when.
+	Upgrading func(name string) (time.Time, bool)
 }
 
 // Errors of Deps.Sync; the action answers each with a 409.
@@ -107,6 +112,19 @@ type ServerOut struct {
 	DockerRootFreeBytes int64    `json:"docker_root_free_bytes,omitempty"`
 	LastSeenAt          string   `json:"last_seen_at,omitempty"`
 	Attention           string   `json:"attention,omitempty" doc:"why the server needs attention, when it does"`
+	// UpgradingUntil is set while the server's agent is upgrading (status upgrading).
+	UpgradingUntil string `json:"upgrading_until,omitempty" doc:"while the agent upgrades itself: until when the hub waits for it"`
+	// LastUpgrade is the agent's last self-upgrade, as it reported it (text from the remote server).
+	LastUpgrade *LastUpgradeOut `json:"last_upgrade,omitempty"`
+}
+
+// LastUpgradeOut is the agent's report of its last upgrade.
+type LastUpgradeOut struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Phase  string `json:"phase" doc:"trial, done, hub_timeout, rolled_back or kept_below_floor_risk"`
+	Reason string `json:"reason,omitempty"`
+	At     string `json:"at,omitempty"`
 }
 
 // GetOut is the output of servers.get: the list row and more.
@@ -192,6 +210,7 @@ type RevokeOut struct {
 
 // Register adds the servers actions.
 func Register(r *actions.Registry, d Deps) {
+	registerUpgrade(r, d)
 	actions.Register(r, actions.Def[actions.None, ListOut]{
 		Name: "servers.list", Summary: "Servers enrolled (or being enrolled) as remote agents, with their certificate expiry and whether they are connected.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
@@ -349,4 +368,49 @@ func EnrollCommand(serverURL, fingerprint, token string, force bool) string {
 		"T=$(mktemp) && cat > \"$T\" <<'EOF'\n" + token + "\nEOF\n" +
 		"serverdock agent enroll --server '" + serverURL + "' --ca-fingerprint '" + fingerprint + "' --enroll-token-file \"$T\"" + f + "\n" +
 		"rm -f \"$T\"\n"
+}
+
+// UpgradeRefusal is an upgrade of a server's agent that was not started, with the reason for the
+// operator. The action answers it with a 409.
+type UpgradeRefusal struct{ Msg string }
+
+func (e *UpgradeRefusal) Error() string { return e.Msg }
+
+// UpgradeOut is the output of servers.upgrade_agent.
+type UpgradeOut struct {
+	Name           string `json:"name"`
+	From           string `json:"from" doc:"the agent's version before the upgrade"`
+	To             string `json:"to" doc:"the version it was asked to install: this hub's own"`
+	UpgradingUntil string `json:"upgrading_until" doc:"until when the server counts as upgrading; it is back sooner, once its new session has been checked"`
+}
+
+func registerUpgrade(r *actions.Registry, d Deps) {
+	actions.Register(r, actions.Def[NameIn, UpgradeOut]{
+		Name: "servers.upgrade_agent", Summary: "Upgrade the agent on a server to this hub's version. Its session drops for a few seconds; on an edge server its sites are unreachable for those seconds.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Target: func(in NameIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (UpgradeOut, error) {
+			if d.Upgrade == nil {
+				return UpgradeOut{}, actions.Unavailable("remote servers are off: start ServerDock with --agent-listen and --agent-san first")
+			}
+			if d.Gate != nil {
+				if err := d.Gate(); err != nil {
+					return UpgradeOut{}, actions.Conflict("%v", err)
+				}
+			}
+			row, err := d.Registry.Get(ctx, in.Name)
+			if errors.Is(err, ErrNotFound) {
+				return UpgradeOut{}, actions.NotFound("no server named %q", in.Name)
+			}
+			if err != nil {
+				return UpgradeOut{}, err
+			}
+			out, err := d.Upgrade(ctx, row.Name)
+			var ref *UpgradeRefusal
+			if errors.As(err, &ref) {
+				return UpgradeOut{}, actions.Conflict("%s", ref.Msg)
+			}
+			return out, err
+		},
+	})
 }

@@ -86,6 +86,10 @@ type Deps struct {
 	// last 256). Empty: they are kept in memory only.
 	PulledFile string
 
+	// Upgrade is the agent's own upgrade (plan 0032 D5): set only for an enrolled agent that
+	// serverdock installed. Nil: agent_upgrade is not served and server_info lists no upgrade/1.
+	Upgrade Upgrader
+
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
 	progressEvery time.Duration
@@ -207,6 +211,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerVolumeSizes:  h.dockerVolumeSizes,
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
+	}
+	if d.Remote && d.Upgrade != nil {
+		table[agent.OpAgentUpgrade] = h.agentUpgrade
 	}
 	if d.Remote {
 		for op, fn := range table {

@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 // version and floor are stamped at build time, as for cmd/serverdock:
@@ -25,15 +26,25 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage: serverdock-agent [run] --server URL --ca-fingerprint sha256:... [--data DIR]
        serverdock-agent enroll --server URL --ca-fingerprint sha256:... --enroll-token-file FILE
+       serverdock-agent upgrade [--version V] [--from DIR] [--downgrade-to V]
        serverdock-agent version [--json]
 `)
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	a := agentcmd.Agent{Prog: "serverdock-agent", Version: version}
+	a := agentcmd.Agent{Prog: "serverdock-agent", Version: version, Floor: floor}
 	if len(args) > 0 {
 		switch args[0] {
 		case "version", "--version":
+			if len(args) > 1 && args[1] == "--self-check" {
+				// What the agent's own upgrade runs on a new program before it swaps: the embedded
+				// release keys parse, and the program starts far enough to answer.
+				if _, err := release.EmbeddedKeys(); err != nil {
+					fmt.Fprintln(stderr, "serverdock-agent version --self-check: the embedded release keys:", err)
+					return 1
+				}
+				args = []string{"version", "--json"}
+			}
 			if len(args) > 1 && args[1] == "--json" {
 				b, _ := json.Marshal(struct {
 					Version string `json:"version"`

@@ -13,7 +13,7 @@ import (
 // proxy registered. Only this binary links Caddy; the slim worker agent (cmd/serverdock-agent)
 // has no StartEdge (plan 0032 D1).
 func fullAgent() agentcmd.Agent {
-	return agentcmd.Agent{Prog: "serverdock agent", Version: version, StartEdge: startEdgeProxy}
+	return agentcmd.Agent{Prog: "serverdock agent", Version: version, Floor: floor, StartEdge: startEdgeProxy}
 }
 
 func agentMain(args []string, stderr io.Writer) int { return fullAgent().Main(args, stderr) }

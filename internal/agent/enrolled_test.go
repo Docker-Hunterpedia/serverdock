@@ -24,7 +24,7 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	want := map[string]bool{}
 	for _, n := range []string{OpServerInfo, OpImagePull, OpImageInspect, OpNetworkEnsure, OpNetworkInspect, OpProjectNetworkEnsure, OpNetworkRemove,
 		OpContainerCreate, OpContainerStart, OpContainerStop, OpContainerRestart, OpContainerRemove, OpContainerInspect, OpContainerList,
-		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus} {
+		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade} {
 		want[n] = true
 	}
 	got := map[string]bool{}
@@ -49,6 +49,10 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	if s, _ := SpecFor(OpServerInfo); s.MaxResult != 4<<10 || s.Timeout != 10*time.Second {
 		t.Errorf("server_info spec: %+v", s)
+	}
+	// Plan 0032 D5: agent_upgrade, a 1 KiB result and ten minutes.
+	if s, _ := SpecFor(OpAgentUpgrade); s.MaxResult != 1<<10 || s.Timeout != 10*time.Minute || !s.EnrolledOK || s.RemoteOK {
+		t.Errorf("agent_upgrade spec: %+v", s)
 	}
 	// D2's timeouts: network_ensure is 135 s (it was 45 s), and stays within the pull's 30 minutes.
 	for op, d := range map[string]time.Duration{OpNetworkEnsure: 135 * time.Second, OpProjectNetworkEnsure: 135 * time.Second, OpNetworkRemove: 135 * time.Second,

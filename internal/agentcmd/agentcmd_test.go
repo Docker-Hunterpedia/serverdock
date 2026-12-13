@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"reflect"
@@ -20,8 +21,13 @@ import (
 
 func slim() Agent { return Agent{Prog: "serverdock-agent", Version: "9.9.9"} }
 
+// noEdge stands for the full binary's edge starter, which this package never links.
+func noEdge(Config, *slog.Logger) (*Edge, func(), error) {
+	return nil, nil, errors.New("no edge in tests")
+}
+
 func edgeCapable() Agent {
-	return Agent{Prog: "serverdock agent", Version: "9.9.9", StartEdge: nil}
+	return Agent{Prog: "serverdock agent", Version: "9.9.9", StartEdge: noEdge}
 }
 
 // TestServerdockAgentMatchesServerdockAgentRun: `serverdock-agent run ARGS` and
@@ -44,6 +50,7 @@ func TestServerdockAgentMatchesServerdockAgentRun(t *testing.T) {
 		}
 		pa, ea := slim().ParseFlags(args, &a)
 		pb, eb := edgeCapable().ParseFlags(args, &b)
+		pb.HTTPListen, pb.HTTPSListen = "", "" // the edge's defaults; the shared flags are what must agree
 		if !reflect.DeepEqual(pa, pb) || (ea == nil) != (eb == nil) {
 			t.Errorf("%v: parsers differ: %+v %v vs %+v %v", args, pa, ea, pb, eb)
 		}

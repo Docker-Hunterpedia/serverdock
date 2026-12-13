@@ -95,6 +95,11 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 			o.Attention = "the last check did not finish: " + l.Err
 		}
 	}
+	if d.Upgrading != nil {
+		if until, ok := d.Upgrading(s.Name); ok {
+			o.Status, o.UpgradingUntil = "upgrading", stamp(until)
+		}
+	}
 	if known && o.Connected {
 		off := l.OffsetS
 		o.ClockOffsetS = &off
@@ -111,6 +116,20 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 	}
 	if raw != "" && json.Unmarshal([]byte(raw), &info) == nil {
 		o.Caps, o.DockerVersion, o.DockerRootFreeBytes = info.Caps, info.Docker.Engine, info.DockerRootFreeBytes
+		if u := info.LastUpgrade; u != nil {
+			o.LastUpgrade = &LastUpgradeOut{From: u.From, To: u.To, Phase: u.Phase, Reason: u.Reason, At: u.At}
+			// A rollback or a kept-despite-timeout is something the operator must see (D5).
+			if o.Attention == "" {
+				switch u.Phase {
+				case "rolled_back":
+					o.Attention = "the last agent upgrade to " + u.To + " was rolled back: " + u.Reason
+				case "kept_below_floor_risk":
+					o.Attention = "the agent upgrade to " + u.To + " found no hub session and was kept: " + u.Reason
+				case "hub_timeout":
+					o.Attention = "the agent upgrade to " + u.To + " found no hub session within five minutes"
+				}
+			}
+		}
 	}
 	return info, nil
 }

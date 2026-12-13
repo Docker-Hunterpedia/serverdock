@@ -91,6 +91,9 @@ type Config struct {
 	// them (its table holds RemoteOK ops only), so passing Ops to a remote agent
 	// is harmless. The built-in `hello` cannot be replaced.
 	Ops map[string]Handler
+	// OnHello, if set, is called after the built-in `hello` answered on an enrolled session (the
+	// upgrade trial's "done"). It is never called in another mode.
+	OnHello func()
 
 	// specs and impls replace the op table and the v1 handlers; tests only.
 	specs []OpSpec
@@ -145,7 +148,15 @@ func (t opTable) lookup(name string) (OpSpec, bool) {
 
 type opTable map[string]opEntry
 
-func (c Config) hello(_ context.Context, args json.RawMessage, _ *Out) (any, error) {
+func (c Config) hello(ctx context.Context, args json.RawMessage, o *Out) (any, error) {
+	r, err := c.helloResult(ctx, args, o)
+	if err == nil && c.Mode == ModeEnrolled && c.OnHello != nil {
+		c.OnHello()
+	}
+	return r, err
+}
+
+func (c Config) helloResult(_ context.Context, args json.RawMessage, _ *Out) (any, error) {
 	var a HelloArgs
 	if err := DecodeArgs(args, &a); err != nil {
 		return nil, &OpError{Code: CodeInvalid, Msg: err.Error()}
@@ -298,6 +309,10 @@ func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, 
 		writeResult(st, nil, oe)
 		return
 	}
+	after := func() {}
+	if w, ok := res.(WithAfter); ok {
+		res, after = w.Value, w.After
+	}
 	b, err := json.Marshal(res)
 	if err != nil || len(b) > spec.maxResult() {
 		log.Warn("op result unusable", "op", req.Op, "size", len(b))
@@ -305,6 +320,14 @@ func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, 
 		return
 	}
 	writeResult(st, b, nil)
+	after()
+}
+
+// WithAfter is a result whose After runs once the result line has been written: the upgrade
+// ends the process then, so the hub reads its answer first.
+type WithAfter struct {
+	Value any
+	After func()
 }
 
 // Out lets a v1 handler send progress and event lines.

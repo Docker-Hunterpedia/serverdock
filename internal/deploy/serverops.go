@@ -64,6 +64,15 @@ var (
 	ErrInstanceChanged    = errors.New("changed its Docker identity: re-enroll this server")
 )
 
+// ErrServerUpgrading is ErrServerBusy with its own words: the server's agent is upgrading itself
+// (plan 0032 D5). It is transient, like any busy refusal, so a job retries.
+var ErrServerUpgrading error = upgradingError{}
+
+type upgradingError struct{}
+
+func (upgradingError) Error() string        { return "is upgrading its agent; retried when it is back" }
+func (upgradingError) Is(target error) bool { return target == ErrServerBusy }
+
 // ServerError is a refusal from the resolver. Transient is true for the ones the job's
 // retry path may try again (the server was syncing, busy or dropped the session).
 type ServerError struct {
@@ -103,6 +112,8 @@ type ResolverConfig struct {
 	// SyncWait and LocalWait are tunables (zero: 60 s and 500 ms; tests shorten them).
 	SyncWait  time.Duration
 	LocalWait time.Duration
+	// Now is the clock of the upgrade window (tests); zero is time.Now.
+	Now func() time.Time
 }
 
 // Resolver hands out ops per server. It keeps one small gate entry per server that has
@@ -112,6 +123,15 @@ type Resolver struct {
 
 	mu    sync.Mutex
 	gates map[string]*gate // lower-cased server name
+	// upgrading holds the servers whose agent is upgrading (plan 0032 D5). In memory only: a hub
+	// restart drops it, which is honest, since the hub no longer knows.
+	upgrading map[string]upgradeMark
+}
+
+// upgradeMark: until when the server counts as upgrading, and the session it was on.
+type upgradeMark struct {
+	until time.Time
+	seq   uint64
 }
 
 // gate is one server's ops-in-use counter (plan 0031 D-H): inUse jobs (and the sync) hold
@@ -132,7 +152,7 @@ func NewResolver(cfg ResolverConfig) *Resolver {
 	if cfg.LocalWait == 0 {
 		cfg.LocalWait = 500 * time.Millisecond
 	}
-	return &Resolver{cfg: cfg, gates: map[string]*gate{}}
+	return &Resolver{cfg: cfg, gates: map[string]*gate{}, upgrading: map[string]upgradeMark{}}
 }
 
 // Lease is one job's use of a server's ops. Release must be called once, when the job ends.
@@ -228,6 +248,9 @@ func (r *Resolver) ForStream(ctx context.Context, srv Server) (*Lease, error) {
 func (r *Resolver) resolve(ctx context.Context, srv Server, mutating, gated bool, caps []string) (*Lease, error) {
 	if srv.Local {
 		return &Lease{Ops: agentops.NewClient(r.LocalCaller()), release: func() {}}, nil
+	}
+	if r.stillUpgrading(srv.Name) {
+		return nil, serr(srv.Name, ErrServerUpgrading)
 	}
 	row, s, err := r.session(ctx, srv)
 	if err != nil {
@@ -325,6 +348,9 @@ func (r *Resolver) Check(ctx context.Context, srv Server, caps ...string) error 
 	if srv.Local {
 		return nil
 	}
+	if r.stillUpgrading(srv.Name) {
+		return serr(srv.Name, ErrServerUpgrading)
+	}
 	row, s, err := r.session(ctx, srv)
 	if err != nil {
 		return err
@@ -413,6 +439,64 @@ func (r *Resolver) TryExclusive(name string) (release func(), ok bool) {
 	}, true
 }
 
+func (r *Resolver) now() time.Time {
+	if r.cfg.Now != nil {
+		return r.cfg.Now()
+	}
+	return time.Now()
+}
+
+// UpgradeWindow is how long a server stays "upgrading" after its agent accepted the upgrade
+// (plan 0032 D5, Y3): three start attempts of TimeoutStartSec 120 s and RestartSec 2 s, and two
+// minutes for the slowest rollback and its sync.
+const UpgradeWindow = 8 * time.Minute
+
+// MarkUpgrading records that the agent of name, on session seq, accepted an upgrade. Until a NEW
+// session of the server has finished its sync, or UpgradeWindow has passed, For, ForRead, ForStream
+// and Check fail ErrServerUpgrading.
+func (r *Resolver) MarkUpgrading(name string, seq uint64) time.Time {
+	until := r.now().Add(UpgradeWindow)
+	r.mu.Lock()
+	r.upgrading[strings.ToLower(name)] = upgradeMark{until: until, seq: seq}
+	r.mu.Unlock()
+	return until
+}
+
+// Upgrading reports whether name is marked and until when. It drops an ended mark.
+func (r *Resolver) Upgrading(name string) (time.Time, bool) {
+	k := strings.ToLower(name)
+	r.mu.Lock()
+	m, ok := r.upgrading[k]
+	r.mu.Unlock()
+	if !ok {
+		return time.Time{}, false
+	}
+	done := !r.now().Before(m.until)
+	if !done {
+		if s, ok := r.cfg.Hub.Get(name); ok && s.Seq != m.seq {
+			select {
+			case <-s.Synced():
+				done = true // a new session has finished its sync
+			default:
+			}
+		}
+	}
+	if done {
+		r.mu.Lock()
+		if cur, ok := r.upgrading[k]; ok && cur == m {
+			delete(r.upgrading, k)
+		}
+		r.mu.Unlock()
+		return time.Time{}, false
+	}
+	return m.until, true
+}
+
+func (r *Resolver) stillUpgrading(name string) bool {
+	_, ok := r.Upgrading(name)
+	return ok
+}
+
 // Forget drops a revoked server's gate entry (it holds nothing once its jobs ended).
 func (r *Resolver) Forget(name string) {
 	r.mu.Lock()
@@ -421,6 +505,7 @@ func (r *Resolver) Forget(name string) {
 	if g := r.gates[k]; g != nil && g.inUse == 0 && !g.exclusive {
 		delete(r.gates, k)
 	}
+	delete(r.upgrading, k)
 }
 
 // InUse reports how many jobs and syncs hold a server's gate (for the Servers page and tests).
