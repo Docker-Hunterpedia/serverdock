@@ -26,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
@@ -679,7 +680,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	lim := api.NewLimits(nil)
 	docker := dockerapi.New(cfg.DockerSocket)
 	defer docker.Close()
-	logDockerVersion(ctx, docker, log)
+	agentcmd.LogDockerVersion(ctx, docker, log)
 	// The proxy's route applier: RunLocal starts it (the panel alone), and the
 	// proxy_apply op adds app routes on top of it later.
 	var applier *proxy.Applier // created after the domains are read (below): its base config carries them
@@ -1232,7 +1233,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	_ = notify.Status("starting the proxy")
 	agentDone := make(chan error, 1)
 	go func() {
-		agentDone <- agent.RunLocal(agentCtx, agent.LocalOptions{
+		agentDone <- runLocalAgent(agentCtx, localAgentOptions{
 			Panel: panelProxy(panel, cfg), Applier: applier,
 			// Read by the secret-sentinel test only (not a flag, not in --help).
 			ProxyLogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),

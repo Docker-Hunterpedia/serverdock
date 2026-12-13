@@ -13,7 +13,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // Caller runs one v1 op on the local agent. *hub.Session implements it.
@@ -522,7 +522,7 @@ func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCert
 	}
 	for i := range r.Hosts {
 		e := &r.Hosts[i]
-		if !asked[e.Host] || (e.Source != proxy.SourceUpload && e.Source != proxy.SourceManaged && e.Source != proxy.SourceNone) {
+		if !asked[e.Host] || (e.Source != proxyspec.SourceUpload && e.Source != proxyspec.SourceManaged && e.Source != proxyspec.SourceNone) {
 			return nil, bad(agent.OpCertStatus, "host")
 		}
 		e.Issuer = agent.CleanText(e.Issuer, 128)

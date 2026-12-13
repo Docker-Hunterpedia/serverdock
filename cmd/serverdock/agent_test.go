@@ -16,18 +16,19 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest"
 )
 
 func TestParseAgentFlags(t *testing.T) {
 	var buf bytes.Buffer
-	c, err := parseAgentFlags([]string{"--server", "ws://127.0.0.1:80/agent/connect", "--id", "n1"}, &buf)
+	c, err := fullAgent().ParseFlags([]string{"--server", "ws://127.0.0.1:80/agent/connect", "--id", "n1"}, &buf)
 	if err != nil || c.DockerSocket != "/var/run/docker.sock" || c.ID != "n1" {
 		t.Fatalf("%+v %v", c, err)
 	}
 	fp := "sha256:" + strings.Repeat("ab", 32)
-	c, err = parseAgentFlags([]string{"--server", "wss://hub.example:7443/agent/connect", "--ca-fingerprint", fp, "--id", "n1"}, &buf)
+	c, err = fullAgent().ParseFlags([]string{"--server", "wss://hub.example:7443/agent/connect", "--ca-fingerprint", fp, "--id", "n1"}, &buf)
 	if err != nil || c.CAFingerprint != fp {
 		t.Fatalf("wss: %+v %v", c, err)
 	}
@@ -44,7 +45,7 @@ func TestParseAgentFlags(t *testing.T) {
 		{"--server", "wss://hub.example/agent/connect", "--id", "a", "--ca-fingerprint", "x"}, // bad fingerprint
 	}
 	for _, a := range bad {
-		if _, err := parseAgentFlags(a, &buf); err == nil {
+		if _, err := fullAgent().ParseFlags(a, &buf); err == nil {
 			t.Errorf("%v should fail", a)
 		}
 	}
@@ -107,7 +108,7 @@ func TestRunAgentStopsOnCancelAndLogsNoSecret(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runAgent(ctx, agentConfig{Server: "wss://127.0.0.1:1/agent/connect", CAFingerprint: env.FP, ID: "web1", Cert: cert, DockerSocket: "/nonexistent", Data: data},
+		done <- fullAgent().Run(ctx, agentcmd.Config{Server: "wss://127.0.0.1:1/agent/connect", CAFingerprint: env.FP, ID: "web1", Cert: cert, DockerSocket: "/nonexistent", Data: data},
 			slog.New(slog.NewTextHandler(&logs, nil)))
 	}()
 	time.Sleep(300 * time.Millisecond) // at least one failed dial gets logged
@@ -131,7 +132,7 @@ func TestRunAgentStopsOnCancelAndLogsNoSecret(t *testing.T) {
 func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	docker := dockerapi.New("/nonexistent")
 	defer docker.Close()
-	d := remoteDeps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler), nil)
+	d := agentcmd.RemoteDeps(docker, "0123456789abcdef0123456789abcdef", "", version, slog.New(slog.DiscardHandler), nil)
 	if !d.Remote {
 		t.Error("Remote is off")
 	}
@@ -147,7 +148,7 @@ func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	if d.CheckCreate == nil {
 		t.Error("no create policy")
 	}
-	ops, err := remoteOps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler), nil)
+	ops, err := agentcmd.RemoteOps(docker, "0123456789abcdef0123456789abcdef", "", version, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,15 +160,15 @@ func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 func TestParseAgentProxyFlags(t *testing.T) {
 	var buf bytes.Buffer
 	base := []string{"--server", "ws://127.0.0.1/agent/connect", "--id", "a"}
-	c, err := parseAgentFlags(base, &buf)
+	c, err := fullAgent().ParseFlags(base, &buf)
 	if err != nil || c.Proxy {
 		t.Fatalf("default: %+v %v", c, err)
 	}
-	c, err = parseAgentFlags(append(base, "--proxy"), &buf)
+	c, err = fullAgent().ParseFlags(append(base, "--proxy"), &buf)
 	if err != nil || !c.Proxy || c.HTTPListen != ":80" || c.HTTPSListen != ":443" {
 		t.Fatalf("--proxy: %+v %v", c, err)
 	}
-	c, err = parseAgentFlags(append(base, "--proxy", "--http-listen", "127.0.0.1:8080", "--https-listen", ":8443"), &buf)
+	c, err = fullAgent().ParseFlags(append(base, "--proxy", "--http-listen", "127.0.0.1:8080", "--https-listen", ":8443"), &buf)
 	if err != nil || c.HTTPListen != "127.0.0.1:8080" || c.HTTPSListen != ":8443" {
 		t.Fatalf("listen flags: %+v %v", c, err)
 	}
@@ -180,8 +181,8 @@ func TestParseAgentProxyFlags(t *testing.T) {
 
 // The footprint split of plan 0031 D7: 20 MiB without --proxy, 80 MiB with it.
 func TestAgentMemLimitByMode(t *testing.T) {
-	if agentMemLimitFor(false) != 20<<20 || agentMemLimitFor(true) != 80<<20 {
-		t.Errorf("limits %d %d", agentMemLimitFor(false), agentMemLimitFor(true))
+	if agentcmd.MemLimitFor(false) != 20<<20 || agentcmd.MemLimitFor(true) != 80<<20 {
+		t.Errorf("limits %d %d", agentcmd.MemLimitFor(false), agentcmd.MemLimitFor(true))
 	}
 }
 
@@ -189,16 +190,16 @@ func TestRemoteDepsWireTheProxyOnlyWithProxy(t *testing.T) {
 	docker := dockerapi.New("/nonexistent")
 	defer docker.Close()
 	inst := "0123456789abcdef0123456789abcdef"
-	d := remoteDeps(docker, inst, t.TempDir(), slog.New(slog.DiscardHandler), nil)
+	d := agentcmd.RemoteDeps(docker, inst, t.TempDir(), version, slog.New(slog.DiscardHandler), nil)
 	if d.Proxy != nil || d.ProxyFacts.On || d.ProxyStore != nil {
 		t.Error("the proxy is wired without --proxy")
 	}
 	if d.AppSubnet == nil {
 		t.Error("no own app subnet reader")
 	}
-	edge := &edgeProxy{Applier: proxy.NewApplier(proxy.Config{DataDir: t.TempDir(), Listen: ":80", Edge: &proxy.Edge{HTTPSListen: ":443"}}),
+	edge := &agentcmd.Edge{Applier: proxy.NewApplier(proxy.Config{DataDir: t.TempDir(), Listen: ":80", Edge: &proxy.Edge{HTTPSListen: ":443"}}),
 		HTTP: ":80", HTTPS: ":443", Store: agentops.NewProxyStateStore(t.TempDir())}
-	d = remoteDeps(docker, inst, t.TempDir(), slog.New(slog.DiscardHandler), edge)
+	d = agentcmd.RemoteDeps(docker, inst, t.TempDir(), version, slog.New(slog.DiscardHandler), edge)
 	if d.Proxy == nil || !d.ProxyFacts.On || d.ProxyFacts.HTTP != ":80" || d.ProxyStore == nil || !d.Remote {
 		t.Errorf("edge wiring: %+v", d)
 	}
@@ -236,7 +237,7 @@ func TestProxyStateSavedAndAppliedBeforeDial(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runAgent(ctx, agentConfig{
+		done <- fullAgent().Run(ctx, agentcmd.Config{
 			Server: "wss://127.0.0.1:1/agent/connect", CAFingerprint: env.FP, ID: "web1", Cert: cert,
 			DockerSocket: "/nonexistent", Data: data, Proxy: true, HTTPListen: httpAddr, HTTPSListen: httpsAddr,
 		}, slog.New(slog.NewTextHandler(&logs, nil)))

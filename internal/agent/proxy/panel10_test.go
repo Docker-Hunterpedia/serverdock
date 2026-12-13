@@ -232,12 +232,12 @@ func TestPanelDomainChangeForgetsTheTimesItSaw(t *testing.T) {
 
 func TestPanelPausedLeavesTheNameOutOfAutomationOnly(t *testing.T) {
 	part := TLSPart{PanelDomain: panelName, Domains: []Domain{{Host: "app.example.com"}}}
-	prod, _, left := part.automated(nil)
+	prod, _, left := part.Automated(nil)
 	if len(prod) != 2 || len(left) != 0 {
 		t.Fatalf("%v %v", prod, left)
 	}
 	part.PanelPaused = true
-	prod, _, left = part.automated(nil)
+	prod, _, left = part.Automated(nil)
 	if len(prod) != 1 || prod[0] != "app.example.com" || len(left) != 0 {
 		t.Errorf("a paused panel name is still automated: %v %v", prod, left)
 	}

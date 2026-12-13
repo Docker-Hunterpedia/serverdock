@@ -1,0 +1,44 @@
+// Command serverdock-agent is the slim worker agent: the part of `serverdock agent` that runs
+// on a server without domains (plan 0032). It has no Caddy, no SQLite and no web panel, so it
+// fits the 20 MB scenario 3 gate. A server that serves domains runs the full serverdock
+// binary as `serverdock agent --proxy`.
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
+)
+
+// version and floor are stamped at build time, as for cmd/serverdock:
+// -X main.version=... -X main.floor=...
+var (
+	version = "dev"
+	floor   = "0.0.0"
+)
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `usage: serverdock-agent [run] --server URL --ca-fingerprint sha256:... [--data DIR]
+       serverdock-agent enroll --server URL --ca-fingerprint sha256:... --enroll-token-file FILE
+       serverdock-agent version
+`)
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	a := agentcmd.Agent{Prog: "serverdock-agent", Version: version}
+	if len(args) > 0 {
+		switch args[0] {
+		case "version", "--version":
+			fmt.Fprintln(stdout, "serverdock-agent", version)
+			return 0
+		case "help", "-h", "--help":
+			usage(stdout)
+			return 0
+		}
+	}
+	return a.Main(args, stderr)
+}

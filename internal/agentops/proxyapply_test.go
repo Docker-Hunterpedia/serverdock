@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 type fakeApplier struct {
@@ -229,3 +230,12 @@ func TestProxyApplyPassesRetryFailed(t *testing.T) {
 		t.Fatalf("retry_failed seen by the applier: %v", f.retry)
 	}
 }
+
+// The certificate half (CertAdmin) over the process's real certificate map, as the full
+// binary's *proxy.Applier does; the agentops package itself links no proxy.
+func (*fakeApplier) CertPut(host string, chainPEM, keyPEM []byte) (string, error) {
+	return proxy.PutCertificate(host, chainPEM, keyPEM)
+}
+func (*fakeApplier) CertDrop(host string)                         { proxy.DropCertificate(host) }
+func (*fakeApplier) CertList() []proxyspec.UploadedCert           { return proxy.ListCertificates() }
+func (*fakeApplier) CertStatus(h []string) []proxyspec.HostStatus { return proxy.CertStatus(h) }

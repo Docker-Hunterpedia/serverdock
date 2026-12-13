@@ -5,31 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"sort"
-	"time"
 )
-
-// MaxStatusHosts bounds one cert_status.
-const MaxStatusHosts = MaxDomains
-
-// Certificate sources reported by CertStatus.
-const (
-	SourceUpload  = "upload"
-	SourceManaged = "managed"
-	SourceNone    = "none"
-)
-
-// HostStatus is the public state of one name's certificate (D13). It holds public
-// data only: no key, no chain, no path.
-type HostStatus struct {
-	Host      string
-	Source    string
-	Present   bool
-	Trusted   bool
-	NotBefore time.Time
-	NotAfter  time.Time
-	Issuer    string // the issuer's common name, cleaned, at most 128 bytes
-	SHA256    string // of the leaf
-}
 
 // CertStatus reads present and trusted per host (D6) and describes the certificate
 // that answers: the upload if there is one, else the managed certificate in date

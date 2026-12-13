@@ -11,8 +11,8 @@ package agentops
 import (
 	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // Limits shared by the handlers and the client.
@@ -318,7 +318,7 @@ type ApplyArgs struct {
 }
 
 // MaxDomains is the most domains one proxy_apply carries (D16).
-const MaxDomains = proxy.MaxDomains
+const MaxDomains = proxyspec.MaxDomains
 
 // DomainSpec is one app domain: its ASCII name and exactly one of an upstream
 // ("ip:port" on the app network) and a Page; neither means "not running". Test

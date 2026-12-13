@@ -93,37 +93,6 @@ func (c Config) httpsListen() string {
 // MaxApps bounds Apps (the service cap of plan 0004).
 const MaxApps = 100
 
-// Bodies of the static pages an app route can serve.
-const (
-	BodyNotRunning  = "This app is not running (ServerDock)\n"
-	BodyMaintenance = "Deploying, back in a moment\n"
-)
-
-// AppRoute is one exposed app: plain HTTP on :Port, either proxied to an
-// upstream or answered with a static page. Exactly one of Upstream and Static
-// is set.
-type AppRoute struct {
-	Port int
-	// Upstream is "ip:port": an IPv4 literal, never a name or a socket.
-	Upstream string
-	// Static is the page served when there is no upstream (the serverdock_app
-	// handler writes it; it never reaches the reverse_proxy).
-	Static *Static
-}
-
-// Static is a fixed response.
-type Static struct {
-	Status     int    // 400..599
-	Body       string // no placeholders ("{")
-	RetryAfter int    // seconds, 0 = no header
-}
-
-// NotRunning is the page for an app with no running container.
-func NotRunning() *Static { return &Static{Status: 503, Body: BodyNotRunning} }
-
-// Maintenance is the page served during a stop-first gap.
-func Maintenance() *Static { return &Static{Status: 503, Body: BodyMaintenance, RetryAfter: 10} }
-
 // Panel is the HTTPS panel part of the config (ADR 0010).
 type Panel struct {
 	// Listen is the HTTPS listen address, for example ":443".
@@ -503,7 +472,7 @@ func (c Config) connectionPolicies() []m {
 		}
 	}
 	policies := []m{}
-	if up := c.TLS.uploaded(panelSet(c.Panel.Hosts)); len(up) > 0 {
+	if up := c.TLS.UploadedNames(panelSet(c.Panel.Hosts)); len(up) > 0 {
 		p := base()
 		p["match"] = m{"sni": up}
 		p["certificate_selection"] = m{"any_tag": []string{noCacheTag}}

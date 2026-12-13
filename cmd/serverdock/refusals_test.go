@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,7 +224,7 @@ func TestEnrollTokenFileRefusals(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			tok, err := readTokenFile("--enroll-token-file", c.path, c.euid, validEnrollToken)
+			tok, err := agentcmd.ReadTokenFile("--enroll-token-file", c.path, c.euid, agentcmd.ValidEnrollToken)
 			if err == nil || tok != "" {
 				t.Fatalf("accepted: %q %v", tok, err)
 			}
@@ -236,7 +237,7 @@ func TestEnrollTokenFileRefusals(t *testing.T) {
 		})
 	}
 	// The good one, with a trailing newline.
-	if tok, err := readTokenFile("--enroll-token-file", write("ok", goodToken+"\n", 0o600), euid, validEnrollToken); err != nil || tok != goodToken {
+	if tok, err := agentcmd.ReadTokenFile("--enroll-token-file", write("ok", goodToken+"\n", 0o600), euid, agentcmd.ValidEnrollToken); err != nil || tok != goodToken {
 		t.Fatalf("good file: %q %v", tok, err)
 	}
 }

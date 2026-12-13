@@ -13,12 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
-	"time"
 )
-
-// ErrNotStarted is returned by Apply before Start (or after Stop): app routes
-// are applied only on top of the already loaded panel.
-var ErrNotStarted = errors.New("proxy: the panel config is not loaded")
 
 // Applier owns the embedded Caddy's config in server mode. Start loads the
 // panel alone (as it always has); Apply then adds the app routes on top.
@@ -79,33 +74,6 @@ type Applier struct {
 	pausedNow map[string]bool
 }
 
-// Desired is the complete state proxy_apply sends: the public-port routes, the
-// domain part and the break-glass switch (table only).
-type Desired struct {
-	Routes []AppRoute
-	TLS    TLSPart
-	// KeepIP is the "keep the panel working on the IP address" switch (D14). It
-	// lives in the host table only: toggling it loads nothing.
-	KeepIP bool
-	// PanelFailedAt is when the control plane last saw a cert_failed of kind
-	// unauthorized, dns or connection for the panel domain (zero: none known). It only
-	// seeds the redirect's failure rule; events seen by this process add to it (D14).
-	PanelFailedAt time.Time
-}
-
-// Result is what ApplyDesired reports besides an error.
-type Result struct {
-	// Failed are the public ports that could not be bound.
-	Failed []int
-	// ConfigError is set when the domain part could not be loaded and the previous
-	// part keeps serving (D3); it is a fixed sentence, never Caddy's text. It stays
-	// set on later applies until a new part loads or the retry path succeeds.
-	ConfigError string
-	// Loads is how many caddy.Load calls this apply made (plan 0006 step 7 counts
-	// restarts with it).
-	Loads int
-}
-
 // NewApplier returns an Applier over base. base.Apps is ignored: routes come
 // from Apply only.
 func NewApplier(base Config) *Applier {
@@ -149,7 +117,7 @@ func (a *Applier) Start() error {
 	a.started = true
 	a.commit(nil, nil)
 	a.swapHosts(Desired{TLS: a.base.TLS, KeepIP: a.base.KeepIP, PanelFailedAt: a.base.TLS.PanelFailedAt})
-	setCommittedUploaded(a.committed.uploaded(panelSet(a.panelHostList())))
+	setCommittedUploaded(a.committed.UploadedNames(panelSet(a.panelHostList())))
 	return nil
 }
 
@@ -167,7 +135,7 @@ func (a *Applier) validatePart(p TLSPart) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	return p.checkPanelHosts(a.panelHostList())
+	return p.CheckPanelHosts(a.panelHostList())
 }
 
 // BootError is why Start fell back to the panel-only base config, or nil.
@@ -273,8 +241,8 @@ func (a *Applier) noteNames(p TLSPart) {
 		return
 	}
 	skip := panelSet(a.panelHostList())
-	prod, test, _ := p.automated(skip)
-	a.sticky = len(prod)+len(test)+len(p.uploaded(skip)) > 0
+	prod, test, _ := p.Automated(skip)
+	a.sticky = len(prod)+len(test)+len(p.UploadedNames(skip)) > 0
 }
 
 // commit records a successful load (or a table-only swap): what Caddy serves
@@ -524,7 +492,7 @@ func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed
 	// top of everything else. With automate names every load restarts the failing
 	// names' attempts, so this path stops after one successful load: the rest is the
 	// caller's error.
-	if prod, test, _ := a.cur.automated(nil); len(prod)+len(test) > 0 {
+	if prod, test, _ := a.cur.Automated(nil); len(prod)+len(test) > 0 {
 		return nil, loadErr
 	}
 	keep := without(cur, left...)
@@ -555,9 +523,6 @@ func (a *Applier) applyPorts(ctx context.Context, routes []AppRoute, retryFailed
 	sort.Ints(failed)
 	return failed, nil
 }
-
-// ErrBadDesired wraps a refusal of the desired state's domain part.
-var ErrBadDesired = errors.New("proxy: the domain settings are not valid")
 
 // Apply makes routes the apps' routes and keeps the last desired domain part and
 // switch: it is ApplyDesired for callers that only know about public ports.
@@ -677,7 +642,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 	if a.committedHash == h {
 		markStaleUploads(d.TLS.Uploaded)
 	}
-	setCommittedUploaded(a.committed.uploaded(panelSet(a.panelHostList())))
+	setCommittedUploaded(a.committed.UploadedNames(panelSet(a.panelHostList())))
 	if a.restoreIfDue(ctx) {
 		renewalStopped = true
 	}
@@ -706,7 +671,7 @@ func (a *Applier) restoreIfDue(ctx context.Context) bool {
 	}
 	// Only a committed part with managed names has certmagic work to lose: a config of
 	// public ports alone (M3a) has none, and keeps M3a's load counts.
-	if prod, test, _ := a.committed.automated(nil); len(prod)+len(test) == 0 {
+	if prod, test, _ := a.committed.Automated(nil); len(prod)+len(test) == 0 {
 		a.lastLoadFailed = false
 		return false
 	}

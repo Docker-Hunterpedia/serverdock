@@ -1,3 +1,5 @@
+// Package agent is the agent runtime: the dial-out client, enrollment, the protocol and the
+// enrolled identity. It links no proxy (plan 0032 D1).
 package agent
 
 import (
