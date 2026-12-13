@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -298,7 +299,9 @@ func (c *Client) NetworkEnsure(ctx context.Context, name, subnet string) (Networ
 	if _, err := netip.ParsePrefix(r.Subnet); err != nil {
 		return NetworkResult{}, bad(agent.OpNetworkEnsure, "subnet")
 	}
-	if r.Subnet != subnet {
+	// An empty request on an enrolled server means "the agent picks" (plan 0031 D2): any
+	// valid subnet is the answer. Otherwise it must be the one asked for.
+	if subnet != "" && r.Subnet != subnet {
 		return NetworkResult{}, bad(agent.OpNetworkEnsure, "subnet is not the one asked for")
 	}
 	r.ID = agent.CleanText(r.ID, 80)
@@ -534,4 +537,29 @@ func isLowerHex(s string) bool {
 		}
 	}
 	return true
+}
+
+// ServerInfo asks an enrolled agent for its facts (plan 0031 D2): strictly decoded, every
+// field range-checked, text cleaned. raw is the result as received (at most 4 KiB), for the
+// registry to keep. An agent older than M10b answers "unknown op": IsTooOld reports that.
+func (c *Client) ServerInfo(ctx context.Context) (info agent.ServerInfoResult, raw json.RawMessage, err error) {
+	raw, err = c.c.Call(ctx, agent.OpServerInfo, nil, nil)
+	if err != nil {
+		return agent.ServerInfoResult{}, nil, err
+	}
+	info, err = agent.DecodeServerInfo(raw)
+	if err != nil {
+		return agent.ServerInfoResult{}, nil, bad(agent.OpServerInfo, err.Error())
+	}
+	return info, raw, nil
+}
+
+// IsTooOld reports whether err means the agent does not know server_info: an agent older than
+// M10b answers "invalid: unknown op", and a v0 agent (logs only) never negotiated v1.
+func IsTooOld(err error) bool {
+	var oe *agent.OpError
+	if errors.As(err, &oe) {
+		return oe.Code == agent.CodeInvalid && strings.Contains(oe.Msg, "unknown op")
+	}
+	return false
 }

@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -671,6 +672,21 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
 		hubOpts = append(hubOpts, hub.WithRegistry(serverReg, mgr))
 	}
+	// The sync of an enrolled server runs on its session's hello goroutine (plan 0031 D6); the
+	// hooks are late-bound because the sync needs the runner's locks and the alert engine.
+	var serverSync atomic.Pointer[deploy.ServerSync]
+	hubOpts = append(hubOpts, hub.WithHooks(hub.Hooks{
+		OnAttach: func(ctx context.Context, s *hub.Session) {
+			if ss := serverSync.Load(); ss != nil {
+				ss.OnAttach(ctx, s)
+			}
+		},
+		OnDetach: func(s *hub.Session) {
+			if ss := serverSync.Load(); ss != nil {
+				ss.OnDetach(s)
+			}
+		},
+	}))
 	h := hub.New(cpCtx, token, log, hubOpts...)
 	lim := api.NewLimits(nil)
 	docker := dockerapi.New(cfg.DockerSocket)
@@ -732,6 +748,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return restartWatch.RunJob(ctx, j)
 		case jobs.KindHostUpdate:
 			return hostUpd.RunJob(ctx, j)
+		case jobs.KindServerOffline:
+			return serverSync.Load().RunOfflineCheck(ctx, j)
 		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
@@ -961,6 +979,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
 		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
+	serverSync.Store(deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+		ServiceSecrets: secrets.ForService, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
+		QueueOffline: func(ctx context.Context, server string) error {
+			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
+			return err
+		}, Log: log}))
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
@@ -993,7 +1017,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
-	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, Sessions: func() []servers.Session {
+	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, Sync: func(ctx context.Context, name string) error {
+		err := serverSync.Load().CheckNow(ctx, name)
+		switch {
+		case errors.Is(err, deploy.ErrServerOffline):
+			return servers.ErrSyncOffline
+		case errors.Is(err, deploy.ErrSyncRunning):
+			return servers.ErrSyncRunning
+		}
+		return err
+	}, Sessions: func() []servers.Session {
 		var out []servers.Session
 		for _, i := range h.List() {
 			if i.ID != hub.LocalID {

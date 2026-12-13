@@ -54,6 +54,10 @@ const (
 	KindHostRestart = "host_restart"
 	// Plan 0030: a server (Linux) update from the panel that failed (always loud).
 	KindHostUpdate = "host_update"
+	// Plan 0031: an enrolled server that stayed disconnected, and one whose Docker identity
+	// changed under its name (a takeover-class alert: loud).
+	KindServerOffline         = "server_offline"
+	KindServerInstanceChanged = "server_instance_changed"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -896,7 +900,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

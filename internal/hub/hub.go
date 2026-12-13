@@ -243,6 +243,9 @@ func (s *Session) MarkSynced() { s.syncedOnce.Do(func() { close(s.synced) }) }
 // BeginSync claims the session's one sync slot; false when a sync is running already.
 func (s *Session) BeginSync() bool { return s.syncing.CompareAndSwap(false, true) }
 
+// Syncing reports whether a sync of this session is running.
+func (s *Session) Syncing() bool { return s.syncing.Load() }
+
 // EndSync releases it.
 func (s *Session) EndSync() { s.syncing.Store(false) }
 

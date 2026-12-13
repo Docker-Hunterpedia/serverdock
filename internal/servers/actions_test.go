@@ -1,6 +1,7 @@
 package servers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -136,4 +137,56 @@ func TestServersRevokeRemovesAccess(t *testing.T) {
 	if _, err := e.run(e.fresh(), "servers.revoke", `{"name":"nope"}`); err == nil {
 		t.Fatal("revoke of an unknown server succeeded")
 	}
+}
+
+func TestServersSyncAction(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	var asked []string
+	var answer error
+	// Re-register with a Sync: newActEnv has none.
+	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
+	Register(e.reg, Deps{Registry: e.fixture.reg, CAFingerprint: "x",
+		Sync: func(_ context.Context, name string) error { asked = append(asked, name); return answer }})
+	a, _ := e.fixture.reg.Add(ctx, "web-1", 0, false)
+	if _, err := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "x"); err != nil {
+		t.Fatal(err)
+	}
+	w := actions.TokenActor("t", actions.ScopeWrite)
+	if _, err := e.run(actions.TokenActor("t", actions.ScopeRead), "servers.sync", `{"name":"web-1"}`); err == nil || len(asked) != 0 {
+		t.Fatalf("a read token ran the sync: %v", err)
+	}
+	out, err := e.run(w, "servers.sync", `{"name":"WEB-1"}`)
+	if err != nil || !out.(SyncOut).Synced || out.(SyncOut).Name != "web-1" || len(asked) != 1 || asked[0] != "web-1" {
+		t.Fatalf("%+v %v %v", out, err, asked)
+	}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{{ErrSyncOffline, "not connected"}, {ErrSyncRunning, "already running"}} {
+		answer = c.err
+		_, err := e.run(w, "servers.sync", `{"name":"web-1"}`)
+		var ue *actions.UserError
+		if !errors.As(err, &ue) || ue.Kind != actions.ErrConflict || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v", c.err, err)
+		}
+	}
+	answer = nil
+	if _, err := e.run(w, "servers.sync", `{"name":"nope"}`); err == nil {
+		t.Fatal("an unknown server")
+	}
+	// Without a sync (agent listener off): unavailable, not a panic.
+	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
+	Register(e.reg, Deps{Registry: e.fixture.reg})
+	if _, err := e.run(w, "servers.sync", `{"name":"web-1"}`); err == nil || !strings.Contains(err.Error(), "--agent-listen") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func mustAudit(t *testing.T, e *actEnv) *audit.Logger {
+	t.Helper()
+	al, err := audit.New(e.st, nil, audit.WithClock(e.clk.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return al
 }

@@ -442,7 +442,7 @@ func (c *Client) logs(ctx context.Context, id string, tail int, follow bool, sin
 }
 
 // fullIDRe is the full id Docker reports for a container.
-var fullIDRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var fullIDRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
 
 // logsOwned reads the container's logs. The inspect that reads Config.Tty also reads
 // the labels and the full id: with owner set, a container that does not carry
@@ -477,7 +477,7 @@ func (c *Client) logsOwned(ctx context.Context, id string, tail int, follow bool
 	if owner != "" && info.Config.Labels["serverdock.instance"] != owner {
 		return agent.ErrRefusedUnowned
 	}
-	if fullIDRe.MatchString(info.ID) {
+	if fullIDRe().MatchString(info.ID) {
 		esc = info.ID
 	} else if owner != "" {
 		return errors.New("dockerapi: inspect: no container id")

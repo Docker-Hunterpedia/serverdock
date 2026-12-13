@@ -32,6 +32,23 @@ type Deps struct {
 	// ServerURL is the connect URL agents dial, e.g. wss://hub.example:7443/agent/connect
 	// ("" when it cannot be told; the command then shows a placeholder).
 	ServerURL string
+	// Sync runs the sync of a connected server now (plan 0031 D6 item 4): the same entry
+	// the hub runs on connect, bounded by the same ten minutes. It returns ErrNotFound for an
+	// unknown name, ErrSyncOffline when the server has no live session and ErrSyncRunning when
+	// a sync of it is running. Nil means servers.sync answers that remote servers are off.
+	Sync func(ctx context.Context, name string) error
+}
+
+// Errors of Deps.Sync; the action answers each with a 409.
+var (
+	ErrSyncOffline = errors.New("servers: the server is not connected")
+	ErrSyncRunning = errors.New("servers: a check of this server is already running")
+)
+
+// SyncOut is the output of servers.sync.
+type SyncOut struct {
+	Name   string `json:"name"`
+	Synced bool   `json:"synced" doc:"the check finished: the server's containers and routes were settled"`
 }
 
 // ServerOut is one server as servers.list shows it.
@@ -153,6 +170,35 @@ func Register(r *actions.Registry, d Deps) {
 			}
 			return AddOut{Name: a.Name, Token: a.Token, ExpiresAt: stamp(a.ExpiresAt), CAFingerprint: d.CAFingerprint,
 				Command: EnrollCommand(d.ServerURL, d.CAFingerprint, a.Token, a.Reenroll), Reenroll: a.Reenroll}, nil
+		},
+	})
+	actions.Register(r, actions.Def[NameIn, SyncOut]{
+		Name: "servers.sync", Summary: "Check a connected server now: read its facts and containers, settle what a lost connection left, and apply its routes. The same check that runs when it connects.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite,
+		Target: func(in NameIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (SyncOut, error) {
+			if d.Sync == nil {
+				return SyncOut{}, actions.Unavailable("remote servers are off: start ServerDock with --agent-listen and --agent-san first")
+			}
+			row, err := d.Registry.Get(ctx, in.Name)
+			if errors.Is(err, ErrNotFound) {
+				return SyncOut{}, actions.NotFound("no server named %q", in.Name)
+			}
+			if err != nil {
+				return SyncOut{}, err
+			}
+			switch err := d.Sync(ctx, row.Name); {
+			case err == nil:
+				return SyncOut{Name: row.Name, Synced: true}, nil
+			case errors.Is(err, ErrNotFound):
+				return SyncOut{}, actions.NotFound("no server named %q", in.Name)
+			case errors.Is(err, ErrSyncOffline):
+				return SyncOut{}, actions.Conflict("%s is not connected, so it cannot be checked now", row.Name)
+			case errors.Is(err, ErrSyncRunning):
+				return SyncOut{}, actions.Conflict("a check of %s is already running", row.Name)
+			default:
+				return SyncOut{}, err
+			}
 		},
 	})
 	actions.Register(r, actions.Def[NameIn, RevokeOut]{

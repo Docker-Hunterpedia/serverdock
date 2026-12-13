@@ -44,6 +44,13 @@ const (
 	// HostUpdateTimeoutS is the recorded budget of the longest kind (an upgrade, 130 minutes).
 	HostUpdateTimeoutS = 130 * 60
 
+	// Plan 0031 D6: the check, five minutes after an enrolled server's session ended, that
+	// it is still disconnected. At most one row is queued per server.
+	KindServerOffline    = "server_offline_check"
+	ServerOfflineLockKey = "install:server_offline"
+	// ServerOfflineDelay is how long after a disconnect the check runs.
+	ServerOfflineDelay = 5 * time.Minute
+
 	// systemActor is what the actor columns say: no user, token or session.
 	systemActor = "system"
 )
@@ -56,7 +63,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindServerOffline:
 		return true
 	}
 	return false
@@ -75,6 +82,8 @@ func systemLockKey(kind string) string {
 		return RestartCheckLockKey
 	case KindHostUpdate:
 		return HostUpdateLockKey
+	case KindServerOffline:
+		return ServerOfflineLockKey
 	}
 	return SystemLockKey
 }
@@ -93,6 +102,8 @@ func systemTimeout(kind string) int {
 		return 150
 	case KindHostUpdate:
 		return HostUpdateTimeoutS
+	case KindServerOffline:
+		return 60
 	}
 	return 300
 }

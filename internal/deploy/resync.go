@@ -127,6 +127,14 @@ func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE p.server_name IS NULL` // this server's services only (plan 0031 D6): a remote service is settled by its server's sync
 	args := []any{}
+	if rc.cfg.Server != "" {
+		// The reconciler of a remote server's sync reads that server's services only.
+		q = `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), s.stop_grace_s,
+			COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, '')
+			FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+			WHERE p.server_name = ?`
+		args = append(args, rc.cfg.Server)
+	}
 	if only > 0 {
 		q += ` AND s.id = ?`
 		args = append(args, only)
@@ -765,4 +773,70 @@ func (p *pass) raiseAppSafe(sv *rsvc, mine []*rcItem) {
 	if err != nil {
 		p.rc.cfg.Log.Warn("a deploy's app_safe could not be updated", "service", sv.id, "err", err.Error())
 	}
+}
+
+// serverSync is the resync of one enrolled server (plan 0031 D6 item 4), in the local resync's
+// order: settle (the database flags), apply that server's routes and confirm, then finish
+// (candidates and old versions removed, a stopped live container started). There is no events
+// stream and no drain: it runs once per session, from that session's hello goroutine or from
+// "Check now". With readOnly it only reads the containers into the state map and changes
+// nothing (the instance id changed: nothing is sent or settled until re-enrollment). It
+// reports whether the routes were applied (nothing is removed or started otherwise).
+func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bool, err error) {
+	items, err := rc.collect(ctx, 0)
+	if err != nil {
+		return false, err
+	}
+	if readOnly {
+		p := &pass{rc: rc, ctx: ctx, items: items, svcs: map[int64]*rsvc{}, skipped: map[int64]bool{}}
+		rc.cfg.Routes.LoadStateOnly(p.containers(0), nil)
+		return false, nil
+	}
+	svcs, err := rc.loadServices(ctx, 0)
+	if err != nil {
+		return false, fmt.Errorf("reading the services: %w", err)
+	}
+	p := &pass{rc: rc, ctx: ctx, items: items, svcs: svcs, skipped: map[int64]bool{}}
+	seen := map[int64]bool{}
+	var ids []int64
+	for id := range svcs {
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	for _, it := range items {
+		if !seen[it.svc] {
+			seen[it.svc] = true
+			ids = append(ids, it.svc) // a service that no longer exists: its containers are orphans
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		p.settle(id)
+	}
+	all := p.containers(0)
+	if rc.cfg.Proxy {
+		err = rc.cfg.Routes.Load(ctx, all, false, p.skipped)
+	} else {
+		// Without proxy/1 an empty route list counts as applied (remote services have no
+		// port routes), so the finish half may run.
+		rc.cfg.Routes.LoadStateOnly(all, p.skipped)
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err != nil {
+		rc.cfg.Log.Warn("the routes could not be applied after the server's sync; nothing is removed or started yet", "server", rc.cfg.Server, "err", agent.CleanText(err.Error(), 200))
+		return false, nil
+	}
+	p.applied = true
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		p.finish(id)
+	}
+	return true, nil
 }
