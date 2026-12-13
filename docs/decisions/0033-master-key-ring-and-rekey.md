@@ -1,6 +1,6 @@
 # 0033 — Master key re-key: a key ring where retired keys open only backups, one durable re-seal transaction, console only
 
-**Status:** proposed with plan 0033 (M10d), **Revision 2** (review rounds 1 and 2) · **Date:** 2026-12-13 · **Builds on:** M2's `internal/secretbox` (a 4-byte key id in each ciphertext; `meta.secretbox_key_id` checked by `LoadOrCreate`), [ADR 0015](0015-backups.md), [ADR 0018](0018-self-update-handover.md) (pre-update snapshot and rollback), [ADR 0023](0023-state-archives-off-site.md)
+**Status:** accepted (plan 0033, M10d; Revision 2 after review rounds 1 and 2) · **Date:** 2026-12-13 · **Builds on:** M2's `internal/secretbox` (a 4-byte key id in each ciphertext; `meta.secretbox_key_id` checked by `LoadOrCreate`), [ADR 0015](0015-backups.md), [ADR 0018](0018-self-update-handover.md) (pre-update snapshot and rollback), [ADR 0023](0023-state-archives-off-site.md)
 
 **Context.** Every sealed value (TOTP seeds, environment versions, registry, git, webhook, GitHub App and notification secrets, stored certificate keys, the S3 secret, the state backup MAC key) is sealed under `DATA/keys/master.key`. After a suspected exposure the only option today is `admin reset --forget-app-secrets`, which deletes the secrets. S3 backup objects carry a data key wrapped by the master key in their header and cannot be rewritten. Snapshots and restores can bring back a database sealed with an older key.
 

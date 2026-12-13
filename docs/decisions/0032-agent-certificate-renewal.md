@@ -1,6 +1,6 @@
 # 0032 — Agent certificate renewal: hub-initiated over a stable session, a fresh key every time, promotion after the re-check, no grace after expiry
 
-**Status:** proposed with plan 0033 (M10d), **Revision 2** (review rounds 1 and 2) · **Date:** 2026-12-13 · **Amends:** [ADR 0027](0027-server-enrollment.md) (consequence "no automatic renewal until M10d") · **Builds on:** [ADR 0030](0030-remote-servers-run-their-own-apps.md) (the sync on the hello goroutine, the per-server ops gate)
+**Status:** accepted (plan 0033, M10d; Revision 2 after review rounds 1 and 2) · **Date:** 2026-12-13 · **Amends:** [ADR 0027](0027-server-enrollment.md) (consequence "no automatic renewal until M10d") · **Builds on:** [ADR 0030](0030-remote-servers-run-their-own-apps.md) (the sync on the hello goroutine, the per-server ops gate)
 
 **Context.** Agent certificates last one year (ADR 0027), and agents never open streams (ADR 0009), so the hub has to start a renewal. Renewal must:
 - keep the private key on the agent;
