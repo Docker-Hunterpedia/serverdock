@@ -319,3 +319,30 @@ func codeWord(err error) string {
 	}
 	return "offline"
 }
+
+// LogView implements LogServers (and the runtime read): the server's state map, always, and a
+// lease for reading its output while it is connected and has finished its sync. The logs op is
+// read-only and allowed for any session of the server, so an instance change does not refuse it.
+func (ss *ServerSync) LogView(ctx context.Context, server string) (*Routes, LiveLogSource, func(), error) {
+	row, err := ss.cfg.Servers.Get(ctx, server)
+	if err != nil {
+		return nil, nil, nil, serr(server, ErrServerRevoked)
+	}
+	routes := ss.Routes(row.Name)
+	lease, err := ss.cfg.Resolver.ForRead(ctx, RemoteServer(row.Name))
+	if err != nil {
+		return routes, nil, nil, err
+	}
+	return routes, lease, lease.Release, nil
+}
+
+// InspectOn is container_inspect on an enrolled server for services.runtime. It fails with the
+// resolver's reason when the server is not connected.
+func (ss *ServerSync) InspectOn(ctx context.Context, server, id string) (agentops.ContainerState, error) {
+	lease, err := ss.cfg.Resolver.ForRead(ctx, RemoteServer(server), agent.CapDeploy)
+	if err != nil {
+		return agentops.ContainerState{}, err
+	}
+	defer lease.Release()
+	return lease.Ops.ContainerInspect(ctx, id)
+}

@@ -166,6 +166,14 @@ func (l *Lease) LogsOnce(ctx context.Context, container string, tail int) (io.Re
 	return l.caller.logsOnce(ctx, container, tail)
 }
 
+// Logs follows a container's log over the same bound session.
+func (l *Lease) Logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
+	if l.caller == nil {
+		return nil, errors.New("deploy: logs of this server go through the local session")
+	}
+	return l.caller.logs(ctx, container, tail)
+}
+
 // LocalCaller is the Caller of this server's in-process agent. The session is registered a
 // moment after the server starts, so a call that finds none waits a short, bounded time
 // (500 ms in 10 ms steps, only while there is no session) before it fails with ErrAgentDown;
@@ -443,6 +451,17 @@ func (b *boundCaller) Call(ctx context.Context, op string, args any, onLine func
 		return nil, b.mapErr(ctx, err)
 	}
 	return raw, nil
+}
+
+func (b *boundCaller) logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
+	if b.gone() {
+		return nil, serr(b.name, ErrServerDisconnected)
+	}
+	rc, err := b.s.Logs(ctx, container, tail)
+	if err != nil {
+		return nil, b.mapErr(ctx, err)
+	}
+	return rc, nil
 }
 
 func (b *boundCaller) logsOnce(ctx context.Context, container string, tail int) (io.ReadCloser, error) {

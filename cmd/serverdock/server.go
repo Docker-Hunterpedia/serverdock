@@ -1062,12 +1062,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
-	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
+	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss}
 	deploy.RegisterLogActions(reg, liveLogs)
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
-	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect})
+	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
 	// certificate-event callback, the restart budget, then the part the database says
 	// (every domain "not running" until the first route apply). No Docker call.

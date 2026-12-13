@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest"
 )
 
 func (g *syncRig) addCtr(c fakeCtr) {
@@ -135,5 +136,37 @@ func TestServerApplierWithoutLeaseFails(t *testing.T) {
 	}
 	if g.box.applyCount != before+1 {
 		t.Errorf("the leased apply was not sent")
+	}
+}
+
+// ForJob hands a job that server's own facts: its instance, the subnet its agent picked, its
+// network control and its allocator over its own addresses; the gate is held until Release.
+func TestForJobBuildsThatServersBundle(t *testing.T) {
+	g := newSyncRig(t)
+	g.start(t, "web1")
+	b, err := g.ss.ForJob(context.Background(), "web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Instance != hubtest.Instance || g.res.InUse("web1") != 1 {
+		t.Fatalf("instance %q in use %d", b.Instance, g.res.InUse("web1"))
+	}
+	sub, err := b.AppNet.Subnet(context.Background())
+	if err != nil || sub.String() != "10.77.1.0/24" {
+		t.Fatalf("%v %v", sub, err)
+	}
+	if st := b.Net.NetworkStatus(); st.State != NetUnknown {
+		t.Errorf("status %+v before a run", st)
+	}
+	if err := b.Net.Run(context.Background()); err != nil || b.Net.NetworkStatus().State != NetOK {
+		t.Fatalf("%v %+v", err, b.Net.NetworkStatus())
+	}
+	if b.Routes == nil || b.Projects == nil || b.Alloc == nil {
+		t.Fatal("an incomplete bundle")
+	}
+	b.Release()
+	b.Release()
+	if g.res.InUse("web1") != 0 {
+		t.Errorf("in use %d after Release", g.res.InUse("web1"))
 	}
 }

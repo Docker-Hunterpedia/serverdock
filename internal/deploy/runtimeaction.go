@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -24,7 +25,16 @@ type RuntimeDeps struct {
 	Routes    *Routes
 	Collector *metrics.Collector
 	Inspect   func(ctx context.Context, id string) (agentops.ContainerState, error)
-	Now       func() time.Time
+	// Servers reads a service on an enrolled server (*ServerSync): its own state map and
+	// container_inspect through a lease bound to its session. Nil: such a service shows no figures.
+	Servers RuntimeServers
+	Now     func() time.Time
+}
+
+// RuntimeServers is *ServerSync as services.runtime sees it.
+type RuntimeServers interface {
+	Routes(name string) *Routes
+	InspectOn(ctx context.Context, server, id string) (agentops.ContainerState, error)
 }
 
 // runtimeMaxContainers is the most containers one answer lists: a live one, a
@@ -88,7 +98,8 @@ func RegisterRuntimeActions(r *actions.Registry, d RuntimeDeps) {
 			var id int64
 			var memMB sql.NullInt64
 			var active sql.NullInt64
-			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb, s.active_deploy_id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB, &active)
+			var server sql.NullString
+			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb, s.active_deploy_id, p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB, &active, &server)
 			if errors.Is(err, sql.ErrNoRows) {
 				return RuntimeOut{}, actions.NotFound("no service %s/%s", project, name)
 			}
@@ -104,15 +115,30 @@ func RegisterRuntimeActions(r *actions.Registry, d RuntimeDeps) {
 			if !active.Valid {
 				return out, nil // nothing is live: no containers, no figures
 			}
-			if d.Collector != nil {
+			routes, inspect := d.Routes, d.Inspect
+			var notes []string
+			if server.Valid {
+				// A service on another server: its state map, its own inspect, and no figures
+				// (metrics are not collected there: "not available", never 0).
+				if d.Servers == nil {
+					out.Note = "The service runs on " + agent.CleanText(server.String, 64) + ", which cannot be read from here."
+					return out, nil
+				}
+				routes = d.Servers.Routes(server.String)
+				sname := server.String
+				inspect = func(ctx context.Context, id string) (agentops.ContainerState, error) {
+					return d.Servers.InspectOn(ctx, sname, id)
+				}
+				notes = append(notes, "CPU and memory are not available for services on other servers yet.")
+			} else if d.Collector != nil {
 				if fine, ok := d.Collector.Fine(id, now.Add(-time.Minute)); ok && len(fine) > 0 {
 					p := toPoint(fine[len(fine)-1]) // the same figure metrics.service returns as latest
 					out.CPUPct, out.MemBytes = p.CPUPct, p.MemBytes
 				}
 			}
 			var cs []Container
-			if d.Routes != nil {
-				for _, c := range d.Routes.State().snapshot() {
+			if routes != nil {
+				for _, c := range routes.State().snapshot() {
 					if c.Service == id {
 						cs = append(cs, c)
 					}
@@ -137,14 +163,13 @@ func RegisterRuntimeActions(r *actions.Registry, d RuntimeDeps) {
 			if len(cs) > runtimeMaxContainers {
 				cs = cs[:runtimeMaxContainers]
 			}
-			var notes []string
 			for _, c := range cs {
 				rc := RuntimeContainer{State: c.State, Role: [...]string{"live", "candidate", "old"}[rank(c)]}
-				if d.Inspect == nil {
+				if inspect == nil {
 					notes = append(notes, "Docker was not asked.")
 				} else {
 					ictx, cancel := context.WithTimeout(ctx, runtimeInspectTimeout)
-					st, err := d.Inspect(ictx, c.ID)
+					st, err := inspect(ictx, c.ID)
 					cancel()
 					if err != nil {
 						notes = append(notes, fmt.Sprintf("A %s container could not be inspected.", rc.Role))
