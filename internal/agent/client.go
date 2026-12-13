@@ -181,9 +181,10 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 		if cfg.Cert != nil && cfg.Reload != nil {
 			cert, name, err := cfg.Reload()
 			switch {
-			case err != nil && errors.Is(err, ErrCertExpired) && cfg.ReloadNext != nil && cfg.ReloadNext() != nil:
+			case err != nil && errors.Is(err, ErrCertExpired) && !st.nextRefused && cfg.ReloadNext != nil && cfg.ReloadNext() != nil:
 				// The files on disk are the old ones (the renewal pair could not be moved into
 				// place) but a valid pair exists, and it is the hub's current certificate: go on with it.
+				// Once the hub has refused that pair, stop with the expiry error instead of looping.
 				cfg.Log.Warn("agent: the certificate in agent.crt has expired; going on with the renewed certificate from its .next files", "err", err.Error())
 			case err != nil:
 				return err

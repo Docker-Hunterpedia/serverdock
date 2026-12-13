@@ -251,11 +251,11 @@ func rollForwardSuffix(dir, suffix string) {
 	}
 }
 
-// LoadIdentity reads the enrolled identity. It refuses a symlinked or loose
-// directory, a key readable by others or owned by another user, a key that does
 // ErrCertExpired: the current certificate on disk has expired (a valid renewal pair may still exist).
 var ErrCertExpired = errors.New("this server's certificate expired")
 
+// LoadIdentity reads the enrolled identity. It refuses a symlinked or loose
+// directory, a key readable by others or owned by another user, a key that does
 // not match the certificate, and an expired certificate, each with the fix.
 func LoadIdentity(data string, euid int, now time.Time) (*tls.Certificate, string, error) {
 	dir, err := identityDir(data, euid, false)

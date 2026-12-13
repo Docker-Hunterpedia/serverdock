@@ -89,16 +89,16 @@ func (r *Renewer) NewCSR() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, name, err := LoadIdentity(r.Data, r.Euid, r.now())
+	cur, name, err := LoadIdentity(r.Data, r.Euid, r.now())
 	if err != nil {
 		return "", err // no usable current identity: nothing to renew
 	}
 	if next := LoadNext(r.Data, r.Euid, r.now(), name); next != nil {
-		// A complete pair that expires later than the current certificate is a renewal whose move
-		// into place failed (the dial loop moves it once the hub has promoted it): try the move
-		// once more. Anything else is left alone: the pair may be the one the session uses.
-		cur, _, cerr := LoadIdentity(r.Data, r.Euid, r.now())
-		if cerr != nil || !next.Leaf.NotAfter.After(cur.Leaf.NotAfter) {
+		// A complete pair here is a renewal whose move into place failed (the dial loop moves it once
+		// the hub has promoted it; the session that installed an unused pair is closed right after):
+		// try the move once more. Install only accepts a later expiry, so the check below is a guard
+		// against a pair that was tampered with, not a way to tell an unused pair from a promoted one.
+		if !next.Leaf.NotAfter.After(cur.Leaf.NotAfter) {
 			return "", ErrRenewalInProgress
 		}
 		promote := r.promote
