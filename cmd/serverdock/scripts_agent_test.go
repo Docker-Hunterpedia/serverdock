@@ -304,3 +304,41 @@ func TestScriptAgentCopiesTheTokenIntoTheRootStage(t *testing.T) {
 		t.Error("stage_token is not wired before the arguments, or the manifest pair is still handed over")
 	}
 }
+
+// TestScriptRetiredListsOfServerAndAgentBothCount: a key id on the agent's own retired list
+// (/etc/serverdock-agent/keys/retired) is refused by install.sh like one on the server's.
+func TestScriptRetiredListsOfServerAndAgentBothCount(t *testing.T) {
+	b, err := os.ReadFile("../../build/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	i := strings.Index(src, "\nretired() {")
+	if i < 0 {
+		t.Fatal("no retired function")
+	}
+	line := src[i+1 : i+1+strings.Index(src[i+1:], "\n")]
+	root := t.TempDir()
+	line = strings.ReplaceAll(line, "/etc/", root+"/etc/")
+	for _, d := range []string{"serverdock", "serverdock-agent"} {
+		if err := os.MkdirAll(filepath.Join(root, "etc", d, "keys"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string) bool {
+		return exec.Command("sh", "-c", line+"\nretired "+id).Run() == nil
+	}
+	if check("0123456789abcdef") {
+		t.Fatal("an id is retired with no list")
+	}
+	os.WriteFile(filepath.Join(root, "etc", "serverdock", "keys", "retired"), []byte("1111111111111111\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "etc", "serverdock-agent", "keys", "retired"), []byte(" 0123456789abcdef \r\n"), 0o644)
+	if !check("1111111111111111") || !check("0123456789abcdef") || check("2222222222222222") {
+		t.Error("the two lists are not both read")
+	}
+	// Only the agent's list exists.
+	os.Remove(filepath.Join(root, "etc", "serverdock", "keys", "retired"))
+	if !check("0123456789abcdef") {
+		t.Error("the agent's list is not read alone")
+	}
+}

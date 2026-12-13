@@ -53,8 +53,8 @@ matches() {
 	case $2 in *"$NL"*) return 1 ;; esac
 	printf '%s\n' "$2" | grep -Eqx "$1"
 }
-# retired ID: ID is listed in keys/retired (spaces, tabs and CRs removed per line; the wrapper does the same).
-retired() { tr -d ' \t\r' 2>/dev/null </etc/serverdock/keys/retired | grep -qxF "$1"; }
+# retired ID: ID is listed in keys/retired of the server or of the agent (spaces, tabs and CRs removed per line; the wrapper does the same).
+retired() { cat /etc/serverdock/keys/retired /etc/serverdock-agent/keys/retired 2>/dev/null | tr -d ' \t\r' | grep -qxF "$1"; }
 # vlt A B: true when version A is lower than version B (a pre-release is lower than its release).
 vlt() {
 	awk -v a="$1" -v b="$2" 'BEGIN {
