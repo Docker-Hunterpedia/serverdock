@@ -208,6 +208,13 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 
 	// The binary, owned by the agent user (it upgrades itself), and what an upgrade that was on
 	// trial or cut off left behind: a re-run starts from a clean slate (plan 0032 D5, Q2).
+	// The upgrade lock is held until the agent is restarted: no upgrade starts in between.
+	unlock, err := h.lockUpgrade(shape, uid, gid)
+	if err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	defer unlock()
 	if err := h.placeAndSettle(shape, uid, gid); err != nil {
 		h.say("serverdock-agent install: %v", err)
 		return 1
@@ -257,6 +264,8 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 			return 1
 		}
 	}
+	// The agent is restarted on the settled state: a start that skips on the lock skips nothing live.
+	unlock()
 	if h.waitConnected(ctx, started) {
 		h.say("connected: %s is installed as a %s and the agent connected to the hub.", UnitName, shapeWord(shape))
 		return 0
@@ -519,21 +528,28 @@ func (h *Host) ownedByRoot(st os.FileInfo) bool {
 	return false
 }
 
-// placeAndSettle settles what an agent upgrade left behind and then places this binary, under the
-// upgrade lock (DATA/upgrade.lock): an upgrade that is running at this moment holds it, and the
-// install refuses rather than settle files that are its. Settling comes first, so a failure of it
-// leaves the program that was there untouched.
-func (h *Host) placeAndSettle(shape Shape, uid, gid int) error {
+// lockUpgrade takes the upgrade lock (DATA/upgrade.lock): an upgrade that is running at this
+// moment holds it, and the install refuses rather than settle files that are its. The file is
+// given to the agent user through the open descriptor (the installer is root, the agent is not).
+// The returned release is safe to call more than once.
+func (h *Host) lockUpgrade(shape Shape, uid, gid int) (func(), error) {
 	l := agentupgrade.Layout{Binary: h.path(BinDir + "/" + shape.BinaryName()), Data: h.path(DataDir)}
-	unlock, err := l.Lock()
+	unlock, err := l.LockAs(func(f *os.File) error { return h.fchown(f, uid, gid) })
 	if err != nil {
 		var ref *agentupgrade.Refusal
 		if errors.As(err, &ref) {
-			return fmt.Errorf("an upgrade of the agent is running on this server (%s is held); try again when it has finished", filepath.Join(DataDir, agentupgrade.LockFile))
+			return nil, fmt.Errorf("an upgrade of the agent is running on this server (%s is held); try again when it has finished, or stop the agent (systemctl stop %s) and run this again", filepath.Join(DataDir, agentupgrade.LockFile), UnitName)
 		}
-		return fmt.Errorf("taking the upgrade lock: %w", err)
+		return nil, fmt.Errorf("taking the upgrade lock: %w", err)
 	}
-	defer unlock()
+	var once sync.Once
+	return func() { once.Do(unlock) }, nil
+}
+
+// placeAndSettle settles what an agent upgrade left behind and then places this binary. The caller
+// holds the upgrade lock. Settling comes first, so a failure of it leaves the program that was
+// there untouched.
+func (h *Host) placeAndSettle(shape Shape, uid, gid int) error {
 	if err := h.settleUpgrade(shape); err != nil {
 		return err
 	}

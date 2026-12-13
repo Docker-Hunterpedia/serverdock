@@ -398,3 +398,6 @@ Release blockers for M10c: nothing is tagged until each is done and its result i
 | S3 CI bench (Docker needed) | not run | footprint |
 | screenshots refreshed from the CI artifact (`web/src` changed) | not done | maintainer |
 
+Known limits:
+- A process stuck in D state can keep the `upgrade.lock` flock after systemd has given up on it. The guard and the start-time reconcile then skip (the lock is held), and a skipped start is not counted toward `MaxAttempts`. This is bounded and only possible in pathological cases (a hung disk or mount).
+- The installer runs as root and gives `upgrade.lock` to the agent user through the open descriptor (after checking it is a regular file with one link), including a root-owned file left by an earlier build; it holds the lock until after `systemctl restart`.

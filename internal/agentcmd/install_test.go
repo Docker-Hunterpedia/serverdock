@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ type fakeHost struct {
 	mu        sync.Mutex
 	cmds      [][]string
 	chowns    map[string][2]int
+	fchowns   map[string][2]int
 	enrollEnv [][]string // argv of enroll runs
 	out       bytes.Buffer
 	connectOn int // the journalctl call (1-based) that shows the connected line; 0 never
@@ -50,7 +52,7 @@ func newFake(t *testing.T) *fakeHost {
 	if err := os.WriteFile(self, []byte("the verified program"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeHost{chowns: map[string][2]int{}, users: map[string][2]int{}, connectOn: 1, clock: time.Unix(1_800_000_000, 0)}
+	f := &fakeHost{chowns: map[string][2]int{}, fchowns: map[string][2]int{}, users: map[string][2]int{}, connectOn: 1, clock: time.Unix(1_800_000_000, 0)}
 	k := releasetest.NewKey(t)
 	ks, err := release.NewKeySet(k.PublicPEM, []byte(release.PlaceholderMarker))
 	if err != nil {
@@ -92,6 +94,12 @@ func newFake(t *testing.T) *fakeHost {
 			f.chowns[strings.TrimPrefix(p, root)] = [2]int{uid, gid}
 			return nil
 		},
+		Fchown: func(file *os.File, uid, gid int) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.fchowns[strings.TrimPrefix(file.Name(), root)] = [2]int{uid, gid}
+			return nil
+		},
 		EnrollAs: func(_ context.Context, uid, gid int, bin string, args []string) ([]byte, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -114,6 +122,18 @@ func newFake(t *testing.T) *fakeHost {
 		Sleep:      func(d time.Duration) { f.clock = f.clock.Add(d) },
 	}
 	return f
+}
+
+// allChowns is every ownership change, by path or by descriptor.
+func (f *fakeHost) allChowns() map[string][2]int {
+	m := map[string][2]int{}
+	for p, o := range f.chowns {
+		m[p] = o
+	}
+	for p, o := range f.fchowns {
+		m[p] = o
+	}
+	return m
 }
 
 func (f *fakeHost) tokenFile(t *testing.T) (path string) {
@@ -183,6 +203,19 @@ func TestInstallFreshWorker(t *testing.T) {
 	if flags, base := ParseEnv(env); flags != wantFlags || base != "https://github.com/Docker-Hunterpedia/serverdock/releases" {
 		t.Errorf("agent.env: %q", env)
 	}
+	if got := f.fchowns[DataDir+"/"+agentupgrade.LockFile]; got != [2]int{990, 990} {
+		t.Errorf("upgrade.lock was given to %v by descriptor, want the agent user", got)
+	}
+	if _, ok := f.chowns[DataDir+"/"+agentupgrade.LockFile]; ok {
+		t.Error("upgrade.lock was chowned by path")
+	}
+	// The lock is released once the install is done.
+	l := agentupgrade.Layout{Binary: filepath.Join(f.Root, BinDir, "serverdock-agent"), Data: filepath.Join(f.Root, DataDir)}
+	if unlock, err := l.Lock(); err != nil {
+		t.Errorf("the lock is still held after the install: %v", err)
+	} else {
+		unlock()
+	}
 	if st, _ := os.Stat(filepath.Join(f.Root, EnvFile)); st.Mode().Perm() != 0o600 {
 		t.Errorf("agent.env mode %v", st.Mode())
 	}
@@ -190,7 +223,7 @@ func TestInstallFreshWorker(t *testing.T) {
 		t.Errorf("data mode %v", st.Mode())
 	}
 	owned := func(prefix string, want [2]int) bool {
-		for p, o := range f.chowns {
+		for p, o := range f.allChowns() {
 			if strings.HasPrefix(p, prefix) && o == want {
 				return true
 			}
@@ -796,7 +829,59 @@ func TestInstallRefusesWhileAnUpgradeHoldsTheLock(t *testing.T) {
 	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code == 0 {
 		t.Fatal("the install ran during an upgrade")
 	}
+	if !strings.Contains(f.out.String(), "systemctl stop serverdock-agent") {
+		t.Errorf("no way out in %q", f.out.String())
+	}
 	if !strings.Contains(f.out.String(), "upgrade of the agent is running") || f.has(BinDir+"/serverdock-agent") {
 		t.Errorf("out %q; program placed: %v", f.out.String(), f.has(BinDir+"/serverdock-agent"))
+	}
+}
+
+// A lock file that is a second name for another file, or not a regular file, is refused before any
+// ownership change.
+func TestInstallRefusesAnOddLockFile(t *testing.T) {
+	for _, kind := range []string{"hardlink", "fifo"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFake(t)
+			data := filepath.Join(f.Root, DataDir)
+			if err := os.MkdirAll(data, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			lock := filepath.Join(data, agentupgrade.LockFile)
+			if kind == "hardlink" {
+				other := filepath.Join(data, "other")
+				if err := os.WriteFile(other, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(other, lock); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := syscall.Mkfifo(lock, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code == 0 {
+				t.Fatal("the install ran on an odd lock file")
+			}
+			if len(f.fchowns) != 0 || f.has(BinDir+"/serverdock-agent") {
+				t.Errorf("fchowns %v; program placed %v", f.fchowns, f.has(BinDir+"/serverdock-agent"))
+			}
+		})
+	}
+}
+
+// A lock file left by an earlier install (root's) is given to the agent user through its descriptor.
+func TestInstallFixesAnOldRootLock(t *testing.T) {
+	f := newFake(t)
+	if err := os.MkdirAll(filepath.Join(f.Root, DataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.Root, DataDir, agentupgrade.LockFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatalf("exit %d\n%s", code, f.out.String())
+	}
+	if got := f.fchowns[DataDir+"/"+agentupgrade.LockFile]; got != [2]int{990, 990} {
+		t.Errorf("fchown %v", got)
 	}
 }
