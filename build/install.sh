@@ -1,6 +1,6 @@
 #!/bin/sh
 # ServerDock installer (plan 0009, D2, D4, D12, D22). POSIX sh. What it does and why you can trust it: docs/install.md.
-#   curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
+#   curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sudo sh
 # It downloads the release manifest and its signature, checks the signature with the keys stamped below,
 # downloads the binary, checks its size and SHA-256 against the manifest, and runs that verified binary.
 # Options: --version V  --yes  --install-docker  --reinstall  --downgrade-to V  --allow-below-floor

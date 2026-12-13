@@ -11,5 +11,8 @@ export const IDLE_CPU = rowA('idle-cpu').value;
 
 // The one install command (plan 0024 D3). Every copy in the README, the docs and install.sh is
 // compared with it by test/install-command.test.mjs, so no copy can point at another host.
-export const INSTALL_URL = 'https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh';
+export const INSTALL_URL = 'https://serverdock.oday-bakkour.com/install.sh';
+// The short address forwards (302, site/public/_redirects) to the installer of the latest GitHub release.
+// "Verify first" on the install page downloads from GitHub directly, for people who don't want the extra host.
+export const INSTALL_DIRECT_URL = 'https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh';
 export const INSTALL_CMD = `curl -fsSL --proto '=https' ${INSTALL_URL} | sudo sh`;

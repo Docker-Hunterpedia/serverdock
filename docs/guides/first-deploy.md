@@ -19,7 +19,7 @@ This guide takes a fresh server to a running app on HTTPS. It covers what Server
 On the server, as a user who can use sudo:
 
 ```sh
-curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
+curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sudo sh
 ```
 
 Requirements, what the command does and what to do when it refuses are on [the install page](https://serverdock.oday-bakkour.com/install/). To check the release yourself before running anything, follow [Verify first](../install.md#verify-first-recommended).

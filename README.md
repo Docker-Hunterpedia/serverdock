@@ -3,50 +3,135 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-brightgreen.svg" alt="Release: v0.1.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
-  <img src="https://img.shields.io/badge/release-v0.1.0-brightgreen.svg" alt="Release: v0.1.0">
   <img src="https://img.shields.io/badge/idle%20RAM-54%20MB-c8f36a.svg" alt="Idle RAM: 54 MB">
   <img src="https://img.shields.io/badge/idle%20CPU-0.00%25-c8f36a.svg" alt="Idle CPU: 0.00%">
+  <img src="https://img.shields.io/badge/servers-Debian%20%C2%B7%20Ubuntu%20%C2%B7%20amd64%20%C2%B7%20arm64-555.svg" alt="Servers: Debian, Ubuntu, amd64, arm64">
+</p>
+
+<p align="center">
+  <a href="https://serverdock.oday-bakkour.com">Website</a> ·
+  <a href="https://serverdock.oday-bakkour.com/install/">Install</a> ·
+  <a href="https://serverdock.oday-bakkour.com/docs/">Docs</a> ·
+  <a href="https://serverdock.oday-bakkour.com/philosophy/">Philosophy</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0">Release notes</a>
 </p>
 
 # ServerDock
 
-**Anyone can build a server manager. Few sweat the details.**
-
-There are plenty of self-hosted panels, and today an AI can write a new one over a weekend. What is still rare is the care: what happens when a deploy fails at 2 a.m., whether the panel tells you the truth or a hopeful guess, whether it fits on the small server you actually pay for, and whether you can use it from your phone or with a screen reader.
-
-ServerDock is a self-hosted PaaS and server manager built around those details. It runs on a **1 GB VPS beside your apps**.
+**Your own PaaS, on the server you already pay for.** Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and one-click rollback, on a **1 GB VPS beside your apps**.
 
 ## Quick start
 
-On a fresh Debian or Ubuntu server with 1 GB of RAM:
+On a fresh Debian or Ubuntu server, as a user who can use sudo:
 
-    curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
+    curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sudo sh
 
-What you get:
-- A panel at `https://<your server>` with two-factor sign-in, in about 54 MB of RAM.
-- Deploys from an image, a git repository or a Compose file, with blue-green switches and automatic rollback.
-- HTTPS for your domains, database backups to S3, and alerts when something breaks.
+Then open the address it prints, sign in with the one-time setup token, and deploy your first app. The panel itself runs in about 54 MB of RAM.
 
-Requirements, what the command does, and verifying it first: **[the install page](https://serverdock.oday-bakkour.com/install/)**.
+> **Status: early.** v0.1.0, the first release, was published on 2026-12-12. Use it for apps whose data is backed up elsewhere. See [what works today](#what-works-today).
 
-> **Status: early.** v0.1.0, the first release, was published on 2026-12-12. Use it for apps whose data is backed up elsewhere. See [what works today](#what-works-today) and the [release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0).
+<details>
+<summary>Prefer to verify before running anything?</summary>
 
-Website: [serverdock.oday-bakkour.com](https://serverdock.oday-bakkour.com) (the same docs, rendered, with the benchmark evidence).
-Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).
+The short address forwards to `install.sh` of the latest GitHub release. The installer checks a signed release manifest before it installs, but `install.sh` itself is the one file nothing checks. To check it yourself first, follow **[Verify first](docs/install.md#verify-first-recommended)**: download from GitHub, check the signature against the [release keys](#release-keys), then run it.
+</details>
 
-## The details we care about
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="site/public/screens/overview-light-1600.webp">
+    <img src="site/public/screens/overview-dark-1600.webp" alt="The ServerDock Overview: server usage rings for CPU, memory, disk and swap, the services running, and recent activity." width="100%">
+  </picture>
+</p>
 
-| | What it means | Evidence |
-|---|---|---|
-| **Light** | The panel, agent and proxy idle at about **54 MB RAM and 0.00% CPU** in CI (60 MB on one real amd64 host run, 2026-12-11). Popular panels idle at 0.7–1.2 GB. | CI bench on every change; [research/01](docs/research/01-coolify-dokploy.md), [research/05](docs/research/05-phase0-measurements.md) |
-| **No dropped requests** | Blue-green deploys switch traffic without reloading the proxy. A failing new version never takes traffic. | 0 failed requests and 0 proxy reloads across repeated switches under load |
-| **Crash-safe** | Kill ServerDock at any of 20 deploy stages and it comes back to a correct state: finished, rolled back, or cleaned up. | `kill -9` test at every blue-green and stop-first stage |
-| **Honest** | The UI says `unknown` when it doesn't know, and never reports success before the work is done. Failures come with evidence and a next step. | Rule in [CLAUDE.md](CLAUDE.md); checked in review |
-| **Safe** | Typed Docker API calls, never shell strings. 2FA for dangerous actions, an audit log, secrets kept out of logs. | [Threat model](docs/security.md) |
-| **Usable** | Works on a phone, at 200% zoom, in dark mode, with forced colours and with a keyboard only. | Zero axe violations in 8 Playwright projects; manual screen-reader passes |
-| **Simple** | One Go binary, SQLite inside. No Redis, no Swarm, no Kubernetes. | [Architecture](docs/architecture.md) |
-| **Open** | AGPL-3.0, team features included, no telemetry. | [LICENSE](LICENSE) |
+## Why ServerDock
+
+Self-hosting is meant to save you money and give you control. A panel that needs 2 GB of RAM, runs shell commands as root, and breaks on update takes both away. **A server manager should be smaller than the apps it runs.** ServerDock is built on six rules ([the full philosophy](https://serverdock.oday-bakkour.com/philosophy/)):
+
+| Rule | What it means |
+|---|---|
+| **Light, and we prove it** | One Go binary with SQLite inside: no Redis, no Swarm, no Kubernetes. Idle memory and CPU are measured in CI on every change, and a release that grows past its budget doesn't ship. |
+| **Safe by design** | No shell strings, ever: typed Docker API calls, so there is no command to inject. Dangerous actions need a fresh 2FA code, every action is audited, and releases are signed. |
+| **Honest about state** | The panel says `unknown` when it doesn't know and never reports success before the work is done. Failures come with the evidence and a next step. |
+| **Simple to start, simple to leave** | One command installs it. Your apps are plain Docker containers. No account and no telemetry. |
+| **Fully open** | AGPL-3.0, all of it. Roles, SSO and multiple servers are planned for the open project, not a paid edition. |
+| **AI with guardrails** | AI tools read your server through a read-only MCP endpoint with secrets removed. Future write actions run as a dry run you approve in the panel. |
+
+### The evidence
+
+| | Measured |
+|---|---|
+| Idle memory and CPU | About **54 MB and 0.00 %** in CI on every change; 56–64 MiB on a real server with one app running. Popular panels idle at 0.7–1.2 GB ([research](docs/research/01-coolify-dokploy.md)). |
+| Zero-downtime deploys | Blue-green switches without reloading the proxy: 0 failed requests and 0 reloads across repeated switches under load. |
+| Crash safety | Killed at each of 20 deploy stages, it comes back finished, rolled back or cleaned up. |
+| Accessibility | Zero axe violations in 8 browser setups (phone, 200 % zoom, dark mode, forced colours, keyboard only). |
+
+## What works today
+
+In v0.1.0, for one server:
+
+- **Install in one command** on Debian 12 or 13 and Ubuntu 22.04, 24.04 or 26.04 (amd64 and arm64). The installer checks the host first and installs only a signed release.
+- **Deploy from an image, a git repository or a Compose file**: blue-green or stop-first, a health gate, automatic rollback, one-click rollback, live logs and progress. Git builds run with memory, CPU and process caps; GitHub push-to-deploy sets commit statuses.
+- **Domains with automatic HTTPS** through the embedded Caddy proxy, and your own certificates (for example a Cloudflare Origin CA certificate), stored once and used by any domain they cover.
+- **Databases**: PostgreSQL, MySQL and Redis with encrypted, verified S3 backups and a restore you confirm by typing.
+- **Service settings**: encrypted environment variables and secrets, private registries, volumes, per-project networks and CPU and RAM limits.
+- **Sign-in** with passkeys, or a password with TOTP and recovery codes. Dangerous actions need a fresh two-factor code, and every action is in the audit log.
+- **ShieldDock**: host checks, an optional panel IP allowlist and alerts.
+- **Monitoring**: server and service usage, logs, alerts by email, webhook or Telegram, and automatic disk cleanup.
+- **The Docker page**: everything Docker runs on the server, with clean-up behind a preview.
+- **Its own backups and updates**: an encrypted daily backup of ServerDock's state, and signed self-updates that roll back by themselves if the new version fails.
+- **REST API** with an [OpenAPI document](docs/api/openapi.json), and a read-only MCP endpoint for Claude and other AI clients, with secrets removed.
+- **A web UI** that works on desktop and phone, in dark and light.
+
+Limits: one server only, and no browser terminal yet. Details: the [v0.1.0 release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0).
+
+## What's next
+
+Phase 2, multi-server and builds (planned, not built): remote servers through an outbound agent, a web terminal, templates, PR previews, GitLab, Gitea and Bitbucket, Cloudflare Tunnel and DNS integration, AI write actions that run as a dry run you approve in the panel, ShieldDock app protection, volume backups with restore tests, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
+
+```mermaid
+flowchart LR
+    P0["<b>Phase 0</b><br/>Foundations<br/>✓ done"]
+    P1["<b>Phase 1</b><br/>Solo on one server<br/>v0.1.0 released"]
+    P2["<b>Phase 2</b><br/>Multi-server and builds<br/>next"]
+    P3["<b>Phase 3</b><br/>Light built-in AI"]
+    P4["<b>Phase 4</b><br/>Teams"]
+    P5["<b>Phase 5</b><br/>Company scale"]
+    P0 --> P1 --> P2 --> P3 --> P4 --> P5
+    classDef done fill:#1f6f3f,stroke:#3fb950,color:#ffffff
+    classDef now fill:#7a5a00,stroke:#d29922,color:#ffffff
+    classDef later fill:#30363d,stroke:#8b949e,color:#ffffff
+    class P0,P1 done
+    class P2 now
+    class P3,P4,P5 later
+```
+
+Order and exit checks: [docs/roadmap.md](docs/roadmap.md).
+
+## Your first ten minutes
+
+1. **Install** with the command above. It checks the server (systemd, ports 80 and 443, memory, disk, Docker) and asks before installing Docker if it is missing.
+2. **Sign in.** Open the printed address, check the certificate fingerprint it showed you, and enter the setup token from `sudo cat /var/lib/serverdock/setup-token`. Create your admin account with an authenticator app.
+3. **Give the panel a domain** (Settings › Panel address) so it gets a trusted certificate. Passkeys work from then on.
+4. **Deploy an app**: New service › Docker image, for example `traefik/whoami`, port 80. Add a domain to it and HTTPS is automatic.
+5. **Set a backup passphrase** (Settings › Backups) so ServerDock backs up its own state every day, and add an S3 target to keep copies off the server.
+
+The full walk-through: [first deploy guide](docs/guides/first-deploy.md).
+
+## Everyday commands
+
+| Command | What it does |
+|---|---|
+| `sudo serverdock status` | Is it running, is the program the signed one, what jobs are queued |
+| `sudo serverdock doctor` | Checks the server and ServerDock, with a fix for each problem |
+| `sudo serverdock doctor --bundle` | A redacted archive to attach to a bug report |
+| `sudo serverdock bench` | Measures ServerDock's own memory and CPU on your server |
+| `sudo -u serverdock serverdock admin reset` | Locked out? Resets the admin sign-in, with the service stopped first ([how](docs/install.md)) |
+| `sudo serverdock uninstall` | Removes ServerDock and keeps its data; your apps keep running in Docker, but their domains stop answering until another proxy is in front |
+
+Updates: **Settings › Updates › Update now**. Each update is verified, runs as a trial and rolls back by itself if the new version fails. More in [Install, update and recover](docs/install.md).
 
 ## Built with AI, led by a human
 
@@ -64,30 +149,6 @@ idea → plan → plan review → build → tests → reviews by specialists →
 - **The maintainer decides.** Trade-offs, accepted risks and merges are the maintainer's call, and they are recorded in the plans.
 
 The agents and their roles are in [CLAUDE.md](CLAUDE.md) and [.claude/agents/](.claude/agents/).
-
-## What works today
-
-Built and tested in milestones M1 to M3b:
-
-- **First run over HTTPS**: setup token, admin account with TOTP and recovery codes, sessions, and API tokens that must expire.
-- **Deploy from a container image**: blue-green or stop-first, a health gate, automatic rollback when the health check fails, one-click rollback to an earlier deploy, redeploy and restart.
-- **Public ports** through the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.
-- **Service settings** (M3b): environment variables and secrets stored encrypted, private registry credentials, volumes, per-project networks with service DNS, and CPU and RAM limits.
-- **Recovery after crashes**: a reconciler that settles interrupted deploys and cleans up leftover containers.
-- **Deploy logs and live progress**, with terminal-control characters removed.
-- **Delete** that needs fresh 2FA and the service name typed out.
-- **REST API** with an [OpenAPI document](docs/api/openapi.json), and an audit log of every action.
-- **A web UI** that works on desktop and phone.
-
-Also built and merged, but not closed (reviews and real-host checks are open): domains with automatic HTTPS, the installer and signed releases, state backup and self-update, git builds and push-to-deploy, Compose, databases with S3 backups, passkeys, metrics, logs and alerts, a read-only MCP endpoint, the Overview with four usage rings, and ShieldDock (host checks, the panel IP allowlist, a check for changes that weaken protection, loud and quiet alerts with a daily digest, and warnings before you lock yourself out). See the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
-
-## What's next
-
-Domains with automatic HTTPS (M4a), the install script and signed releases (M7a), self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint for Claude and other AI clients are all built and merged. What is left is closing them: the reviews, the checks on a real host (a real domain, a real repository, real databases and channels), the benchmark on a fresh 1 GB VPS, and the first signed release.
-
-![Roadmap phases](docs/diagrams/roadmap-phases.svg)
-
-Order and exit checks: [docs/roadmap.md](docs/roadmap.md).
 
 ## Build from source
 
@@ -128,6 +189,13 @@ How they are kept and how to verify: [SECURITY.md](SECURITY.md#release-signing-k
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## Maintainer
+
+ServerDock is designed, directed and maintained by **[Oday Bakkour](https://oday-bakkour.com/)**, developer and maintainer.
+Project page: [oday-bakkour.com/projects/serverdock](https://oday-bakkour.com/projects/serverdock).
+
+If ServerDock saves you a server bill, a star on GitHub helps other people find it.
 
 ## License
 
