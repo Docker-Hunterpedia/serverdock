@@ -11,6 +11,7 @@
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
+	import { hostStatus } from '../../../lib/hostupdates';
 	import { ApiError, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
 	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
 	import { checkState as serverState } from '../../../lib/labels';
@@ -45,6 +46,7 @@
 	let exposure: Exposure | undefined = $state();
 	let docker: DockerInfo | undefined = $state();
 	let checksFailed = $state(false);
+	let hostUpdatesOn = $state(false); // plan 0030: the updates row points at Settings > Updates when the panel can install them
 	let exposureFailed = $state(false);
 	let exposureOpen = $state(false);
 	let loadFailed = $state(false);
@@ -106,7 +108,7 @@
 						return { ok: false as const, x: undefined };
 					}
 				);
-			const [s, a, chk, exp, dock] = await Promise.all([getShield(c.signal), getAccess(c.signal), soft(getChecks(c.signal)), soft(getExposure(c.signal)), soft(getDocker(c.signal))]);
+			const [s, a, chk, exp, dock, hu] = await Promise.all([getShield(c.signal), getAccess(c.signal), soft(getChecks(c.signal)), soft(getExposure(c.signal)), soft(getDocker(c.signal)), soft(hostStatus(c.signal))]);
 			if (c !== ctrl) return;
 			shield = s;
 			access = a;
@@ -115,6 +117,7 @@
 			exposure = exp.x;
 			exposureFailed = !exp.ok;
 			docker = dock.x;
+			hostUpdatesOn = hu.x?.state === 'on';
 			void openAnchor();
 			loadFailed = false;
 			if (announce) await say('Updated.');
@@ -309,6 +312,7 @@
 							{c.title}
 							<span class="small">{@render cmdText(c.detail, withCommands)}</span>
 							{#if c.id === 'restart-needed' && c.state === 'warning'}<span class="small">Restart with: <code>sudo reboot</code></span>{/if}
+							{#if c.id === 'updates' && hostUpdatesOn}<span class="small">Install them in <a href="/settings/updates#server-updates">Settings › Updates</a>.</span>{/if}
 							<span class="small">{sourceText(c)}.</span>
 							{#if safeDocs(c.docs) || safeDocs(c.guide)}
 								<span class="acts">{#if safeDocs(c.docs)}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}{#if safeDocs(c.guide)}<a href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>{/if}</span>

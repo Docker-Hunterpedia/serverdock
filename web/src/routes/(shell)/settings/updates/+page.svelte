@@ -5,6 +5,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
+	import HostUpdates from '../../../../lib/HostUpdates.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Mark from '../../../../lib/Mark.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
@@ -118,6 +119,7 @@
 			<button type="button" onclick={toggle} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily check {m.update.check_on ? 'off' : 'on'}</button>
 		</div>
 	</Card>
+	<HostUpdates why={(t) => ((view.stepWhy = t), (view.stepVerb = 'Confirm'))} />
 {/if}
 
 <style>
