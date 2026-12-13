@@ -87,9 +87,9 @@ jobs:
           set -eu
           cd dist
           if [ "$EVENT" = push ]; then
-            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 install.sh docker.asc serverdock-release.txt >SHA256SUMS
+            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-agent-release.txt >SHA256SUMS
           else
-            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 >SHA256SUMS
+            sha256sum serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 >SHA256SUMS
             echo "dry run: manifest not built (it needs the real keys)"
           fi
           printf '%s\n' "$GITHUB_SHA" >source-commit.txt
@@ -242,9 +242,12 @@ jobs:
           subject-path: |
             dist/serverdock-linux-amd64
             dist/serverdock-linux-arm64
+            dist/serverdock-agent-linux-amd64
+            dist/serverdock-agent-linux-arm64
             dist/install.sh
             dist/docker.asc
             dist/serverdock-release.txt
+            dist/serverdock-agent-release.txt
       - name: the CycloneDX SBOM, attested for both binaries
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -286,4 +289,5 @@ jobs:
           gh release create "$TAG" "$@" \
             --title "ServerDock $VERSION" --notes-file dist/notes.md \
             dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 dist/install.sh dist/docker.asc \
+            dist/serverdock-agent-linux-amd64 dist/serverdock-agent-linux-arm64 dist/serverdock-agent-release.txt \
             dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt sbom/sbom.cdx.json

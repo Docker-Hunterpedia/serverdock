@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -24,7 +25,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 func usage(w io.Writer) {
 	fmt.Fprint(w, `usage: serverdock-agent [run] --server URL --ca-fingerprint sha256:... [--data DIR]
        serverdock-agent enroll --server URL --ca-fingerprint sha256:... --enroll-token-file FILE
-       serverdock-agent version
+       serverdock-agent version [--json]
 `)
 }
 
@@ -33,6 +34,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "version", "--version":
+			if len(args) > 1 && args[1] == "--json" {
+				b, _ := json.Marshal(struct {
+					Version string `json:"version"`
+					Floor   string `json:"floor"`
+				}{version, floor})
+				fmt.Fprintln(stdout, string(b))
+				return 0
+			}
 			fmt.Fprintln(stdout, "serverdock-agent", version)
 			return 0
 		case "help", "-h", "--help":

@@ -24,12 +24,13 @@ func run(args []string, stdout, stderr io.Writer, keys func() (*release.KeySet, 
 	version := fs.String("version", "", "release version, X.Y.Z or X.Y.Z-rc.N")
 	floor := fs.String("floor", "", "security floor, X.Y.Z (the file build/FLOOR)")
 	dir := fs.String("dir", "dist", "directory that holds the four artifacts")
-	out := fs.String("out", "", "manifest path (default DIR/serverdock-release.txt)")
+	out := fs.String("out", "", "manifest path (default DIR/serverdock-release.txt, or DIR/serverdock-agent-release.txt with --agent)")
+	agent := fs.Bool("agent", false, "write the slim agent's manifest (serverdock-agent-linux-amd64 and -arm64) instead")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 || *version == "" || *floor == "" {
-		fmt.Fprintln(stderr, "usage: mkmanifest --version X.Y.Z --floor X.Y.Z [--dir dist] [--out FILE]")
+		fmt.Fprintln(stderr, "usage: mkmanifest --version X.Y.Z --floor X.Y.Z [--agent] [--dir dist] [--out FILE]")
 		return 2
 	}
 	ks, err := keys()
@@ -41,14 +42,18 @@ func run(args []string, stdout, stderr io.Writer, keys func() (*release.KeySet, 
 		fmt.Fprintln(stderr, "mkmanifest: the committed release keys (internal/release/keys) are placeholders; the maintainer commits both public keys before a release can be made (docs/decisions/0017-release-signing.md)")
 		return 1
 	}
-	b, err := release.Generate(*version, *floor, *dir)
+	gen, name := release.Generate, "serverdock-release.txt"
+	if *agent {
+		gen, name = release.GenerateAgent, release.AgentManifestName
+	}
+	b, err := gen(*version, *floor, *dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "mkmanifest:", err)
 		return 1
 	}
 	path := *out
 	if path == "" {
-		path = filepath.Join(*dir, "serverdock-release.txt")
+		path = filepath.Join(*dir, name)
 	}
 	if err := os.WriteFile(path, b, 0o644); err != nil {
 		fmt.Fprintln(stderr, "mkmanifest:", err)

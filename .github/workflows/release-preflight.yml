@@ -40,7 +40,7 @@ jobs:
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "$TAG is not a draft release: the preflight is for a draft" >&2; exit 1; }
           mkdir assets
           gh release download "$TAG" --dir assets
-          for f in serverdock-linux-amd64 serverdock-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-release.txt.sig; do
+          for f in serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-linux-amd64 serverdock-agent-linux-arm64 install.sh docker.asc serverdock-release.txt serverdock-release.txt.sig serverdock-agent-release.txt serverdock-agent-release.txt.sig; do
             [ -f "assets/$f" ] || { echo "the draft has no $f (upload the signature first: RELEASING.md)" >&2; exit 1; }
           done
           ls -l assets

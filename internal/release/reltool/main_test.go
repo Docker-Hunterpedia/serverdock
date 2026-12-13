@@ -111,6 +111,29 @@ func TestVerifyCommandSaysOKOnlyAfterEveryCheck(t *testing.T) {
 		t.Fatalf("a changed manifest passed: %d %q", code, out)
 	}
 	os.WriteFile(local, m, 0o644)
+	// The slim agent's manifest (plan 0032 D4) must match too, when it is given.
+	aart := t.TempDir()
+	for _, n := range release.AgentAllowedNames() {
+		os.WriteFile(filepath.Join(aart, n), []byte("agent "+n), 0o644)
+	}
+	am, err := release.GenerateAgent("0.1.0", "0.0.0", aart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	localAgent := filepath.Join(dir, release.AgentManifestName)
+	os.WriteFile(localAgent, am, 0o644)
+	withAgent := append(append([]string{}, args...), "--local-agent-manifest", localAgent)
+	if code, out, _ := runTool(git, withAgent...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a draft without the agent manifest passed: %d %q", code, out)
+	}
+	os.WriteFile(filepath.Join(draft, release.AgentManifestName), am, 0o644)
+	if code, out, errs := runTool(git, withAgent...); code != 0 || !strings.Contains(out, "release-verify: OK") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	os.WriteFile(filepath.Join(draft, release.AgentManifestName), append(am[:len(am)-2:len(am)-2], 'f', '\n'), 0o644)
+	if code, out, _ := runTool(git, withAgent...); code == 0 || strings.Contains(out, "OK") {
+		t.Fatalf("a different agent manifest passed: %d %q", code, out)
+	}
 	bad := func(string, ...string) (string, string, error) { return "", "", errors.New("no") }
 	if code, out, _ := runTool(bad, args...); code == 0 || strings.Contains(out, "OK") {
 		t.Fatalf("a failing git passed: %d %q", code, out)

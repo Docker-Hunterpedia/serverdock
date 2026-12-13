@@ -79,3 +79,26 @@ func TestUsageAndMissingArtifact(t *testing.T) {
 		t.Errorf("missing artifact: exit %d %s", code, errb.String())
 	}
 }
+
+func TestAgentFlagWritesTheAgentManifest(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range release.AgentAllowedNames() {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("content of "+n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"--version", "0.1.0", "--floor", "0.1.0", "--dir", dir, "--agent"}, &out, &errb, realKeys(t)); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	b, err := os.ReadFile(filepath.Join(dir, release.AgentManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := release.ParseAgentManifest(b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "serverdock-release.txt")); err == nil {
+		t.Error("--agent wrote the main manifest")
+	}
+}

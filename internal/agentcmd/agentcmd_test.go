@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 )
 
@@ -115,4 +119,60 @@ func TestWorkerWithoutIdentityExits78AndNamesItself(t *testing.T) {
 	if code != ExitConfig || ExitConfig != 78 || !strings.Contains(errb.String(), "serverdock-agent enroll") {
 		t.Fatalf("%d %q", code, errb.String())
 	}
+}
+
+// TestAgentLogsConnectedToHub: the line the installer waits for appears once the agent has
+// connected to a real hub with its enrolled certificate, names the server, and holds no
+// secret (plan 0032 D3 item 2).
+func TestAgentLogsConnectedToHub(t *testing.T) {
+	env := hubtest.New(t)
+	add, err := env.Reg.Add(context.Background(), "web1", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	if _, err := agent.Enroll(context.Background(), agent.EnrollConfig{URL: env.URL, CAFingerprint: env.FP, Token: add.Token, Data: data, Euid: os.Geteuid()}); err != nil {
+		t.Fatal(err)
+	}
+	cert, name, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs lockedBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- slim().Run(ctx, Config{Server: env.URL, CAFingerprint: env.FP, ID: name, Cert: cert, DockerSocket: "/nonexistent", Data: data},
+			slog.New(slog.NewTextHandler(&logs, nil)))
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(logs.String(), agent.LogConnected) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	got := logs.String()
+	if !strings.Contains(got, `msg="connected to hub" server=web1`) {
+		t.Fatalf("no connected line: %s", got)
+	}
+	if strings.Contains(got, "PRIVATE KEY") || strings.Contains(got, add.Token) {
+		t.Fatal("a secret is in the log")
+	}
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

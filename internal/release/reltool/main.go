@@ -10,6 +10,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -145,12 +146,13 @@ func notes(args []string, stdout, stderr io.Writer) error {
 }
 
 func verify(args []string, stdout, stderr io.Writer, git release.GitRunner) error {
-	var repo, tag, draftDir, local string
+	var repo, tag, draftDir, local, localAgent string
 	if err := flags("verify", stderr, args, func(fs *flag.FlagSet) {
 		fs.StringVar(&repo, "repo", ".", "the local clone the rebuild ran from")
 		fs.StringVar(&tag, "tag", "", "the release tag, vX.Y.Z")
 		fs.StringVar(&draftDir, "draft-dir", "", "a directory with the draft's serverdock-release.txt and source-commit.txt")
 		fs.StringVar(&local, "local-manifest", "dist/serverdock-release.txt", "the manifest the local rebuild wrote")
+		fs.StringVar(&localAgent, "local-agent-manifest", "", "the slim agent's manifest the local rebuild wrote (plan 0032); when set, the draft's serverdock-agent-release.txt must be byte for byte the same")
 	}); err != nil {
 		return err
 	}
@@ -168,6 +170,21 @@ func verify(args []string, stdout, stderr io.Writer, git release.GitRunner) erro
 	lm, err := readCapped(local, maxManifest)
 	if err != nil {
 		return fmt.Errorf("your local manifest: %w", err)
+	}
+	if localAgent != "" {
+		// The agent manifest is signed in the same session as the main one (ADR 0031), so the
+		// draft's copy must be the rebuild's, byte for byte, before anything is signed.
+		dam, err := readCapped(filepath.Join(draftDir, release.AgentManifestName), maxManifest)
+		if err != nil {
+			return fmt.Errorf("the draft's agent manifest: %w", err)
+		}
+		lam, err := readCapped(localAgent, maxManifest)
+		if err != nil {
+			return fmt.Errorf("your local agent manifest: %w", err)
+		}
+		if !bytes.Equal(dam, lam) {
+			return errors.New("the draft's agent manifest differs from your rebuild's: do not sign either")
+		}
 	}
 	res, err := release.VerifyRelease(release.VerifyInput{Repo: repo, Tag: tag, DraftCommit: string(dc), DraftManifest: dm, LocalManifest: lm, Git: git})
 	if err != nil {

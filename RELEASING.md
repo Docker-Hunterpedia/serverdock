@@ -144,10 +144,19 @@ dist/serverdock-linux-amd64 verify-manifest --manifest dist/serverdock-release.t
 
 It prints the id of the key that verified. **Compare it with the id you published.** On anything that is not Linux amd64 use `openssl dgst -sha256 -verify <key>.pem -signature dist/serverdock-release.txt.sig dist/serverdock-release.txt`.
 
-Upload the signature and, for the record, the bench figures:
+**The slim agent has its own manifest** (plan 0032, ADR 0031): `make release-manifest` also writes `dist/serverdock-agent-release.txt` (the two `serverdock-agent-linux-*` binaries), `make release-verify` compares it with the draft's copy, and you sign it **in the same session, with the same key**:
 
 ```sh
-gh release upload vX.Y.Z dist/serverdock-release.txt.sig
+bin/sesign sign --key ~/.serverdock-release/current.sekey \
+  --in dist/serverdock-agent-release.txt --out dist/serverdock-agent-release.txt.sig
+```
+
+(With the `next` key use the same `openssl dgst -sha256 -sign` form on that file.) The main manifest's format is unchanged, so older hubs keep verifying it.
+
+Upload the signatures and, for the record, the bench figures:
+
+```sh
+gh release upload vX.Y.Z dist/serverdock-release.txt.sig dist/serverdock-agent-release.txt.sig
 gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the VPS run (plan 0009 step 16); not trusted, for people
 ```
 

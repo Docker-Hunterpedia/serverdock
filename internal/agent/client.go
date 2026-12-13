@@ -194,6 +194,11 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 	return nil
 }
 
+// LogConnected is the message the agent logs when it has connected to the hub. The installer
+// looks for it in the journal; it is part of the install contract, so it must not change
+// without the installer.
+const LogConnected = "connected to hub"
+
 func errString(err error) string {
 	if err == nil {
 		return "session ended"
@@ -215,6 +220,9 @@ func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err
 	if cfg.OnConnect != nil {
 		cfg.OnConnect()
 	}
+	// The one line the installer waits for in the unit's journal (plan 0032 D3): the TLS and
+	// WebSocket handshake with the hub succeeded for this server's certificate.
+	cfg.Log.Info(LogConnected, "server", cfg.ID)
 	// The session context lives until the connection ends; NetConn is bound to it.
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
