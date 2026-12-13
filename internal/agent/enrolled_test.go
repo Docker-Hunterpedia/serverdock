@@ -108,26 +108,23 @@ func TestEnrolledOpNotInRemoteModeTable(t *testing.T) {
 }
 
 // TestRunOnceModeFollowsIdentity: a dial-out agent with a certificate serves in
-// ModeEnrolled, without one in ModeRemote; the token path never serves EnrolledOK ops.
+// ModeEnrolled, without one in ModeRemote, which never serves EnrolledOK ops.
 func TestRunOnceModeFollowsIdentity(t *testing.T) {
 	if m := modeFor(&ClientConfig{}); m != ModeRemote {
 		t.Errorf("no certificate: mode %d", m)
 	}
-	if m := modeFor(&ClientConfig{Token: "x"}); m != ModeRemote {
-		t.Errorf("token: mode %d", m)
-	}
 	if m := modeFor(&ClientConfig{Cert: &tls.Certificate{}}); m != ModeEnrolled {
 		t.Errorf("certificate: mode %d", m)
 	}
-	// Ops passed to a token agent change nothing: its table has no EnrolledOK op.
+	// Ops passed to an agent with no certificate change nothing: its table has no EnrolledOK op.
 	ran := atomic.Int32{}
-	cfg := Config{Mode: modeFor(&ClientConfig{Token: "x"}), Ops: map[string]Handler{OpServerInfo: func(context.Context, json.RawMessage, *Out) (any, error) {
+	cfg := Config{Mode: modeFor(&ClientConfig{}), Ops: map[string]Handler{OpServerInfo: func(context.Context, json.RawMessage, *Out) (any, error) {
 		ran.Add(1)
 		return map[string]int{}, nil
 	}}}
 	got := roundTrip(t, pipeAgent(t, cfg), []byte(`{"v":1,"op":"server_info"}`+"\n"))
 	if strings.Contains(got, `"ok":true`) || ran.Load() != 0 {
-		t.Errorf("a token agent served server_info: %q", got)
+		t.Errorf("an agent with no certificate served server_info: %q", got)
 	}
 }
 

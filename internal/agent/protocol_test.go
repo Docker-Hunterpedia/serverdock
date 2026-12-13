@@ -234,7 +234,7 @@ func (b blockingLogs) Logs(ctx context.Context, _ string, _ int, _ io.Writer) er
 
 func TestExplainDialError(t *testing.T) {
 	mk := func(code int) *http.Response { return &http.Response{StatusCode: code} }
-	for code, want := range map[int]string{401: "SD_AGENT_TOKEN", 429: "rate limiting", 503: "session limit"} {
+	for code, want := range map[int]string{401: "refused this connection", 429: "rate limiting", 503: "session limit"} {
 		if got := explainDialError(errors.New("raw"), mk(code), false); !strings.Contains(got.Error(), want) {
 			t.Errorf("status %d: %v", code, got)
 		}

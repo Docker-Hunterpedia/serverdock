@@ -21,7 +21,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
-	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 )
@@ -52,8 +51,6 @@ type agentConfig struct {
 	Proxy       bool
 	HTTPListen  string
 	HTTPSListen string
-	Token       string // from --agent-token-file or SD_AGENT_TOKEN; never logged
-	TokenFile   string // --agent-token-file
 	// Cert is the enrolled identity (DATA/identity, plan 0028); when set no token is used.
 	Cert *tls.Certificate
 }
@@ -64,13 +61,12 @@ func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Server, "server", "", "hub URL, wss://host:7443/agent/connect (ws:// only for loopback)")
 	fs.StringVar(&c.CAFingerprint, "ca-fingerprint", "", "sha256:<hex> of the hub CA, printed by the server at startup (required for wss)")
-	fs.StringVar(&c.ID, "id", "", "agent id (letters, digits, _ . -); for an enrolled server it comes from the certificate and may be left out")
+	fs.StringVar(&c.ID, "id", "", "optional: this server's name; it comes from the certificate and must match it if given")
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path")
 	fs.StringVar(&c.Data, "data", "/data", "data directory: the enrolled identity (identity/) and Caddy storage when the proxy is enabled")
 	fs.BoolVar(&c.Proxy, "proxy", false, "serve this server's own app domains from an embedded Caddy on :80 and :443 (an enrolled server; the full serverdock binary)")
 	fs.StringVar(&c.HTTPListen, "http-listen", ":80", "with --proxy: the HTTP listen address (ACME HTTP-01 and the redirect to https)")
 	fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "with --proxy: the HTTPS listen address")
-	fs.StringVar(&c.TokenFile, "agent-token-file", "", "a file that holds the agent token, owned by the user the agent runs as with no group or other permission (instead of the SD_AGENT_TOKEN environment variable)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -79,9 +75,6 @@ func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
 	}
 	if err := (&agent.ClientConfig{URL: c.Server, CAFingerprint: c.CAFingerprint}).Validate(); err != nil {
 		return c, fmt.Errorf("--server: %w", err)
-	}
-	if c.ID == "" && !agent.HasIdentity(c.Data) {
-		return c, errors.New("--id is required (or enroll this server first: serverdock agent enroll)")
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -115,43 +108,23 @@ func agentMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serverdock agent:", err)
 		return 2
 	}
-	if agent.HasIdentity(cfg.Data) {
-		// An enrolled server connects with its certificate (plan 0028 D9); no token.
-		cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
-		if err != nil {
-			fmt.Fprintln(stderr, "serverdock agent:", err)
-			return exitConfig
-		}
-		if cfg.ID != "" && !strings.EqualFold(cfg.ID, name) {
-			fmt.Fprintf(stderr, "serverdock agent: --id %s does not match this server's certificate (%s); leave --id out\n", cfg.ID, name)
-			return 2
-		}
-		if cfg.TokenFile != "" || os.Getenv("SD_AGENT_TOKEN") != "" {
-			fmt.Fprintln(stderr, "serverdock agent: warning: this server is enrolled; the shared agent token is ignored (remove it)")
-		}
-		cfg.ID, cfg.Cert = name, cert
-		return startAgentProcess(cfg, stderr)
+	if !agent.HasIdentity(cfg.Data) {
+		// The shared agent token was removed (plan 0031 D13): a server connects with the
+		// certificate it was enrolled with, and a restart cannot fix a missing one.
+		fmt.Fprintf(stderr, "serverdock agent: this server is not enrolled: run serverdock agent enroll (the shared token was removed in %s)\n", version)
+		return exitConfig
 	}
-	var warnings []string
-	if cfg.Token, err = resolveAgentToken(cfg.TokenFile, os.Getenv("SD_AGENT_TOKEN"), os.Geteuid(), func(m string) { warnings = append(warnings, m) }); err != nil {
+	// An enrolled server connects with its certificate (plan 0028 D9).
+	cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
+	if err != nil {
 		fmt.Fprintln(stderr, "serverdock agent:", err)
 		return exitConfig
 	}
-	for _, w := range warnings {
-		fmt.Fprintln(stderr, "serverdock agent: warning:", w)
-	}
-	if cfg.Proxy {
-		fmt.Fprintln(stderr, "serverdock agent: --proxy needs an enrolled server (serverdock agent enroll)")
+	if cfg.ID != "" && !strings.EqualFold(cfg.ID, name) {
+		fmt.Fprintf(stderr, "serverdock agent: --id %s does not match this server's certificate (%s); leave --id out\n", cfg.ID, name)
 		return 2
 	}
-	if cfg.Token == "" {
-		fmt.Fprintln(stderr, "serverdock agent: --agent-token-file or SD_AGENT_TOKEN is required")
-		return 2
-	}
-	if err := hub.ValidateToken(cfg.Token); err != nil {
-		fmt.Fprintln(stderr, "serverdock agent: SD_AGENT_TOKEN:", err)
-		return 2
-	}
+	cfg.ID, cfg.Cert = name, cert
 	return startAgentProcess(cfg, stderr)
 }
 
@@ -201,7 +174,7 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 		log.Info("edge proxy listening", "http", cfg.HTTPListen, "https", cfg.HTTPSListen)
 	}
 	cc := agent.ClientConfig{
-		URL: cfg.Server, CAFingerprint: cfg.CAFingerprint, Token: cfg.Token, Cert: cfg.Cert, ID: cfg.ID, Log: log,
+		URL: cfg.Server, CAFingerprint: cfg.CAFingerprint, Cert: cfg.Cert, ID: cfg.ID, Log: log,
 		Logs: dockerapi.NewOwnedLogs(docker, instance), Version: version,
 	}
 	if cfg.Cert != nil {

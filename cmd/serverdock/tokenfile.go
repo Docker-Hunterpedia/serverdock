@@ -5,26 +5,19 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
-
-	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 )
 
-// maxTokenFile bounds the token file: a token is 43 characters.
+// maxTokenFile bounds a token file: an enrollment token is 47 characters.
 const maxTokenFile = 1024
 
-// readAgentTokenFile reads the agent token from path (plan 0009 D20, gap G11): the
-// file must be a regular file (a symlink is not followed), owned by the user the
-// process runs as, with no group or other permission. The token's text is never put in
-// an error. Its length is: hub.ValidateToken says how many characters a too-short
-// token has. The caller exits 78 on any error.
-func readAgentTokenFile(path string, euid int) (string, error) {
-	return readTokenFile("--agent-token-file", path, euid, hub.ValidateToken)
-}
-
-// readTokenFile is readAgentTokenFile for any one-line secret file named by flag:
-// the same rules (regular file, no symlink, owned by euid, mode 0600 or tighter),
+// readTokenFile reads a one-line secret file named by flag (the enrollment token):
+// a regular file (a symlink is not followed), owned by the user the process runs as,
+// with no group or other permission; the same rules (regular file, no symlink, owned by euid, mode 0600 or tighter),
 // then validate. The secret is never in an error.
 func readTokenFile(flag, path string, euid int, validate func(string) error) (string, error) {
 	if path == "" {
@@ -80,18 +73,32 @@ func trimToken(b []byte) string {
 	return string(b)
 }
 
-// resolveAgentToken picks the token from the flag's file or from SD_AGENT_TOKEN. The
-// two together are refused (it is unclear which is meant); the environment
-// variable keeps working, with a warning, because it is visible to anyone who can
-// read the process's environment.
-func resolveAgentToken(file, env string, euid int, warn func(string)) (string, error) {
-	switch {
-	case file != "" && env != "":
-		return "", errors.New("both --agent-token-file and SD_AGENT_TOKEN are set; use only the file")
-	case file != "":
-		return readAgentTokenFile(file, euid)
-	case env != "":
-		warn("SD_AGENT_TOKEN is set: an environment variable can be read by other tools on this host; prefer --agent-token-file")
+// legacyAgentTokenFile is the name inside DATA of the file an earlier release generated for
+// the shared agent token. Nothing reads it any more; backups and the support bundle still
+// treat it as a secret while it exists.
+const legacyAgentTokenFile = "agent.token"
+
+// legacyAgentTokenSources lists what is left of the shared agent token (removed in plan 0031
+// D13): the --agent-token-file flag, SD_AGENT_TOKEN and DATA/agent.token. Nothing is read.
+func legacyAgentTokenSources(flagFile, env, data string) []string {
+	var out []string
+	if flagFile != "" {
+		out = append(out, "--agent-token-file")
 	}
-	return env, nil
+	if env != "" {
+		out = append(out, "SD_AGENT_TOKEN")
+	}
+	if data != "" {
+		if _, err := os.Lstat(filepath.Join(data, legacyAgentTokenFile)); err == nil {
+			out = append(out, "DATA/"+legacyAgentTokenFile)
+		}
+	}
+	return out
+}
+
+// warnLegacyAgentToken logs one warning when any of them is present.
+func warnLegacyAgentToken(log *slog.Logger, flagFile, env, data string) {
+	if src := legacyAgentTokenSources(flagFile, env, data); len(src) > 0 {
+		log.Warn("the shared agent token was removed in ServerDock " + version + ": " + strings.Join(src, ", ") + " is no longer used; remove the flag and the variable and delete the file (enroll each server instead: docs/guides/add-a-server.md)")
+	}
 }

@@ -645,12 +645,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 		}
 	}
 
-	// The agent token and the hub CA's private key.
-	agentTok, err := os.ReadFile(filepath.Join(data, "agent.token"))
-	if err != nil {
-		t.Fatalf("agent token: %v", err)
-	}
-	S.str("agent token", strings.TrimSpace(string(agentTok)))
+	// The hub CA's private key.
 	caPEM, err := os.ReadFile(filepath.Join(data, "pki", "ca.key"))
 	if err != nil {
 		t.Fatal(err)

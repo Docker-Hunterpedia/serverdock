@@ -84,7 +84,7 @@ func unitText(group string) string {
 const serverEnvTemplate = `# ServerDock server flags. Edit, then: sudo systemctl restart serverdock
 # One line, flags separated by spaces; values cannot contain spaces.
 # Examples: --panel-host panel.example.com   --bind-root /srv/serverdock
-# Never put secrets here (use --agent-token-file for the agent token).
+# Never put secrets here.
 SERVERDOCK_FLAGS=
 `
 

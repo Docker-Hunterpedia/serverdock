@@ -61,3 +61,7 @@ Settings › Servers shows it as **Connected**.
 | `this server is already enrolled … pass --force` | The server already has an identity; add `--force` only if you mean to replace it |
 | `the hub refused this server's certificate` | It was revoked, re-enrolled elsewhere, or expired: re-enroll |
 | `ServerDock is running; use Settings > Servers` | Use the panel, or stop the hub to use the console |
+
+## Moving off the shared agent token
+
+The shared agent token (`SD_AGENT_TOKEN`, `DATA/agent.token`, `--agent-token-file`) was removed. For each server that used it: add the same name here (Settings › Servers › Add server), run the printed command on that host, then restart the agent without the token. The order is free: a hub that already supports enrollment accepts both until you upgrade. The server's `--agent-token-file` flag is ignored for one release (one warning at start), and `serverdock doctor` lists a leftover flag, variable or file. An agent with no identity exits with code 78 and says to run `serverdock agent enroll`.

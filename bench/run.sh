@@ -193,8 +193,6 @@ CURL=curlimages/curl:8.15.0@sha256:4026b29997dc7c823b51c164b71e2b51e0fd95cce4601
 DBG_VOL=sdbench-debug
 SRV_VOL=sdbench-srv-data
 AGENT_VOL=sdbench-agent-data
-# A generated token: 32 random bytes as 43 base64url characters (the server refuses shorter).
-TOKEN=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
 
 # GET a path on the server's debug unix socket. The socket is 0600 inside a 0700
 # directory owned by uid 65532, so a helper container runs as the same uid on the
@@ -217,7 +215,7 @@ start_server_stack() { # -> sets SRV_HTTP (host:port of the server's HTTPS panel
   docker volume create --label sdbench=1 "$SRV_VOL" >/dev/null
   docker volume create --label sdbench=1 "$AGENT_VOL" >/dev/null
   docker run -d --label sdbench=1 --name sdbench-srv --network "$NET" --memory 1g --cpus 1 \
-    -e SD_AGENT_TOKEN="$TOKEN" -v "$DBG_VOL":/debug -v "$SRV_VOL":/data -p 127.0.0.1::443 "$IMAGE" \
+    -v "$DBG_VOL":/debug -v "$SRV_VOL":/data -p 127.0.0.1::443 "$IMAGE" \
     server --data /data --proxy=true --listen :80 \
     --debug-socket /debug/sd.sock --agent-listen :7443 --agent-san sdbench-srv >/dev/null
   SRV_HTTP=$(docker port sdbench-srv 443/tcp | head -n1) # the panel's HTTPS port; :80 only redirects

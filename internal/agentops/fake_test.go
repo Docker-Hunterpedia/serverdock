@@ -632,7 +632,7 @@ func attachAgentAs(t *testing.T, docker *dockerapi.Client, deps Deps, id string,
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := hub.New(ctx, "", deps.Log)
+	h := hub.New(ctx, deps.Log)
 	a, b := net.Pipe()
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = h.Attach(ctx, id, a, 0) })

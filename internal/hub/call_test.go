@@ -95,7 +95,7 @@ func newFakeAgent(t *testing.T, id string, serve func(f *fakeAgent, line []byte,
 func startFakeAgent(t *testing.T, id string, serve func(f *fakeAgent, line []byte, st *yamux.Stream), opts ...Option) *fakeAgent {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	h := New(ctx, "", quiet, append([]Option{withSpecFor(v1Specs)}, opts...)...)
+	h := New(ctx, quiet, append([]Option{withSpecFor(v1Specs)}, opts...)...)
 	a, b := net.Pipe()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = h.Attach(ctx, id, a, 0) }()
@@ -144,7 +144,7 @@ func TestHelloNegotiatesV1(t *testing.T) {
 	// A real agent over the in-memory pipe, the way runServer wires the local one.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, "", quiet, WithLocalVersion("9.9.9"))
+	h := New(ctx, quiet, WithLocalVersion("9.9.9"))
 	a, b := net.Pipe()
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = h.Attach(ctx, LocalID, a, 0) })
@@ -163,7 +163,7 @@ func TestHelloNegotiatesV1(t *testing.T) {
 	}
 	// And over a real remote session (RunClient serves remote mode).
 	e := newEnv(t)
-	startAgent(t, e.wsURL(), "remote1", newFakeLogs(), func(c *agent.ClientConfig) { c.Version = "r-1" })
+	e.startAgent(t, "remote1", newFakeLogs(), func(c *agent.ClientConfig) { c.Version = "r-1" })
 	rs := waitSession(t, e.hub, "remote1", 0)
 	<-rs.HelloDone()
 	if rs.Version() != 1 || rs.AgentVersion() != "r-1" {
@@ -472,7 +472,7 @@ func TestCallCancelledByContext(t *testing.T) {
 func TestProtocolViolationLoggedOncePerOpPerMinute(t *testing.T) {
 	var buf syncBuf
 	ctx, cancel := context.WithCancel(context.Background())
-	h := New(ctx, "", slogTo(&buf), withSpecFor(v1Specs))
+	h := New(ctx, slogTo(&buf), withSpecFor(v1Specs))
 	a, b := net.Pipe()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = h.Attach(ctx, "r", a, 0) }()
@@ -528,7 +528,7 @@ func lowHelloTimeout(d time.Duration) Option {
 // once, version string from the hub option.
 func TestLocalSessionIsNeverStuckAtV0(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	h := New(ctx, "", quiet, WithLocalVersion("L-1.0\x1b[31m"))
+	h := New(ctx, quiet, WithLocalVersion("L-1.0\x1b[31m"))
 	a, b := net.Pipe()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = h.Attach(ctx, LocalID, a, 0) }()

@@ -250,7 +250,7 @@ func TestAppSubnetFlagIsValidatedBeforeAnythingStarts(t *testing.T) {
 func TestLocalAgentServesTheStep3OpsAndARemoteAgentRefusesThem(t *testing.T) {
 	sock, _ := startFakeEngine(t, `[]`)
 	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock,
-		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}, AgentToken: testToken})
+		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}})
 	defer stop()
 
 	local := waitSession(t, addrs.hub, hub.LocalID)
@@ -269,12 +269,13 @@ func TestLocalAgentServesTheStep3OpsAndARemoteAgentRefusesThem(t *testing.T) {
 		t.Fatalf("local container_start with a short id: %v", err)
 	}
 
+	remoteCert := enrollAgent(t, addrs, "remote1")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = agent.RunClient(ctx, agent.ClientConfig{URL: "wss://" + addrs.Agent + "/agent/connect", CAFingerprint: addrs.CAFingerprint,
-			Token: testToken, ID: "remote1", Logs: noLogs{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+			Cert: remoteCert, ID: "remote1", Logs: noLogs{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	}()
 	defer func() { cancel(); <-done }()
 	remote := waitSession(t, addrs.hub, "remote1")
@@ -282,7 +283,11 @@ func TestLocalAgentServesTheStep3OpsAndARemoteAgentRefusesThem(t *testing.T) {
 		if sp.RemoteOK || sp.Name == agent.OpLogs {
 			continue
 		}
-		if _, err := remote.Call(context.Background(), sp.Name, struct{}{}, nil); !errors.Is(err, hub.ErrLocalOnly) && !errors.Is(err, hub.ErrUnknownOp) {
+		// An enrolled session passes an enrolled-scope op to the agent, and a remote agent
+		// process serves none of the local-only ones: "unknown op" from the agent is a refusal too.
+		_, err := remote.Call(context.Background(), sp.Name, struct{}{}, nil)
+		var oe *agent.OpError
+		if !errors.Is(err, hub.ErrLocalOnly) && !errors.Is(err, hub.ErrUnknownOp) && !(errors.As(err, &oe) && oe.Code == agent.CodeInvalid) {
 			t.Errorf("remote %s: %v, want it refused", sp.Name, err)
 		}
 	}
@@ -457,7 +462,7 @@ func TestReservedPortsAreOneListForTheAgentAndTheServiceActions(t *testing.T) {
 	sock, _ := startFakeEngine(t, `[]`)
 	agentAddr, listen, https := testbinFree(t), testbinFree(t), testbinFree(t)
 	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), DockerSocket: sock, Proxy: true,
-		Listen: listen, HTTPSListen: https, AgentListen: agentAddr, AgentSANs: []string{"127.0.0.1"}, AgentToken: testToken})
+		Listen: listen, HTTPSListen: https, AgentListen: agentAddr, AgentSANs: []string{"127.0.0.1"}})
 	defer stop()
 	local := waitSession(t, addrs.hub, hub.LocalID)
 	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))

@@ -23,7 +23,6 @@ type fakeReg struct{ ok atomic.Bool }
 func (f *fakeReg) Authenticate(_ context.Context, name, _, _ string) (string, bool, error) {
 	return name, f.ok.Load(), nil
 }
-func (f *fakeReg) Known(context.Context, string) (bool, error) { return false, nil }
 func (f *fakeReg) Enroll(context.Context, string, []byte, string) (servers.Enrolled, error) {
 	return servers.Enrolled{}, servers.ErrBadToken
 }
@@ -55,12 +54,12 @@ func newPipeEnv(t *testing.T, hk Hooks) *pipeEnv {
 	reg.ok.Store(true)
 	buf := &logBuf{}
 	log := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	e := &pipeEnv{h: New(ctx, "", log, WithRegistry(reg, nil), WithHooks(hk)), reg: reg, logs: buf, ctx: ctx, cancel: cancel}
+	e := &pipeEnv{h: New(ctx, log, WithRegistry(reg, nil), WithHooks(hk)), reg: reg, logs: buf, ctx: ctx, cancel: cancel}
 	t.Cleanup(cancel)
 	return e
 }
 
-// attach connects a fake agent over a pipe. serial "" is a shared-token session. It returns
+// attach connects a fake agent over a pipe. serial "" is a session with no certificate. It returns
 // the agent side's connection (closing it ends the session) and a channel closed when
 // attachAs has returned.
 func (e *pipeEnv) attach(t *testing.T, id, serial string) (agentConn net.Conn, returned <-chan struct{}) {
@@ -91,7 +90,7 @@ func waitUntil(t *testing.T, what string, f func() bool) {
 
 // TestSyncRunsOnlyAfterRecheckPasses: OnAttach and OnDetach are called for an enrolled session
 // that passed the re-check, after hello; never for a session the re-check closed, nor for a
-// shared-token session (it has no EnrolledOK ops to sync with).
+// session with no certificate.
 func TestSyncRunsOnlyAfterRecheckPasses(t *testing.T) {
 	var attached, detached atomic.Int32
 	var helloDoneAtAttach atomic.Bool
@@ -119,15 +118,16 @@ func TestSyncRunsOnlyAfterRecheckPasses(t *testing.T) {
 	if attached.Load() != 0 || detached.Load() != 0 {
 		t.Fatalf("hooks for a refused session: %d attach, %d detach", attached.Load(), detached.Load())
 	}
-	// A shared-token session: re-checked by name (not registered), no hooks.
+	// A session with no certificate: closed by the re-check, no hooks.
 	e.reg.ok.Store(true)
-	tokConn, tokRet := e.attach(t, "tok", "")
-	waitSession(t, e.h, "tok", 0)
-	time.Sleep(50 * time.Millisecond)
-	tokConn.Close()
-	<-tokRet
+	_, tokRet := e.attach(t, "tok", "")
+	select {
+	case <-tokRet:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a session with no certificate was not closed")
+	}
 	if attached.Load() != 0 || detached.Load() != 0 {
-		t.Fatalf("hooks for a token session: %d, %d", attached.Load(), detached.Load())
+		t.Fatalf("hooks for a session with no certificate: %d, %d", attached.Load(), detached.Load())
 	}
 	// An enrolled session that passes.
 	conn, ret2 := e.attach(t, "web1", "s1")

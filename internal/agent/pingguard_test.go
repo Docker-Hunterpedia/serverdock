@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 )
 
@@ -171,34 +172,24 @@ func TestAgentDoesNotFollowRedirects(t *testing.T) {
 	var hits atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		if r.Header.Get("Authorization") != "" {
-			t.Error("the token reached the redirect target")
-		}
 	}))
 	defer target.Close()
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL+"/steal", http.StatusTemporaryRedirect)
 	}))
 	defer hub.Close()
-	var buf lockedBuf
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = RunClient(ctx, ClientConfig{URL: "ws" + strings.TrimPrefix(hub.URL, "http") + ConnectPath, Token: "a-token-that-must-not-travel", ID: "a",
-			Log: slog.New(slog.NewTextHandler(&buf, nil)), Backoff: Backoff{Min: 10 * time.Millisecond, Max: 20 * time.Millisecond}})
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(buf.String(), "redirect") && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	// The handshake client of RunClient (a certificate needs wss, which a plain test server
+	// cannot speak, so the client is built without one): a redirect is refused, not followed.
+	cfg := ClientConfig{URL: "ws" + strings.TrimPrefix(hub.URL, "http") + ConnectPath}
+	hc, err := httpClient(&cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
-	cancel()
-	<-done
-	if !strings.Contains(buf.String(), "refusing to follow") {
-		t.Errorf("no refusal logged: %s", buf.String())
-	}
-	if strings.Contains(buf.String(), "a-token-that-must-not-travel") {
-		t.Error("token in the log")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err = websocket.Dial(ctx, cfg.URL, &websocket.DialOptions{HTTPClient: hc})
+	if err == nil || !strings.Contains(err.Error(), "refusing to follow") {
+		t.Errorf("no refusal: %v", err)
 	}
 	if hits.Load() != 0 {
 		t.Errorf("the redirect target was contacted %d times", hits.Load())

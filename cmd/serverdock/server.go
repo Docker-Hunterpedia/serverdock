@@ -96,12 +96,9 @@ type serverConfig struct {
 	AgentSANs   []string
 	// AgentMaxSessions caps remote agent sessions; 0 means hub.DefaultMaxSessions.
 	AgentMaxSessions int
-	// AgentToken is the shared agent token (--agent-token-file, or SD_AGENT_TOKEN
-	// with a warning), at least 43 characters. If empty and AgentListen is set, one
-	// is generated into DATA/agent.token. It is never logged.
-	AgentToken string
-	// AgentTokenFile is --agent-token-file: a file holding the agent token, owned by the
-	// running user with no group or other permission (plan 0009 D20).
+	// AgentTokenFile is --agent-token-file. The shared agent token was removed (plan 0031
+	// D13): the flag is accepted and ignored for one release so an existing unit still starts,
+	// with one warning. The file is never opened.
 	AgentTokenFile string
 	// DockerSocket is used by the in-process local agent for its Docker ops.
 	DockerSocket string
@@ -213,7 +210,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
-	fs.StringVar(&c.AgentTokenFile, "agent-token-file", "", "a file that holds the agent token (43 or more base64url characters), owned by the user ServerDock runs as with no group or other permission; the unit uses this instead of the SD_AGENT_TOKEN environment variable")
+	fs.StringVar(&c.AgentTokenFile, "agent-token-file", "", "no longer used: the shared agent token was removed; enroll each server instead (docs/guides/add-a-server.md). The flag is ignored and will be removed in a later release")
 	fs.StringVar(&c.ReleaseBaseURL, "release-base-url", "", "where the self-update and the daily update check download signed releases (an https URL laid out like GitHub's releases; http only for localhost). Default: GitHub")
 	fs.BoolVar(&c.PanelKeepIP, "panel-keep-ip", false, "keep the panel working on the IP address: no redirect to the panel domain and no refused sign-in there, even when the domain has a trusted certificate (break-glass; the change is audited at start)")
 	fs.Usage = func() { printUsage(fs, stderr) }
@@ -290,10 +287,6 @@ func serverMain(args []string, stderr io.Writer) int {
 		return exitConfig
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if cfg.AgentToken, err = resolveAgentToken(cfg.AgentTokenFile, os.Getenv("SD_AGENT_TOKEN"), os.Geteuid(), func(m string) { log.Warn(m) }); err != nil {
-		fmt.Fprintln(stderr, "serverdock server:", err)
-		return exitConfig
-	}
 	cfg.supervised = checks.Supervised(os.Getenv)
 	if cfg.notify, err = sdnotify.FromEnv(); err != nil {
 		log.Warn("the service manager's notification socket is not usable; READY is not sent", "err", err.Error())
@@ -328,11 +321,12 @@ type serverAddrs struct {
 
 	// hub is the live hub, for tests that call ops on the local session; reg,
 	// routes and booter are the registry and the app side, for the same reason.
-	hub    *hub.Hub
-	reg    *actions.Registry
-	routes *deploy.Routes
-	booter *deploy.Booter
-	rec    *deploy.Reconciler
+	hub     *hub.Hub
+	servers *servers.Registry // the enrolled-server registry, for tests that enroll an agent
+	reg     *actions.Registry
+	routes  *deploy.Routes
+	booter  *deploy.Booter
+	rec     *deploy.Reconciler
 	// sched, jobStore and db are the job scheduler (the real one, wired to the
 	// registry), its store and the database, for the tests of that wiring.
 	sched    *jobs.Scheduler
@@ -394,11 +388,6 @@ func (c serverConfig) validate() error {
 	}
 	if _, err := validateBaseURL(c.ReleaseBaseURL); err != nil {
 		return fmt.Errorf("--release-base-url: %w", err)
-	}
-	if c.AgentToken != "" {
-		if err := hub.ValidateToken(c.AgentToken); err != nil {
-			return fmt.Errorf("SD_AGENT_TOKEN: %w", err)
-		}
 	}
 	return nil
 }
@@ -551,17 +540,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// details. It is never shown on an unauthenticated page.
 		log.Info("panel certificate", "sha256", panel.Fingerprint, "expires", panel.NotAfter.UTC().Format(time.DateOnly), "file", panel.CertFile)
 	}
-	token := cfg.AgentToken
+	warnLegacyAgentToken(log, cfg.AgentTokenFile, os.Getenv("SD_AGENT_TOKEN"), cfg.Data)
 	var mgr *pki.Manager
 	if cfg.AgentListen != "" {
-		if token == "" {
-			var path string
-			var err error
-			if token, path, err = hub.LoadOrCreateToken(cfg.Data); err != nil {
-				return refuseUnlessIO(err)
-			}
-			log.Info("agent token is in a file (the token is not logged)", "path", path)
-		}
 		var err error
 		pkiDir := filepath.Join(cfg.Data, "pki")
 		if !pki.HasCA(pkiDir) {
@@ -694,7 +675,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 		},
 	}))
-	h := hub.New(cpCtx, token, log, hubOpts...)
+	h := hub.New(cpCtx, log, hubOpts...)
 	lim := api.NewLimits(nil)
 	docker := dockerapi.New(cfg.DockerSocket)
 	defer docker.Close()
@@ -1136,7 +1117,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if cfg.Proxy {
 		addrs.Listen, addrs.HTTPS = cfg.Listen, cfg.HTTPSListen
 	}
-	addrs.hub, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, reg, routes, booter, rec
+	addrs.hub, addrs.servers, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, serverReg, reg, routes, booter, rec
 	addrs.sched, addrs.jobStore, addrs.db = sched, jobStore, st
 	// The scheduler runs from here; its gate is closed until the boot succeeds.
 	// It stops BEFORE the local agent (below): a deploy that is cancelled by the

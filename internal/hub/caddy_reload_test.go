@@ -3,11 +3,12 @@ package hub
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 )
 
@@ -19,12 +20,13 @@ import (
 // flowing, and a new stream works after it. (Before ADR 0009 the route sat
 // behind Caddy and a reload dropped agents after stream_close_delay.)
 func TestAgentStaysConnectedAcrossCaddyReload(t *testing.T) {
-	e := newEnv(t) // plain control plane: the upstream Caddy proxies to
-	te := newTLSEnv(t)
+	cp := httptest.NewServer(http.NotFoundHandler()) // plain control plane: the upstream Caddy proxies to
+	defer cp.Close()
+	te := newEnv(t)
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close()
-	cfg := proxy.Config{DataDir: t.TempDir(), Listen: addr, Upstream: strings.TrimPrefix(e.srv.URL, "http://")}
+	cfg := proxy.Config{DataDir: t.TempDir(), Listen: addr, Upstream: strings.TrimPrefix(cp.URL, "http://")}
 	if err := proxy.Load(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +40,7 @@ func TestAgentStaysConnectedAcrossCaddyReload(t *testing.T) {
 	defer stopProxy()
 
 	logs := newFakeLogs()
-	stopAgent := startAgent(t, te.url, "viaTLS", logs, func(c *agent.ClientConfig) { c.CAFingerprint = te.fp })
+	stopAgent := te.startAgent(t, "viaTLS", logs, nil)
 	defer stopAgent()
 	s1 := waitSession(t, te.hub, "viaTLS", 0)
 

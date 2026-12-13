@@ -117,7 +117,7 @@ func TestAdminResetClearsExactlyTheAdminState(t *testing.T) {
 	a := seedAdmin(t)
 	stale := filepath.Join(a.data, "setup-token") // a leftover from before the reset
 	os.WriteFile(stale, []byte("stale\n"), 0o600)
-	keep := []string{"pki/ca.key", "pki/ca.crt", "pki/hub.pem", "agent.token", "keys/master.key"}
+	keep := []string{"pki/ca.key", "pki/ca.crt", "pki/hub.pem", "keys/master.key"}
 	before := fileSums(t, a.data, keep...)
 	if dbCount(t, a.data, `SELECT count(*) FROM sessions`) != 1 || dbCount(t, a.data, `SELECT count(*) FROM recovery_codes`) != 10 {
 		t.Fatal("the fixture is not what the test expects")
@@ -162,7 +162,7 @@ func TestAdminResetClearsExactlyTheAdminState(t *testing.T) {
 	if recorded != kb.KeyID() {
 		t.Errorf("recorded key id %q, want %q", recorded, kb.KeyID())
 	}
-	// Kept: the user row and its id (and name), the revoked tokens, the keys, the CA, the leaf, the agent token.
+	// Kept: the user row and its id (and name), the revoked tokens, the keys, the CA, the leaf.
 	if dbCount(t, a.data, `SELECT count(*) FROM users WHERE id = ? AND username = 'admin'`, a.userID) != 1 {
 		t.Error("the user row or its id changed")
 	}

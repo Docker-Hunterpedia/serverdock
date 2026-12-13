@@ -136,7 +136,7 @@ func TestIntegrationTwentyReloadsUnderLoadCauseNoNon2xx(t *testing.T) {
 		t.Fatal(err)
 	}
 	actx, acancel := context.WithCancel(context.Background())
-	h := hub.New(actx, "", quiet)
+	h := hub.New(actx, quiet)
 	pa, pb := net.Pipe()
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = h.Attach(actx, hub.LocalID, pa, 0) })

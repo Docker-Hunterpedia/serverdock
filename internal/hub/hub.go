@@ -4,8 +4,6 @@ package hub
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,8 +25,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
-
-var agentIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // LocalID is the id of the in-process local agent. Remote agents may not use
 // it (or any case variant), so they cannot replace or impersonate the local agent.
@@ -50,7 +45,7 @@ const (
 	// it holds because an agent-opened stream ends the session (see docs/security.md row 8).
 	MaxRemoteStreams = 8
 	// AuthFailuresPerMinute and AuthFailureBurst shape the per-IP limiter on
-	// failed token checks.
+	// failed credential checks.
 	AuthFailuresPerMinute = 5
 	AuthFailureBurst      = 10
 )
@@ -60,18 +55,14 @@ var ErrTooManyStreams = errors.New("hub: too many open streams to this agent")
 
 // Hub tracks connected agents.
 type Hub struct {
-	ctx       context.Context
-	tokenHash [sha256.Size]byte
-	hasToken  bool
-	log       *slog.Logger
+	ctx context.Context
+	log *slog.Logger
 
 	maxSessions  int
 	localVersion string
 	specFor      func(string) (agent.OpSpec, bool)
 
-	// compare checks a presented token; replaced by tests to count calls.
-	compare  func(tok string) bool
-	fails    *limits.Keyed // failed token checks per client IP
+	fails    *limits.Keyed // failed credential checks per client IP
 	failLogs *limits.Keyed // one auth-failure log line per IP per minute
 	// protoLogs: one protocol-violation line per op name per minute.
 	protoLogs *limits.Keyed
@@ -138,8 +129,8 @@ func WithMaxSessions(n int) Option { return func(h *Hub) { h.maxSessions = n } }
 
 // New creates a hub. ctx is the server's lifetime context: cancelling it closes
 // every session, including hijacked WebSocket connections that http.Server
-// shutdown cannot close. An empty token disables remote connections.
-func New(ctx context.Context, token string, log *slog.Logger, opts ...Option) *Hub {
+// shutdown cannot close. Without WithRegistry remote connections are disabled.
+func New(ctx context.Context, log *slog.Logger, opts ...Option) *Hub {
 	h := &Hub{
 		ctx: ctx, log: log, sessions: map[string]*Session{}, slots: map[string]int{},
 		maxSessions: DefaultMaxSessions, specFor: agent.SpecFor,
@@ -148,13 +139,6 @@ func New(ctx context.Context, token string, log *slog.Logger, opts ...Option) *H
 		fails:     limits.NewKeyed(AuthFailuresPerMinute, AuthFailureBurst, limits.MaxKeys, nil),
 		failLogs:  limits.NewKeyed(1, 1, limits.MaxKeys, nil),
 		protoLogs: limits.NewKeyed(1, 1, limits.MaxKeys, nil),
-	}
-	if token != "" {
-		h.tokenHash, h.hasToken = sha256.Sum256([]byte(token)), true
-	}
-	h.compare = func(tok string) bool {
-		got := sha256.Sum256([]byte(tok))
-		return subtle.ConstantTimeCompare(got[:], h.tokenHash[:]) == 1
 	}
 	for _, o := range opts {
 		o(h)
@@ -185,8 +169,8 @@ type Session struct {
 	helloDone chan struct{} // closed when the handshake has finished (either way)
 	helloOnce sync.Once
 
-	// cred is the certificate a session authenticated with (zero for the shared token
-	// and the local agent); recheck, when set, asks the registry again before every op.
+	// cred is the certificate a session authenticated with (zero for the local agent
+	// and in-process test sessions); recheck, when set, asks the registry again before every op.
 	cred    credential
 	recheck func(context.Context) error
 
@@ -281,8 +265,8 @@ func (s *Session) EndSync() { s.syncing.Store(false) }
 // Closed is closed when the session's connection has ended.
 func (s *Session) Closed() <-chan struct{} { return s.ys.CloseChan() }
 
-// Serial is the certificate serial the session authenticated with ("" for the shared
-// token and the local agent).
+// Serial is the certificate serial the session authenticated with ("" for the local
+// agent).
 func (s *Session) Serial() string { return s.cred.serial }
 
 // Replaced reports whether s is no longer the hub's current session for its name.
@@ -309,20 +293,9 @@ type Info struct {
 	Seq   uint64    `json:"seq"`
 	Since time.Time `json:"since"`
 	// Serial is the certificate serial of an enrolled server's session ("" for the
-	// shared token), so a list can show "connected" only for the current certificate.
+	// local agent), so a list can show "connected" only for the current certificate.
 	Serial       string `json:"serial,omitempty"`
 	AgentVersion string `json:"agent_version,omitempty"`
-}
-
-func (h *Hub) authorized(r *http.Request) bool {
-	if !h.hasToken {
-		return false
-	}
-	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok {
-		return false
-	}
-	return h.compare(tok)
 }
 
 // reserve claims a session slot for id. Reconnecting under an id that already
@@ -348,12 +321,22 @@ func (h *Hub) release(id string) {
 	}
 }
 
+// tokenRemovedText is the answer to a connection with no client certificate.
+func tokenRemovedText(version string) string {
+	if version == "" {
+		version = "this release"
+	}
+	return "the shared agent token was removed in ServerDock " + version + ": enroll this server (docs/guides/add-a-server.md)"
+}
+
 // ServeHTTP handles GET /agent/connect. The handler blocks for the whole
 // session; its context derives from the hub's lifetime context.
 //
 // Order of checks (each refuses before the next, more expensive, step):
 //  1. the per-IP auth-failure limiter (429): a limited IP never reaches the compare;
-//  2. the bearer-token compare, constant time (401, counted as a failure);
+//  2. the client certificate and the registry (401, counted as a failure); a connection with
+//     no client certificate is answered 401 with the removal text of the shared agent token,
+//     and counted too;
 //  3. the session cap (503);
 //  4. websocket.Accept, the only step that upgrades the connection.
 //
@@ -370,8 +353,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var cred credential
 	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
 		// An enrolled server (plan 0028 D5): its name comes from the certificate, never
-		// from ?id=, and the registry must hold exactly this certificate. This path does
-		// not depend on the shared token.
+		// from the request, and the registry must hold exactly this certificate.
 		ident, err := h.authCert(r.Context(), r.TLS.PeerCertificates)
 		switch {
 		case errors.Is(err, ErrRegistryUnavailable):
@@ -394,34 +376,14 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		id, cred = ident.Name, credential{serial: ident.Serial, sha: ident.SHA256}
 	} else {
-		if !h.hasToken {
-			if h.reg == nil {
-				http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
-			} else {
-				http.Error(w, "this hub accepts only enrolled servers (connect with the server's certificate)", http.StatusUnauthorized)
-			}
+		if h.reg == nil {
+			http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
 			return
 		}
-		if !h.authorized(r) {
-			h.refuse(w, ip, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		id = r.URL.Query().Get("id")
-		if !agentIDRe.MatchString(id) || reservedID(id) {
-			http.Error(w, "bad agent id", http.StatusBadRequest)
-			return
-		}
-		// The shared token never speaks for a registered name, in any case or state
-		// (security open item #3).
-		if err := h.tokenNameFree(r.Context(), id); err != nil {
-			if errors.Is(err, ErrRegistryUnavailable) {
-				w.Header().Set("Retry-After", "30")
-				http.Error(w, err.Error(), http.StatusServiceUnavailable)
-				return
-			}
-			http.Error(w, err.Error(), http.StatusForbidden)
-			return
-		}
+		// The shared agent token was removed (plan 0031 D13): say so, and count it, so a
+		// stale agent behind this address does not retry in a tight loop.
+		h.refuse(w, ip, http.StatusUnauthorized, tokenRemovedText(h.localVersion))
+		return
 	}
 	if !h.reserve(id) {
 		w.Header().Set("Retry-After", "30")
@@ -448,14 +410,14 @@ func (h *Hub) Attach(ctx context.Context, id string, conn net.Conn, keepAlive ti
 	return h.attach(ctx, id, "in-process", conn, keepAlive)
 }
 
-// attach is Attach plus the peer's limiting key (an IP, never a token), used
+// attach is Attach plus the peer's limiting key (an IP, never a credential), used
 // only in log lines.
 func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keepAlive time.Duration) error {
 	return h.attachAs(ctx, id, remote, conn, keepAlive, credential{})
 }
 
-// attachAs is attach for a session with a known credential (a certificate, or the
-// shared token when cred is zero).
+// attachAs is attach for a session with a known credential (a certificate; zero for the
+// local agent and in-process test sessions).
 func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, keepAlive time.Duration, cred credential) error {
 	ys, err := yamux.Client(agent.GuardPings(conn), agent.YamuxConfig(keepAlive))
 	if err != nil {
@@ -482,7 +444,7 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 		old.ys.Close()
 	}
 	// The registry is read again now that the session is visible: a revoke (or a
-	// servers add for a token session's name) that ran between the check in ServeHTTP
+	// re-enrollment) that ran between the check in ServeHTTP
 	// and here found nothing to disconnect, so it is caught here instead.
 	passed := true
 	if s.recheck != nil {
@@ -773,7 +735,7 @@ func (s *Session) openStream(name string, useSlot bool) (*stream, error) {
 		}
 	}
 	// An EnrolledOK op needs a session that authenticated with a registry-held
-	// certificate (plan 0031 D2); a shared-token session never gets one. This follows
+	// certificate (plan 0031 D2); a session with no certificate never gets one. This follows
 	// the re-check above, so the registry has just confirmed that certificate.
 	if !spec.RemoteOK && s.ID != LocalID && s.cred.serial == "" {
 		return nil, ErrLocalOnly

@@ -4,6 +4,14 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Breaking changes
+- **The shared agent token is removed (plan 0031, D13).** `SD_AGENT_TOKEN`, `DATA/agent.token` and the agent's `--agent-token-file` no longer work. The hub answers any agent connection without a client certificate with 401 "the shared agent token was removed in ServerDock <version>: enroll this server" (counted on the failure limiter). An agent with no `DATA/identity` exits 78: "this server is not enrolled: run serverdock agent enroll".
+- **To migrate:** for each server that used the token, add its name under Settings › Servers › Add server, run the printed command on that host, then restart the agent without the token. An M10a hub accepts both, so the order is free. The server's `--agent-token-file` flag is still accepted and ignored for one release, with one warning at start; delete the flag and the file. `serverdock doctor` lists a leftover flag, `SD_AGENT_TOKEN` line or `agent.token` file. An old agent unit that passes `--agent-token-file` to the agent fails to start (exit 2): remove the flag.
+- `--agent-token-file` on the server and `serverdock doctor --bundle` still leave `agent.token` out.
+
+### Remote proxy
+- `serverdock agent --proxy` runs the proxy on an enrolled server (`--http-listen`, `--https-listen`; defaults `:80` and `:443`), replacing the preview flags `--proxy-listen` and `--proxy-upstream`. The routes are kept in `DATA/proxy-state.json` and applied again at start, before the agent connects. The agent's memory limit is 80 MiB with `--proxy` and 20 MiB without. On a remote server the ACME directory must be Let's Encrypt (production or staging) or ZeroSSL.
+
 ### Server updates from the panel (plan 0030, ADR 0028)
 - **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.
 - Root does the work in three static systemd units behind dormant path units (no idle cost). `sudo serverdock upgrade` installs the new units; opt out with `--no-host-updates` or `sudo serverdock host-updates disable`. Uninstall removes the units and keeps `/var/lib/serverdock-host/updates/`.

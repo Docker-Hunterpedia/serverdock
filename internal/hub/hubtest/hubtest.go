@@ -55,7 +55,7 @@ func New(t testing.TB, opts ...hub.Option) *Env {
 	}
 	reg := &servers.Registry{DB: st, Signer: mgr}
 	e := &Env{Reg: reg, DB: st, PKI: mgr, FP: mgr.CAFingerprint(), data: map[string]string{}}
-	e.Hub = hub.New(ctx, "", Quiet, append([]hub.Option{hub.WithRegistry(reg, mgr)}, opts...)...)
+	e.Hub = hub.New(ctx, Quiet, append([]hub.Option{hub.WithRegistry(reg, mgr)}, opts...)...)
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -84,7 +84,6 @@ func TestFileModesAfterFirstRun(t *testing.T) {
 		"run":                   0o700,
 		"run/cp.sock":           0o600 | fs.ModeSocket,
 		"setup-token":           0o600,
-		"agent.token":           0o600,
 		"serverdock.db":         0o600,
 		"serverdock.lock":       0o600,
 	}

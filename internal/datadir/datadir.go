@@ -76,6 +76,8 @@ func check(dir string, st fs.FileInfo, euid int) error {
 // the logs hold sensitive container output (plan 0004 step 11; files 0600, 0700
 // directories), but they are not ServerDock's secrets, and the support bundle of
 // plan 0009 must exclude them by name.
+// "agent.token" is the shared agent token of earlier releases (removed in plan 0031 D13); the
+// file may still exist after an upgrade, and it stays a secret until it is deleted.
 func SecretPaths() []string {
 	return []string{"keys/", "pki/", "caddy/", "setup-token", "agent.token", "backups/"}
 }

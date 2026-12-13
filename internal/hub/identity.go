@@ -35,8 +35,7 @@ const (
 )
 
 // ErrRevoked is returned for an op on a session whose registration no longer
-// holds (revoked, re-enrolled, or a shared-token session for a name that is now
-// registered); the session is closed.
+// holds (revoked or re-enrolled); the session is closed.
 var ErrRevoked = errors.New("hub: this server's registration changed (revoked or re-enrolled); the session was closed")
 
 // ErrRegistryUnavailable is returned when the server registry could not be read
@@ -51,12 +50,11 @@ var errNotRegistered = errors.New("this certificate is revoked or was replaced: 
 // Registry is what the hub needs from internal/servers.
 type Registry interface {
 	Authenticate(ctx context.Context, name, serial, sha string) (string, bool, error)
-	Known(ctx context.Context, name string) (bool, error)
 	Enroll(ctx context.Context, token string, csrDER []byte, from string) (servers.Enrolled, error)
 }
 
 // credential is how a remote session authenticated: a certificate (serial and
-// fingerprint), or the shared token (zero).
+// fingerprint); zero for the local agent and in-process test sessions.
 type credential struct{ serial, sha string }
 
 // key is the session and slot map key: names are one server in any case.
@@ -97,25 +95,6 @@ func (h *Hub) authCert(ctx context.Context, chain []*x509.Certificate) (pki.Agen
 	return ident, nil
 }
 
-// tokenNameFree refuses the shared token for a name the registry knows, or one
-// held by a certificate session (in any case).
-func (h *Hub) tokenNameFree(ctx context.Context, id string) error {
-	if s, ok := h.Get(id); ok && s.cred.serial != "" {
-		return errors.New("this name belongs to an enrolled server")
-	}
-	if h.reg == nil {
-		return nil
-	}
-	known, err := h.reg.Known(ctx, id)
-	if err != nil {
-		return ErrRegistryUnavailable
-	}
-	if known {
-		return errors.New("this name belongs to an enrolled server: it must connect with its certificate")
-	}
-	return nil
-}
-
 // stillValid re-reads the registry for a remote session.
 func (h *Hub) stillValid(ctx context.Context, s *Session) error {
 	if s.cred.serial != "" {
@@ -128,14 +107,8 @@ func (h *Hub) stillValid(ctx context.Context, s *Session) error {
 		}
 		return nil
 	}
-	known, err := h.reg.Known(ctx, s.ID)
-	if err != nil {
-		return ErrRegistryUnavailable
-	}
-	if known {
-		return errors.New("the name is now a registered server")
-	}
-	return nil
+	// A remote session with no certificate cannot be vouched for: close it.
+	return errors.New("no certificate")
 }
 
 // Disconnect closes the session of name (any case), if there is one. It reports

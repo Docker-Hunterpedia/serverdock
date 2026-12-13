@@ -28,10 +28,9 @@ type ClientConfig struct {
 	URL string
 	// CAFingerprint is "sha256:<hex>" of the hub CA; required for wss.
 	CAFingerprint string
-	// Token is the shared Phase 1 token. It is never logged. Empty when Cert is set.
-	Token string
 	// Cert is the enrolled server's client certificate (plan 0028): sent in the TLS
-	// handshake instead of a token. The hub reads the name from it.
+	// handshake. The hub reads the name from it. It is required: the shared agent token
+	// was removed (plan 0031 D13).
 	Cert *tls.Certificate
 	// Reload, when set with Cert, reads the identity from disk again before each
 	// dial, so an `agent enroll --force` on this server takes effect without a
@@ -40,12 +39,11 @@ type ClientConfig struct {
 	// CertRefusedWait is how long to wait after the hub refused this server's
 	// certificate (revoked or replaced): retrying sooner cannot help.
 	CertRefusedWait time.Duration
-	// ID names this agent; sent as ?id=.
+	// ID names this agent in log lines; with Reload it must match the certificate's name.
 	ID   string
 	Logs LogSource
 	// Ops are the handlers of the EnrolledOK ops this agent serves (plan 0031 D2).
-	// They are served only with Cert set (ModeEnrolled); a token session never
-	// serves them, whatever is passed here.
+	// They are served only with Cert set (ModeEnrolled).
 	Ops map[string]Handler
 	// Version is the agent build version reported by `hello`.
 	Version string
@@ -152,6 +150,9 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	if cfg.Cert == nil {
+		return errors.New("this server is not enrolled: run serverdock agent enroll")
+	}
 	cfg.defaults()
 	cfg.cert = new(atomic.Pointer[tls.Certificate])
 	if cfg.Cert != nil {
@@ -204,21 +205,10 @@ func errString(err error) string {
 func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err error) {
 	// The dial context only bounds the handshake.
 	dctx, dcancel := context.WithTimeout(ctx, cfg.DialTimeout)
-	u, _ := url.Parse(cfg.URL)
-	q := u.Query()
-	q.Set("id", cfg.ID)
-	u.RawQuery = q.Encode()
-	hdr := http.Header{}
-	if cfg.Cert == nil {
-		hdr.Set("Authorization", "Bearer "+cfg.Token)
-	}
-	c, resp, err := websocket.Dial(dctx, u.String(), &websocket.DialOptions{
-		HTTPClient: cfg.httpClient,
-		HTTPHeader: hdr,
-	})
+	c, resp, err := websocket.Dial(dctx, cfg.URL, &websocket.DialOptions{HTTPClient: cfg.httpClient})
 	dcancel()
 	if err != nil {
-		return time.Time{}, redact(explainDialError(err, resp, cfg.Cert != nil), cfg.Token)
+		return time.Time{}, explainDialError(err, resp, cfg.Cert != nil)
 	}
 	defer c.CloseNow()
 	connectedAt = cfg.Now()
@@ -269,10 +259,10 @@ func httpClient(cfg *ClientConfig) (*http.Client, error) {
 	}
 	return &http.Client{
 		Transport: tr,
-		// The bearer token must go only where the operator pointed the agent: a
+		// The certificate must go only where the operator pointed the agent: a
 		// redirect (even from a hub with a valid certificate) is refused.
 		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("the hub answered with a redirect; refusing to follow it with the agent token")
+			return errors.New("the hub answered with a redirect; refusing to follow it")
 		},
 	}, nil
 }
@@ -288,9 +278,9 @@ func explainDialError(err error, resp *http.Response, enrolled bool) error {
 	case resp != nil && resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("the hub refused this agent id (403: %s)", hubReason(resp))
 	case resp != nil && resp.StatusCode == http.StatusUnauthorized:
-		return errors.New("the hub rejected the agent token (401): check SD_AGENT_TOKEN")
+		return fmt.Errorf("the hub refused this connection (401: %s)", hubReason(resp))
 	case resp != nil && resp.StatusCode == http.StatusTooManyRequests:
-		return errors.New("the hub is rate limiting this address (429): too many failed attempts; check SD_AGENT_TOKEN")
+		return errors.New("the hub is rate limiting this address (429): too many failed attempts")
 	case resp != nil && resp.StatusCode == http.StatusServiceUnavailable:
 		return errors.New("the hub refused the connection (503): it is at its agent session limit or has remote agents disabled")
 	case errors.Is(err, pki.ErrVerify):
@@ -299,6 +289,7 @@ func explainDialError(err error, resp *http.Response, enrolled bool) error {
 	return err
 }
 
+// redact removes a secret (the enrollment token) from an error's text.
 func redact(err error, token string) error {
 	if token == "" || err == nil || !strings.Contains(err.Error(), token) {
 		return err // nothing to hide: keep the error chain (errors.Is still works)

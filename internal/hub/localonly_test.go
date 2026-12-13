@@ -26,7 +26,7 @@ func testSpecs(name string) (agent.OpSpec, bool) {
 func TestLocalOnlyOpRefusedOnRemoteAllowedOnLocal(t *testing.T) {
 	e := newEnv(t, withSpecFor(testSpecs))
 
-	startAgent(t, e.wsURL(), "remote1", newFakeLogs(), nil)
+	e.startAgent(t, "remote1", newFakeLogs(), nil)
 	remote := waitSession(t, e.hub, "remote1", 0)
 
 	if st, err := remote.open("test-write-op"); !errors.Is(err, ErrLocalOnly) || st != nil {
@@ -53,7 +53,7 @@ func TestLocalOnlyOpRefusedOnRemoteAllowedOnLocal(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, "", quiet, withSpecFor(testSpecs))
+	h := New(ctx, quiet, withSpecFor(testSpecs))
 	a, b := net.Pipe()
 	go func() { _ = h.Attach(ctx, LocalID, a, 0) }()
 	go func() { _ = agent.Serve(ctx, b, agent.Config{Logs: newFakeLogs()}, 0, quiet) }()

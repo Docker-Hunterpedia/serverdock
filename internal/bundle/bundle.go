@@ -44,7 +44,9 @@ const (
 	ListMaxDepth   = 3
 )
 
-// Excluded names what the bundle never holds, for the README inside it.
+// Excluded names what the bundle never holds, for the README inside it. "agent.token" is a
+// file of earlier releases (the shared agent token was removed, plan 0031 D13): it stays
+// excluded while it may still exist.
 var Excluded = []string{
 	"keys/", "pki/", "caddy/", "setup-token", "agent.token", "backups/",
 	"deploy-logs/ (contents)", "lifecycle.json", "the database file", "the contents of any file under DATA",

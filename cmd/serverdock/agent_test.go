@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"io"
+	"crypto/tls"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,7 +34,6 @@ func TestParseAgentFlags(t *testing.T) {
 	bad := [][]string{
 		{},
 		{"--server", "http://x/", "--id", "a"},
-		{"--server", "ws://127.0.0.1/agent/connect"},
 		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--http-listen", ":8080"},                                   // listen flags need --proxy
 		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--proxy", "--http-listen", ":80", "--https-listen", ":80"}, // same address
 		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--proxy", "--https-listen", "nowhere"},
@@ -51,31 +50,64 @@ func TestParseAgentFlags(t *testing.T) {
 	}
 }
 
-func TestAgentRequiresToken(t *testing.T) {
-	t.Setenv("SD_AGENT_TOKEN", "")
+// enrolledAgentData enrolls an agent named name against a real hub and returns its data
+// directory and certificate, and the hub environment (whose CA the agent pins).
+func enrolledAgentData(t *testing.T, name string) (data string, cert *tls.Certificate, env *hubtest.Env) {
+	t.Helper()
+	env = hubtest.New(t)
+	add, err := env.Reg.Add(context.Background(), name, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = t.TempDir()
+	if _, err := agent.Enroll(context.Background(), agent.EnrollConfig{URL: env.URL, CAFingerprint: env.FP, Token: add.Token, Data: data, Euid: os.Geteuid()}); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err = agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data, cert, env
+}
+
+// TestAgentWithoutIdentityExits78: an agent with no DATA/identity says how to enroll and
+// exits with the configuration code (a restart cannot fix it), whatever else it was given:
+// the shared token, SD_AGENT_TOKEN and --id no longer make a connection (plan 0031 D13).
+func TestAgentWithoutIdentityExits78(t *testing.T) {
+	t.Setenv("SD_AGENT_TOKEN", "an-old-token-that-must-not-matter-1234567890")
+	for _, args := range [][]string{
+		{"--server", "ws://127.0.0.1:1/agent/connect", "--data", t.TempDir()},
+		{"--server", "ws://127.0.0.1:1/agent/connect", "--id", "a", "--data", t.TempDir()},
+		{"--server", "ws://127.0.0.1:1/agent/connect", "--id", "a", "--data", t.TempDir(), "--proxy"},
+	} {
+		var errb bytes.Buffer
+		code := agentMain(args, &errb)
+		if code != exitConfig || exitConfig != 78 {
+			t.Fatalf("%v: code %d %q", args, code, errb.String())
+		}
+		for _, want := range []string{"this server is not enrolled", "serverdock agent enroll", "the shared token was removed in " + version} {
+			if !strings.Contains(errb.String(), want) {
+				t.Errorf("%v: the message lacks %q: %s", args, want, errb.String())
+			}
+		}
+		if strings.Contains(errb.String(), "an-old-token") {
+			t.Error("the token was echoed")
+		}
+	}
+	// The agent's own token flag is gone.
 	var errb bytes.Buffer
-	if code := agentMain([]string{"--server", "ws://127.0.0.1:1/agent/connect", "--id", "a"}, &errb); code != 2 || !strings.Contains(errb.String(), "SD_AGENT_TOKEN") {
-		t.Fatalf("code %d %q", code, errb.String())
+	if code := agentMain([]string{"--server", "ws://127.0.0.1:1/agent/connect", "--agent-token-file", "/x"}, &errb); code != 2 {
+		t.Errorf("--agent-token-file: code %d", code)
 	}
 }
 
-func TestAgentRefusesWeakToken(t *testing.T) {
-	t.Setenv("SD_AGENT_TOKEN", "too-short-to-be-safe")
-	var errb bytes.Buffer
-	if code := agentMain([]string{"--server", "ws://127.0.0.1:1/agent/connect", "--id", "a"}, &errb); code != 2 || !strings.Contains(errb.String(), "too short") {
-		t.Fatalf("code %d %q", code, errb.String())
-	}
-	if strings.Contains(errb.String(), "too-short-to-be-safe") {
-		t.Error("token echoed")
-	}
-}
-
-func TestRunAgentStopsOnCancelAndNeverLogsToken(t *testing.T) {
+func TestRunAgentStopsOnCancelAndLogsNoSecret(t *testing.T) {
+	data, cert, env := enrolledAgentData(t, "web1")
 	var logs bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runAgent(ctx, agentConfig{Server: "ws://127.0.0.1:1/agent/connect", ID: "a", Token: "SUPER-SECRET-TOKEN", DockerSocket: "/nonexistent", Data: t.TempDir()},
+		done <- runAgent(ctx, agentConfig{Server: "wss://127.0.0.1:1/agent/connect", CAFingerprint: env.FP, ID: "web1", Cert: cert, DockerSocket: "/nonexistent", Data: data},
 			slog.New(slog.NewTextHandler(&logs, nil)))
 	}()
 	time.Sleep(300 * time.Millisecond) // at least one failed dial gets logged
@@ -88,13 +120,9 @@ func TestRunAgentStopsOnCancelAndNeverLogsToken(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("runAgent did not stop")
 	}
-	if strings.Contains(logs.String(), "SUPER-SECRET-TOKEN") {
-		t.Fatalf("token leaked into logs: %s", logs.String())
+	if strings.Contains(logs.String(), "PRIVATE KEY") {
+		t.Fatalf("a key leaked into logs: %s", logs.String())
 	}
-	if !strings.Contains(logs.String(), "will retry") {
-		t.Logf("logs: %s", logs.String())
-	}
-	_ = io.Discard
 }
 
 // TestRemoteDepsAreLeastPrivilege pins the wiring of an enrolled agent (plan 0031 D3): the
@@ -144,9 +172,8 @@ func TestParseAgentProxyFlags(t *testing.T) {
 		t.Fatalf("listen flags: %+v %v", c, err)
 	}
 	// The token path never runs an edge proxy.
-	t.Setenv("SD_AGENT_TOKEN", "")
 	var errb bytes.Buffer
-	if code := agentMain(append(base, "--proxy"), &errb); code != 2 || !strings.Contains(errb.String(), "enrolled") {
+	if code := agentMain(append(append([]string{}, base...), "--proxy", "--data", t.TempDir()), &errb); code != exitConfig || !strings.Contains(errb.String(), "not enrolled") {
 		t.Errorf("--proxy without an identity: %d %q", code, errb.String())
 	}
 }
@@ -199,19 +226,7 @@ func freeLocalAddr(t *testing.T) string {
 func TestProxyStateSavedAndAppliedBeforeDial(t *testing.T) {
 	// A real enrolled identity (the agent reloads its certificate before each dial); the hub
 	// it enrolled with is then unreachable.
-	env := hubtest.New(t)
-	add, err := env.Reg.Add(context.Background(), "web1", 0, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := t.TempDir()
-	if _, err := agent.Enroll(context.Background(), agent.EnrollConfig{URL: env.URL, CAFingerprint: env.FP, Token: add.Token, Data: data, Euid: os.Geteuid()}); err != nil {
-		t.Fatal(err)
-	}
-	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	data, cert, env := enrolledAgentData(t, "web1")
 	state := `{"v":1,"applied_at":"2026-12-13T10:00:00Z","args":{"domains":[{"host":"off.example.com","page":"not_running","paused":true}]}}`
 	if err := os.WriteFile(filepath.Join(data, agentops.ProxyStateFile), []byte(state), 0o600); err != nil {
 		t.Fatal(err)
