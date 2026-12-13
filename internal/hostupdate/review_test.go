@@ -234,3 +234,39 @@ func TestTimeoutIsAFailureAndShutdownIsNot(t *testing.T) {
 		t.Errorf("shutdown: %v %v %v", err, r.alerts, r.act.calls)
 	}
 }
+
+// A runner that was alive at settle and then refused its request: the follow-only job ends with
+// that refusal, never "succeeded"; an old refusal is not taken for it.
+func TestFollowOnlyJobReportsARefusal(t *testing.T) {
+	r := newRig(t)
+	r.setStatus(func(h *checks.HostUpdates) {
+		h.Seq = 3
+		h.LastRefusal = &checks.Refusal{Kind: "upgrade", Reason: checks.ReasonBusy, At: r.clock.Add(-time.Hour), Seq: 3}
+	})
+	raw, _ := json.Marshal(Payload{Kind: "upgrade", SeqBefore: 3, FollowSeq: 4, RequestedBy: "system"})
+	r.onSleep = func(n int) {
+		if n == 2 {
+			r.setStatus(func(h *checks.HostUpdates) {
+				h.LastRefusal = &checks.Refusal{Kind: "upgrade", Reason: checks.ReasonTooSoon, At: r.clock, Seq: 3}
+			})
+		}
+	}
+	err := r.d.RunJob(context.Background(), jobs.Job{ID: 12, Kind: jobs.KindHostUpdate, Payload: raw})
+	if err == nil || err.Error() != refusalText(checks.ReasonTooSoon) {
+		t.Fatalf("got %v", err)
+	}
+	if len(r.alerts) != 0 {
+		t.Errorf("a refusal raised the alert: %v", r.alerts)
+	}
+
+	// Nothing refused and nothing ran: it says the update did not start.
+	r2 := newRig(t)
+	r2.setStatus(func(h *checks.HostUpdates) {
+		h.Seq = 3
+		h.LastRefusal = &checks.Refusal{Kind: "upgrade", Reason: checks.ReasonBusy, At: r2.clock.Add(-time.Hour), Seq: 3}
+	})
+	err = r2.d.RunJob(context.Background(), jobs.Job{ID: 13, Kind: jobs.KindHostUpdate, Payload: raw})
+	if err == nil || !strings.HasPrefix(err.Error(), "The server did not start the update.") {
+		t.Fatalf("got %v", err)
+	}
+}

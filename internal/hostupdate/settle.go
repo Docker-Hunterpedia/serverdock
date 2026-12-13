@@ -91,12 +91,17 @@ func (d *Deps) settleOne(p Payload, bad bool) (state, text string, seq int64, al
 		return "failed", TextNoRestart, 0, true, false
 	}
 	h, err := d.Status()
-	if err != nil || h.Run == nil || h.Run.Seq <= p.SeqBefore || h.Run.Kind != p.Kind {
+	missing := func() bool { return err != nil || h.Run == nil || h.Run.Seq <= p.SeqBefore || h.Run.Kind != p.Kind }
+	if missing() {
 		if d.RunnerAlive != nil && d.RunnerAlive() {
 			// A root runner is alive but its run is not on file yet: follow the run that comes next.
 			return "failed", TextRestartedMid, p.SeqBefore + 1, false, true
 		}
-		return "failed", "The server did not start the update.", 0, false, false
+		// The runner may have written its end and dropped the lock between the two reads: read once more.
+		h, err = d.Status()
+		if missing() {
+			return "failed", "The server did not start the update.", 0, false, false
+		}
 	}
 	r := h.Run
 	switch {

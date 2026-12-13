@@ -118,7 +118,13 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 				return d.end(ctx, j, p, p.FollowSeq, d.follow(ctx, p, h.Run))
 			}
 			if d.now().Sub(start) >= startWithin {
-				return d.end(ctx, j, p, 0, failure{text: "The status of the server update is not readable any more."})
+				// The runner that was alive refused its request (or wrote nothing): say so, never "succeeded".
+				if h, serr := d.Status(); serr == nil {
+					if f := h.LastRefusal; f != nil && f.Kind == p.Kind && f.Seq == p.FollowSeq-1 && !f.At.Before(start.Add(-startWithin)) {
+						return d.end(ctx, j, p, 0, failure{text: refusalText(f.Reason)})
+					}
+				}
+				return d.end(ctx, j, p, 0, failure{text: "The server did not start the update. See `journalctl -u serverdock-host-update-" + p.Kind + "`."})
 			}
 			if err := d.sleep(ctx, pollEvery); err != nil {
 				return d.end(ctx, j, p, 0, err)
