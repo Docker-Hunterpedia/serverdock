@@ -215,7 +215,9 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE servers SET state = 'enrolled', enroll_hash = NULL, enroll_expires_at = NULL,
-			cert_serial = ?, cert_sha256 = ?, cert_not_after = ?, enrolled_at = ?, enrolled_from = ?, updated_at = ?
+			cert_serial = ?, cert_sha256 = ?, cert_not_after = ?, enrolled_at = ?, enrolled_from = ?, updated_at = ?,
+			next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL, renewed_at = NULL,
+			replaced_serial = NULL, replaced_at = NULL, takeover_at = NULL, old_cert_seen_at = NULL, addr_changed_at = NULL
 			WHERE name = ? AND enroll_hash = ?`,
 			cert.Serial, cert.SHA256, stamp(cert.NotAfter), stamp(now), from, stamp(now), name, h)
 		if err != nil {
@@ -270,18 +272,11 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 }
 
 // Authenticate reports whether name is enrolled with exactly this certificate
-// (serial and fingerprint), and returns the stored spelling of the name.
+// (serial and fingerprint), and returns the stored spelling of the name. The current
+// certificate and an unexpired next one (plan 0033) are both accepted.
 func (r *Registry) Authenticate(ctx context.Context, name, serial, sha string) (string, bool, error) {
-	var stored string
-	err := r.DB.R.QueryRowContext(ctx, `SELECT name FROM servers WHERE name = ? AND state = 'enrolled' AND cert_serial = ? AND cert_sha256 = ?`,
-		name, serial, sha).Scan(&stored)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return stored, true, nil
+	stored, kind, err := r.AuthenticateCert(ctx, name, serial, sha)
+	return stored, kind != CertNone, err
 }
 
 // Known reports whether name (in any case) has a row in any state. The shared
@@ -309,7 +304,10 @@ func (r *Registry) Revoke(ctx context.Context, name string) (string, error) {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE servers SET state = 'revoked', enroll_hash = NULL, enroll_expires_at = NULL,
-			cert_serial = NULL, cert_sha256 = NULL, updated_at = ? WHERE name = ?`, stamp(r.now()), stored)
+			cert_serial = NULL, cert_sha256 = NULL, updated_at = ?,
+				next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL, renewed_at = NULL,
+				replaced_serial = NULL, replaced_at = NULL, takeover_at = NULL, old_cert_seen_at = NULL, addr_changed_at = NULL
+				WHERE name = ?`, stamp(r.now()), stored)
 		return err
 	})
 	return stored, err
@@ -331,6 +329,18 @@ type Server struct {
 	InstanceID string
 	AppSubnet  string
 	LastSeenAt string
+	// The renewal columns (plan 0033, migration 0020); "" for none.
+	NextSerial     string
+	NextSHA256     string
+	NextNotAfter   string
+	NextIssuedAt   string
+	RenewedAt      string
+	ReplacedSerial string
+	ReplacedAt     string
+	LastAddr       string
+	AddrChangedAt  string
+	TakeoverAt     string
+	OldCertSeenAt  string
 }
 
 // List returns every server, by name.
@@ -349,7 +359,10 @@ func CountEnrolled(ctx context.Context, db *sql.DB) (int, error) {
 func ListDB(ctx context.Context, db *sql.DB) ([]Server, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name, state, COALESCE(enroll_expires_at, ''), COALESCE(cert_serial, ''), COALESCE(cert_sha256, ''),
 		COALESCE(cert_not_after, ''), COALESCE(enrolled_at, ''), COALESCE(enrolled_from, ''), created_at,
-		COALESCE(instance_id, ''), COALESCE(app_subnet, ''), COALESCE(last_seen_at, '') FROM servers ORDER BY name`)
+		COALESCE(instance_id, ''), COALESCE(app_subnet, ''), COALESCE(last_seen_at, ''),
+		COALESCE(next_serial, ''), COALESCE(next_sha256, ''), COALESCE(next_not_after, ''), COALESCE(next_issued_at, ''), COALESCE(renewed_at, ''),
+		COALESCE(replaced_serial, ''), COALESCE(replaced_at, ''), COALESCE(last_addr, ''), COALESCE(addr_changed_at, ''),
+		COALESCE(takeover_at, ''), COALESCE(old_cert_seen_at, '') FROM servers ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +370,9 @@ func ListDB(ctx context.Context, db *sql.DB) ([]Server, error) {
 	out := []Server{}
 	for rows.Next() {
 		var s Server
-		if err := rows.Scan(&s.Name, &s.State, &s.TokenExpiresAt, &s.CertSerial, &s.CertSHA256, &s.CertNotAfter, &s.EnrolledAt, &s.EnrolledFrom, &s.CreatedAt, &s.InstanceID, &s.AppSubnet, &s.LastSeenAt); err != nil {
+		if err := rows.Scan(&s.Name, &s.State, &s.TokenExpiresAt, &s.CertSerial, &s.CertSHA256, &s.CertNotAfter, &s.EnrolledAt, &s.EnrolledFrom, &s.CreatedAt, &s.InstanceID, &s.AppSubnet, &s.LastSeenAt,
+			&s.NextSerial, &s.NextSHA256, &s.NextNotAfter, &s.NextIssuedAt, &s.RenewedAt, &s.ReplacedSerial, &s.ReplacedAt,
+			&s.LastAddr, &s.AddrChangedAt, &s.TakeoverAt, &s.OldCertSeenAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

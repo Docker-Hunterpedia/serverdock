@@ -1,0 +1,239 @@
+package servers
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func enrolledFixture(t *testing.T) (*fixture, Enrolled) {
+	t.Helper()
+	f := newFixture(t)
+	a, err := f.reg.Add(ctx, "web-1", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := f.reg.Enroll(ctx, a.Token, csr(t), "203.0.113.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, e
+}
+
+func TestMigration0020(t *testing.T) {
+	f, _ := enrolledFixture(t)
+	// All next_* NULL or all set: a partial row is refused by the table's own check.
+	if _, err := f.st.W.Exec(`UPDATE servers SET next_serial = 'ab' WHERE name = 'web-1'`); err == nil {
+		t.Fatal("a next_serial without its siblings was accepted")
+	}
+	// Only while enrolled.
+	if _, err := f.st.W.Exec(`UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL,
+		next_serial = 'ab', next_sha256 = 'sha256:ab', next_not_after = 'x', next_issued_at = 'y' WHERE name = 'web-1'`); err == nil {
+		t.Fatal("a next certificate on a revoked row was accepted")
+	}
+	var n int
+	if err := f.st.R.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'servers_next_serial'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("index: %d %v", n, err)
+	}
+}
+
+func TestNextSerialAuthenticatesUntilPromoted(t *testing.T) {
+	f, e := enrolledFixture(t)
+	next, err := f.reg.IssueNext(ctx, "WEB-1", csr(t), "system", "system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNext {
+		t.Fatalf("next kind %d", k)
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); k != CertCurrent {
+		t.Fatalf("current kind %d", k)
+	}
+	if _, ok, _ := f.reg.Authenticate(ctx, "web-1", next.Serial, "sha256:00"); ok {
+		t.Fatal("next with a wrong fingerprint")
+	}
+	ok, err := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial)
+	if err != nil || !ok {
+		t.Fatalf("promote: %v %v", ok, err)
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertCurrent {
+		t.Fatalf("after promotion the next is %d", k)
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); k != CertNone {
+		t.Fatalf("the replaced certificate still authenticates (%d)", k)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.ReplacedSerial != e.Cert.Serial || row.RenewedAt == "" || row.NextSerial != "" || row.CertSerial != next.Serial {
+		t.Fatalf("row after promotion: %+v", row)
+	}
+}
+
+func TestUnusedNextExpiresAfter7Days(t *testing.T) {
+	f, e := enrolledFixture(t)
+	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	f.clk.Add(NextLifetime - time.Minute)
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNext {
+		t.Fatal("next refused before 7 days")
+	}
+	f.clk.Add(2 * time.Minute)
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNone {
+		t.Fatal("next accepted after 7 days")
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); k != CertCurrent {
+		t.Fatal("the current certificate stopped working")
+	}
+	names, err := f.reg.ExpireNext(ctx)
+	if err != nil || len(names) != 1 || names[0] != "web-1" {
+		t.Fatalf("expire: %v %v", names, err)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.NextSerial != "" || row.NextIssuedAt != "" {
+		t.Fatalf("not cleared: %+v", row)
+	}
+}
+
+func TestPromoteIsCompareAndSet(t *testing.T) {
+	f, e := enrolledFixture(t)
+	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", "deadbeef", next.Serial); ok {
+		t.Fatal("promoted against a wrong current serial")
+	}
+	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, "deadbeef"); ok {
+		t.Fatal("promoted a serial that was never issued")
+	}
+	if ok, err := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial); !ok || err != nil {
+		t.Fatalf("promote: %v %v", ok, err)
+	}
+	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial); ok {
+		t.Fatal("a second promotion changed a row")
+	}
+}
+
+func TestRevokeAndReenrollClearNext(t *testing.T) {
+	f, e := enrolledFixture(t)
+	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	if _, err := f.reg.Revoke(ctx, "web-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNone {
+		t.Fatal("next works after revoke")
+	}
+	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial); ok {
+		t.Fatal("promotion after revoke")
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.NextSerial != "" || row.ReplacedSerial != "" || row.TakeoverAt != "" {
+		t.Fatalf("revoke left renewal state: %+v", row)
+	}
+	// Re-enroll clears too.
+	f2, e2 := enrolledFixture(t)
+	n2, _ := f2.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	_ = f2.reg.NoteTakeover(ctx, "web-1")
+	b, err := f2.reg.Add(ctx, "web-1", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e3, err := f2.reg.Enroll(ctx, b.Token, csr(t), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, k, _ := f2.reg.AuthenticateCert(ctx, "web-1", n2.Serial, n2.SHA256); k != CertNone {
+		t.Fatal("next works after re-enroll")
+	}
+	if _, k, _ := f2.reg.AuthenticateCert(ctx, "web-1", e2.Cert.Serial, e2.Cert.SHA256); k != CertNone {
+		t.Fatal("old certificate works after re-enroll")
+	}
+	row, _ = f2.reg.Get(ctx, "web-1")
+	if row.NextSerial != "" || row.TakeoverAt != "" || row.CertSerial != e3.Cert.Serial {
+		t.Fatalf("re-enroll left renewal state: %+v", row)
+	}
+}
+
+func TestNewNextReplacesUnused(t *testing.T) {
+	f, _ := enrolledFixture(t)
+	first, err := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system"); !errors.Is(err, ErrRenewalPending) {
+		t.Fatalf("a second issue within 24 h: %v", err)
+	}
+	f.clk.Add(RenewalGap + time.Minute)
+	second, err := f.reg.IssueNext(ctx, "web-1", csr(t), "admin", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", first.Serial, first.SHA256); k != CertNone {
+		t.Fatal("the replaced next still works")
+	}
+	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", second.Serial, second.SHA256); k != CertNext {
+		t.Fatal("the new next does not work")
+	}
+	// The audit rows name the serial, never a key.
+	var n int
+	if err := f.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'servers.renew'`).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("audit rows: %d %v", n, err)
+	}
+}
+
+func TestIssueNextRefusesAnUnenrolledServer(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.reg.Add(ctx, "web-2", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.IssueNext(ctx, "web-2", csr(t), "system", "system"); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("pending: %v", err)
+	}
+	if _, err := f.reg.IssueNext(ctx, "nope", csr(t), "system", "system"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
+func TestOldCertSignalAfterGraceAndPause(t *testing.T) {
+	f, e := enrolledFixture(t)
+	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial); !ok {
+		t.Fatal("promote")
+	}
+	f.clk.Add(10 * time.Minute)
+	if found, _ := f.reg.NoteOldCert(ctx, "web-1", e.Cert.Serial); found {
+		t.Fatal("a signal within the 15 minute grace")
+	}
+	f.clk.Add(6 * time.Minute)
+	if found, err := f.reg.NoteOldCert(ctx, "web-1", e.Cert.Serial); !found || err != nil {
+		t.Fatalf("no signal after 15 minutes: %v %v", found, err)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.OldCertSeenAt == "" {
+		t.Fatal("old_cert_seen_at not recorded")
+	}
+	if _, why, _, ok := f.reg.Paused(row); !ok || why == "" {
+		t.Fatal("renewal not paused after the old-certificate signal")
+	}
+	if found, _ := f.reg.NoteOldCert(ctx, "web-1", "someotherserial"); found {
+		t.Fatal("an unrelated serial counted")
+	}
+	f.clk.Add(PauseFor + time.Minute)
+	row, _ = f.reg.Get(ctx, "web-1")
+	if _, _, _, ok := f.reg.Paused(row); ok {
+		t.Fatal("still paused after 24 h")
+	}
+}
+
+func TestAddressChangeIsInformationOnly(t *testing.T) {
+	f, _ := enrolledFixture(t)
+	if prev, changed, err := f.reg.NoteAddr(ctx, "web-1", "198.51.100.1"); err != nil || changed || prev != "" {
+		t.Fatalf("first: %q %v %v", prev, changed, err)
+	}
+	prev, changed, err := f.reg.NoteAddr(ctx, "web-1", "198.51.100.2")
+	if err != nil || !changed || prev != "198.51.100.1" {
+		t.Fatalf("second: %q %v %v", prev, changed, err)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.AddrChangedAt == "" || row.LastAddr != "198.51.100.2" {
+		t.Fatalf("row: %+v", row)
+	}
+	if _, _, _, ok := f.reg.Paused(row); ok {
+		t.Fatal("an address change paused renewal")
+	}
+}

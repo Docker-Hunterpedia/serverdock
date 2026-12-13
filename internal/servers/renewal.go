@@ -1,0 +1,290 @@
+package servers
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
+)
+
+// Certificate renewal in the registry (plan 0033, ADR 0032). The registry stays the only writer
+// of the servers table: the hub asks it to issue a next certificate, to promote it once a session
+// that presented it has passed the re-check, and to record the takeover signals.
+
+const (
+	// NextLifetime is how long an unused next certificate is accepted (D5: review item 5).
+	NextLifetime = 7 * 24 * time.Hour
+	// RenewalGap is the least time between two issuances while one is unused (D1 condition 6).
+	RenewalGap = 24 * time.Hour
+	// ReplacedGrace is how long after a promotion the old serial may still be presented before it
+	// counts as a takeover signal (D4): the real agent switches within seconds.
+	ReplacedGrace = 15 * time.Minute
+	// SignalDedupe is how often the same signal is written again.
+	SignalDedupe = time.Hour
+	// PauseFor is how long a confirmed takeover signal pauses renewal (D4).
+	PauseFor = 24 * time.Hour
+)
+
+// ErrRenewalPending: a next certificate was issued less than RenewalGap ago and has not been used.
+var ErrRenewalPending = errors.New("servers: a renewal was issued and is not finished yet")
+
+// ErrNotEnrolled: the row is not an enrolled server (revoked, re-enrolled meanwhile, or gone).
+var ErrNotEnrolled = errors.New("servers: the server is not enrolled")
+
+// CertKind says which of a server's certificates a presented one is.
+type CertKind int
+
+const (
+	CertNone    CertKind = iota // not registered
+	CertCurrent                 // the certificate in cert_serial
+	CertNext                    // an issued, unexpired next certificate
+)
+
+// AuthenticateCert is Authenticate that also says which certificate matched: the current one, or
+// an issued next one that is younger than NextLifetime (an expired next is refused).
+func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha string) (string, CertKind, error) {
+	var stored, cur, curSHA string
+	var nextSerial, nextSHA, nextIssued sql.NullString
+	err := r.DB.R.QueryRowContext(ctx, `SELECT name, cert_serial, cert_sha256, next_serial, next_sha256, next_issued_at FROM servers WHERE name = ? AND state = 'enrolled'`,
+		name).Scan(&stored, &cur, &curSHA, &nextSerial, &nextSHA, &nextIssued)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", CertNone, nil
+	}
+	if err != nil {
+		return "", CertNone, err
+	}
+	if cur == serial && curSHA == sha {
+		return stored, CertCurrent, nil
+	}
+	if nextSerial.Valid && nextSerial.String == serial && nextSHA.String == sha {
+		if t, perr := time.Parse(time.RFC3339, nextIssued.String); perr == nil && r.now().Before(t.Add(NextLifetime)) {
+			return stored, CertNext, nil
+		}
+	}
+	return "", CertNone, nil
+}
+
+// NoteOldCert records that the replaced certificate of name was presented again, when that is a
+// signal: the serial equals replaced_serial and the promotion was more than ReplacedGrace ago. It
+// reports whether a signal was found (it writes at most once an hour). A plain read for every
+// other serial.
+func (r *Registry) NoteOldCert(ctx context.Context, name, serial string) (found bool, err error) {
+	var stored string
+	var rep, repAt, seen sql.NullString
+	err = r.DB.R.QueryRowContext(ctx, `SELECT name, replaced_serial, replaced_at, old_cert_seen_at FROM servers WHERE name = ? AND state = 'enrolled'`, name).Scan(&stored, &rep, &repAt, &seen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !rep.Valid || rep.String != serial || serial == "" {
+		return false, nil
+	}
+	at, perr := time.Parse(time.RFC3339, repAt.String)
+	now := r.now()
+	if perr != nil || now.Sub(at) <= ReplacedGrace {
+		return false, nil
+	}
+	if seen.Valid {
+		if t, perr := time.Parse(time.RFC3339, seen.String); perr == nil && now.Sub(t) < SignalDedupe {
+			return true, nil
+		}
+	}
+	err = r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE servers SET old_cert_seen_at = ? WHERE name = ? AND state = 'enrolled' AND replaced_serial = ?`, stamp(now), stored, serial)
+		return err
+	})
+	return err == nil, err
+}
+
+// NoteAddr records the address a server connected from. It reports the previous one and whether
+// it differs (information only: last_addr and addr_changed_at never pause anything).
+func (r *Registry) NoteAddr(ctx context.Context, name, addr string) (prev string, changed bool, err error) {
+	err = r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var stored string
+		var cur sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT name, last_addr FROM servers WHERE name = ? AND state = 'enrolled'`, name).Scan(&stored, &cur); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotEnrolled
+			}
+			return err
+		}
+		prev = cur.String
+		if prev == addr {
+			return nil
+		}
+		changed = prev != ""
+		if changed {
+			_, err := tx.ExecContext(ctx, `UPDATE servers SET last_addr = ?, addr_changed_at = ? WHERE name = ?`, addr, stamp(r.now()), stored)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE servers SET last_addr = ? WHERE name = ?`, addr, stored)
+		return err
+	})
+	return prev, changed, err
+}
+
+// NoteTakeover records a confirmed concurrent session (two live agents held the name at once).
+func (r *Registry) NoteTakeover(ctx context.Context, name string) error {
+	return r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE servers SET takeover_at = ? WHERE name = ? AND state = 'enrolled'`, stamp(r.now()), name)
+		return err
+	})
+}
+
+// PromoteCAS makes the next certificate the current one, only while the row still holds exactly
+// the serials the session saw (D3). It reports whether a row changed: false means revoked,
+// re-enrolled or promoted meanwhile, and nothing was promoted.
+func (r *Registry) PromoteCAS(ctx context.Context, name, curSerial, nextSerial string) (bool, error) {
+	var n int64
+	err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		now := stamp(r.now())
+		res, err := tx.ExecContext(ctx, `UPDATE servers SET replaced_serial = cert_serial, replaced_at = ?, cert_serial = next_serial, cert_sha256 = next_sha256,
+			cert_not_after = next_not_after, next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL, renewed_at = ?, updated_at = ?
+			WHERE name = ? AND state = 'enrolled' AND cert_serial = ? AND next_serial = ?`, now, now, now, name, curSerial, nextSerial)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n == 1, err
+}
+
+// IssueNext signs a certificate for the CSR with the server's own name and stores it as the next
+// one, replacing an unused next that is at least RenewalGap old. The intent audit row is written
+// first (a failed write issues nothing), the outcome row after. actor is "system" or the admin's
+// id; kind is the audit actor kind. It returns the certificate for the agent.
+func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, actorKind, actorID string) (pki.AgentCert, error) {
+	if r.Signer == nil {
+		return pki.AgentCert{}, ErrNoAuthority
+	}
+	var cert pki.AgentCert
+	var intent int64
+	var stored string
+	// Read first: the row must be enrolled and not within the gap, before a certificate is signed.
+	row, err := r.Get(ctx, name)
+	if err != nil {
+		return cert, err
+	}
+	if row.State != StateEnrolled {
+		return cert, ErrNotEnrolled
+	}
+	stored = row.Name
+	if err := r.checkGap(row); err != nil {
+		return cert, err
+	}
+	cert, err = r.Signer.SignAgent(csrDER, stored)
+	if err != nil {
+		return pki.AgentCert{}, err
+	}
+	actx := context.WithoutCancel(ctx)
+	e := audit.Entry{ActorKind: actorKind, ActorID: actorID, Action: "servers.renew", Target: stored, Risk: "mutate", Phase: audit.PhaseIntent, Result: audit.ResultPending}
+	if r.Audit != nil {
+		args, _ := json.Marshal(map[string]string{"serial": cert.Serial, "sha256": cert.SHA256, "not_after": stamp(cert.NotAfter)})
+		e.ArgsJSON = string(args)
+		if intent, err = r.Audit.Append(actx, e); err != nil {
+			return pki.AgentCert{}, errors.New("servers: the audit log could not be written, so no certificate was issued")
+		}
+	}
+	err = r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var cur Server
+		var issued sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT state, next_issued_at FROM servers WHERE name = ?`, stored).Scan(&cur.State, &issued); err != nil {
+			return err
+		}
+		if cur.State != StateEnrolled {
+			return ErrNotEnrolled
+		}
+		cur.NextIssuedAt = issued.String
+		if err := r.checkGap(cur); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE servers SET next_serial = ?, next_sha256 = ?, next_not_after = ?, next_issued_at = ?, updated_at = ? WHERE name = ?`,
+			cert.Serial, cert.SHA256, stamp(cert.NotAfter), stamp(r.now()), stamp(r.now()), stored)
+		return err
+	})
+	if r.Audit != nil {
+		e.Phase, e.ArgsJSON, e.IntentID, e.Result = audit.PhaseOutcome, "", intent, audit.ResultOK
+		if err != nil {
+			e.Result, e.Error = audit.ResultError, err.Error()
+		}
+		if _, aerr := r.Audit.Append(actx, e); aerr != nil {
+			r.log().Error("a renewal's audit outcome could not be written", "server", stored, "err", aerr)
+		}
+	}
+	if err != nil {
+		return pki.AgentCert{}, err
+	}
+	return cert, nil
+}
+
+func (r *Registry) log() *slog.Logger {
+	if r.Log != nil {
+		return r.Log
+	}
+	return slog.Default()
+}
+
+// checkGap refuses a new issuance while an unused next is younger than RenewalGap.
+func (r *Registry) checkGap(s Server) error {
+	if s.NextIssuedAt == "" {
+		return nil
+	}
+	if t, err := time.Parse(time.RFC3339, s.NextIssuedAt); err == nil && r.now().Sub(t) < RenewalGap {
+		return ErrRenewalPending
+	}
+	return nil
+}
+
+// ExpireNext clears every unused next certificate older than NextLifetime and returns the names
+// (the daily run writes a system audit row for each).
+func (r *Registry) ExpireNext(ctx context.Context) ([]string, error) {
+	var names []string
+	cutoff := stamp(r.now().Add(-NextLifetime))
+	err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT name FROM servers WHERE next_serial IS NOT NULL AND next_issued_at <= ?`, cutoff)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				rows.Close()
+				return err
+			}
+			names = append(names, n)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		_, err = tx.ExecContext(ctx, `UPDATE servers SET next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL WHERE next_serial IS NOT NULL AND next_issued_at <= ?`, cutoff)
+		return err
+	})
+	return names, err
+}
+
+// Paused reports whether renewal is paused by a confirmed takeover signal, since when, why, and
+// until when (D4). Only takeover_at and old_cert_seen_at pause; an address change never does.
+func (r *Registry) Paused(s Server) (since time.Time, why string, until time.Time, ok bool) {
+	for _, c := range []struct{ at, why string }{
+		{s.TakeoverAt, "a second connection for this server was live at the same time"},
+		{s.OldCertSeenAt, "a replaced certificate of this server is still trying to connect"},
+	} {
+		t, err := time.Parse(time.RFC3339, c.at)
+		if err != nil {
+			continue
+		}
+		if u := t.Add(PauseFor); r.now().Before(u) && (!ok || t.After(since)) {
+			since, why, until, ok = t, c.why, u, true
+		}
+	}
+	return
+}
