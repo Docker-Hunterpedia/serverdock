@@ -1,4 +1,4 @@
-# 0034: Raise the release binary ceiling from 23 MB to 23.5 MB gzip
+# 0034 — Raise the release binary ceiling from 23 MB to 23.5 MB gzip
 
 **Status:** accepted. The maintainer approved raising sizes and budgets for phase 2, and plan 0031's pre-agreed rule allows about 23.5 MB with a written reason. **Date:** 2026-12-13. **Amends:** [ADR 0029](0029-raise-binary-ceiling-23mb.md), [`docs/architecture.md`](../architecture.md), `CONTRIBUTING.md`, `RELEASING.md` and `.github/scripts/binary-size.sh`.
 
