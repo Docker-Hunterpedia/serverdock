@@ -12,10 +12,10 @@
 4. **mTLS on the existing agent listener.** The listener requests a client certificate and the hub verifies it (hub CA only, `clientAuth`), so a refusal is an explained 401 counted on the failure limiter. With one, the name comes from the certificate and the registry must hold that name as `enrolled` with that serial and fingerprint. This path does not depend on the shared token. Without a certificate, the Phase 1 shared token still works, but never for a name the registry knows (any state, any case).
 5. **Revocation is the registry.** Revoking clears the serial; the hub re-checks at every connection, right after attaching, and before every operation on every remote session, and closes a session that no longer holds. No CRL or OCSP: the hub is the only relying party.
 6. **Re-enrolling is a takeover, on purpose.** A token issued for an enrolled server (`reenroll`, which must be asked for) lets whoever uses it replace that server's certificate: that is how a lost key or a rebuilt machine comes back. It is Sensitive (fresh 2FA) and audited.
-7. **Still read-only.** This decision gives identity, not power: the op table is unchanged until M10b widens it for certificate sessions only, under its own review.
+7. **Still read-only.** This decision gives identity, not power: the op table is unchanged until M10b widens it for certificate sessions only, under its own review. *Done by [ADR 0030](0030-remote-servers-run-their-own-apps.md) (M10b): enrolled sessions get the `EnrolledOK` scope, and the shared token is removed.*
 
 **Consequences.**
-- A token holder can no longer impersonate or replace an enrolled server. The shared token remains for un-enrolled names (Phase 1 setups, the bench) and is deprecated; it is removed after M10b.
+- A token holder can no longer impersonate or replace an enrolled server. The shared token remains for un-enrolled names (Phase 1 setups, the bench) and is deprecated; it was removed in M10b ([ADR 0030](0030-remote-servers-run-their-own-apps.md) decision 9).
 - Losing `DATA/pki/ca.key` still means re-enrolling every server (ADR 0009); the state backup covers it.
 - Certificates expire after a year with no automatic renewal until M10d; `servers list` shows the expiry, and re-enrolling replaces a certificate.
 - A registry that cannot be read is not a revocation: the op fails and the session stays; a connection waits (503).

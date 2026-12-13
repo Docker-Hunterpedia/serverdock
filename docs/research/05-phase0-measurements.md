@@ -221,6 +221,18 @@ Status: **local Pebble runs, one CI checkpoint and the release medians recorded:
 
 **Not measured, and why:** idle VmRSS with 0 and 3 domains on a 1 GB VPS (plan 0006 test plan) needs a real host; the 200-name issuance RSS peak was not run (50 names is the figure); `TestDockerRestartKeepsDomainsServing` restarts the Docker daemon and was not run on the shared machine (CI runs it).
 
+## M10b measurements (plan 0031)
+
+Status: **only the measurements that need no Docker were taken** (a build container, 2026-12-13). **The Docker benches S2, S4 (median of at least 3), S4d and S12 and the integration tests were not run**, so there is no M10b RSS or CPU figure here. They are **required before release**, and the agent's live heap must also be checked against its 20 MiB soft limit (`GOMEMLIMIT` without `--proxy`): the GC can thrash if the heap approaches it.
+
+| What | Result | Gate or plan figure |
+|---|---|---|
+| Release binary, `CGO_ENABLED=0 go build -tags spa -trimpath -ldflags "-s -w"`, `gzip -9 -c \| wc -c` | **22,891,627 B** (local build; confirm with the release container) | 23,000,000 B ceiling (ADR 0029): 108,373 B under; plan budget +120 KB |
+| SPA JS, the `remoteServers` track | **+10,467 B** gzip; total **342.7 KB** | plan +5,500 B; ceiling 350 KB; the raise was approved by the maintainer on 2026-12-13 |
+| Hub heap per connected server (`TestHeapPerEnrolledServer`, median of five runs, four invocations) | hub's share **217 to 242 KiB**; both ends 261 to 285 KiB; a bare session 69 to 88 KiB | 300 KiB for the hub's share |
+
+The heap figure is a regression tripwire, not RSS: `HeapInuse + StackInuse` counts whole spans, the hub's share assumes the two ends of a session are symmetric, and single runs reach 389 to 464 KiB, so the test asserts on the median of 5.
+
 ## What the Phase 0 spikes verified (tests, not measurements)
 
 - Caddy reload while an agent is connected through `/agent/connect`: the drop is **delayed, not avoided**. With `stream_close_delay` 5m the agent keeps its session and open streams through the reload, but Caddy still closes the old upgraded connection 5 minutes later, and the agent then reconnects with backoff. Without the setting the agent is dropped immediately. Phase 1 consequence: every Caddy reload (every deploy) drops every remote agent after 5 minutes; serve `/agent/connect` from a listener Caddy does not rebuild (see docs/security.md, Phase 0 review items).

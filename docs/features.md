@@ -78,8 +78,8 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | Local server managed in-process (single binary) | P1 | Beszel/PocketBase model |
-| Remote servers via **outbound agent** (works behind NAT/CGNAT, no inbound ports, no stored SSH keys) | P2 | Portainer Edge, Komodo |
-| One-time SSH-assisted agent install (key used once, then discarded) | P2 | ours |
+| Remote servers via **outbound agent** (works behind NAT/CGNAT, no inbound ports, no stored SSH keys) | P2 | Portainer Edge, Komodo. **Built (M10a/M10b, plans 0028 and 0031, ADR 0027, ADR 0030):** per-server enrollment and certificate, no shared token; image services deployed to an enrolled server with the same health gate, blue-green or stop-first switch and rollback; each remote server serves its own domains with `serverdock agent --proxy`; honest per-server state (never healthy unseen, "not available" for metrics); the Servers page. Not yet for remote servers: Git and Compose services, databases, public ports, bind mounts, uploaded certificates, metrics and crash alerts, the Docker page |
+| One-time SSH-assisted agent install (key used once, then discarded) | P2 | ours (M10c, plan 0032, in progress) |
 | Server overview: Docker info, disk, cgroup, OS updates available | P2 | |
 | Private networking between servers (WireGuard mesh) | P5 | Uncloud |
 | Cloud provisioning (Hetzner first) | P5 | Coolify |

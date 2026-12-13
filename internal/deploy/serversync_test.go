@@ -730,6 +730,7 @@ func perServerInUse(t *testing.T, synced bool) int64 {
 // the median of five runs is used; it was 260 to 285 KiB in total and 217 to 242 KiB for the
 // hub's share over repeated invocations. Budgets (plan 0031 footprint section): the hub's share
 // within 300 KiB (the F7 promise) and the total within 400 KiB (the plan's D14 figure).
+// This is a regression tripwire, not RSS; single runs reach 389 to 464 KiB, so assert on the median of 5.
 func TestHeapPerEnrolledServer(t *testing.T) {
 	const runs = 5
 	var total, bare [runs]int64
