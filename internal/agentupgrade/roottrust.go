@@ -31,7 +31,7 @@ func ValidKeyID(s string) bool { return keyIDRe().MatchString(s) }
 
 // retiredStrip removes every space, tab and CR from a line of keys/retired (install.sh, the
 // installers and this reader all read the file alike).
-var retiredStrip = strings.NewReplacer(" ", "", "\t", "", "\r", "")
+var retiredStrip = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer(" ", "", "\t", "", "\r", "") })
 
 // ReadRetired reads a retired-keys list: one id per line, spaces, tabs and CRs removed, empty
 // lines ignored. A missing file is an empty list.
@@ -47,7 +47,7 @@ func ReadRetired(path string) (map[string]bool, error) {
 	defer f.Close()
 	sc := bufio.NewScanner(io.LimitReader(f, 16<<10))
 	for sc.Scan() {
-		if l := retiredStrip.Replace(sc.Text()); l != "" {
+		if l := retiredStrip().Replace(sc.Text()); l != "" {
 			retired[l] = true
 		}
 	}
