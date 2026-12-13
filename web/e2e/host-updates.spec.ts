@@ -173,9 +173,12 @@ test.describe('Server (Linux) updates', () => {
 		cur.s = base({ job: job(7, 'failed', text) });
 		await expect(alerted(card)).toContainText('The server did not pick up the request.', { timeout: 10_000 });
 		await expect(card.getByRole('button', { name: 'Check for server updates' })).not.toHaveAttribute('aria-disabled', 'true');
-		// A new request clears the old words.
+		// A new request clears the old words. The server gives it a new job id, as a real one does: a reused id would be
+		// the failed job 7, which the page rightly reports again on its next poll.
+		cur.jobId = 8;
 		await card.getByRole('button', { name: 'Check for server updates' }).click();
 		await expect(alerted(card)).toHaveText('');
+		await expect(said(card)).toContainText('Requested.');
 	});
 
 	test('E4: Restart shows only when needed; the reconnect screen says a restart is under way, reloads on a new boot, and says so after', async ({ page, server, admin }) => {

@@ -322,8 +322,17 @@ test.describe('Servers', () => {
 		await expect(page).toHaveURL(`${server.baseURL}/servers`);
 		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeVisible();
 		await expect(page.getByText('Servers moved')).toHaveCount(0);
-		// an old link inside the panel: a route change, so focus goes to the new h1, and Back skips the old address
-		await page.goto(`${server.baseURL}/settings`);
+		// an old link inside the panel: a route change, so focus goes to the new h1, and Back skips the old address.
+		// Settings is reached in the app, not by a fresh page load, which in WebKit cuts off code the router is
+		// still preloading and reports "Importing a module script failed".
+		await page.evaluate(() => {
+			const a = document.createElement('a');
+			a.href = '/settings';
+			document.body.append(a);
+			a.click();
+		});
+		await expect(page).toHaveURL(`${server.baseURL}/settings`);
+		await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
 		await page.evaluate(() => {
 			const a = document.createElement('a');
 			a.href = '/settings/servers';
