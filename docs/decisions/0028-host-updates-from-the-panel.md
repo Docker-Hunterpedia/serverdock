@@ -1,6 +1,6 @@
 # 0028 — Server (Linux) updates from the panel: three fixed root operations behind dormant path units
 
-**Status:** Proposed, Revision 1 (plan [0030](../plans/0030-host-updates-from-the-panel.md), review round 1 resolved). Amends [ADR 0019](0019-abuse-and-host-protection.md) decision 3 for this case only. · **Date:** 2026-12-13
+**Status:** Proposed, Revision 2 (plan [0030](../plans/0030-host-updates-from-the-panel.md), review rounds 1 and 2 resolved). Amends [ADR 0019](0019-abuse-and-host-protection.md) decision 3 for this case only. · **Date:** 2026-12-13
 
 **Context.**
 
@@ -14,9 +14,10 @@
 
 1. **The panel may trigger root only for an argument-free, fixed operation that cannot lock the admin out.** This replaces "the panel never triggers root" (ADR 0019 decision 3, second bullet) for exactly three operations:
    - **`check`:** `apt-get update`, then a simulated `--with-new-pkgs upgrade` that lists the packages.
+   - **The refresh limit.** `apt-get update` runs at most once per 5 minutes, whichever operation runs it. Root enforces this on a shared last-refresh time: `check` is refused within the limit, and `upgrade` skips the refresh and uses the lists from the last one.
    - **`upgrade`:**
-     - `apt-get update` first, then the same simulation;
-     - if the list of packages and target versions differs from the one the admin last checked, the upgrade is refused and the admin is asked to check again;
+     - `apt-get update` first (unless the limit skips it), then the same simulation;
+     - if the simulation differs from the one the admin last checked, the upgrade is refused and the new list is shown for review. The comparison is a hash of every `Inst` line after cleaning, including lines the parser could not read;
      - otherwise `apt-get -y --with-new-pkgs upgrade` runs, non-interactive, with `--force-confdef --force-confold` and `UCF_FORCE_CONFFOLD=1`, and with needrestart set to list only and suspended;
      - no `--allow-*` or `--force-yes` option is ever passed.
    - **`reboot`:** `systemctl reboot --check-inhibitors=yes`. It is refused:
@@ -35,9 +36,9 @@
    - It holds the install lock for the whole run, so it never overlaps `install`, `upgrade`, `uninstall` or another run.
    - Old signed releases stay runnable down to the security floor, so **a security fix to `host-update run` or to the wrapper must raise the manifest floor**.
 4. **Root reports through files it owns. The service only reads them, and only while someone is looking.**
-   - Status and log go to `/var/lib/serverdock-host/updates/`: root:serverdock, the directory 0750 and the files 0640, size-capped.
+   - Status and log go to `/var/lib/serverdock-host/updates/`: root:serverdock, the directory 0750 and the files 0640, size-capped. Root sets the owner and mode explicitly, and refuses to write into a directory with any other owner or mode.
    - Every run records the `boot_id`. A run that still says `running` under another `boot_id` is reported as interrupted.
-   - Package-manager output is untrusted. Before it is written, control characters, escape sequences, bidi and zero-width characters are stripped, and credentials in URLs (userinfo, query values, long path tokens) are redacted.
+   - Package-manager output is untrusted. Before it is written, control characters, escape sequences, bidi and zero-width characters are stripped. Then the credentials in **every URL on every line** (userinfo, query values, long path tokens) are redacted.
    - That output, and the package list, are shown only to signed-in admins. They never reach alerts, the audit log, job errors, tokens, MCP or the AI.
 5. **Panel actions are session-only and confirmed.**
    - `host.updates_check` is Sensitive.
@@ -62,7 +63,7 @@
 
 - **Idle cost: none.** Path units are inotify watches held by PID 1. ServerDock adds no goroutine, timer or poll. The service reads the files only when someone opens Settings › Updates or a run is in progress.
 - **The attack surface grows** by six static root units and one root subcommand. A compromised service can make root run:
-  - a package-list refresh, at most once per 5 minutes;
+  - a package-list refresh, at most once per 5 minutes across `check` and `upgrade`;
   - an upgrade from sources already configured;
   - a reboot, at most once per 10 minutes of uptime and 3 times in 24 hours.
 
@@ -72,7 +73,7 @@
   - A reboot into a kernel that does not boot is the same risk as the admin typing `sudo reboot`.
   - The provider's console is the way back, and the dialog and the guide say so.
 - **Apps stop when Docker is upgraded.** The preview flags `docker-ce`, `docker.io`, `containerd.io` and `containerd`, and the confirmation says every app stops for tens of seconds. Plan 0023's restart watch reports what came back.
-- **What is installed is what was previewed**, or the run stops and asks for a new check. Its lists are refreshed just before.
+- **What is installed is what was previewed**, or the run stops and shows the new list for review. Its lists are at most 5 minutes old.
 - **The RHEL family and container installs** show "Not available on this system", with the safe-update guide.
 
 **Alternatives rejected.**

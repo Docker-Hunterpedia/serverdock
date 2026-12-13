@@ -1,6 +1,6 @@
 # Plan 0030 — Server (Linux) updates from the panel: check, install and restart from Settings › Updates
 
-**Status:** Revision 1, review round 1 resolved (reviewer and security, 2026-12-13: changes required, all taken; see the table at the end). Ships in the same PR as M10a (branch `claude/gracious-euler-svaajc`).
+**Status:** Revision 2. Review round 1 resolved (reviewer and security: changes required, all taken). The reviewer approved Revision 1. Review round 2 (security, five fixes) and the reviewer's three non-blocking fixes are resolved; see the tables at the end. Ships in the same PR as M10a (branch `claude/gracious-euler-svaajc`).
 
 **Author:** planner (AI) · **Date:** 2026-12-13
 
@@ -84,6 +84,7 @@ A root-only subcommand in `cmd/serverdock/hostupdate.go`. Its test env is like `
 
 **Locks:**
 - **Run lock.** This is `instLock` (`/run/serverdock-install.lock`), taken with `acquireLock`'s mechanism, `LOCK_EX|LOCK_NB`, and **held for the whole run** (S2). If it is held (another host run, `install`, `upgrade`, `uninstall`, `host-updates enable/disable`), the run is refused as `busy`.
+- **The installer's busy message** (`installplace.go:155`) gains: "or a server update started from the panel (see `systemctl status 'serverdock-host-update-*'`)". G9 and G17 assert it (review round 2, a).
 - **Status lock.** `/run/serverdock-host-update-status.lock` (root 0600) is a short **blocking** `flock`, at most 10 s. It is taken around every read-modify-write of `status.json` (S1).
 
 **Steps, in order:**
@@ -109,7 +110,7 @@ A root-only subcommand in `cmd/serverdock/hostupdate.go`. Its test env is like `
    | all | `checks.HostChangeArmed` (D9) | `deadman` |
    | all | the entry's **`st_ctime`** (which the service cannot set) is more than 120 s old or more than 60 s in the future | `stale` |
    | all | `/var/lib/dpkg/updates/` is not empty: dpkg was interrupted | `dpkg_interrupted` |
-   | check | the last check started less than 5 minutes ago | `too_soon` |
+   | check | `LastRefresh` (the start of the last `apt-get update`, by `check` or `upgrade`) is less than 5 minutes ago | `too_soon` |
    | upgrade | `/var` has less than 500 MiB free (`statfs`) | `low_disk` |
    | upgrade | `/boot` is a separate file system (its `st_dev` differs from `/`'s) with less than 150 MiB free | `low_boot` |
    | reboot | `/proc/uptime` is under 600 s | `too_soon` |
@@ -124,10 +125,11 @@ A root-only subcommand in `cmd/serverdock/hostupdate.go`. Its test env is like `
    - stdout and stderr go through the bounded line reader and the sanitizer (D4) to the log.
    - **No argument vector ever contains** `--allow-*`, `--force-yes` or `AllowUnauthenticated` (a test checks this).
    - Let `SIM` be `apt-get -s -o Debug::NoLocking=1 --with-new-pkgs upgrade`.
-   - **check:** `apt-get -o DPkg::Lock::Timeout=300 update`, then `SIM`. The `Inst` lines are parsed (D5) into `LastCheck`.
+   - **The shared refresh limit** (review round 2, item 3, and b). `LastRefresh` in `status.json` is set, under the status lock, when an `apt-get update` starts. **No `apt-get update` runs within 5 minutes of `LastRefresh`, whatever the kind.**
+   - **check:** refused `too_soon` within the limit (the guard table). Otherwise `apt-get -o DPkg::Lock::Timeout=300 update`, then `SIM`. The `Inst` lines are parsed (D5) into `LastCheck`.
    - **upgrade** (R4, S10):
-     1. Run `apt-get -o DPkg::Lock::Timeout=300 update`, then `SIM`.
-     2. If the set of (name, target version) pairs differs from `LastCheck`'s (compared by `ListSHA256` over the full sorted list), write the new `LastCheck` and refuse as `changed`. The panel then says "The list changed since your check. Check the new list and try again."
+     1. If `LastRefresh` is 5 minutes old or more, run `apt-get -o DPkg::Lock::Timeout=300 update`. Within the limit, the refresh is **skipped**, not refused: the lists are at most 5 minutes old, which is the case right after a check. Then `SIM`.
+     2. If `ListSHA256` (D5) differs from `LastCheck`'s, write the new `LastCheck` and refuse as `changed`. The panel then says "The list changed. Review the new list below and install again."
      3. Otherwise run `apt-get -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade`.
      4. Afterwards run `SIM` again to refresh `LastCheck`, and read `checks.RebootRequired`.
    - **reboot:**
@@ -145,6 +147,10 @@ A root-only subcommand in `cmd/serverdock/hostupdate.go`. Its test env is like `
 New in `internal/checks/hostupdates.go`, on the `hoststatus.go` pattern: a strict decoder (`DisallowUnknownFields`), one document, enumerations only, no link, owner uid 0, not group or world writable.
 
 - **The directory** `/var/lib/serverdock-host/updates/` is **root:serverdock 0750**. The files are **root:serverdock 0640** (S5). The service reads them through its primary group. Nobody else on the host can.
+- **The writer is its own, `WriteHostUpdates`. It does not copy `WriteHostStatus`**, which forces its directory to 0755 (`hoststatus.go:147-150`). Review round 2, item 4:
+  - **The directory.** When it is missing, it is created, then set with an explicit `chown(0, serverdock gid)` and `chmod(0750)`, so the umask does not matter. When it exists, it must be a real directory (`Lstat`, not a link) owned by uid 0 and gid `serverdock`, with mode exactly 0750. **Any other owner or mode is refused**; nothing is changed or written, and the run exits 1. `/var/lib/serverdock-host` itself keeps `WriteHostStatus`'s rules (root, 0755).
+  - **The files.** The temp file and the log are opened `O_EXCL|O_NOFOLLOW` (the log `O_NOFOLLOW` without `O_EXCL`, after an `Lstat` check that it is a regular file). Then `fchown(0, serverdock gid)` and `fchmod(0640)` are set explicitly before any byte is written.
+  - The `serverdock` gid is looked up by name; if it is missing, the write is refused.
 - **`status.json`** (at most 64 KiB, `Format: 1`):
 
 ```go
@@ -154,6 +160,7 @@ type HostUpdates struct {
     Run         *UpdateRun   `json:"run,omitempty"`          // the latest run that started
     LastRefusal *Refusal     `json:"last_refusal,omitempty"`
     LastCheck   *CheckResult `json:"last_check,omitempty"`   // the latest simulation that succeeded
+    LastRefresh time.Time    `json:"last_refresh,omitzero"`  // when the last apt-get update started (check or upgrade)
     Reboots     []time.Time  `json:"reboots,omitempty"`      // the last 3 panel reboots
 }
 type UpdateRun struct {
@@ -179,7 +186,7 @@ type CheckResult struct {
     Pending    int              `json:"pending"`
     Security   int              `json:"security"`
     Docker     bool             `json:"docker"`
-    ListSHA256 string           `json:"list_sha256"` // the full sorted (name, to) list
+    ListSHA256 string           `json:"list_sha256"` // every sanitized Inst line, valid or not, sorted (D5)
     Packages   []PendingPackage `json:"packages"`    // at most 500
     More       int              `json:"more,omitempty"`
 }
@@ -206,11 +213,11 @@ type PendingPackage struct {
   1. Take the assembled line (`\n` ends it).
   2. Keep only the last `\r` segment (apt's progress lines).
   3. Remove CSI and OSC escape sequences as wholes, then every byte below 0x20 except `\t`, then 0x7f and U+0080–U+009F. Invalid UTF-8 becomes U+FFFD.
-  4. **Redact:**
-     - URL userinfo: `scheme://anything@` becomes `scheme://***@`;
-     - URL query values: `?k=v&k2=v2` becomes `?k=***&k2=***`;
-     - on lines that begin with `Get:`, `Hit:`, `Err:` or `Ign:`, every URL path segment of 20 or more `[A-Za-z0-9_-]` characters becomes `***` (repository tokens in paths).
-  5. Strip bidirectional controls (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F) and zero-width characters (U+200B–U+200D, U+2060, U+FEFF).
+  4. Strip bidirectional controls (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F) and zero-width characters (U+200B–U+200D, U+2060, U+FEFF). This comes **before** redaction, so a hidden character cannot split a URL and escape it (review round 2, item 1).
+  5. **Redact every URL on every line**, whatever the line starts with (`Get:`, `Hit:`, `Err:`, `Ign:`, `E: Failed to fetch …`, `W: …`, or anything else). A URL is any `scheme://` run up to whitespace. In each one:
+     - userinfo: `scheme://anything@` becomes `scheme://***@`;
+     - query values: `?k=v&k2=v2` becomes `?k=***&k2=***`;
+     - every path segment of 20 or more `[A-Za-z0-9_-]` characters becomes `***` (repository tokens in paths).
   6. Cap the line at 1000 characters.
 - **The log never leaves the session view.** It is never copied into job errors, the audit log, alerts, `jobs.error`, `serverdock status`, tokens, MCP, webhooks or AI tools (D7, D8).
 
@@ -218,7 +225,7 @@ type PendingPackage struct {
 
 The preview is built from `Inst <name> [<old>] (<new> <origins> [<arch>])` lines (F4):
 - **Validation.** Names must match the Debian package-name pattern, and versions the pattern in D3. A line that fails is dropped and counted in `More`.
-- **`ListSHA256`** is computed over every valid (name, to) pair, sorted, including those beyond the 500 kept.
+- **`ListSHA256`** (review round 2, item 2; chosen option: hash everything). It is the SHA-256 of **every `Inst` line after sanitizing (D4), valid or invalid**, sorted and joined with `\n`. A change in a line the parser dropped (an odd version string, say) still changes the hash, so the upgrade refuses `changed`. Nothing installed is ever outside what the hash covers.
 - **`Security`** is set when an origin contains `-security` or `Debian-Security`.
 - **`Docker`** is set when a name is `docker-ce`, `docker.io`, `containerd.io` or `containerd`.
 - **Kept-back packages are not listed.** `upgrade` does not install them.
@@ -257,7 +264,7 @@ The preview is built from `Inst <name> [<old>] (<new> <origins> [<arch>])` lines
 
 | Action | Risk | Scope | Flags | Notes |
 |---|---|---|---|---|
-| `host.updates_status` | read | read | | **Only:** availability (D6), `pending`, `security`, `docker`, `last_check_at`, `restart_needed` (plan 0023's `RebootRequired`), the latest run's `{kind, state, reason, started_at, finished_at, interrupted}`, `last_refusal` `{kind, reason, at}`, and the notifier counts when no check exists. **No package names, versions or log text** (S6). |
+| `host.updates_status` | read | read | | **Only:** availability (D6), `pending`, `security`, `docker`, `last_check_at`, `boot_id` (the current one, for the D10 reboot screen), `restart_needed` (plan 0023's `RebootRequired`), the latest run's `{kind, state, reason, started_at, finished_at, interrupted}`, `last_refusal` `{kind, reason, at}`, and the notifier counts when no check exists. **No package names, versions or log text** (S6). |
 | `host.updates_packages` | read | admin | SessionOnly | `last_check.packages` (at most 500), `more`, and `at` |
 | `host.updates_log` | read | admin | SessionOnly | `{}` → `{text, seq, running, cut}`: **the last 64 KiB** of the log, with no paging (R13) |
 | `host.updates_check` | mutate | admin | Sensitive, SessionOnly | `{}`; target = hostname |
@@ -287,7 +294,7 @@ The preview is built from `Inst <name> [<old>] (<new> <origins> [<arch>])` lines
 2. Write the request file (D1).
 3. **Pick-up (R2).** Poll `status.json` every 2 s, for up to 30 s, until `Seq > seq_before` and `Run.Kind == kind`. This polling is active work during a run, not idle work. A `LastRefusal` with `Seq == seq_before`, `At` after the request and this `kind` ends the job `failed` with the reason's fixed text. When 30 s pass with neither, the job **unlinks the request itself**:
    - the unlink succeeds: nobody took the request, so the job **fails honestly**: "The server did not pick up the request. Check `sudo systemctl status serverdock-host-update-<kind>.path`; if it failed, run `sudo systemctl reset-failed serverdock-host-update-<kind>.path`.";
-   - `ENOENT`: root has consumed the request, so the job keeps following for up to 30 s more.
+   - `ENOENT`: root has consumed the request, so the job keeps following. If no run (`Seq > seq_before`) and no matching refusal appears within 60 s of the request, the job fails with the fixed text: "The server took the request but did not start within 60 s; see `journalctl -u serverdock-host-update-<kind>`" (review round 2, c).
 4. **Follow** until the run is terminal. The job ends `succeeded` or `failed` with a **fixed** text per reason, never apt output. Then it invokes `host.update_recorded`.
 5. **Reboot.** After `rebooting` appears, the job waits on `Stopping()` and its context. The shutdown cancels it with `ErrShutdown`, which leaves the row `running`.
    - If the status turns to `failed`/`reboot_failed`, the job fails: "The server refused to restart (a program is blocking it, or systemctl failed)."
@@ -325,7 +332,7 @@ A second `Card`, `id="server-updates"`, below ServerDock's own Updates card:
   - "Restart server…", shown when a restart is needed or the last upgrade set `restart_needed`.
 - **Dialogs** use `FormDialog`, with the typed text being the hostname.
   - **Install.** Title: "Install 12 updates on <host>?" The lines say:
-    - the package lists are refreshed first, and if the list changed the run stops and asks you to check again;
+    - the package lists are refreshed first (unless they were refreshed in the last 5 minutes); if the list changed, nothing is installed and the new list is shown for review;
     - changed configuration files you edited are kept, and nothing is removed;
     - the Docker line, when flagged;
     - "It can take several minutes."
@@ -372,7 +379,7 @@ Regenerate `docs/api/openapi.json` and `web/src/lib/api-types.ts` (`make openapi
 
 - **The lever the service gains** (ADR 0028). It can make root run three fixed operations. It cannot choose a package, version, flag, source, environment variable or command. Worst cases from a compromised service:
   - a reboot at most once per 10 minutes of uptime and at most 3 times in 24 h;
-  - a package-list refresh at most once per 5 minutes;
+  - a package-list refresh (`apt-get update`, by `check` or `upgrade`) at most once per 5 minutes, enforced by root on the shared `LastRefresh` time;
   - an upgrade from sources already configured.
 
   It is root-equivalent through Docker already, so this is defence in depth.
@@ -380,7 +387,7 @@ Regenerate `docs/api/openapi.json` and `web/src/lib/api-types.ts` (`make openapi
   - The request directory is opened `O_NOFOLLOW|O_DIRECTORY` and its owner is checked **before** anything is unlinked.
   - Entries are handled through that descriptor (`fstatat` and `unlinkat`) and never opened.
   - The stale rule uses `st_ctime`, which the service cannot set.
-  - Root writes only into its own directory. That directory is 0750 root:serverdock, so the service can read it but not write.
+  - Root writes only into its own directory. That directory is 0750 root:serverdock, so the service can read it but not write. Root sets the owner and mode explicitly and refuses any other (D3).
 - **Root runs only a verified copy** (D1). Old signed releases stay runnable through the wrapper, down to the floor. **Release checklist (new line):** a security fix to `host-update run` or to the wrapper must raise the manifest `floor`, so root refuses older, vulnerable binaries.
 - **Untrusted output.** It goes through the line reader and the sanitizer (D4). The files are 0640 root:serverdock. The output is shown only to signed-in admins (`host.updates_log`), as text, never HTML. It never reaches alerts, audit rows, job errors, `serverdock status`, tokens, MCP, webhooks or AI tools. Package names and versions are session-only too (`host.updates_packages`).
 - **Confirmation.** Upgrade and reboot need fresh two-factor and the typed hostname. Check needs fresh two-factor. The audit intent is written first; the job outcome comes after (`host.update_recorded`).
@@ -398,7 +405,7 @@ Regenerate `docs/api/openapi.json` and `web/src/lib/api-types.ts` (`make openapi
 Each step fits one implementer session, ends green (`go test ./...`, `make lint`), and can be tested alone. The whole plan lands in the M10a PR.
 
 1. **Files, parser and sanitizer** (`internal/checks/hostupdates.go`):
-   - the `HostUpdates` types, the strict decoder and the atomic writer;
+   - the `HostUpdates` types, the strict decoder, and the atomic writer `WriteHostUpdates` (its own owner and mode rules, not a copy of `WriteHostStatus`);
    - `ReadHostUpdates`, `FS.ReadTailNoFollow` (OS and memory fakes);
    - the bounded line reader, `SanitizeAptLine`, `ParseAptSimulate` with `ListSHA256`, and the Docker list;
    - `HostChangeArmed` (returns false) and the availability reader;
@@ -407,7 +414,8 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
    Tests: G1–G6.
 2. **The root runner** (`cmd/serverdock/hostupdate.go`):
    - request handling through directory descriptors;
-   - the run lock (`instLock`) and the status lock;
+   - the run lock (`instLock`), the installer's busy message (`installplace.go:155`), and the status lock;
+   - the shared `LastRefresh` limit;
    - the guards, the fixed argument vectors and environment;
    - the log with its cut, the status with `LastRefusal`;
    - the SIGTERM handler, `changed`, the reboot path with `reboot_failed`.
@@ -441,11 +449,14 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
 **Go unit and integration.** These use the memory `checks.FS`, a fake runner and a fake clock, except where real directories are named.
 
 - G1 `TestHostUpdatesDecodeStrict` and `FuzzDecodeHostUpdates`: an unknown field, two documents, a bad enum, over 64 KiB, or a missing time is refused.
-- G2 `TestReadHostUpdatesOwnership`: a link, an owner other than root, a group other than `serverdock`, or a group-writable file is refused.
+- G2 `TestReadHostUpdatesOwnership` and `TestWriteHostUpdatesOwnerAndMode`:
+  - the reader refuses a link, an owner other than root, a **gid other than `serverdock`**, or a **mode other than 0640** (group-writable, world-readable);
+  - the writer, on a real temporary directory under a umask of 0077 and of 0022, creates the directory root:serverdock 0750 and the files root:serverdock 0640;
+  - the writer refuses an existing directory with another owner, another gid, mode 0755 or 0770, or a link, and writes nothing.
 - G3 `TestSanitizeAptLine` and `FuzzSanitizeAptLine`:
   - the D4 order is pinned by cases where the order matters (an escape sequence that splits a URL, `\r` inside a credential);
-  - userinfo, query values and long path segments on `Get:`/`Hit:`/`Err:`/`Ign:` lines are redacted;
-  - bidi and zero-width characters are removed;
+  - userinfo, query values and long path segments are redacted in every URL on every line, including `E: Failed to fetch https://host/<TOKEN>/dists/... ` and `W: …` samples (the 20+ character token becomes `***`);
+  - bidi and zero-width characters are removed **before** redaction: a token split by U+200B or U+202E is still redacted;
   - the output never contains a control byte other than `\t`;
   - the output is at most 1000 characters.
 - G4 `TestLineReaderDrains`: a 10 MiB line and 1 million lines are read without blocking the writer; over-long lines are cut.
@@ -455,6 +466,7 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
   - bad names and versions are dropped and counted;
   - 600 lines keep 500, and the rest count in `More`;
   - `ListSHA256` covers all 600 and does not depend on their order;
+  - **a change in a dropped (invalid) `Inst` line changes `ListSHA256`**;
   - `Docker` is set for each of the four names.
 - G6 `TestHostUpdatesAvailability`: the four states, from files only.
 - G7 `TestRunRequestEntries`, on **real temporary directories**, with the owner uid from the test env:
@@ -465,6 +477,7 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
 - G8 `TestRunRefusesBadRequestDir`, on real temporary directories: `host-requests` as a symlink to another directory, owned by another uid, or 0770 → `bad_request`, and **nothing is unlinked anywhere**.
 - G9 `TestRunLocks`:
   - the run lock is held by a fake install, so the outcome is `busy`, and **a `Run` in state `running` stays byte-for-byte unchanged**; only `LastRefusal` is set (S1);
+  - with a host run holding the lock, `install`'s refusal text contains "a server update started from the panel" and the `systemctl status 'serverdock-host-update-*'` hint;
   - the run lock is held for the whole run;
   - status writes wait on the status lock.
 - G10 `TestRunGuards`: `unsupported`, `deadman` (the hook forced true), `stale` (an old and a future `st_ctime`), `dpkg_interrupted`, `too_soon` (check and reboot), `low_disk`, `low_boot` (only on a separate `/boot`), `too_many`, `upgrade_failed`, `dpkg_busy`. Each one runs no program.
@@ -473,6 +486,11 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
   - stdin is `/dev/null`;
   - **no argument contains `--allow-`, `--force-yes` or `AllowUnauthenticated`**.
 - G12 `TestUpgradeRefusesChangedList`: the refreshed simulation differs from `LastCheck`, so the outcome is `changed`, the new `LastCheck` is written, and `apt-get -y … upgrade` never runs. When it is the same, the upgrade runs.
+- G12b `TestRefreshLimitIsShared`:
+  - a check 4 minutes after another check → `too_soon`, and no program runs;
+  - a check 4 minutes after an upgrade's refresh → `too_soon`;
+  - an upgrade 1 minute after a check skips `apt-get update` (the runner records no `update` call) and still simulates and compares;
+  - an upgrade 6 minutes after a check runs `apt-get update` and moves `LastRefresh`.
 - G13 `TestRunLogCutKeepsTail` and `TestRunSigtermWritesTimeout`.
 - G14 `TestRunReboot`:
   - `rebooting` with `boot_id` is synced before `systemctl reboot --check-inhibitors=yes`;
@@ -486,11 +504,15 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
   - the marker skips the step;
   - a foreign unit file is kept;
   - a container or non-Debian host gets nothing.
-- G17 `TestHostUpdatesEnableDisable`: both locks are taken; a held run lock refuses; only `.path` units are stopped; the files, links and marker are as described.
+- G17 `TestHostUpdatesEnableDisable`: both locks are taken; a held run lock refuses with the busy message that names a server update from the panel; only `.path` units are stopped; the files, links and marker are as described.
 - G18 `TestUninstallHostUnits`: the D6 list exactly; no `.service` unit is stopped.
 - G19 `TestEnqueueHostUpdateOneAtATime`: a queued or a running row makes `inserted=false`; **a race test** runs 20 concurrent enqueues and exactly one inserts.
 - G20 `TestHostUpdateJobFollowsRootRun`: fake status sequences give the job states. The error texts come from the fixed list.
-- G21 `TestPickUp`: after 30 s the job unlinks the request; the unlink succeeds, so the job fails with the reset-failed hint; or the unlink gets `ENOENT`, so the job keeps following and succeeds. A matching `LastRefusal` fails the job with its text.
+- G21 `TestPickUp`:
+  - after 30 s the job unlinks the request, the unlink succeeds, and the job fails with the reset-failed hint;
+  - the unlink gets `ENOENT` and a run appears by 60 s, so the job follows it and succeeds;
+  - the unlink gets `ENOENT` and nothing appears by 60 s, so the job fails with exactly "The server took the request but did not start within 60 s; see `journalctl -u serverdock-host-update-<kind>`";
+  - a matching `LastRefusal` fails the job with its text.
 - G22 `TestRebootJob`: the row is left running on `ErrShutdown`; `reboot_failed` fails the job; 10 minutes with no shutdown fail it.
 - G23 `TestSettleRebootByBootID`: a changed `boot_id` → succeeded; the same one → failed, plus a loud alert.
 - G24 `TestSettleCheckAfterRestart`: terminal, interrupted (a different `boot_id`, with the dpkg hint) and still running.
@@ -500,7 +522,7 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
   - tokens, MCP, webhooks and the console are denied check, upgrade, reboot, packages and log;
   - without fresh 2FA the answer is `mfa_required`;
   - a wrong typed name gives `confirm`;
-  - a read-scope token gets `host.updates_status` without package names.
+  - a read-scope token gets `host.updates_status` with `boot_id` and without package names.
 - G28 `TestHostActionsRefusals`: every refusal in D7, including a reboot while another job runs, both at the action and again at job start.
 - G29 `TestAptOutputNeverLeaves`: a planted credential URL, an escape sequence and a package name are absent from `host.updates_status`, alerts, audit rows, job errors, `serverdock status --json` and MCP tool results.
 - G30 The OpenAPI golden; `TestEveryUnattendedDestructiveActionIsListedInTheThreatModel` unchanged; `TestNoPackageLevelWorkInNewPackages`; the idle goroutine count after READY unchanged; `HostChangeArmed` is consulted by the action, the job and the runner.
@@ -508,7 +530,7 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
 **Web e2e** (Playwright, mocked API):
 - E1: the four availability states and the last-refusal sentence.
 - E2: Check now → step-up → the live log appears. Polling stops when the run ends and when the page is hidden.
-- E3: in the Install dialog, the button stays disabled until the hostname is typed. The Docker line shows only when flagged. A `changed` refusal shows "Check again".
+- E3: in the Install dialog, the button stays disabled until the hostname is typed. The Docker line shows only when flagged. A `changed` refusal shows "The list changed. Review the new list below and install again." with the new list.
 - E4: Restart shows only when a restart is needed. The reconnect screen reloads only after a failed probe and a new `boot_id`, and never says "done".
 - E5: keyboard only, and screen reader names. The dialogs trap focus, the log region is labelled, and state changes are announced once.
 - E6: the 390 px layout.
@@ -518,7 +540,7 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
 1. Install. The three `.path` units are enabled and waiting, and S2 RSS is unchanged.
 2. Check now. The counts match `apt list --upgradable`, allowing for phased updates (F6).
 3. Install updates, including a Docker package (pin an older `docker-ce` first). Apps stop and come back, plan 0023's restart-check alert arrives, and the panel stays up.
-4. Run Install after a mirror changed (or after `apt-mark hold` changes the set). The run stops with "Check again".
+4. Run Install more than 5 minutes after a check, after a mirror changed (or after `apt-mark hold` changes the set). The run stops with "The list changed. Review the new list below and install again.", and the new list shows.
 5. Restart server. The panel reconnects, and the job says the server restarted.
 6. Run `sudo serverdock host-updates disable`, then `sudo serverdock upgrade`. The units stay off, and the panel says "Turned off".
 7. Replace `DATA/bin/serverdock` with another binary. Check now still runs the **verified cached copy** (the journal of `serverdock-host-update-check.service` shows the cache path). Empty `/var/lib/serverdock-cli/cache/` and try again: the wrapper refuses, and the job fails honestly. In neither case does root run the replaced file.
@@ -598,3 +620,18 @@ Each step fits one implementer session, ends green (`go test ./...`, `make lint`
 | 22 | R15 | G7 and G8 ran on fakes | Real temporary directories with FIFO and symlink entries; the owner uid is a test-env field (D2; G7, G8) |
 | 23 | R16 | Doc inaccuracies | Roadmap line 130; `Tri` inside package `checks`; D3 says which file is atomic and which is appended; one uninstall list in D6, ADR 0028 and `docs/install.md` |
 | 24 | R17 (advisory), maintainer | Split the PR; mockup sign-off | Overridden by the maintainer: one PR with M10a; an accessibility review of the built UI replaces the mockup sign-off (header, D10, reviews) |
+
+## Review round 2 (security, 2026-12-13)
+
+The reviewer approved Revision 1. These are text-only fixes; the design is unchanged.
+
+| # | From | Finding | Resolution |
+|---|---|---|---|
+| 1 | security | Redaction applied only to `Get:`/`Hit:`/`Err:`/`Ign:` lines, so a token in `E: Failed to fetch …` or `W: …` leaked; bidi stripping ran after redaction | Every URL on every line is redacted; bidi and zero-width stripping moved before redaction (D4 steps 4 and 5); G3 gains an `E: Failed to fetch https://host/<TOKEN>/dists/...` sample and a split-token case |
+| 2 | security | `ListSHA256` covered valid pairs only, so a change in a dropped line went unseen | Option chosen: hash **every sanitized `Inst` line, valid or invalid** (D5, D3); G5 case |
+| 3 | security | The 5-minute limit covered `check` only, so `upgrade` could refresh at will, and the Security notes claim was false | A shared `LastRefresh` time; no `apt-get update` within 5 minutes of it, whatever the kind. `check` is refused `too_soon`, and `upgrade` skips the refresh and still compares (D2 steps 4 and 6, D3, Security notes); G12b. This agrees with reviewer fix b |
+| 4 | security | Copying `WriteHostStatus` would force 0755 (`hoststatus.go:147-150`) | Its own `WriteHostUpdates`: the directory root:serverdock 0750 and the files 0640, set explicitly; any other owner or mode is refused (D3); G2 covers gid and mode, for the reader and the writer |
+| 5 | security | The D10 reboot screen needs `boot_id`, which `host.updates_status` did not list | `boot_id` added to the "Only" list (D7); G27 |
+| a | reviewer (non-blocking) | The installer's busy message did not mention a host run | `installplace.go:155` gains "or a server update started from the panel (see `systemctl status 'serverdock-host-update-*'`)" (D2); asserted in G9 and G17 |
+| b | reviewer (non-blocking) | `too_soon` measurement, and the `changed` text | Measured from the shared `LastRefresh` (the start of the last check's or upgrade's refresh); the text is "The list changed. Review the new list below and install again." (D2, D10, E3, manual 4) |
+| c | reviewer (non-blocking) | No fixed failure text after `ENOENT` | "The server took the request but did not start within 60 s; see `journalctl -u serverdock-host-update-<kind>`" (D8 step 3); G21 |
