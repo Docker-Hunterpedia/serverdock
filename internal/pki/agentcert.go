@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -219,4 +221,16 @@ func NewAgentKey(name string) (key *ecdsa.PrivateKey, keyPEM, csrDER []byte, err
 		return nil, nil, nil, err
 	}
 	return key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd}), csrDER, nil
+}
+
+// HasCA reports whether dir (DATA/pki) holds any part of a hub CA. Open creates a
+// new CA only when it holds none; a caller with enrolled servers checks this first,
+// because a new CA orphans every one of them (plan 0028, systems review).
+func HasCA(dir string) bool {
+	for _, f := range []string{caKeyFile, caCrtFile} {
+		if _, err := os.Lstat(filepath.Join(dir, f)); !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }

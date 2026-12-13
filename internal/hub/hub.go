@@ -234,7 +234,22 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// from ?id=, and the registry must hold exactly this certificate. This path does
 		// not depend on the shared token.
 		ident, err := h.authCert(r.Context(), r.TLS.PeerCertificates)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrRegistryUnavailable):
+			// Not the agent's fault: no count on the limiter, and not a refusal.
+			h.log.Warn("agent connection: the server registry could not be read", "client", ip)
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "the server registry could not be read; try again", http.StatusServiceUnavailable)
+			return
+		case errors.Is(err, errNotRegistered):
+			// The key is signed by our CA, so this is not guessing: answer honestly but do
+			// not count it, or a stale agent behind a shared address locks others out.
+			if h.failLogs.Take(ip) {
+				h.log.Warn("agent certificate no longer registered", "client", ip)
+			}
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		case err != nil:
 			h.refuse(w, ip, http.StatusUnauthorized, err.Error())
 			return
 		}
@@ -260,6 +275,11 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The shared token never speaks for a registered name, in any case or state
 		// (security open item #3).
 		if err := h.tokenNameFree(r.Context(), id); err != nil {
+			if errors.Is(err, ErrRegistryUnavailable) {
+				w.Header().Set("Retry-After", "30")
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
@@ -326,8 +346,17 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 	// servers add for a token session's name) that ran between the check in ServeHTTP
 	// and here found nothing to disconnect, so it is caught here instead.
 	if s.recheck != nil {
-		if err := s.recheck(ctx); err != nil {
-			h.log.Warn("agent session refused after connect", "agent", id, "reason", err.Error())
+		rctx, cancel := context.WithTimeout(ctx, recheckTimeout)
+		err := s.recheck(rctx)
+		cancel()
+		if err != nil {
+			// Closed either way (a session must not outlive a check it could not pass);
+			// the log says which it was.
+			msg := "agent session refused after connect"
+			if errors.Is(err, ErrRegistryUnavailable) {
+				msg = "agent session closed after connect: the server registry could not be read"
+			}
+			h.log.Warn(msg, "agent", id, "reason", err.Error())
 			ys.Close()
 		}
 	}
@@ -513,6 +542,11 @@ func (s *Session) openStream(name string, useSlot bool) (*stream, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), recheckTimeout)
 		err := s.recheck(ctx)
 		cancel()
+		if errors.Is(err, ErrRegistryUnavailable) {
+			// A database hiccup is not a revocation: fail this op, keep the session.
+			s.log.Warn("agent op refused: the server registry could not be read", "agent", s.ID, "op", name)
+			return nil, ErrRegistryUnavailable
+		}
 		if err != nil {
 			s.log.Warn("agent session closed: its registration changed", "agent", s.ID, "reason", err.Error())
 			s.ys.Close()

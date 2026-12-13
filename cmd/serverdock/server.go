@@ -561,7 +561,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			log.Info("agent token is in a file (the token is not logged)", "path", path)
 		}
 		var err error
-		mgr, err = pki.Open(pki.Options{Dir: filepath.Join(cfg.Data, "pki"), SANs: cfg.AgentSANs, Log: log})
+		pkiDir := filepath.Join(cfg.Data, "pki")
+		if !pki.HasCA(pkiDir) {
+			// A new CA would orphan every enrolled server: refuse instead (plan 0028).
+			if n, err := servers.CountEnrolled(ctx, st.R); err != nil {
+				return err
+			} else if n > 0 {
+				return refuse(fmt.Errorf("the hub CA in %s is missing but %d server(s) are enrolled with it: restore DATA/pki from the state backup, or revoke those servers (serverdock servers revoke NAME, with ServerDock stopped) to start over with a new CA", pkiDir, n))
+			}
+		}
+		mgr, err = pki.Open(pki.Options{Dir: pkiDir, SANs: cfg.AgentSANs, Log: log})
 		if err != nil {
 			return err
 		}

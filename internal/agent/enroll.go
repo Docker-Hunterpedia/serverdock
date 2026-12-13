@@ -45,6 +45,8 @@ type EnrollConfig struct {
 	Now           func() time.Time
 	// Euid is the effective uid the identity must belong to (os.Geteuid by default; tests set it).
 	Euid int
+	// Warn, if set, receives warnings that do not stop the enrollment.
+	Warn func(string)
 }
 
 // ErrIdentityExists is returned when an identity exists and Force is not set.
@@ -76,6 +78,7 @@ func Enroll(ctx context.Context, cfg EnrollConfig) (name string, err error) {
 		return "", err
 	}
 	crtPath, keyPath := filepath.Join(dir, identityCert), filepath.Join(dir, identityKey)
+	rollForward(dir)
 	if _, err := os.Lstat(crtPath); err == nil && !cfg.Force {
 		return "", ErrIdentityExists
 	}
@@ -91,8 +94,13 @@ func Enroll(ctx context.Context, cfg EnrollConfig) (name string, err error) {
 	if err := writeExcl(keyNew, keyPEM, 0o600); err != nil {
 		return "", err
 	}
-	defer os.Remove(keyNew)
-	defer os.Remove(crtNew)
+	keyMoved := false
+	defer func() {
+		if !keyMoved { // once the key is in place, agent.crt.new is the only copy of its certificate
+			_ = os.Remove(keyNew)
+			_ = os.Remove(crtNew)
+		}
+	}()
 
 	cc.Now = cfg.Now
 	hc, err := httpClient(&cc)
@@ -134,11 +142,17 @@ func Enroll(ctx context.Context, cfg EnrollConfig) (name string, err error) {
 	if err := writeExcl(crtNew, pki.PEMCert(cert.Raw), 0o644); err != nil {
 		return "", fmt.Errorf("the certificate could not be saved, so the token is used up: free the disk, ask for a new token and enroll again: %w", err)
 	}
-	if err := os.Rename(keyNew, keyPath); err != nil {
-		return "", err
+	if now := cfg.Now(); now.Before(cert.NotBefore) && cfg.Warn != nil {
+		cfg.Warn(fmt.Sprintf("this server's clock is behind the hub's (the certificate starts at %s UTC): fix the clock (NTP) or the connection will be refused", cert.NotBefore.UTC().Format(time.DateTime)))
 	}
+	const usedUp = "the certificate was issued but could not be put in place, so the token is used up"
+	if err := os.Rename(keyNew, keyPath); err != nil {
+		return "", fmt.Errorf("%s: ask for a new token and enroll again: %w", usedUp, err)
+	}
+	keyMoved = true
 	if err := os.Rename(crtNew, crtPath); err != nil {
-		return "", err
+		// agent.crt.new is kept: the next start of the agent or of enroll moves it into place.
+		return "", fmt.Errorf("%s yet (it is kept as %s and moved into place on the next start): %w", usedUp, crtNew, err)
 	}
 	syncDir(dir)
 	return gotName, nil
@@ -181,6 +195,11 @@ func checkIssued(certPEM, caPEM, fingerprint string, key *ecdsa.PrivateKey, now 
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
+	// The hub, not this server, judges validity: a clock that is behind must not throw
+	// away a certificate the hub has already recorded (the token is spent). Enroll warns.
+	if now.Before(c.NotBefore) {
+		now = c.NotBefore
+	}
 	if _, err := c.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return nil, err
 	}
@@ -194,10 +213,36 @@ func checkIssued(certPEM, caPEM, fingerprint string, key *ecdsa.PrivateKey, now 
 	return c, nil
 }
 
-// HasIdentity reports whether DATA/identity/agent.crt exists.
+// HasIdentity reports whether DATA/identity/agent.crt exists. It first finishes an
+// enrollment that stopped between its two renames (rollForward).
 func HasIdentity(data string) bool {
-	_, err := os.Lstat(filepath.Join(data, IdentityDir, identityCert))
+	dir := filepath.Join(data, IdentityDir)
+	rollForward(dir)
+	_, err := os.Lstat(filepath.Join(dir, identityCert))
 	return err == nil
+}
+
+// rollForward finishes an enrollment that stopped after the key was renamed into
+// place but before its certificate was: agent.crt.new is moved to agent.crt when
+// agent.key.new is gone and the certificate is for agent.key. Anything else is
+// left alone (Enroll cleans it up, LoadIdentity reports it).
+func rollForward(dir string) {
+	keyPath, crtNew := filepath.Join(dir, identityKey), filepath.Join(dir, identityCert+".new")
+	if fi, err := os.Lstat(crtNew); err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	if _, err := os.Lstat(keyPath + ".new"); err == nil {
+		return // the key was never moved: an abandoned attempt, not a half-finished one
+	}
+	if fi, err := os.Lstat(keyPath); err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	if _, err := tls.LoadX509KeyPair(crtNew, keyPath); err != nil {
+		return
+	}
+	if os.Rename(crtNew, filepath.Join(dir, identityCert)) == nil {
+		syncDir(dir)
+	}
 }
 
 // LoadIdentity reads the enrolled identity. It refuses a symlinked or loose

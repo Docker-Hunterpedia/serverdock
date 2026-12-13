@@ -11,7 +11,7 @@ test.describe('Settings home', () => {
 		await page.goto(`${server.baseURL}/settings`);
 		await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
 		for (const g of ['Account and security', 'Server and network', 'Apps and builds', 'Backups and maintenance']) await expect(page.getByRole('heading', { name: g, level: 2 })).toBeVisible();
-		await expect(page.locator('a.scard')).toHaveCount(12);
+		await expect(page.locator('a.scard')).toHaveCount(13);
 		await expect(page.getByRole('link', { name: /^Security/ }).first()).toHaveAttribute('href', '/settings/security');
 		await expect(page.getByRole('button', { name: 'Refresh status' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Settings home');

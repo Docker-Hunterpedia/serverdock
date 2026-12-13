@@ -122,6 +122,9 @@ func startAgentProcess(cfg agentConfig, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	if err := runAgent(ctx, cfg, log); err != nil {
 		log.Error("agent stopped", "err", err)
+		if errors.Is(err, errIdentityUnusable) {
+			return exitConfig // restarting cannot help: enroll again
+		}
 		return 1
 	}
 	return 0
@@ -140,11 +143,25 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 	docker := dockerapi.New(cfg.DockerSocket)
 	defer docker.Close()
 	logDockerVersion(ctx, docker, log)
-	return agent.RunClient(ctx, agent.ClientConfig{
+	cc := agent.ClientConfig{
 		URL: cfg.Server, CAFingerprint: cfg.CAFingerprint, Token: cfg.Token, Cert: cfg.Cert, ID: cfg.ID, Log: log,
 		Logs: docker, Version: version,
-	})
+	}
+	if cfg.Cert != nil {
+		cc.Reload = func() (*tls.Certificate, string, error) {
+			cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
+			if err != nil {
+				return nil, "", fmt.Errorf("%w: %w", errIdentityUnusable, err)
+			}
+			return cert, name, nil
+		}
+	}
+	return agent.RunClient(ctx, cc)
 }
+
+// errIdentityUnusable: the enrolled identity can no longer be used (expired,
+// damaged, removed); the agent exits with the configuration code.
+var errIdentityUnusable = errors.New("this server's identity cannot be used")
 
 // logDockerVersion logs the engine and negotiated API once at startup. A
 // missing or old Docker is reported, not fatal: the daemon may start later and
@@ -206,7 +223,7 @@ func agentEnrollMain(args []string, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	name, err := agent.Enroll(ctx, agent.EnrollConfig{URL: *server, CAFingerprint: *fp, Token: tok, Data: *data, Force: *force, Euid: os.Geteuid()})
+	name, err := agent.Enroll(ctx, agent.EnrollConfig{URL: *server, CAFingerprint: *fp, Token: tok, Data: *data, Force: *force, Euid: os.Geteuid(), Warn: func(m string) { fmt.Fprintln(stderr, "serverdock agent enroll: warning:", m) }})
 	if err != nil {
 		fmt.Fprintln(stderr, "serverdock agent enroll:", err)
 		return 1

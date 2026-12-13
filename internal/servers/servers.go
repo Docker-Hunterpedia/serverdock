@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -61,6 +62,8 @@ type Registry struct {
 	Audit audit.Appender
 	// Signer is the hub CA; nil refuses enrollment (ErrNoAuthority).
 	Signer Signer
+	// Log receives a failed enrollment audit write. Nil uses slog.Default.
+	Log *slog.Logger
 }
 
 func (r *Registry) now() time.Time {
@@ -220,12 +223,23 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 	if r.Audit != nil {
 		// The token is checked inside the transaction, so the row pair is written after it: the
 		// intent names who enrolled and the outcome resolves it. Never the token or the CSR.
+		// The certificate is issued whatever the client does now, so a dropped connection
+		// (the request context cancelled) must not drop its audit rows.
+		actx := context.WithoutCancel(ctx)
 		args, _ := json.Marshal(map[string]string{"from": from, "serial": out.Cert.Serial, "sha256": out.Cert.SHA256})
 		e := audit.Entry{ActorKind: "agent", ActorID: out.Name, Action: "servers.enroll", Target: out.Name,
 			Risk: "mutate", Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: string(args)}
-		if id, err := r.Audit.Append(ctx, e); err == nil {
+		id, err := r.Audit.Append(actx, e)
+		if err == nil {
 			e.Phase, e.Result, e.IntentID, e.ArgsJSON = audit.PhaseOutcome, audit.ResultOK, id, ""
-			_, _ = r.Audit.Append(ctx, e)
+			_, err = r.Audit.Append(actx, e)
+		}
+		if err != nil {
+			log := r.Log
+			if log == nil {
+				log = slog.Default()
+			}
+			log.Error("server enrolled but its audit row could not be written", "server", out.Name, "serial", out.Cert.Serial, "err", err)
 		}
 	}
 	return out, nil
@@ -293,8 +307,16 @@ type Server struct {
 // List returns every server, by name.
 func (r *Registry) List(ctx context.Context) ([]Server, error) { return ListDB(ctx, r.DB.R) }
 
+// CountEnrolled returns how many servers hold a certificate from the hub CA.
+func CountEnrolled(ctx context.Context, db *sql.DB) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT count(*) FROM servers WHERE state = 'enrolled'`).Scan(&n)
+	return n, err
+}
+
 // ListDB is List over any handle (the console reads a running server's database
 // read-only).
+
 func ListDB(ctx context.Context, db *sql.DB) ([]Server, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name, state, COALESCE(enroll_expires_at, ''), COALESCE(cert_serial, ''), COALESCE(cert_sha256, ''),
 		COALESCE(cert_not_after, ''), COALESCE(enrolled_at, ''), COALESCE(enrolled_from, ''), created_at FROM servers ORDER BY name`)

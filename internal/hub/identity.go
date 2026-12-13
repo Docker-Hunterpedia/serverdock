@@ -39,6 +39,15 @@ const (
 // registered); the session is closed.
 var ErrRevoked = errors.New("hub: this server's registration changed (revoked or re-enrolled); the session was closed")
 
+// ErrRegistryUnavailable is returned when the server registry could not be read
+// (a busy or failing database). It is not a refusal: the session stays open and
+// nothing is counted against the agent's address.
+var ErrRegistryUnavailable = errors.New("hub: the server registry could not be read; try again")
+
+// errNotRegistered: a certificate this hub's CA signed, but not the one the
+// registry holds now (revoked, replaced or the name was removed).
+var errNotRegistered = errors.New("this certificate is revoked or was replaced: re-enroll this server")
+
 // Registry is what the hub needs from internal/servers.
 type Registry interface {
 	Authenticate(ctx context.Context, name, serial, sha string) (string, bool, error)
@@ -79,10 +88,10 @@ func (h *Hub) authCert(ctx context.Context, chain []*x509.Certificate) (pki.Agen
 	}
 	stored, ok, err := h.reg.Authenticate(ctx, ident.Name, ident.Serial, ident.SHA256)
 	if err != nil {
-		return pki.AgentIdentity{}, errors.New("the server registry could not be read")
+		return pki.AgentIdentity{}, ErrRegistryUnavailable
 	}
 	if !ok {
-		return pki.AgentIdentity{}, errors.New("this certificate is revoked or was replaced: re-enroll this server")
+		return pki.AgentIdentity{}, errNotRegistered
 	}
 	ident.Name = stored
 	return ident, nil
@@ -99,7 +108,7 @@ func (h *Hub) tokenNameFree(ctx context.Context, id string) error {
 	}
 	known, err := h.reg.Known(ctx, id)
 	if err != nil {
-		return errors.New("the server registry could not be read")
+		return ErrRegistryUnavailable
 	}
 	if known {
 		return errors.New("this name belongs to an enrolled server: it must connect with its certificate")
@@ -110,17 +119,18 @@ func (h *Hub) tokenNameFree(ctx context.Context, id string) error {
 // stillValid re-reads the registry for a remote session.
 func (h *Hub) stillValid(ctx context.Context, s *Session) error {
 	if s.cred.serial != "" {
-		if _, ok, err := h.reg.Authenticate(ctx, s.ID, s.cred.serial, s.cred.sha); err != nil || !ok {
-			if err != nil {
-				return errors.New("the server registry could not be read")
-			}
+		_, ok, err := h.reg.Authenticate(ctx, s.ID, s.cred.serial, s.cred.sha)
+		if err != nil {
+			return ErrRegistryUnavailable
+		}
+		if !ok {
 			return errors.New("certificate revoked or replaced")
 		}
 		return nil
 	}
 	known, err := h.reg.Known(ctx, s.ID)
 	if err != nil {
-		return errors.New("the server registry could not be read")
+		return ErrRegistryUnavailable
 	}
 	if known {
 		return errors.New("the name is now a registered server")

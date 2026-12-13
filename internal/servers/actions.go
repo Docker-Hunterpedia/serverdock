@@ -197,8 +197,10 @@ func EnrollCommand(serverURL, fingerprint, token string, force bool) string {
 	if force {
 		f = " --force"
 	}
+	// mktemp makes a new 0600 file with an unpredictable name: a fixed path in /tmp
+	// could be created first by another local user, who would then read the token.
 	return "umask 077\n" +
-		"cat > /tmp/serverdock-enroll-token <<'EOF'\n" + token + "\nEOF\n" +
-		"serverdock agent enroll --server '" + serverURL + "' --ca-fingerprint '" + fingerprint + "' --enroll-token-file /tmp/serverdock-enroll-token" + f + "\n" +
-		"rm -f /tmp/serverdock-enroll-token\n"
+		"T=$(mktemp) && cat > \"$T\" <<'EOF'\n" + token + "\nEOF\n" +
+		"serverdock agent enroll --server '" + serverURL + "' --ca-fingerprint '" + fingerprint + "' --enroll-token-file \"$T\"" + f + "\n" +
+		"rm -f \"$T\"\n"
 }

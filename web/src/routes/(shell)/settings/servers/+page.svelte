@@ -151,8 +151,7 @@
 		const ok = await confirmDialog?.ask({
 			title: `Revoke ${s.name}?`,
 			lines: [
-				`${s.name} is disconnected now and its certificate is refused from then on. To bring it back, add it again and enroll it with a new token.`,
-				'Revoking needs a recent sign-in.'
+				`${s.name} is disconnected now and its certificate is refused from then on. To bring it back, add it again and enroll it with a new token.`
 			],
 			confirm: `Revoke ${s.name}`,
 			danger: true
@@ -162,7 +161,7 @@
 			return;
 		}
 		try {
-			const out = await withStepUp(() => runAction<{ name: string; disconnected: boolean }>('servers.revoke', { name: s.name }));
+			const out = await runAction<{ name: string; disconnected: boolean }>('servers.revoke', { name: s.name });
 			status = `Revoked ${out.name}.${out.disconnected ? ' Its connection was closed.' : ''}`;
 			await load();
 			await tick();

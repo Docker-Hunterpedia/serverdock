@@ -305,9 +305,17 @@ func TestServeJoinsItsHandlersBeforeReturning(t *testing.T) {
 func TestExplainDialErrorForACertificate(t *testing.T) {
 	for _, code := range []int{401, 403} {
 		resp := &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("certificate revoked\nsecond line"))}
-		got := explainDialError(errors.New("raw"), resp, true).Error()
+		gerr := explainDialError(errors.New("raw"), resp, true)
+		if !errors.Is(gerr, ErrCertRefused) {
+			t.Errorf("%d: not ErrCertRefused, so the agent would retry at the normal pace", code)
+		}
+		got := gerr.Error()
 		if !strings.Contains(got, "re-enroll") && !strings.Contains(got, "agent enroll") || strings.Contains(got, "SD_AGENT_TOKEN") || strings.Contains(got, "second line") {
 			t.Errorf("%d: %s", code, got)
 		}
+	}
+	resp := &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("the server registry could not be read"))}
+	if err := explainDialError(errors.New("raw"), resp, true); errors.Is(err, ErrCertRefused) || !strings.Contains(err.Error(), "retrying") {
+		t.Errorf("503 for a certificate: %v", err)
 	}
 }

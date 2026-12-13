@@ -33,7 +33,7 @@ test.describe('Settings > Servers', () => {
 			token: 'sde_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
 			expires_at: later,
 			ca_fingerprint: 'sha256:' + 'ab'.repeat(32),
-			command: "umask 077\ncat > /tmp/serverdock-enroll-token <<'EOF'\nsde_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nEOF\nserverdock agent enroll …",
+			command: "umask 077\nT=$(mktemp) && cat > \"$T\" <<'EOF'\nsde_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nEOF\nserverdock agent enroll …",
 			reenroll: false
 		});
 		await signIn(page, server, admin);

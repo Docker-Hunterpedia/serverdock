@@ -104,7 +104,11 @@ export const JS_TRACKS = {
 	// Plan 0029 (dashboard information architecture): the grouped sidebar with its icon rail and drawer Close button, the
 	// Light/Dark/System segmented control with three icons, the passkey step of Getting started: 1,184 B over the allowance
 	// on the build, rounded up to 1,200 B (100 B steps). The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
-	dashboardIa: 1_200
+	dashboardIa: 1_200,
+	// Plan 0028 (M10a): the Settings > Servers page (list, add with the one-time command, re-enroll, revoke) and its card
+	// on the Settings home: 4.8 KB over the allowance on the build, rounded up to 4,900 B. A lazily loaded route, not first
+	// load. The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
+	serversPage: 4_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

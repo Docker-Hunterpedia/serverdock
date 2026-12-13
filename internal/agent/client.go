@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -32,6 +33,13 @@ type ClientConfig struct {
 	// Cert is the enrolled server's client certificate (plan 0028): sent in the TLS
 	// handshake instead of a token. The hub reads the name from it.
 	Cert *tls.Certificate
+	// Reload, when set with Cert, reads the identity from disk again before each
+	// dial, so an `agent enroll --force` on this server takes effect without a
+	// restart. An error stops the client (for example an expired certificate).
+	Reload func() (*tls.Certificate, string, error)
+	// CertRefusedWait is how long to wait after the hub refused this server's
+	// certificate (revoked or replaced): retrying sooner cannot help.
+	CertRefusedWait time.Duration
 	// ID names this agent; sent as ?id=.
 	ID   string
 	Logs LogSource
@@ -49,6 +57,7 @@ type ClientConfig struct {
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration) error
 	httpClient *http.Client
+	cert       *atomic.Pointer[tls.Certificate] // set by RunClient
 
 	// OnConnect, if set, is called after each successful handshake.
 	OnConnect func()
@@ -114,7 +123,13 @@ func (c *ClientConfig) defaults() {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
+	if c.CertRefusedWait == 0 {
+		c.CertRefusedWait = 10 * time.Minute
+	}
 }
+
+// ErrCertRefused: the hub answered 401 or 403 to this server's certificate.
+var ErrCertRefused = errors.New("certificate refused")
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -134,6 +149,10 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 		return err
 	}
 	cfg.defaults()
+	cfg.cert = new(atomic.Pointer[tls.Certificate])
+	if cfg.Cert != nil {
+		cfg.cert.Store(cfg.Cert)
+	}
 	hc, err := httpClient(&cfg)
 	if err != nil {
 		return err
@@ -141,6 +160,16 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 	defer hc.CloseIdleConnections()
 	cfg.httpClient = hc
 	for ctx.Err() == nil {
+		if cfg.Cert != nil && cfg.Reload != nil {
+			cert, name, err := cfg.Reload()
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(name, cfg.ID) {
+				return fmt.Errorf("this server was enrolled again as %q (it was %q): restart the agent", name, cfg.ID)
+			}
+			cfg.cert.Store(cert)
+		}
 		connectedAt, err := runOnce(ctx, &cfg)
 		if ctx.Err() != nil {
 			return nil
@@ -149,6 +178,9 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 			cfg.Backoff.Reset()
 		}
 		d := cfg.Backoff.Next()
+		if errors.Is(err, ErrCertRefused) {
+			d = cfg.CertRefusedWait // a refused certificate stays refused; check again after a while (or after enroll --force)
+		}
 		cfg.Log.Warn("agent disconnected; will retry", "after", d.String(), "err", errString(err))
 		if err := cfg.Sleep(ctx, d); err != nil {
 			return nil
@@ -208,7 +240,15 @@ func httpClient(cfg *ClientConfig) (*http.Client, error) {
 			return nil, err
 		}
 		if cfg.Cert != nil {
-			tc.Certificates = []tls.Certificate{*cfg.Cert}
+			// Read per handshake, so a reloaded identity is used on the next dial.
+			tc.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				if cfg.cert != nil {
+					if c := cfg.cert.Load(); c != nil {
+						return c, nil
+					}
+				}
+				return cfg.Cert, nil
+			}
 		}
 		tr.TLSClientConfig = tc
 	} else if cfg.Cert != nil {
@@ -229,7 +269,9 @@ func httpClient(cfg *ClientConfig) (*http.Client, error) {
 func explainDialError(err error, resp *http.Response, enrolled bool) error {
 	switch {
 	case enrolled && resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden):
-		return fmt.Errorf("the hub refused this server's certificate (%d: %s): it was revoked, replaced or has expired; run serverdock agent enroll with a new token", resp.StatusCode, hubReason(resp))
+		return fmt.Errorf("%w: the hub refused this server's certificate (%d: %s): it was revoked, replaced or has expired; run serverdock agent enroll --force with a new token", ErrCertRefused, resp.StatusCode, hubReason(resp))
+	case enrolled && resp != nil && resp.StatusCode == http.StatusServiceUnavailable:
+		return fmt.Errorf("the hub could not take the connection (503: %s); retrying", hubReason(resp))
 	case resp != nil && resp.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("the hub refused this agent id (403: %s)", hubReason(resp))
 	case resp != nil && resp.StatusCode == http.StatusUnauthorized:

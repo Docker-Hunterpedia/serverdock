@@ -28,15 +28,14 @@ On the new server, with the `serverdock` binary installed, run the command you c
 
 ```sh
 umask 077
-cat > /tmp/serverdock-enroll-token <<'TOKEN'
+T=$(mktemp) && cat > "$T" <<'EOF'
 sde_…
-TOKEN
-serverdock agent enroll --server 'wss://hub.example.com:7443/agent/connect' \
-  --ca-fingerprint 'sha256:…' --enroll-token-file /tmp/serverdock-enroll-token
-rm -f /tmp/serverdock-enroll-token
+EOF
+serverdock agent enroll --server 'wss://hub.example.com:7443/agent/connect' --ca-fingerprint 'sha256:…' --enroll-token-file "$T"
+rm -f "$T"
 ```
 
-The token goes through a private file, never the command line (which other users can see). Enrollment writes `DATA/identity/agent.key` and `agent.crt` (the folder is 0700).
+The token goes through a new private file (`mktemp`), never the command line (which other users can see). Enrollment writes `DATA/identity/agent.key` and `agent.crt` (the folder is 0700).
 
 Then start the agent; the name comes from the certificate:
 
@@ -49,7 +48,7 @@ Settings › Servers shows it as **Connected**.
 ## Revoke or replace
 
 - **Revoke** in Settings › Servers (or `serverdock servers revoke NAME` with the hub stopped) closes the server's connection at once and refuses its certificate from then on.
-- **Re-enroll** (a lost key, a rebuilt machine): add the same name again and tick **Re-enroll**. Whoever uses that token takes the name over, so treat it like a password. Run the enroll command with `--force` on the server; its old identity is kept if the new enrollment fails.
+- **Re-enroll** (a lost key, a rebuilt machine): add the same name again and tick **Re-enroll**. Whoever uses that token takes the name over, so treat it like a password. Run the enroll command with `--force` on the server; its old identity is kept if the new enrollment fails. A running agent picks up the new identity at its next connection attempt (within about 10 minutes; restart it to connect at once).
 - Certificates last one year. Settings › Servers shows the date; re-enroll before it passes (automatic renewal is planned).
 
 ## When it fails

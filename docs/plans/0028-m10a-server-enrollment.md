@@ -43,7 +43,7 @@ Remote agents stay **read-only** (`hello` and `logs`) in this milestone. M10b wi
 4. the token's shape, `sde_` + 43 base64url characters (401, counted); the CSR: exactly one `CERTIFICATE REQUEST` PEM block with nothing after it, an ECDSA **P-256** key, a valid self-signature (400, counted; a bad CSR never spends the token);
 5. in one write transaction: find the row by the token's hash with `enroll_expires_at > now`, sign the certificate, then `UPDATE … WHERE name = ? AND enroll_hash = ?` (exactly one row: compare-and-update), which clears `enroll_hash` and stores the serial, fingerprint, expiry, time and client IP. No row → 401, counted as a failure. Two concurrent requests with one token: one wins.
 
-The answer is `{"name", "certificate" (PEM leaf), "ca" (PEM CA)}` with `Cache-Control: no-store`. The audit log gets one row (`servers.enrolled`, actor `agent`/name, target name, args `{from, serial}`), never the token or the CSR.
+The answer is `{"name", "certificate" (PEM leaf), "ca" (PEM CA)}` with `Cache-Control: no-store`. The audit log gets an intent and an outcome row (`servers.enroll`, actor `agent`/name, target name, args `{from, serial, sha256}`), written after the commit with a context the client cannot cancel (an error is logged), never the token or the CSR.
 
 **D4. The certificate.** Signed by the hub CA (ADR 0009). Subject CN = name; URI SANs `urn:serverdock:role:agent` and `urn:serverdock:agent:<name>`; **EKU `clientAuth` only**; KeyUsage DigitalSignature; not a CA; random 128-bit serial; NotBefore now − 5 min; **lifetime 1 year** (renewal is M10d; until then an expiring certificate is shown by `servers list` and `servers.list`, and re-enrolling replaces it). The CSR's subject and extensions are ignored: the hub decides every field.
 
@@ -77,8 +77,8 @@ No token, MCP or webhook actor can create an enrollment token. A small Settings 
 ## Steps
 
 1. `internal/pki`: `SignAgent(csrDER []byte, name string) (certDER []byte, err error)`, `AgentName(*x509.Certificate) (string, bool)`, `RoleAgent`, `ClientCAPool()`; the listener config gets `ClientAuth`/`ClientCAs`. Tests: the EKU and URI set, a non-P-256 or badly signed CSR refused, the hub leaf refused as a client certificate, an agent certificate refused as the hub.
-2. `internal/store/migrations/0018_servers.sql` and a migration test.
-3. `internal/servers`: the registry (`Add`, `Enroll`, `Authenticate`, `Revoke`, `List`, `Has`), token format, audit rows. Tests: single use, expiry, one winner under concurrency, re-enroll replaces the serial, revoke, reserved and bad names, the token never in a row, a log line or an audit row.
+2. `internal/store/migrations/0018_servers.sql` and a migration test (`TestMigration0018ServersChecks`).
+3. `internal/servers`: the registry (`Add`, `Enroll`, `Authenticate`, `Revoke`, `List`, `Known`, `CountEnrolled`), token format, audit rows. Tests: single use, expiry, one winner under concurrency, re-enroll replaces the serial, revoke, reserved and bad names, the token never in a row, a log line or an audit row.
 4. `internal/hub`: `WithRegistry`, the certificate path in `ServeHTTP`, the shared-token name rule, the per-op re-check, `Disconnect`, `EnrollHandler`. Tests over a real TLS listener.
 5. `internal/agent`: client certificate in the dial config; `Enroll` (CSR, POST, pinned TLS).
 6. `cmd/serverdock`: `agent enroll`, identity loading in `agent`, `servers` console commands, wiring in `server.go` (`POST /agent/enroll` on the agent listener), the three actions; regenerate `docs/api/openapi.json` and the web types.
@@ -110,3 +110,18 @@ Remote write ops and the Servers page (M10b); the slim agent and SSH install (M1
 | 12 | reviewer | `sd:"secret"` is for inputs | The output follows `tokens.create` (shown once) (D7) |
 | 13 | reviewer | ADR 0003 said Ed25519 | ADR 0027 amends it; ADR 0003 points to it |
 | 14 | coordinator | The running server holds the database lock, so the console cannot add or revoke beside it | A small Settings › Servers page is the main path; the console works with the server stopped (D7, D8) |
+
+## Review round 2 (2026-12-13, on the code)
+
+| # | From | Finding | Resolution |
+|---|---|---|---|
+| 1 | systems, reviewer | A registry read error was reported as a revocation: healthy sessions closed, agents told to re-enroll, the address counted on the limiter | `ErrRegistryUnavailable`: an op fails and the session stays; a connection gets 503 with `Retry-After`, not counted; the attach re-check has the same 2 s timeout and logs which it was (`TestRegistryErrorIsNotARevocation`) |
+| 2 | systems | A refused certificate retried every few seconds forever and filled the per-IP limiter; `enroll --force` needed a restart | The agent re-reads its identity before each dial (an expired one exits 78); after a certificate 401/403 it waits 10 minutes. The hub does not count a certificate its CA signed that the registry no longer holds (`TestStaleCertificateIsNotCountedOnTheLimiter`, `TestExplainDialErrorForACertificate`) |
+| 3 | systems, reviewer | A crash or failure between the two renames lost the only copy of the certificate | `agent.crt.new` is kept once the key is in place and rolled forward on the next start (`TestHalfFinishedEnrollmentRollsForward`); the errors say the token is used up |
+| 4 | systems | A clock behind the hub's threw away an issued certificate | The agent checks the chain at the certificate's start time when its clock is behind, and warns (`TestCheckIssuedToleratesASlowClock`) |
+| 5 | systems | A lost `DATA/pki` silently made a new CA and orphaned every enrolled server | The server refuses to start (exit 78) when there is no CA but enrolled servers, and says what to restore or revoke |
+| 6 | systems, reviewer | The enrollment audit rows used the request context and dropped errors | `context.WithoutCancel`, and an error-level log line |
+| 7 | reviewer | The printed command wrote the token to a fixed `/tmp` path another user could create first | `T=$(mktemp)`; the guide matches |
+| 8 | reviewer | The revoke dialog said it needs a recent sign-in; `servers.revoke` is not Sensitive | The line is removed |
+| 9 | reviewer | No migration test | `TestMigration0018ServersChecks` |
+| 10 | systems | A self-update rollback restores the database, so a revoke made during the trial is undone | Documented in ADR 0027 (as every write in a discarded trial, ADR 0018): redo a revoke made during a rolled-back update |

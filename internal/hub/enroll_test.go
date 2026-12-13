@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,12 +26,13 @@ import (
 // enrollEnv is the hub as runServer builds it with enrolled servers: the agent
 // listener (TLS 1.3, client certificates requested) serving connect and enroll.
 type enrollEnv struct {
-	hub  *Hub
-	reg  *servers.Registry
-	pki  *pki.Manager
-	url  string // wss://127.0.0.1:port/agent/connect
-	base string // https://127.0.0.1:port
-	fp   string
+	hub   *Hub
+	reg   *servers.Registry
+	flaky *flakyRegistry // the registry the hub reads, which a test can make fail
+	pki   *pki.Manager
+	url   string // wss://127.0.0.1:port/agent/connect
+	base  string // https://127.0.0.1:port
+	fp    string
 }
 
 func newEnrollEnv(t *testing.T, sharedToken string) *enrollEnv {
@@ -46,7 +48,8 @@ func newEnrollEnv(t *testing.T, sharedToken string) *enrollEnv {
 		t.Fatal(err)
 	}
 	reg := &servers.Registry{DB: st, Signer: mgr}
-	e := &enrollEnv{hub: New(ctx, sharedToken, quiet, WithRegistry(reg, mgr)), reg: reg, pki: mgr, fp: mgr.CAFingerprint()}
+	flaky := &flakyRegistry{Registry: reg}
+	e := &enrollEnv{hub: New(ctx, sharedToken, quiet, WithRegistry(flaky, mgr)), reg: reg, flaky: flaky, pki: mgr, fp: mgr.CAFingerprint()}
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +155,105 @@ func TestCertPathWorksWithSharedTokenDisabled(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("token path with no shared token: %d", resp.StatusCode)
+	}
+}
+
+// flakyRegistry is the real registry whose reads can be made to fail, as a busy or
+// failing database would.
+type flakyRegistry struct {
+	*servers.Registry
+	fail atomic.Bool
+}
+
+func (f *flakyRegistry) Authenticate(ctx context.Context, name, serial, sha string) (string, bool, error) {
+	if f.fail.Load() {
+		return "", false, errors.New("database is locked")
+	}
+	return f.Registry.Authenticate(ctx, name, serial, sha)
+}
+
+func (f *flakyRegistry) Known(ctx context.Context, name string) (bool, error) {
+	if f.fail.Load() {
+		return false, errors.New("database is locked")
+	}
+	return f.Registry.Known(ctx, name)
+}
+
+// A registry that cannot be read is not a revocation (systems and code review, round 2):
+// the op fails with ErrRegistryUnavailable and the session stays; a connection gets 503,
+// is not counted against its address, and is not told to re-enroll.
+func TestRegistryErrorIsNotARevocation(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	data := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "web-1", false), data, false); err != nil {
+		t.Fatal(err)
+	}
+	e.certAgent(t, data)
+	s := waitSession(t, e.hub, "web-1", 0)
+	e.flaky.fail.Store(true)
+	if err := readLine(t, s); !errors.Is(err, ErrRegistryUnavailable) {
+		t.Fatalf("op while the registry fails: %v", err)
+	}
+	select {
+	case <-s.ys.CloseChan():
+		t.Fatal("a registry error closed a healthy session")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := insecureClient(e)
+	c.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{*cert}
+	for range 15 { // more than the limiter's burst
+		resp, err := c.Get(e.base + agent.ConnectPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("connect while the registry fails: %d, want 503", resp.StatusCode)
+		}
+	}
+	if blocked, _ := e.hub.fails.Blocked("127.0.0.1"); blocked {
+		t.Fatal("registry errors were counted against the agent's address")
+	}
+	e.flaky.fail.Store(false)
+	if err := readLine(t, s); err != nil {
+		t.Fatalf("op once the registry reads again: %v", err)
+	}
+}
+
+// A certificate our CA signed but the registry no longer holds is refused with 401,
+// but not counted: holding a CA-signed key is not guessing, and counting it would lock
+// out other servers behind the same address.
+func TestStaleCertificateIsNotCountedOnTheLimiter(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	data := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "web-1", false), data, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.reg.Revoke(context.Background(), "web-1"); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := insecureClient(e)
+	c.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{*cert}
+	for range 15 {
+		resp, err := c.Get(e.base + agent.ConnectPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("revoked certificate: %d, want 401", resp.StatusCode)
+		}
+	}
+	if blocked, _ := e.hub.fails.Blocked("127.0.0.1"); blocked {
+		t.Fatal("a CA-signed but revoked certificate was counted against its address")
 	}
 }
 
