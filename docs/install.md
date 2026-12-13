@@ -135,6 +135,22 @@ sudo serverdock upgrade --version X.Y.Z --downgrade-to X.Y.Z
 
 It refuses while the database is newer than the target version.
 
+## Master key recovery
+
+Every secret in the database is sealed with `DATA/keys/master.key`. Keep a copy in your state backup (it is included, encrypted).
+
+**Re-key after a suspected exposure.** Stop the server, then as the data owner: `sudo -u serverdock serverdock admin rekey-master`. It checks that every sealed value opens, takes a snapshot (`DATA/backups/pre-rekey-<time>.db`), writes a new key, re-seals everything in one transaction, and keeps the old key in `DATA/keys/retired/<id>.key`. It refuses while the server runs, while a self-update trial is in progress, and when the free space is short (it needs the snapshot plus the write-ahead log plus 10 %).
+
+What it protects: a copy of the old key file taken **without** the database no longer opens future copies of the database. What it does not protect: whoever had the old key **and** a copy of the database or a state archive already has those secrets. After a re-key, rotate the secrets themselves (registry passwords, git tokens, webhook secrets, the GitHub App's key, notification and S3 secrets, API tokens), set up two-factor sign-in again (`admin reset`), consider deleting S3 backups and state archives made before it (they still open with the retired key), delete the `pre-rekey` snapshot once a new state backup is verified, and **take a new state backup**.
+
+**A database from before a re-key.** Restoring an older database (a pre-update snapshot after a rollback, a pre-migrate copy, the pre-re-key snapshot) leaves it sealed with a retired key. The server then refuses to start (exit 78) and says so. Run `serverdock admin rekey-master --resume` to re-seal it with the current key; it is safe to run again after a crash ("nothing to resume" when done). `serverdock state restore` offers this at once (`--reseal` in scripts).
+
+**An interrupted re-key** is repaired at the next start: before the transaction committed the new key is discarded; after it, the rename is finished. If the key files and the database do not match at all, the server refuses to start and keeps both files; do not delete either, and open an issue with `serverdock doctor` output.
+
+**Retired keys.** Deleting `DATA/keys/retired/<id>.key` drops that key: S3 backups made under it can then no longer be restored. `serverdock doctor` lists them. They are in state archives and are left out of `doctor --bundle`.
+
+**Servers after a hub restore.** A server whose certificate was renewed after the backup was made no longer matches the restored hub: enroll it again (Servers › Re-enroll).
+
 ## Lost password or authenticator
 
 On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.

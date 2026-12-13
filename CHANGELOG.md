@@ -4,6 +4,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Certificate renewal and master key re-key (M10d, plan 0033)
+- **Agent certificates renew by themselves** from 30 days before expiry: the hub asks a connected agent for a new key pair (`identity_csr`, the key never leaves the server), signs it and installs it (`identity_install`). The agent tries the new certificate first and keeps the old one until the hub has seen it. An expired certificate is never renewed. **Renew certificate** on the server page does it at once and names the reason when it cannot. Renewals pause for 24 hours on a takeover signal (new alerts `server_session_takeover`, `server_old_cert_in_use`; `server_cert_expiring` at 30 days).
+- **Agents must be upgraded to renew:** an agent without the `identity/1` capability keeps working and is listed as one that cannot renew; upgrade it from the server page.
+- **`serverdock admin rekey-master [--resume]`** re-seals every secret with a new master key; the old key is kept in `DATA/keys/retired/`. `Seal` now refuses an AAD class that is not registered. A database restored from before a re-key makes the server refuse to start until `admin rekey-master --resume` has run; `state restore` offers it (`--reseal`). See `docs/install.md#master-key-recovery`.
+- **Migration 0020** adds the renewal columns of `servers`.
+- **Footprint:** main binary 23,089,453 B gzip from a local build (+54,220 B over M10c; the plan expected +30 KB; ceiling 23,500,000 B). Panel JS 345.5 KB of 350 KB (+1.1 KB). No new background loop: the renewal runs in the daily certificates task and after a server sync.
+
 ### Breaking changes
 - **The shared agent token is removed (plan 0031, D13).** `SD_AGENT_TOKEN`, `DATA/agent.token` and the agent's `--agent-token-file` no longer work. The hub answers any agent connection without a client certificate with 401 "the shared agent token was removed in ServerDock <version>: enroll this server" (counted on the failure limiter). An agent with no `DATA/identity` exits 78: "this server is not enrolled: run serverdock agent enroll".
 - **To migrate:** for each server that used the token, add its name under Settings › Servers › Add server, run the printed command on that host, then restart the agent without the token. An M10a hub accepts both, so the order is free. The server's `--agent-token-file` flag is still accepted and ignored for one release, with one warning at start; delete the flag and the file. `serverdock doctor` lists a leftover flag, `SD_AGENT_TOKEN` line or `agent.token` file. An old agent unit that passes `--agent-token-file` to the agent fails to start (exit 2): remove the flag.

@@ -100,7 +100,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Promote staging → prod; clone environment; preview lifecycle (auto-delete, cap, DB seed, fork approval)
 - [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP
 - [ ] Build for target architecture (arm64); templates tested on arm64
-- [ ] Master key re-key; agent cert renewal/revocation; internal CA for private names; per-project alert routing *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
+- [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), reviews pending): agent certificate renewal and master key re-key** (`admin rekey-master`); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Still open: per-project alert routing *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
 - [ ] Compose conformance test suite
 
 Big features added by the maintainer on 2026-12-11 ("record all the features for phase 2, the big ones only; the small ones we ship before the first release"). Details in [features.md §14](features.md#14-big-phase-2-features-maintainer-2026-12-11); each needs its own plan. The small items go into v0.1.0 through [plan 0026](plans/0026-small-pre-release-items.md).

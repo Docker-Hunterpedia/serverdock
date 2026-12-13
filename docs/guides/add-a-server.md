@@ -82,7 +82,11 @@ Settings › Servers shows it as **Connected**.
 
 - **Revoke** in Settings › Servers (or `serverdock servers revoke NAME` with the hub stopped) closes the server's connection at once and refuses its certificate from then on.
 - **Re-enroll** (a lost key, a rebuilt machine): add the same name again and tick **Re-enroll**. Whoever uses that token takes the name over, so treat it like a password. Run the enroll command with `--force` on the server; its old identity is kept if the new enrollment fails. A running agent picks up the new identity at its next connection attempt (within about 10 minutes; restart it to connect at once).
-- Certificates last one year. Settings › Servers shows the date; re-enroll before it passes (automatic renewal is planned).
+- Certificates last one year and **renew by themselves**: the hub checks once a day and, at 30 days or less (and not before), asks a connected agent for a new key pair, signs it and installs it. The private key never leaves the server. The server page shows the expiry, the last renewal and, when a renewal did not happen, why (busy, paused, failed).
+- **Renew certificate** on the server page renews at once when a renewal is due and the server is connected, idle and has a stable connection; otherwise it says why in plain words. It is not a way to rotate a key you think was stolen: for that, **revoke and enroll again**.
+- An expired certificate is never renewed (that would let a stolen key renew itself): enroll the server again with a new token.
+- A **takeover alert** (two live connections with one certificate, or a certificate that was replaced still in use) pauses renewals for that server for 24 hours. Treat it as a possible stolen key; if in doubt, revoke the server.
+- A new connection from a new address is shown on the page as information only.
 
 ## When it fails
 
