@@ -67,23 +67,26 @@ The agents and their roles are in [CLAUDE.md](CLAUDE.md) and [.claude/agents/](.
 
 ## What works today
 
-Built and tested in milestones M1 to M3b:
+In v0.1.0, for one server:
 
-- **First run over HTTPS**: setup token, admin account with TOTP and recovery codes, sessions, and API tokens that must expire.
-- **Deploy from a container image**: blue-green or stop-first, a health gate, automatic rollback when the health check fails, one-click rollback to an earlier deploy, redeploy and restart.
-- **Public ports** through the embedded Caddy proxy. A deploy switches traffic without a proxy reload; adding or changing a port does reload it.
-- **Service settings** (M3b): environment variables and secrets stored encrypted, private registry credentials, volumes, per-project networks with service DNS, and CPU and RAM limits.
-- **Recovery after crashes**: a reconciler that settles interrupted deploys and cleans up leftover containers.
-- **Deploy logs and live progress**, with terminal-control characters removed.
-- **Delete** that needs fresh 2FA and the service name typed out.
-- **REST API** with an [OpenAPI document](docs/api/openapi.json), and an audit log of every action.
-- **A web UI** that works on desktop and phone.
+- **Install in one command** on Debian 12 or 13 and Ubuntu 22.04, 24.04 or 26.04 (amd64 and arm64). The installer checks the host first and installs only a signed release.
+- **Deploy from an image, a git repository or a Compose file**: blue-green or stop-first, a health gate, automatic rollback, one-click rollback, live logs and progress. Git builds run with memory, CPU and process caps; GitHub push-to-deploy sets commit statuses.
+- **Domains with automatic HTTPS** through the embedded Caddy proxy, and your own certificates (for example a Cloudflare Origin CA certificate), stored once and used by any domain they cover.
+- **Databases**: PostgreSQL, MySQL and Redis with encrypted, verified S3 backups and a restore you confirm by typing.
+- **Service settings**: encrypted environment variables and secrets, private registries, volumes, per-project networks and CPU and RAM limits.
+- **Sign-in** with passkeys, or a password with TOTP and recovery codes. Dangerous actions need a fresh two-factor code, and every action is in the audit log.
+- **ShieldDock**: host checks, an optional panel IP allowlist and alerts.
+- **Monitoring**: server and service usage, logs, alerts by email, webhook or Telegram, and automatic disk cleanup.
+- **The Docker page**: everything Docker runs on the server, with clean-up behind a preview.
+- **Its own backups and updates**: an encrypted daily backup of ServerDock's state, and signed self-updates that roll back by themselves if the new version fails.
+- **REST API** with an [OpenAPI document](docs/api/openapi.json), and a read-only MCP endpoint for Claude and other AI clients, with secrets removed.
+- **A web UI** that works on desktop and phone, in dark and light.
 
-Also built and merged, but not closed (reviews and real-host checks are open): domains with automatic HTTPS, the installer and signed releases, state backup and self-update, git builds and push-to-deploy, Compose, databases with S3 backups, passkeys, metrics, logs and alerts, a read-only MCP endpoint, the Overview with four usage rings, and ShieldDock (host checks, the panel IP allowlist, a check for changes that weaken protection, loud and quiet alerts with a daily digest, and warnings before you lock yourself out). See the [roadmap](docs/roadmap.md) and the [changelog](CHANGELOG.md).
+Limits: one server only, and no browser terminal yet. Details: the [v0.1.0 release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0).
 
 ## What's next
 
-Domains with automatic HTTPS (M4a), the install script and signed releases (M7a), self-update, git builds and push-to-deploy, Compose, databases with backups, passkeys, monitoring and a read-only MCP endpoint for Claude and other AI clients are all built and merged. What is left is closing them: the reviews, the checks on a real host (a real domain, a real repository, real databases and channels), the benchmark on a fresh 1 GB VPS, and the first signed release.
+Phase 2, multi-server and builds (planned, not built): remote servers through an outbound agent, a web terminal, templates, PR previews, GitLab, Gitea and Bitbucket, Cloudflare Tunnel and DNS integration, AI write actions that run as a dry run you approve in the panel, ShieldDock app protection, volume backups with restore tests, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
 
 ![Roadmap phases](docs/diagrams/roadmap-phases.svg)
 
