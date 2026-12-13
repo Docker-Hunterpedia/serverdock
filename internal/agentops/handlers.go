@@ -90,6 +90,11 @@ type Deps struct {
 	// serverdock installed. Nil: agent_upgrade is not served and server_info lists no upgrade/1.
 	Upgrade Upgrader
 
+	// Identity makes the key and installs the certificate of a renewal (plan 0033): set only for
+	// an enrolled remote agent. Nil: identity_csr and identity_install are not served and
+	// server_info lists no identity/1.
+	Identity IdentityRenewer
+
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
 	progressEvery time.Duration
@@ -214,6 +219,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
+	}
+	if d.Remote && d.Identity != nil {
+		table[agent.OpIdentityCSR] = h.identityCSR
+		table[agent.OpIdentityInstall] = h.identityInstall
 	}
 	if d.Remote {
 		for op, fn := range table {

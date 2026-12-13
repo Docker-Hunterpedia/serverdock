@@ -67,6 +67,11 @@ const (
 	// Plan 0032 (M10c): the hub asks an enrolled agent to upgrade itself. EnrolledOK; the agent
 	// serves it only when it was built with an upgrader (a remote agent installed by serverdock).
 	OpAgentUpgrade = "agent_upgrade"
+	// Plan 0033 (M10d): certificate renewal. EnrolledOK. identity_csr makes a new key on the agent
+	// and returns its certificate request; identity_install checks and stores the certificate the
+	// hub issued for it. Neither carries a secret (the key never leaves the agent).
+	OpIdentityCSR     = "identity_csr"
+	OpIdentityInstall = "identity_install"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -109,6 +114,11 @@ var opSpecs = []OpSpec{
 	// Plan 0032 D5: the agent downloads, verifies and swaps its own program, then ends. The
 	// download of a program of 10 to 25 MB, its self-check and the swap fit in 10 minutes.
 	{Name: OpAgentUpgrade, EnrolledOK: true, MaxResult: MaxAgentUpgradeResult, Timeout: AgentUpgradeTimeout},
+
+	// Plan 0033 D2: a renewal's two steps. The agent serves them only when it has an identity
+	// directory (an enrolled remote agent), and lists identity/1 in server_info.
+	{Name: OpIdentityCSR, EnrolledOK: true, MaxResult: MaxIdentityCSRResult, Timeout: identityOpTimeout},
+	{Name: OpIdentityInstall, EnrolledOK: true, MaxResult: MaxIdentityInstallResult, Timeout: identityOpTimeout},
 
 	// Local-only (RemoteOK false): they change Docker state or read it widely.
 	// Every one except `events` has a Timeout; `events` is bounded by its

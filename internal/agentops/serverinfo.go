@@ -46,6 +46,9 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 		r.Caps = append(r.Caps, agent.CapUpgrade)
 		r.LastUpgrade = h.Upgrade.Last()
 	}
+	if h.Identity != nil {
+		r.Caps = append(r.Caps, agent.CapIdentity)
+	}
 	if h.ProxyFacts.On {
 		r.Caps = append(r.Caps, agent.CapProxy)
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS

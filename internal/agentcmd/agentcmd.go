@@ -218,6 +218,13 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	if cfg.Cert != nil {
 		deps := RemoteDeps(docker, instance, cfg.Data, a.Version, log, edge)
+		// The renewal's key and certificate files (plan 0033): the agent serves identity_csr and
+		// identity_install, and its dial loop dials with a complete renewal pair first.
+		renew := &agent.Renewer{Data: cfg.Data, Euid: os.Geteuid(), CAFingerprint: cfg.CAFingerprint}
+		deps.Identity = renew
+		cc.ReloadNext = func() *tls.Certificate { return agent.LoadNext(cfg.Data, os.Geteuid(), time.Now(), cfg.ID) }
+		cc.PromoteNext = func() error { return agent.PromoteNext(cfg.Data, os.Geteuid()) }
+		cc.DropNext = func() { agent.DropNext(cfg.Data, os.Geteuid()) }
 		up, trial := a.startUpgrade(cfg.Data, log, cancel, &timedOut)
 		defer trial.Stop()
 		deps.Upgrade = up

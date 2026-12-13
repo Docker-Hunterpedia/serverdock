@@ -36,6 +36,13 @@ type ClientConfig struct {
 	// dial, so an `agent enroll --force` on this server takes effect without a
 	// restart. An error stops the client (for example an expired certificate).
 	Reload func() (*tls.Certificate, string, error)
+	// ReloadNext, PromoteNext and DropNext are the renewal's side of the dial loop (plan 0033 D3).
+	// ReloadNext returns the complete renewal pair (nil: none); the client dials with it first.
+	// PromoteNext moves it into place once `hello` has shown that the hub promoted it, and DropNext
+	// deletes it, only after the hub refused it with a 401 and accepted the current certificate.
+	ReloadNext  func() *tls.Certificate
+	PromoteNext func() error
+	DropNext    func()
 	// CertRefusedWait is how long to wait after the hub refused this server's
 	// certificate (revoked or replaced): retrying sooner cannot help.
 	CertRefusedWait time.Duration
@@ -167,7 +174,10 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 	}
 	defer hc.CloseIdleConnections()
 	cfg.httpClient = hc
+	var st dialState
 	for ctx.Err() == nil {
+		// The roll-forward of a half-finished enrollment or renewal runs inside Reload, at the start
+		// of every dial attempt.
 		if cfg.Cert != nil && cfg.Reload != nil {
 			cert, name, err := cfg.Reload()
 			if err != nil {
@@ -178,15 +188,41 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 			}
 			cfg.cert.Store(cert)
 		}
-		connectedAt, err := runOnce(ctx, &cfg)
+		var next *tls.Certificate
+		if cfg.ReloadNext != nil {
+			next = cfg.ReloadNext()
+		}
+		usingNext := st.choose(next != nil)
+		if usingNext {
+			cfg.cert.Store(next)
+		}
+		// The current certificate dialled after the renewal certificate was refused: if the hub
+		// accepts it, the renewal pair is dead (runOnce deletes it as soon as the connection is up).
+		dropNext := !usingNext && st.nextRefused && next != nil
+		connectedAt, err := runOnce(ctx, &cfg, usingNext, dropNext)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if !connectedAt.IsZero() && cfg.Now().Sub(connectedAt) >= cfg.ResetAfter {
 			cfg.Backoff.Reset()
 		}
+		refused := errors.Is(err, ErrCertRefused)
+		if dropNext && !connectedAt.IsZero() {
+			st = dialState{}
+		}
 		d := cfg.Backoff.Next()
-		if errors.Is(err, ErrCertRefused) {
+		switch {
+		case usingNext && refused && !st.both:
+			// An explicit 401 for the renewal certificate: dial at once with the current one, and
+			// start the back-off over (a refusal is an answer, not a failure to reach the hub).
+			st.nextRefused = true
+			cfg.Backoff.Reset()
+			cfg.Log.Warn("agent: the hub refused the renewed certificate; trying the current one", "err", errString(err))
+			continue
+		case refused:
+			if st.nextRefused && next != nil {
+				st.both = true // both were refused: keep both, alternate, back-off of M10a
+			}
 			d = cfg.CertRefusedWait // a refused certificate stays refused; check again after a while (or after enroll --force)
 		}
 		cfg.Log.Warn("agent disconnected; will retry", "after", d.String(), "err", errString(err))
@@ -195,6 +231,29 @@ func RunClient(ctx context.Context, cfg ClientConfig) error {
 		}
 	}
 	return nil
+}
+
+// dialState is the renewal's part of the dial loop: which certificate the next dial uses.
+type dialState struct {
+	nextRefused bool // the renewal certificate got a 401
+	both        bool // the current one got a 401 too: alternate
+	alt         bool // in that state, whether the next dial uses the renewal certificate
+}
+
+// choose says whether the next dial uses the renewal certificate (hasNext: a complete pair exists).
+func (st *dialState) choose(hasNext bool) bool {
+	if !hasNext {
+		*st = dialState{}
+		return false
+	}
+	switch {
+	case !st.nextRefused:
+		return true
+	case st.both:
+		st.alt = !st.alt
+		return st.alt
+	}
+	return false
 }
 
 // LogConnected is the message the agent logs when it has connected to the hub. The installer
@@ -210,7 +269,7 @@ func errString(err error) string {
 }
 
 // runOnce makes one connection. connectedAt is zero if the handshake failed.
-func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err error) {
+func runOnce(ctx context.Context, cfg *ClientConfig, usingNext, dropNext bool) (connectedAt time.Time, err error) {
 	// The dial context only bounds the handshake.
 	dctx, dcancel := context.WithTimeout(ctx, cfg.DialTimeout)
 	c, resp, err := websocket.Dial(dctx, cfg.URL, &websocket.DialOptions{HTTPClient: cfg.httpClient})
@@ -226,11 +285,32 @@ func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err
 	// The one line the installer waits for in the unit's journal (plan 0032 D3): the TLS and
 	// WebSocket handshake with the hub succeeded for this server's certificate.
 	cfg.Log.Info(LogConnected, "server", cfg.ID)
+	if dropNext && cfg.DropNext != nil {
+		// The hub refused the renewal certificate with a 401 and has now accepted the current one:
+		// it was restored from an older backup, so the renewal pair is dead.
+		cfg.DropNext()
+		cfg.Log.Warn("the hub did not know the renewed certificate; it was dropped and this server went on with its current one")
+	}
 	// The session context lives until the connection ends; NetConn is bound to it.
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	nc := websocket.NetConn(sctx, c, websocket.MessageBinary)
-	return connectedAt, Serve(sctx, nc, Config{Logs: cfg.Logs, Version: cfg.Version, Mode: modeFor(cfg), Ops: cfg.Ops, OnHello: cfg.OnHello}, cfg.KeepAlive, cfg.Log)
+	onHello := cfg.OnHello
+	if usingNext && cfg.PromoteNext != nil {
+		// `hello` arrives only after the hub has committed the promotion (plan 0033 D3), so the files
+		// move now, key first, then the certificate.
+		onHello = func() {
+			if err := cfg.PromoteNext(); err != nil {
+				cfg.Log.Warn("the renewed certificate could not be moved into place; it is used from its .next files", "err", err.Error())
+			} else {
+				cfg.Log.Info("the renewed certificate is in use")
+			}
+			if cfg.OnHello != nil {
+				cfg.OnHello()
+			}
+		}
+	}
+	return connectedAt, Serve(sctx, nc, Config{Logs: cfg.Logs, Version: cfg.Version, Mode: modeFor(cfg), Ops: cfg.Ops, OnHello: onHello}, cfg.KeepAlive, cfg.Log)
 }
 
 // modeFor chooses the serving mode from the identity: a dial-out agent with a

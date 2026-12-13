@@ -222,17 +222,23 @@ func HasIdentity(data string) bool {
 	return err == nil
 }
 
-// rollForward finishes an enrollment that stopped after the key was renamed into
-// place but before its certificate was: agent.crt.new is moved to agent.crt when
-// agent.key.new is gone and the certificate is for agent.key. Anything else is
-// left alone (Enroll cleans it up, LoadIdentity reports it).
+// rollForward finishes an enrollment (suffix .new) or a renewal (.next) that stopped after the
+// key was renamed into place but before its certificate was: agent.crt<suffix> is moved to
+// agent.crt when agent.key<suffix> is gone and the certificate is for agent.key. Anything else is
+// left alone (Enroll cleans it up, LoadIdentity reports it). It runs at the start of every dial.
 func rollForward(dir string) {
-	keyPath, crtNew := filepath.Join(dir, identityKey), filepath.Join(dir, identityCert+".new")
+	for _, suffix := range []string{".new", nextSuffix} {
+		rollForwardSuffix(dir, suffix)
+	}
+}
+
+func rollForwardSuffix(dir, suffix string) {
+	keyPath, crtNew := filepath.Join(dir, identityKey), filepath.Join(dir, identityCert+suffix)
 	if fi, err := os.Lstat(crtNew); err != nil || !fi.Mode().IsRegular() {
 		return
 	}
-	if _, err := os.Lstat(keyPath + ".new"); err == nil {
-		return // the key was never moved: an abandoned attempt, not a half-finished one
+	if _, err := os.Lstat(keyPath + suffix); err == nil {
+		return // the key was never moved: an abandoned attempt (or a renewal not yet used), not a half-finished one
 	}
 	if fi, err := os.Lstat(keyPath); err != nil || !fi.Mode().IsRegular() {
 		return
@@ -253,6 +259,7 @@ func LoadIdentity(data string, euid int, now time.Time) (*tls.Certificate, strin
 	if err != nil {
 		return nil, "", err
 	}
+	rollForward(dir) // a renewal that stopped between its two renames (plan 0033 D3)
 	keyPath := filepath.Join(dir, identityKey)
 	if err := privateFile(keyPath, euid); err != nil {
 		return nil, "", err
