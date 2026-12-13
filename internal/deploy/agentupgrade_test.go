@@ -259,3 +259,83 @@ func TestUpgradeCallSurvivesTheCallersContext(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
+
+// Y3: the op may take longer than UpgradeWindow; the window runs from the answer (the swap), so the
+// mark is still on and upgrading_until is ahead, in the accepted and the unknown-outcome case.
+func TestUpgradeWindowStartsFromTheAnswerNotTheRequest(t *testing.T) {
+	r, _ := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	h := func(context.Context, json.RawMessage) (any, error) {
+		late := r.now.Load().Add(UpgradeWindow + time.Minute) // the download took longer than the window
+		r.now.Store(&late)
+		return agent.UpgradeResult{Accepted: true, From: "0.1.0", To: "0.2.0"}, nil
+	}
+	r.upHandler.Store(&h)
+	out, err := r.up.Upgrade(context.Background(), "web1")
+	if err != nil || !out.Accepted {
+		t.Fatalf("%+v %v", out, err)
+	}
+	until, err := time.Parse("2006-01-02T15:04:05Z", out.UpgradingUntil)
+	if err != nil || !until.After(*r.now.Load()) {
+		t.Errorf("upgrading_until %q is not in the future (now %v)", out.UpgradingUntil, *r.now.Load())
+	}
+	if _, ok := r.res.Upgrading("web1"); !ok {
+		t.Error("the mark ended before the window that follows the swap")
+	}
+}
+
+func TestUpgradeUnknownOutcomeWindowStartsFromTheEnd(t *testing.T) {
+	r, _ := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	h := func(ctx context.Context, _ json.RawMessage) (any, error) {
+		late := r.now.Load().Add(UpgradeWindow + time.Minute)
+		r.now.Store(&late)
+		r.Hub.Disconnect("web1")
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	r.upHandler.Store(&h)
+	out, err := r.up.Upgrade(context.Background(), "web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	until, perr := time.Parse("2006-01-02T15:04:05Z", out.UpgradingUntil)
+	if perr != nil || !until.After(*r.now.Load()) {
+		t.Errorf("upgrading_until %q is not in the future", out.UpgradingUntil)
+	}
+	if _, ok := r.res.Upgrading("web1"); !ok {
+		t.Error("the mark ended although the outcome is unknown")
+	}
+}
+
+// A session that ended before the request went out: nothing was sent, the mark is cleared, and the
+// refusal says so (ErrNotSent is still an ErrServerDisconnected for every other caller).
+func TestUpgradeSessionGoneBeforeSendClearsTheMark(t *testing.T) {
+	r, s := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	var sent atomic.Bool
+	h := func(context.Context, json.RawMessage) (any, error) { sent.Store(true); return nil, nil }
+	r.upHandler.Store(&h)
+	bc := &boundCaller{r: r.res, s: s, name: "web1"}
+	r.Hub.Disconnect("web1")
+	<-s.Closed()
+	_, err := bc.Call(context.Background(), agent.OpAgentUpgrade, nil, nil)
+	if !errors.Is(err, ErrNotSent) || !errors.Is(err, ErrServerDisconnected) || !Transient(err) {
+		t.Fatalf("%v", err)
+	}
+	// The same through Upgrade: the session closes between the checks and the call.
+	r2, s2 := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	r2.up.Resolver.cfg.Now = func() time.Time {
+		r2.Hub.Disconnect("web1") // the first r.now() call is MarkUpgrading's, before the op
+		<-s2.Closed()
+		return time.Now()
+	}
+	_, uerr := r2.up.Upgrade(context.Background(), "web1")
+	var ref *servers.UpgradeRefusal
+	if !errors.As(uerr, &ref) || !strings.Contains(ref.Msg, "nothing was sent") {
+		t.Fatalf("%v", uerr)
+	}
+	if _, ok := r2.res.Upgrading("web1"); ok {
+		t.Error("the mark stayed although nothing was sent")
+	}
+	if sent.Load() {
+		t.Error("the agent was asked")
+	}
+}

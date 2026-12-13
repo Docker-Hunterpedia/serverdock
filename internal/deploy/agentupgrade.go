@@ -75,6 +75,11 @@ func (u *AgentUpgrader) Upgrade(ctx context.Context, name string) (servers.Upgra
 	res, err := ops.AgentUpgrade(callCtx, u.HubVersion)
 	if err != nil {
 		var oe *agent.OpError
+		if errors.Is(err, ErrNotSent) {
+			// The session ended before the request went out: the agent was never asked.
+			r.clearUpgrading(row.Name, until)
+			return servers.UpgradeOut{}, refuse("the server disconnected; nothing was sent. Try again when %s is back", row.Name)
+		}
 		if !errors.As(err, &oe) {
 			// The request went out and no answer came back (the agent ended the session, or it hung):
 			// it may have swapped and may still be restarting. Say so; the mark stays until a new
@@ -82,6 +87,9 @@ func (u *AgentUpgrader) Upgrade(ctx context.Context, name string) (servers.Upgra
 			if u.Disconnect != nil {
 				u.Disconnect(row.Name)
 			}
+			// The window runs from the swap, which may have happened now: mark again.
+			until = r.MarkUpgrading(row.Name, s.Seq) // the gate is ours: no other upgrade has a mark
+			untilText = until.UTC().Format("2006-01-02T15:04:05Z")
 			return servers.UpgradeOut{Name: row.Name, From: cur, To: u.HubVersion, Accepted: false, UpgradingUntil: untilText,
 				Note: "The request was sent, but the agent did not answer, so it is not known yet whether it upgraded. " +
 					"The server stays marked as upgrading until it reconnects or " + UpgradeWindow.String() + " pass; Refresh shows what happened."}, nil
@@ -96,6 +104,10 @@ func (u *AgentUpgrader) Upgrade(ctx context.Context, name string) (servers.Upgra
 		r.clearUpgrading(row.Name, until)
 		return servers.UpgradeOut{}, refuse("the agent on %s did not accept the upgrade", row.Name)
 	}
+	// The window runs from the swap, which the agent does after accepting; the first mark was made
+	// before the op, which may have taken most of AgentUpgradeTimeout.
+	until = r.MarkUpgrading(row.Name, s.Seq) // the gate is ours: no other upgrade has a mark
+	untilText = until.UTC().Format("2006-01-02T15:04:05Z")
 	if u.Disconnect != nil {
 		u.Disconnect(row.Name)
 	}

@@ -73,6 +73,19 @@ type upgradingError struct{}
 func (upgradingError) Error() string        { return "is upgrading its agent; retried when it is back" }
 func (upgradingError) Is(target error) bool { return target == ErrServerBusy }
 
+// ErrNotSent is ErrServerDisconnected for a call whose session had already ended BEFORE anything
+// was sent: errors.Is(err, ErrServerDisconnected) holds for it too, so every existing caller keeps
+// working, and a caller that must tell "nothing went out" from "went out, no answer" (the agent
+// upgrade) asks errors.Is(err, ErrNotSent).
+var ErrNotSent error = notSentError{}
+
+type notSentError struct{}
+
+func (notSentError) Error() string { return ErrServerDisconnected.Error() }
+func (notSentError) Is(target error) bool {
+	return target == ErrServerDisconnected || target == ErrNotSent
+}
+
 // ServerError is a refusal from the resolver. Transient is true for the ones the job's
 // retry path may try again (the server was syncing, busy or dropped the session).
 type ServerError struct {
@@ -539,7 +552,7 @@ func (b *boundCaller) gone() bool {
 
 func (b *boundCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
 	if b.gone() {
-		return nil, serr(b.name, ErrServerDisconnected)
+		return nil, serr(b.name, ErrNotSent)
 	}
 	raw, err := b.s.Call(ctx, op, args, onLine)
 	if err != nil {
@@ -550,7 +563,7 @@ func (b *boundCaller) Call(ctx context.Context, op string, args any, onLine func
 
 func (b *boundCaller) logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
 	if b.gone() {
-		return nil, serr(b.name, ErrServerDisconnected)
+		return nil, serr(b.name, ErrNotSent)
 	}
 	rc, err := b.s.Logs(ctx, container, tail)
 	if err != nil {
