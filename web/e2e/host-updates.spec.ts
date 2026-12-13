@@ -200,8 +200,9 @@ test.describe('Server (Linux) updates', () => {
 		// The server goes away (probes fail) and the card says so.
 		await page.unroute('**/api/v1/actions/host.*');
 		await page.route('**/api/v1/actions/host.*', (r) => r.abort());
-		await expect(screen).toContainText('The server is not answering yet.', { timeout: 15_000 });
-		await expect(card.getByTestId('host-stale')).toContainText('Could not reach the server since');
+		await expect(screen).toContainText('The server is not answering yet (since', { timeout: 15_000 });
+		// Said once: the general stale line is not repeated while restarting.
+		await expect(card.getByTestId('host-stale')).toHaveCount(0);
 		// It comes back with another boot: the page reloads and says it is back.
 		await page.unroute('**/api/v1/actions/host.*');
 		cur.s = base({ boot_id: 'boot-b', uptime_s: 20, job: job(1, 'succeeded'), run: running('reboot', { state: 'rebooting', interrupted: true }) });

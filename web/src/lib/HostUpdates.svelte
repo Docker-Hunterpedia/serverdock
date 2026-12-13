@@ -287,7 +287,7 @@
 			<button type="button" aria-label="Refresh server updates" onclick={() => poll()}>Refresh</button>
 		{/snippet}
 		<Alerts {error} {status} bind:this={alerts} />
-		{#if downSince}<p class="txt" data-testid="host-stale"><StatusIcon name="warn" /> Could not reach the server since {clock(downSince)}. What you see may be out of date.</p>{/if}
+		{#if downSince && !reconnect}<p class="txt" data-testid="host-stale"><StatusIcon name="warn" /> Could not reach the server since {clock(downSince)}. What you see may be out of date.</p>{/if}
 		{#if !s}
 			{#if downSince}
 				<p class="txt">Could not read the state of the server updates.</p>
@@ -298,7 +298,7 @@
 			<p class="txt"><a href={GUIDE} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}</a></p>
 		{:else}
 			{#if reconnect}
-				<p class="txt reconnect" data-testid="host-reconnect"><StatusIcon name="info" /> Restarting {host}. This page reconnects by itself.{downSince ? ' The server is not answering yet.' : ''}</p>
+				<p class="txt reconnect" data-testid="host-reconnect"><StatusIcon name="info" /> Restarting {host}. This page reconnects by itself.{downSince ? ` The server is not answering yet (since ${clock(downSince)}).` : ''}</p>
 			{/if}
 			<p class="txt">Check looks for new Linux packages and refreshes the package lists; it installs nothing. Install applies them. Restart reboots the whole server and is only needed after some updates. Each action asks for a fresh two-factor code.</p>
 			<dl class="kv">
