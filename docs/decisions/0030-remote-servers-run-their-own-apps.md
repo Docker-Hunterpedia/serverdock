@@ -1,6 +1,6 @@
 # 0030 — Remote servers run their own apps: a per-server proxy, an enrolled-only op scope, sync on connect
 
-**Status:** proposed with plan 0031 (M10b), Revision 2 (review rounds 1 and 2 taken) · **Date:** 2026-12-13 · **Amends:** [ADR 0009](0009-agent-channel-tls.md) decision 7 (the shared token is removed) and decision 8 (remote agents are no longer read-only once enrolled), [ADR 0012](0012-docker-client-and-op-protocol.md) (a third op scope), [ADR 0027](0027-server-enrollment.md) decision 7 and its consequence on the shared token
+**Status:** Accepted (implemented in M10b, plan 0031 Revision 2; reviews of the code taken) · **Date:** 2026-12-13 · **Amends:** [ADR 0009](0009-agent-channel-tls.md) decision 7 (the shared token is removed) and decision 8 (remote agents are no longer read-only once enrolled), [ADR 0012](0012-docker-client-and-op-protocol.md) (a third op scope), [ADR 0027](0027-server-enrollment.md) decision 7 and its consequence on the shared token
 
 **Context.** M10a gave every remote server its own identity: a client certificate checked against the registry before every op. Remote agents still run only `hello` and `logs`. Phase 2 needs apps deployed to other servers, reachable on their own domains, with the local server's safety rules: health gate, blue-green, rollback, honest state. Four questions have lasting answers:
 - where a remote app's traffic enters;
@@ -26,6 +26,8 @@
    - It refuses `proxy_apply` panels, uploads, CA root files and other issuers.
    - It checks registry addresses itself and picks its own subnets (shared code in `internal/netpolicy`).
    - It redacts request secrets from its own errors.
+
+   **Registry address check, honest limit (security follow-up C1):** loopback, link-local and metadata addresses are refused as resolved by the agent; DNS rebinding, registry redirects and token realms, which dockerd follows, are not covered.
 
    **What a compromised hub can still do:** run unprivileged, policy-checked containers with any public image on an enrolled server, and change its domains. **Those containers can reach the host's network services and cloud metadata addresses**: ServerDock does not block egress, and a `DOCKER-USER` metadata block is an optional later item. It cannot mount host paths, publish ports, join host networks, or touch another install's objects through this op set.
 5. **Secrets travel inside the mTLS channel only, not sealed again.** Environment values go in `container_create`. Registry credentials go in `image_pull`, and only to servers that registry's settings allow (this server by default). The agent must give Docker plain values, and **Docker keeps them in plain text in the container's `config.v2.json` on that host**, readable by anyone with Docker or root access there. A second seal would protect against nothing the channel does not already cover. The agent never logs, echoes or stores op arguments.

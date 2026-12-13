@@ -10,7 +10,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - `--agent-token-file` on the server and `serverdock doctor --bundle` still leave `agent.token` out.
 
 ### Remote proxy
-- `serverdock agent --proxy` runs the proxy on an enrolled server (`--http-listen`, `--https-listen`; defaults `:80` and `:443`), replacing the preview flags `--proxy-listen` and `--proxy-upstream`. The routes are kept in `DATA/proxy-state.json` and applied again at start, before the agent connects. The agent's memory limit is 80 MiB with `--proxy` and 20 MiB without. On a remote server the ACME directory must be Let's Encrypt (production or staging) or ZeroSSL.
+- `serverdock agent --proxy` runs the proxy on an enrolled server (`--http-listen`, `--https-listen`; defaults `:80` and `:443`), replacing the preview flags `--proxy-listen` and `--proxy-upstream`. The routes are kept in `DATA/proxy-state.json` and applied again at start, before the agent connects. The agent's memory limit is 80 MiB with `--proxy` and 20 MiB without. On a remote server the ACME directory must be Let's Encrypt (production or staging); ZeroSSL is refused there (it needs External Account Binding).
 
 ### Server updates from the panel (plan 0030, ADR 0028)
 - **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.

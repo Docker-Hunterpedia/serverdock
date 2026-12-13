@@ -498,6 +498,33 @@ func TestRemoteSecretsNeverLeak(t *testing.T) {
 	}
 }
 
+// R-3: only a missing row means this server; a read error is an error, never "local".
+func TestServerOfFallsBackToLocalOnlyWithoutARow(t *testing.T) {
+	g, _ := remoteRig(t)
+	r := g.runner
+	ctx := context.Background()
+	if srv, err := r.serverOfService(ctx, g.svc); err != nil || srv.Name != "web1" {
+		t.Fatalf("%+v %v", srv, err)
+	}
+	if srv, err := r.serverOfService(ctx, 9999); err != nil || !srv.Local {
+		t.Fatalf("a missing service: %+v %v", srv, err)
+	}
+	if srv, svc, err := r.serverOfJobDeploy(ctx, 9999); err != nil || !srv.Local || svc != 0 {
+		t.Fatalf("a job with no deploy: %+v %d %v", srv, svc, err)
+	}
+	dead, cancel := context.WithCancel(ctx)
+	cancel()
+	if srv, err := r.serverOfService(dead, g.svc); err == nil || srv.Local {
+		t.Fatalf("a read error answered %+v %v", srv, err)
+	}
+	if srv, _, err := r.serverOfJobDeploy(dead, 1); err == nil || srv.Local {
+		t.Fatalf("a read error answered %+v %v", srv, err)
+	}
+	if srv, err := r.ServiceServer(dead, g.svc); err == nil || srv.Local {
+		t.Fatalf("ServiceServer: %+v %v", srv, err)
+	}
+}
+
 func serverFailureText(err error) string { return (&run{}).serverFailure(err).msg }
 
 var _ = time.Second

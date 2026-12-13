@@ -1,6 +1,6 @@
 # Plan 0031 — M10b: remote operations (deploy and proxy on enrolled servers), the Servers page, and retiring the shared agent token
 
-**Status:** APPROVED, **Revision 2** (round 3: reviewer, security, systems and footprint approved; round-3 notes applied in the text).
+**Status:** APPROVED, **Revision 2**, built (steps 1 to 13 and the code-review fixes; step 14: docs and the no-Docker measurements done, integration tests and benches pending a Docker host; see "As built") (round 3: reviewer, security, systems and footprint approved; round-3 notes applied in the text).
 - Review round 1 is resolved (Revision 1, committed at cb9c5b5).
 - Round 2: footprint, systems and security approved; the reviewer asked for changes. All round 2 items are taken; see the "Review round 2" table at the end.
 - Approved in review round 3; implementation may start at step 1.
@@ -155,6 +155,7 @@ Timeouts are the existing table's unless marked **new**. Every op is bounded by 
 - **Containers it starts can reach that host's network services and cloud metadata addresses.** ServerDock does not block egress. An optional `DOCKER-USER` metadata block is a later item.
 - **Docker keeps environment values in plain text** in the container's `config.v2.json` on that host. Anyone with Docker or root access there can read them.
 - It cannot use this op set to mount host paths, publish ports, join host networks, or touch another install's objects.
+- **Registry address check (security follow-up C1):** loopback, link-local and metadata addresses are refused as resolved by the agent; DNS rebinding, registry redirects and token realms, which dockerd follows, are not covered.
 
 ### D4. Capabilities, version skew and clock skew (ADR 0030 decision 7)
 
@@ -353,9 +354,9 @@ Bundles are created when a server's session first passes its re-check, and dropp
 ### D9. Domains for a remote app
 
 - A domain of a remote service goes into its server's route list. The panel domain is always this server's. Names stay unique per install.
-- ACME only. Test certificates and the D10a restart budget work unchanged: the budget is counted in the hub before each `proxy_apply`, per name. The event-fed `domains_pause` job does not run for remote names; the budget bounds them (ADR 0030).
+- ACME only, and on a remote server **Let's Encrypt only** (production and staging, exact directory URLs: the agent refuses any other directory, and ZeroSSL because a remote server cannot be given External Account Binding; see the deviations below). Test certificates (`domains.set_test_certs`, checked against that server's `cert_status`) and the D10a restart budget work unchanged: the budget is counted in the hub before each `proxy_apply`, per name. The event-fed `domains_pause` job does not run for remote names; the budget bounds them (ADR 0030).
 - **Certificate state** comes from `cert_status` on that server, read by the domain page and its Poller (M4a, only while open) and by the daily expiry check once per connected server. Offline: "unknown (web1 is offline)", never "valid".
-- `domains.check` on a remote domain runs the DNS part. It compares the records with the session's source address, labelled "the address web1 connects from; behind NAT this is not where it serves". The HTTP probe answers "not available for domains on other servers yet". Without `--proxy`, adding a domain is refused with the fix.
+- `domains.check` on a remote domain **answers 409** "checking a domain of a service on web1 is not available yet" (built that way: it would compare DNS with this server's addresses and probe this server; the DNS-against-the-session-address part described in earlier revisions was not built, see the deviations). Without `--proxy`, adding a domain is refused with the fix.
 
 ### D10. Failure modes
 
@@ -452,7 +453,7 @@ Plan 0029 places **Servers** in the sidebar's Infrastructure group. Its URL beco
 | What | Budget | Gate or test |
 |---|---|---|
 | Hub idle, no remote server (S2) | no change (≤ +0.3 MB noise) | CI S2 gate, tripwire 80 MB |
-| Hub heap per connected server | **≤ 300 KiB** | **`TestHeapPerEnrolledServer`**: **`HeapInuse + StackInuse`** after `runtime.GC()` (F7: the session goroutines' stacks count), with 0 and with 3 fake enrolled agents (synced, with 20 services each); the difference divided by 3 must be ≤ 300 KiB |
+| Hub heap per connected server | **≤ 300 KiB** | **`TestHeapPerEnrolledServer`**: **`HeapInuse + StackInuse`** (F7: the session goroutines' stacks count), with 0 and with 3 fake enrolled agents (synced, with 20 services each), after a warm-up server. The fake agents share the process, so one measure holds both ends. **Measured at step 14 (median of five runs, four invocations):** 261 to 285 KiB for both ends with the sync; 69 to 88 KiB for a bare session with no sync (both ends); the hub's share, taken as the total less half of the bare session (the agent's end), **217 to 242 KiB, inside 300 KiB**. A single run varies from 170 to 530 KiB (whole spans, and the first run in a process pays one-time costs), which is why the test takes the median of five and asserts the hub's share ≤ 300 KiB and the total ≤ 400 KiB. Earlier single runs read 402 to 504 KiB in total on this machine |
 | Reconnect burst (F8) | **at most 4 syncs at once** (global semaphore, D6 item 4). Each sync holds about 8 MB transiently (container list, inspects, the route state), so the **peak is about 32 MB above idle** whatever the number of servers, against the hub unit's `MemoryMax=384M`. Up to 16 servers reconnecting after a hub restart sync in at most 4 waves | **`TestReconnectBurstSyncCap`**: 16 fake agents connect at once; at most 4 syncs overlap; the peak `HeapInuse` delta is recorded and stays ≤ 40 MB |
 | Hub goroutines per server | the M10a session only; **the sync runs on the existing hello goroutine** (D-B) | `TestNoGoroutinePerServerBeyondSession` (0 and 3 agents, after sync) |
 | Hub background work | none at idle. Per disconnect: at most one queued `server_offline_check` row (scheduler timer) | one Background work row |
@@ -460,8 +461,8 @@ Plan 0029 places **Servers** in the sidebar's Infrastructure group. Its URL beco
 | Remote node with one domain (S4d) | report only; RSS and **CPU under a 60 s load run** | Pebble in CI |
 | Hub with 3 enrolled agents (S12) | report only: RSS delta per server ≤ 1 MB, idle CPU unchanged | needs step 2's bench enrollment sequence |
 | Agent-side packages | no control-plane import | `TestAgentSideImportsNoControlPlane` (`internal/agent/...` except `proxy`, `internal/agentops`, `internal/policy`, `internal/netpolicy`, `internal/redact` contain none of `internal/store`, `internal/deploy`, `internal/actions`, `internal/servers`, `internal/jobs`, `modernc.org/sqlite`) |
-| Release binary (`-tags spa`, gzip -9) | ≤ **+120 KB** | **the CI size check of step 1** against the 23 MB ceiling (the last local measure was 22.72 MB). Pre-agreed rule: on a miss, the ceiling may be raised (about 23.5 MB) by an ADR with a written reason (the maintainer approved raising budgets); measured again at step 14 |
-| SPA JS | a new track `remoteServers` ≤ **+5,500 B gzip, net of** the existing `serversPage` track (4,900 B, kept for the moved page code). The total goes from **333,381 B** today to **about 338,900 B** after M10b, and about 341 KB after plans 0032 and 0033 (+1,200 B and +900 B), under the 350,000 B ceiling. First load unchanged | `web/scripts/size-limits.mjs` |
+| Release binary (`-tags spa`, gzip -9) | ≤ **+120 KB** | **the CI size check of step 1** against the 23 MB ceiling (the last local measure was 22.72 MB). **Measured at step 14: 22,891,627 B** (`CGO_ENABLED=0 go build -tags spa -trimpath -ldflags "-s -w"`, `gzip -9 -c | wc -c`), 108,373 B under the ceiling, so the ceiling stays 23,000,000 B Pre-agreed rule: on a miss, the ceiling may be raised (about 23.5 MB) by an ADR with a written reason (the maintainer approved raising budgets); measured again at step 14 |
+| SPA JS | a new track `remoteServers` ≤ **+5,500 B gzip, net of** the existing `serversPage` track (4,900 B, kept for the moved page code). The total goes from **333,381 B** today to **about 338,900 B** after M10b, and about 341 KB after plans 0032 and 0033 (+1,200 B and +900 B), under the 350,000 B ceiling. First load unchanged. **As built (step 12): the `remoteServers` track is +10.5 KB (10,500 B, 10,467 B measured), about twice the plan; the total is 342.7 KB of 350 KB. The maintainer approved raising budgets ("You can raise the sizes and budget it is okay"); the footprint pass is the step-14 review** | `web/scripts/size-limits.mjs` |
 | CSS | inside the 20 KB allowance | |
 | Dependencies | none new | |
 
@@ -579,6 +580,22 @@ Each step is one implementer session, keeps every existing test green, and is te
 - `docs/install.md`.
 - The changelog: breaking changes (the token, the preview flags; `--agent-token-file` ignored for one release).
 - Plan 0028's milestone map (done in this revision).
+
+## As built: deviations from this plan (step 14)
+
+| # | Plan said | Built | Why |
+|---|---|---|---|
+| 1 | `domains.check` on a remote domain runs the DNS part against the session's source address (D9) | `domains.check` answers **409** for a domain of a service on another server | The DNS and HTTP checks both compare with this server; the session's source address is wrong behind NAT. Comes with the remote probe in a later plan |
+| 2 | `servers.get` lists the server's projects and services with state and state time (D11) | `servers.get` lists services as **`project/service` only** (`apps`); `services.list` has the state, with its own age (R-1) | One state source: the server's state map, read by the service views |
+| 3 | A remote server may use "ACME only" with the install's directory (D9) | On a remote server the agent accepts **only the Let's Encrypt directories (production and staging)**, by exact URL (`/directory`); ZeroSSL is refused | ZeroSSL needs External Account Binding, which a remote server cannot be given; an exact path keeps the agent's allowlist from reaching other endpoints on those hosts (step-5 security review) |
+| 4 | JS track `remoteServers` ≤ +5,500 B (D14) | **+10.5 KB** (10,467 B); total 342.7 KB of 350 KB | The Servers page, the per-server views and the banners; the maintainer approved raising budgets |
+| 5 | The heap test: the difference divided by 3 ≤ 300 KiB | The hub's share (total less half a bare session) ≤ 300 KiB and the total ≤ 400 KiB, median of five | The in-process fake agents add the agent's end to every measure (see D14) |
+| 6 | State of a remote service from its server (D6) | Unknown, with the last known state and its age, unless the server's **current session has finished its sync**; server status `sync_failed` (with the reason as attention) when the current session's sync failed; only the current session's sync counts | Code review R-1, R-2 |
+| 7 | The remote registry gate (D8) | A remote job whose bundle has no credential gate **fails closed** | Code review R-10 |
+
+**Security follow-ups from the code reviews, as built:** a remote rollback pulls by digest (R-4); live log streams do not enter the ops-in-use gate (R-5); the saved `proxy-state.json` is read like the token files (regular file, the agent's owner, no group or other write), apply and save are serialised, the file is written through its own temporary file, and a config error marks the saved state stale; the registry check limit C1 is stated in D3, ADR 0030 and `docs/security.md`.
+
+**Not run at step 14 (no Docker in the build container):** `TestIntegrationRemoteDeployAndDomain`, `TestIntegrationAgentKillNineMatrix`, `TestIntegrationRemoteServesWithoutHub`, `TestIntegrationTwoInstancesOnOneHost`, `TestIntegrationRevokeStopsTheNextOp`, and the benches S2, S4 (median of 3), S4d and S12. No numbers are given for them here. The manual check on 1 GB VPSes and the screen-reader pass remain the maintainer's.
 
 ## Reviews required
 

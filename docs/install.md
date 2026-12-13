@@ -142,7 +142,7 @@ Server updates from the panel are on by default on Debian and Ubuntu. Turn them 
 
 ## Support bundle
 
-`sudo serverdock doctor --bundle` writes a redacted archive for a bug report. It leaves out `DATA/keys`, `DATA/pki`, `DATA/caddy`, the setup and agent tokens, and `DATA/backups`, and reads the database read-only.
+`sudo serverdock doctor --bundle` writes a redacted archive for a bug report. It leaves out `DATA/keys`, `DATA/pki`, `DATA/caddy`, the setup token, a leftover `agent.token` from an earlier release (the shared agent token was removed in M10b), and `DATA/backups`, and reads the database read-only.
 
 ## Troubleshooting
 

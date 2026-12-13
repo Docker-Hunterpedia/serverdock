@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,7 +248,11 @@ func (g *syncRig) alertKinds() []string {
 	return out
 }
 
-func newSyncRig(t *testing.T) *syncRig {
+func newSyncRig(t *testing.T) *syncRig { return newSyncRigOpt(t, true) }
+
+// newSyncRigOpt is newSyncRig; with run false the hub's hooks do nothing, so a connected agent is
+// a bare session (the heap test's baseline).
+func newSyncRigOpt(t *testing.T, run bool) *syncRig {
 	t.Helper()
 	g := &syncRig{box: &fakeBox{}}
 	var ss atomic.Pointer[ServerSync]
@@ -273,7 +278,9 @@ func newSyncRig(t *testing.T) *syncRig {
 			g.mu.Unlock()
 			return nil
 		}})
-	ss.Store(g.ss)
+	if run {
+		ss.Store(g.ss)
+	}
 	return g
 }
 
@@ -668,16 +675,21 @@ func (g *syncRig) connectMany(t *testing.T, names []string, boxes []*fakeBox) {
 }
 
 // perServerInUse connects three servers (20 services each) to a rig and returns the growth of
-// HeapInuse+StackInuse per server after a warm-up server has come and gone.
-func perServerInUse(t *testing.T) int64 {
-	g := newSyncRig(t)
+// HeapInuse+StackInuse per server after a warm-up server has come and gone. With synced false the
+// hub does not sync them: the growth is then a bare session, both ends.
+func perServerInUse(t *testing.T, synced bool) int64 {
+	g := newSyncRigOpt(t, synced)
 	all, allBoxes := g.prepareMany(t, 4)
 	warmName, names, boxes := all[0], all[1:], allBoxes[1:]
 	// One server connects, syncs and leaves first, so the one-time costs (the TLS tables, the
 	// regexps, the JSON type caches, the database's statements) are not counted as growth per server.
 	wa := g.EnrolledAgent(t, warmName, allBoxes[0].handlers(), nil)
 	ws := g.WaitSession(t, warmName, 0)
-	<-ws.Synced()
+	if synced {
+		<-ws.Synced()
+	} else {
+		<-ws.HelloDone()
+	}
 	wa.Stop()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if _, ok := g.Hub.Get(warmName); !ok || time.Now().After(deadline) {
@@ -686,26 +698,64 @@ func perServerInUse(t *testing.T) int64 {
 	}
 	time.Sleep(200 * time.Millisecond)
 	before := memInUse()
-	g.connectMany(t, names, boxes)
+	for i, name := range names {
+		g.EnrolledAgent(t, name, boxes[i].handlers(), nil)
+	}
+	for _, name := range names {
+		s := g.WaitSession(t, name, 0)
+		ch := s.HelloDone()
+		if synced {
+			ch = s.Synced()
+		}
+		select {
+		case <-ch:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s did not finish connecting", name)
+		}
+	}
 	time.Sleep(200 * time.Millisecond) // the sync's transient buffers go
 	return (int64(memInUse()) - int64(before)) / 3
 }
 
 // TestHeapPerEnrolledServer: footprint note F7 and plan D14. HeapInuse plus StackInuse (the
 // session goroutines' stacks count) with 0 and with 3 synced enrolled servers of 20 services
-// each; the growth per server must stay within 300 KiB. The fake agents run in this process, so
-// the measured growth holds both ends of every connection (TLS, WebSocket, yamux). The hub's share
-// is therefore taken as half of that (the two ends are the same machinery) and the test says so.
+// each. The fake agents run in this process, so one measurement holds both ends of every
+// connection (TLS, WebSocket, yamux). The agent's end is taken from a baseline: the same three
+// agents connected to a hub that does not sync them (a bare session, both ends), half of which is
+// the agent's end (the two ends run the same machinery). The hub's share is the total less that
+// half: the hub's own end of the session plus everything the sync keeps.
+//
+// The run-to-run spread of one measure is large (HeapInuse counts whole spans: 170 to 520 KiB in
+// total on the development machine, and a first run in a fresh process pays one-time costs), so
+// the median of five runs is used; it was 260 to 285 KiB in total and 217 to 242 KiB for the
+// hub's share over repeated invocations. Budgets (plan 0031 footprint section): the hub's share
+// within 300 KiB (the F7 promise) and the total within 400 KiB (the plan's D14 figure).
 func TestHeapPerEnrolledServer(t *testing.T) {
-	per := perServerInUse(t)
-	t.Logf("%d KiB per server for both ends in this process; the hub's share is about %d KiB", per>>10, per/2>>10)
-	// Y-10: the in-process total (both ends) must stay within 400 KiB; the hub's half within 300.
-	if per > 400<<10 || per/2 > 300<<10 {
-		t.Fatalf("%d KiB per enrolled server for both ends (about %d KiB on the hub); budgets 400 and 300 KiB", per>>10, per/2>>10)
+	const runs = 5
+	var total, bare [runs]int64
+	for i := range runs {
+		total[i], bare[i] = perServerInUse(t, true), perServerInUse(t, false)
 	}
-	if per > 600<<10 {
-		t.Errorf("both ends together grew %d KiB per server: look at what the sync keeps", per>>10)
+	sort.Slice(total[:], func(i, j int) bool { return total[i] < total[j] })
+	sort.Slice(bare[:], func(i, j int) bool { return bare[i] < bare[j] })
+	tot, base := total[runs/2], bare[runs/2]
+	hubShare := tot - base/2
+	t.Logf("median of %d runs: %d KiB per server for both ends with the sync; a bare session is %d KiB for both ends; the hub's share is about %d KiB (runs: %v KiB)",
+		runs, tot>>10, base>>10, hubShare>>10, kib(total[:]))
+	if hubShare > 300<<10 {
+		t.Errorf("about %d KiB per enrolled server on the hub; the budget is 300 KiB", hubShare>>10)
 	}
+	if tot > 400<<10 {
+		t.Errorf("both ends together grew %d KiB per server (budget 400 KiB): look at what the sync keeps", tot>>10)
+	}
+}
+
+func kib(v []int64) []int64 {
+	out := make([]int64, len(v))
+	for i, x := range v {
+		out[i] = x >> 10
+	}
+	return out
 }
 
 // TestNoGoroutinePerServerBeyondSession: the sync adds no goroutine to a session. After three
