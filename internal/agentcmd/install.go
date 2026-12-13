@@ -385,7 +385,7 @@ func (h *Host) fchown(f *os.File, uid, gid int) error {
 	if h.Fchown != nil {
 		return h.Fchown(f, uid, gid)
 	}
-	return h.Chown(f.Name(), uid, gid)
+	return f.Chown(uid, gid) // never by path: the directory is writable by the agent
 }
 
 func (h *Host) writeBytes(p string, content []byte, mode os.FileMode, uid, gid int) error {

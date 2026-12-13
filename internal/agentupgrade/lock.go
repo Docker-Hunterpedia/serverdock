@@ -53,7 +53,11 @@ func (l Layout) LockAs(fchown func(*os.File) error) (func(), error) {
 		if !st.Mode().IsRegular() {
 			return errors.New(LockFile + " is not a regular file")
 		}
-		if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys.Nlink != 1 {
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !ok {
+			return errors.New(LockFile + ": the link count could not be read")
+		}
+		if sys.Nlink != 1 {
 			return errors.New(LockFile + " has more than one link")
 		}
 		return fchown(f)
