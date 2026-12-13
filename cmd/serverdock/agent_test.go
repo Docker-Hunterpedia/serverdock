@@ -62,7 +62,7 @@ func TestRunAgentStopsOnCancelAndNeverLogsToken(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- runAgent(ctx, agentConfig{Server: "ws://127.0.0.1:1/agent/connect", ID: "a", Token: "SUPER-SECRET-TOKEN", DockerSocket: "/nonexistent"},
+		done <- runAgent(ctx, agentConfig{Server: "ws://127.0.0.1:1/agent/connect", ID: "a", Token: "SUPER-SECRET-TOKEN", DockerSocket: "/nonexistent", Data: t.TempDir()},
 			slog.New(slog.NewTextHandler(&logs, nil)))
 	}()
 	time.Sleep(300 * time.Millisecond) // at least one failed dial gets logged

@@ -60,6 +60,8 @@ const (
 	OpDockerVolumeSizes  = "docker_volume_sizes"
 	OpDockerPrunePreview = "docker_prune_preview"
 	OpDockerRemove       = "docker_remove_foreign"
+	// Plan 0031 (M10b): the server's own facts. EnrolledOK; see ServerInfoResult.
+	OpServerInfo = "server_info"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -67,7 +69,8 @@ const (
 
 // OpSpec describes one stream op. The zero value is local-only: the hub refuses
 // an op on a remote agent session unless RemoteOK is set (docs/security.md
-// rule 9: remote agents are read-only until Phase 2), so forgetting the field
+// rule 9), or EnrolledOK is set and the session authenticated with a registry-held
+// certificate (plan 0031 D2, ADR 0030 decision 3), so forgetting the fields
 // fails safe.
 //
 // MaxResult, MaxProgressLines and Timeout apply to v1 ops (v1.go): MaxResult 0
@@ -75,8 +78,13 @@ const (
 // lines; Timeout 0 means the op is bounded by its context only (`events`), so
 // every other op sets one.
 type OpSpec struct {
-	Name             string
-	RemoteOK         bool
+	Name     string
+	RemoteOK bool
+	// EnrolledOK: served to an enrolled server's session (and the local agent),
+	// never to a shared-token session. The agent serves it only in ModeEnrolled or
+	// ModeLocal, so both ends enforce the scope. A new EnrolledOK op needs a
+	// security review (TestEnrolledAllowlistPinned).
+	EnrolledOK       bool
 	MaxResult        int
 	MaxProgressLines int
 	Timeout          time.Duration
@@ -84,10 +92,14 @@ type OpSpec struct {
 
 // opSpecs is the table of every op the agent protocol knows. `hello` and
 // `logs` are the only ops with RemoteOK. A new op must stay local-only unless
-// it is read-only and security-reviewed (a test pins the allowlist).
+// it is read-only and security-reviewed (a test pins the allowlist), and an
+// EnrolledOK op is pinned the same way.
 var opSpecs = []OpSpec{
 	{Name: OpLogs, RemoteOK: true},
 	{Name: OpHello, RemoteOK: true, MaxResult: MaxHelloResult, Timeout: HelloTimeout},
+
+	// EnrolledOK (plan 0031 D2): only for a session with a registry-held certificate.
+	{Name: OpServerInfo, EnrolledOK: true, MaxResult: MaxServerInfoResult, Timeout: serverInfoTimeout},
 
 	// Local-only (RemoteOK false): they change Docker state or read it widely.
 	// Every one except `events` has a Timeout; `events` is bounded by its
@@ -151,6 +163,8 @@ const (
 	// MaxPullProgressLines bounds the progress lines of one image_pull (the
 	// agent sends at most two a second, so this is far above a real pull).
 	MaxPullProgressLines = 20000
+	// serverInfoTimeout bounds server_info: a version read, an info read and a statfs.
+	serverInfoTimeout = 10 * time.Second
 	// certOpTimeout bounds the certificate ops (parsing at most 48 KiB of PEM).
 	certOpTimeout = 10 * time.Second
 	// diskUsageOpTimeout covers one /system/df (dockerapi.DiskUsageTimeout).

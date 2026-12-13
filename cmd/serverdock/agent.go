@@ -17,7 +17,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 )
 
@@ -140,12 +142,25 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 		}
 		defer proxy.Stop()
 	}
+	// The agent's own instance id (plan 0031 D3): made once, kept across enrollments,
+	// never read from a request. Every ownership rule uses it, `logs` included.
+	instance, err := agent.LoadOrCreateInstance(cfg.Data, os.Geteuid())
+	if err != nil {
+		return fmt.Errorf("%w: %w", errIdentityUnusable, err)
+	}
 	docker := dockerapi.New(cfg.DockerSocket)
 	defer docker.Close()
 	logDockerVersion(ctx, docker, log)
 	cc := agent.ClientConfig{
 		URL: cfg.Server, CAFingerprint: cfg.CAFingerprint, Token: cfg.Token, Cert: cfg.Cert, ID: cfg.ID, Log: log,
-		Logs: docker, Version: version,
+		Logs: dockerapi.NewOwnedLogs(docker, instance), Version: version,
+	}
+	if cfg.Cert != nil {
+		ops, err := remoteOps(docker, instance, log)
+		if err != nil {
+			return err
+		}
+		cc.Ops = ops
 	}
 	if cfg.Cert != nil {
 		cc.Reload = func() (*tls.Certificate, string, error) {
@@ -157,6 +172,13 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 		}
 	}
 	return agent.RunClient(ctx, cc)
+}
+
+// remoteOps builds the handlers an enrolled agent serves (plan 0031 D2). The agent serves
+// only the EnrolledOK and RemoteOK ops from this map, whatever it holds: its serving mode
+// leaves every local-only op out of the table.
+func remoteOps(docker *dockerapi.Client, instance string, log *slog.Logger) (map[string]agent.Handler, error) {
+	return agentops.Handlers(agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, Version: version, Log: log})
 }
 
 // errIdentityUnusable: the enrolled identity can no longer be used (expired,

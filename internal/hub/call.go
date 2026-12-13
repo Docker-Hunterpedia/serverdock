@@ -65,7 +65,7 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	}
 	if op != agent.OpHello && version < 1 {
 		// open would let a RemoteOK v1 op through; the version gate is separate.
-		if !spec.RemoteOK && s.ID != LocalID {
+		if !spec.RemoteOK && (!spec.EnrolledOK || s.cred.serial == "") && s.ID != LocalID {
 			return nil, ErrLocalOnly
 		}
 		return nil, ErrNeedsV1

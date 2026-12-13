@@ -69,6 +69,9 @@ const (
 	ModeRemote Mode = iota
 	// ModeLocal also serves local-only ops: the in-process local agent.
 	ModeLocal
+	// ModeEnrolled serves RemoteOK ops and EnrolledOK ops: `serverdock agent` with an
+	// enrolled identity (plan 0031 D2). It never serves local-only ops.
+	ModeEnrolled
 )
 
 // Handler runs one v1 op. It reports progress or events through out and
@@ -95,8 +98,9 @@ type Config struct {
 }
 
 // handlerTable builds the v1 handlers this mode serves. A handler whose spec is
-// not RemoteOK is left out of a remote table, so the agent process itself
-// refuses it (two-sided LocalOnly; the hub refuses it first).
+// not RemoteOK is left out of a remote table, and an EnrolledOK one is served
+// only in ModeEnrolled or ModeLocal, so the agent process itself refuses it
+// (two-sided scope; the hub refuses it first).
 func (c Config) handlerTable() map[string]opEntry {
 	specs := c.specs
 	if specs == nil {
@@ -116,7 +120,10 @@ func (c Config) handlerTable() map[string]opEntry {
 		if !ok || sp.Name == OpLogs {
 			continue
 		}
-		if !sp.RemoteOK && c.Mode != ModeLocal {
+		switch {
+		case sp.RemoteOK, c.Mode == ModeLocal:
+		case sp.EnrolledOK && c.Mode == ModeEnrolled:
+		default:
 			continue
 		}
 		table[sp.Name] = opEntry{spec: sp, h: h}
@@ -251,6 +258,10 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 		lerr = fl.LogsFollow(cctx, op.Container, op.Tail, false, w)
 	} else {
 		lerr = cfg.Logs.Logs(cctx, op.Container, op.Tail, w)
+	}
+	if errors.Is(lerr, ErrRefusedUnowned) {
+		writeLine(st, "serverdock-agent: refused_unowned: this container is not managed by this agent")
+		return
 	}
 	if lerr != nil && cctx.Err() == nil {
 		log.Warn("log stream failed", "container", op.Container, "err", lerr)

@@ -68,6 +68,14 @@ type Deps struct {
 	S3Dial func(allowPrivate bool) stream.DialFunc
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
+	// Version is this binary's version, reported by server_info.
+	Version string
+	// ProxyFacts says whether the edge proxy runs and its listen addresses
+	// (server_info). The zero value is off.
+	ProxyFacts ProxyFacts
+	// ProxyState reports whether the last applied route list was saved to
+	// DATA/proxy-state.json and why not (server_info). Nil means "saved".
+	ProxyState func() (saved bool, reason string)
 
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
@@ -149,6 +157,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpEvents:           h.events,
 		agent.OpHealthCheck:      h.health,
 		agent.OpProxyApply:       h.proxyApply,
+		agent.OpServerInfo:       h.serverInfo,
 
 		agent.OpVolumeEnsure:         h.volumeEnsure,
 		agent.OpVolumeRemove:         h.volumeRemove,

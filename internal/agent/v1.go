@@ -61,6 +61,11 @@ var errorCodes = map[string]bool{
 	CodeDiskFull: true, CodeCancelled: true,
 }
 
+// ErrRefusedUnowned is returned by a remote agent's log source for a container that does
+// not carry the agent's own instance label. A v1 op reports it as CodeRefusedUnowned; the
+// v0 logs stream says "refused_unowned".
+var ErrRefusedUnowned = errors.New("agent: refused_unowned: this container is not managed by this agent")
+
 // ValidErrorCode reports whether code is one of the protocol's error codes.
 func ValidErrorCode(code string) bool { return errorCodes[code] }
 

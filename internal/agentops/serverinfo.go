@@ -1,0 +1,60 @@
+package agentops
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"runtime"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+)
+
+// ProxyFacts says whether this agent runs the embedded proxy in edge mode and where
+// it listens (plan 0031 D1). The zero value is "off".
+type ProxyFacts struct {
+	On          bool
+	HTTP, HTTPS string
+}
+
+// serverInfo is the server_info op (plan 0031 D2): the facts the hub's resolver and
+// the Servers page use. It reads Docker's version and info, one statfs and the own
+// app network, all bounded; it takes no argument and returns nothing secret.
+func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	if err := decode(raw, &Empty{}); err != nil {
+		return nil, err
+	}
+	facts, err := h.Docker.Facts(ctx)
+	if err != nil {
+		return nil, h.fail(agent.OpServerInfo, err)
+	}
+	var r agent.ServerInfoResult
+	r.Instance = h.Instance
+	r.Agent = agent.CleanText(h.Version, agent.MaxAgentVersion)
+	r.Caps = []string{agent.CapDeploy}
+	r.Docker.Engine, r.Docker.API = facts.Version, facts.DaemonAPIVersion
+	r.OS, r.Arch = runtime.GOOS, runtime.GOARCH
+	r.MemBytes, r.CPUs = facts.MemTotal, facts.NCPU
+	r.DockerRootFreeBytes = agent.FreeUnknown
+	if root, err := h.Docker.DataRoot(ctx); err == nil && root != "" {
+		if free, err := h.freeBytes(root); err == nil && free <= 1<<60 {
+			r.DockerRootFreeBytes = int64(free)
+		}
+	}
+	if h.ProxyFacts.On {
+		r.Caps = append(r.Caps, agent.CapProxy)
+		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS
+	}
+	if n, err := h.Docker.NetworkInspect(ctx, h.network); err == nil && n.Labels[LabelInstance] == h.Instance {
+		r.AppSubnet = n.Subnet
+	} else if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+		h.Log.Debug("server_info: app network not readable", "err", err)
+	}
+	r.ProxyState.Saved = true
+	if h.ProxyState != nil {
+		r.ProxyState.Saved, r.ProxyState.Reason = h.ProxyState()
+	}
+	r.NowMS = time.Now().UnixMilli()
+	return r, nil
+}

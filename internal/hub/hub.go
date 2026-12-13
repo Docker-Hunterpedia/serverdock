@@ -506,8 +506,9 @@ func (s *Session) hello(ctx context.Context) {
 	s.version.Store(int32(min(r.V, agent.ProtocolVersion)))
 }
 
-// ErrLocalOnly is returned when an op that is not RemoteOK is requested on a remote session.
-var ErrLocalOnly = errors.New("hub: this operation is only available on the local server (remote agents are read-only)")
+// ErrLocalOnly is returned when an op is requested on a session whose scope does not
+// allow it: an op that is neither RemoteOK nor (EnrolledOK on an enrolled session).
+var ErrLocalOnly = errors.New("hub: this operation needs this server or an enrolled server")
 
 // ErrUnknownOp is returned for an op name that is not in the agent's op table.
 var ErrUnknownOp = errors.New("hub: unknown operation")
@@ -515,7 +516,7 @@ var ErrUnknownOp = errors.New("hub: unknown operation")
 // open starts a stream for the named op. Every op goes through here, so the rule
 // "remote agents are read-only until Phase 2" is enforced in one place: an op
 // that is unknown is refused, and one that is not RemoteOK is refused unless the
-// session is the in-process local agent (LocalID is reserved, and only
+// session is enrolled (EnrolledOK ops) or the in-process local agent (LocalID is reserved, and only
 // runServer attaches it, over the in-memory pipe).
 //
 // A slot is released when the hub closes its end of the stream. yamux then
@@ -535,7 +536,7 @@ func (s *Session) openStream(name string, useSlot bool) (*stream, error) {
 	if !ok {
 		return nil, ErrUnknownOp
 	}
-	if !spec.RemoteOK && s.ID != LocalID {
+	if !spec.RemoteOK && !spec.EnrolledOK && s.ID != LocalID {
 		return nil, ErrLocalOnly
 	}
 	if s.recheck != nil {
@@ -552,6 +553,12 @@ func (s *Session) openStream(name string, useSlot bool) (*stream, error) {
 			s.ys.Close()
 			return nil, ErrRevoked
 		}
+	}
+	// An EnrolledOK op needs a session that authenticated with a registry-held
+	// certificate (plan 0031 D2); a shared-token session never gets one. This follows
+	// the re-check above, so the registry has just confirmed that certificate.
+	if !spec.RemoteOK && s.ID != LocalID && s.cred.serial == "" {
+		return nil, ErrLocalOnly
 	}
 	if !useSlot {
 		ys, err := s.ys.OpenStream()

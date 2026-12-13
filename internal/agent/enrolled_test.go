@@ -1,0 +1,294 @@
+package agent
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/yamux"
+)
+
+// TestEnrolledAllowlistPinned pins the exact EnrolledOK set (plan 0031 D2). Adding an op
+// here needs a security review; plans 0032 and 0033 add theirs the same way. At step 3 the
+// only one is server_info.
+func TestEnrolledAllowlistPinned(t *testing.T) {
+	want := map[string]bool{OpServerInfo: true}
+	got := map[string]bool{}
+	for _, s := range Specs() {
+		if s.EnrolledOK {
+			got[s.Name] = true
+			if s.RemoteOK {
+				t.Errorf("%s is both RemoteOK and EnrolledOK", s.Name)
+			}
+			if s.Timeout <= 0 {
+				t.Errorf("%s has no timeout", s.Name)
+			}
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("EnrolledOK ops = %v, want %v", got, want)
+	}
+	for n := range want {
+		if !got[n] {
+			t.Fatalf("EnrolledOK ops = %v, want %v", got, want)
+		}
+	}
+	if s, _ := SpecFor(OpServerInfo); s.MaxResult != 4<<10 || s.Timeout != 10*time.Second {
+		t.Errorf("server_info spec: %+v", s)
+	}
+}
+
+// TestEnrolledOpNotInRemoteModeTable: the agent process serves an EnrolledOK op only in
+// ModeEnrolled and ModeLocal, never in ModeRemote, and ModeEnrolled never serves a
+// local-only op (two-sided scope).
+func TestEnrolledOpNotInRemoteModeTable(t *testing.T) {
+	h := func(context.Context, json.RawMessage, *Out) (any, error) { return map[string]int{"n": 1}, nil }
+	specs := []OpSpec{
+		{Name: OpLogs, RemoteOK: true},
+		{Name: OpHello, RemoteOK: true, MaxResult: MaxHelloResult, Timeout: time.Second},
+		{Name: "test_enrolled", EnrolledOK: true, Timeout: time.Second},
+		{Name: "test_local", Timeout: time.Second},
+	}
+	impls := map[string]Handler{OpHello: Config{}.hello, "test_enrolled": h, "test_local": h}
+	for _, c := range []struct {
+		mode             Mode
+		enrolled, localO bool
+	}{{ModeRemote, false, false}, {ModeEnrolled, true, false}, {ModeLocal, true, true}} {
+		cfg := Config{Mode: c.mode, specs: specs, impls: impls}
+		tbl := cfg.handlerTable()
+		if _, ok := tbl["test_enrolled"]; ok != c.enrolled {
+			t.Errorf("mode %d: EnrolledOK op served=%v want %v", c.mode, ok, c.enrolled)
+		}
+		if _, ok := tbl["test_local"]; ok != c.localO {
+			t.Errorf("mode %d: local-only op served=%v want %v", c.mode, ok, c.localO)
+		}
+		if _, ok := tbl[OpHello]; !ok {
+			t.Errorf("mode %d: hello missing", c.mode)
+		}
+		// The agent process refuses it the way it refuses an unknown op.
+		ys := pipeAgent(t, cfg)
+		got := roundTrip(t, ys, []byte(`{"v":1,"op":"test_enrolled"}`+"\n"))
+		if served := strings.Contains(got, `"ok":true`); served != c.enrolled {
+			t.Errorf("mode %d: served=%v reply %q", c.mode, served, got)
+		}
+	}
+	// The zero value of Mode is remote: forgetting it fails safe.
+	if (Config{}).Mode != ModeRemote {
+		t.Error("the zero Mode is not ModeRemote")
+	}
+}
+
+// TestRunOnceModeFollowsIdentity: a dial-out agent with a certificate serves in
+// ModeEnrolled, without one in ModeRemote; the token path never serves EnrolledOK ops.
+func TestRunOnceModeFollowsIdentity(t *testing.T) {
+	if m := modeFor(&ClientConfig{}); m != ModeRemote {
+		t.Errorf("no certificate: mode %d", m)
+	}
+	if m := modeFor(&ClientConfig{Token: "x"}); m != ModeRemote {
+		t.Errorf("token: mode %d", m)
+	}
+	if m := modeFor(&ClientConfig{Cert: &tls.Certificate{}}); m != ModeEnrolled {
+		t.Errorf("certificate: mode %d", m)
+	}
+	// Ops passed to a token agent change nothing: its table has no EnrolledOK op.
+	ran := atomic.Int32{}
+	cfg := Config{Mode: modeFor(&ClientConfig{Token: "x"}), Ops: map[string]Handler{OpServerInfo: func(context.Context, json.RawMessage, *Out) (any, error) {
+		ran.Add(1)
+		return map[string]int{}, nil
+	}}}
+	got := roundTrip(t, pipeAgent(t, cfg), []byte(`{"v":1,"op":"server_info"}`+"\n"))
+	if strings.Contains(got, `"ok":true`) || ran.Load() != 0 {
+		t.Errorf("a token agent served server_info: %q", got)
+	}
+}
+
+func TestInstanceIDCreatedOnceAndKept(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "data")
+	id, err := LoadOrCreateInstance(data, os.Geteuid())
+	if err != nil || !ValidInstanceID(id) {
+		t.Fatalf("create: %q %v", id, err)
+	}
+	st, err := os.Stat(filepath.Join(data, InstanceFile))
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("file: %v %v", st, err)
+	}
+	for range 3 {
+		if again, err := LoadOrCreateInstance(data, os.Geteuid()); err != nil || again != id {
+			t.Fatalf("second read: %q %v", again, err)
+		}
+	}
+	other, _ := LoadOrCreateInstance(filepath.Join(t.TempDir(), "d2"), os.Geteuid())
+	if other == id {
+		t.Fatal("two data directories share an id")
+	}
+}
+
+func TestInstanceIDRefusesSymlinkLooseAndBadContent(t *testing.T) {
+	euid := os.Geteuid()
+	// A planted symlink is never followed (O_NOFOLLOW) and never replaced.
+	data := t.TempDir()
+	target := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(target, []byte("0123456789abcdef0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(data, InstanceFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateInstance(data, euid); err == nil {
+		t.Error("a symlinked instance file was followed")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "0123456789abcdef0123456789abcdef\n" {
+		t.Error("the symlink target was changed")
+	}
+	// A file others can read, or with a bad id, is refused, not repaired.
+	for name, c := range map[string]struct {
+		body string
+		mode os.FileMode
+	}{"loose": {"0123456789abcdef0123456789abcdef\n", 0o644}, "short": {"abc\n", 0o600}, "upper": {strings.Repeat("A", 32) + "\n", 0o600}, "extra": {strings.Repeat("a", 32) + "\nx\n", 0o600}} {
+		d := t.TempDir()
+		p := filepath.Join(d, InstanceFile)
+		if err := os.WriteFile(p, []byte(c.body), c.mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadOrCreateInstance(d, euid); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A symlinked data directory is refused.
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateInstance(link, euid); err == nil {
+		t.Error("a symlinked data directory was accepted")
+	}
+}
+
+func validInfo() ServerInfoResult {
+	r := ServerInfoResult{Instance: strings.Repeat("a", 32), Agent: "1.0.0", Caps: []string{CapDeploy}, OS: "linux", Arch: "amd64", MemBytes: 1 << 30, CPUs: 2, DockerRootFreeBytes: 5 << 30, NowMS: 1_700_000_000_000}
+	r.Docker.Engine, r.Docker.API = "27.0.1", "1.46"
+	return r
+}
+
+func TestServerInfoBoundedAndStrict(t *testing.T) {
+	enc := func(r ServerInfoResult) json.RawMessage { b, _ := json.Marshal(r); return b }
+	if _, err := DecodeServerInfo(enc(validInfo())); err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+	if s, _ := SpecFor(OpServerInfo); len(enc(validInfo())) > s.MaxResult {
+		t.Error("a normal result is over the cap")
+	}
+	bad := map[string]func(*ServerInfoResult){
+		"instance short":    func(r *ServerInfoResult) { r.Instance = "abc" },
+		"instance upper":    func(r *ServerInfoResult) { r.Instance = strings.Repeat("A", 32) },
+		"too many caps":     func(r *ServerInfoResult) { r.Caps = make([]string, 17) },
+		"long cap":          func(r *ServerInfoResult) { r.Caps = []string{"deploy/" + strings.Repeat("1", 40)} },
+		"odd cap":           func(r *ServerInfoResult) { r.Caps = []string{"Deploy/1"} },
+		"duplicate cap":     func(r *ServerInfoResult) { r.Caps = []string{CapDeploy, CapDeploy} },
+		"negative mem":      func(r *ServerInfoResult) { r.MemBytes = -1 },
+		"huge cpus":         func(r *ServerInfoResult) { r.CPUs = 1 << 20 },
+		"free below -1":     func(r *ServerInfoResult) { r.DockerRootFreeBytes = -2 },
+		"negative now":      func(r *ServerInfoResult) { r.NowMS = -5 },
+		"subnet not v4":     func(r *ServerInfoResult) { r.AppSubnet = "fd00::/64" },
+		"subnet unmasked":   func(r *ServerInfoResult) { r.AppSubnet = "10.0.0.5/24" },
+		"proxy cap no flag": func(r *ServerInfoResult) { r.Caps = []string{CapDeploy, CapProxy} },
+	}
+	for name, mut := range bad {
+		r := validInfo()
+		mut(&r)
+		if _, err := DecodeServerInfo(enc(r)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	good := validInfo()
+	good.Caps = []string{CapDeploy, CapProxy}
+	good.Proxy.On = true
+	good.AppSubnet = "172.30.0.0/24"
+	if _, err := DecodeServerInfo(enc(good)); err != nil {
+		t.Errorf("edge info: %v", err)
+	}
+	// Unknown fields, duplicates, trailing bytes, non-objects and oversize are refused.
+	base := string(enc(validInfo()))
+	for name, raw := range map[string]string{
+		"unknown field": strings.Replace(base, `"os"`, `"extra":1,"os"`, 1),
+		"duplicate key": strings.Replace(base, `"os":"linux"`, `"os":"linux","os":"x"`, 1),
+		"case variant":  strings.Replace(base, `"os":"linux"`, `"OS":"linux"`, 1),
+		"trailing":      base + " ",
+		"array":         "[]",
+		"oversize":      `{"agent":"` + strings.Repeat("x", MaxServerInfoResult) + `"}`,
+	} {
+		if _, err := DecodeServerInfo(json.RawMessage(raw)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// Text is cleaned and cut, never trusted.
+	r := validInfo()
+	r.Agent = "1.0\x1b[31m" + strings.Repeat("y", 200)
+	r.Docker.Engine = "27‮.0"
+	r.ProxyState.Reason = "line\nbreak"
+	got, err := DecodeServerInfo(enc(r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Agent) > MaxAgentVersion || strings.ContainsAny(got.Agent, "\x1b") || strings.Contains(got.Docker.Engine, "‮") || strings.Contains(got.ProxyState.Reason, "\n") {
+		t.Errorf("not cleaned: %+v", got)
+	}
+}
+
+// TestAgentDrainsOldSessionBeforeRedial: Serve returns only after every handler of the
+// session has finished, so RunClient never redials while an old op still runs (plan 0031 D7).
+func TestAgentDrainsOldSessionBeforeRedial(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	h := func(ctx context.Context, _ json.RawMessage, _ *Out) (any, error) {
+		close(started)
+		<-release // ignores ctx on purpose: the worst case
+		return map[string]int{"n": 1}, nil
+	}
+	cfg := Config{
+		specs: []OpSpec{{Name: OpLogs, RemoteOK: true}, {Name: "test_slow", RemoteOK: true, Timeout: time.Minute}},
+		impls: map[string]Handler{"test_slow": h},
+	}
+	a, b := net.Pipe()
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = Serve(context.Background(), b, cfg, 0, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	hubSide, err := yamux.Client(a, YamuxConfig(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := hubSide.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Write([]byte(`{"v":1,"op":"test_slow"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	hubSide.Close() // the session ends while the op still runs
+	select {
+	case <-served:
+		t.Fatal("Serve returned while a handler was still running")
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after the handler finished")
+	}
+}

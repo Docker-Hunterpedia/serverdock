@@ -43,6 +43,10 @@ type ClientConfig struct {
 	// ID names this agent; sent as ?id=.
 	ID   string
 	Logs LogSource
+	// Ops are the handlers of the EnrolledOK ops this agent serves (plan 0031 D2).
+	// They are served only with Cert set (ModeEnrolled); a token session never
+	// serves them, whatever is passed here.
+	Ops map[string]Handler
 	// Version is the agent build version reported by `hello`.
 	Version string
 	Log     *slog.Logger
@@ -225,8 +229,17 @@ func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	nc := websocket.NetConn(sctx, c, websocket.MessageBinary)
-	// A dial-out agent is always remote mode: it serves only RemoteOK ops.
-	return connectedAt, Serve(sctx, nc, Config{Logs: cfg.Logs, Version: cfg.Version, Mode: ModeRemote}, cfg.KeepAlive, cfg.Log)
+	return connectedAt, Serve(sctx, nc, Config{Logs: cfg.Logs, Version: cfg.Version, Mode: modeFor(cfg), Ops: cfg.Ops}, cfg.KeepAlive, cfg.Log)
+}
+
+// modeFor chooses the serving mode from the identity: a dial-out agent with a
+// certificate is enrolled (RemoteOK and EnrolledOK ops); without one it is
+// remote (RemoteOK ops only). It is never local.
+func modeFor(cfg *ClientConfig) Mode {
+	if cfg.Cert != nil {
+		return ModeEnrolled
+	}
+	return ModeRemote
 }
 
 // httpClient returns the client used for the WebSocket handshake. For wss it

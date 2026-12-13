@@ -64,11 +64,12 @@ func TestDemuxErrors(t *testing.T) {
 
 // fakeDocker serves a minimal Engine API on a unix socket.
 type fakeDocker struct {
-	tty       bool
-	logsBody  []byte
-	holdOpen  bool
-	reqCancel chan struct{} // closed when a logs request's context is cancelled
-	logsPath  chan string
+	inspectJSON string // when set, the container inspect answer (labels, id)
+	tty         bool
+	logsBody    []byte
+	holdOpen    bool
+	reqCancel   chan struct{} // closed when a logs request's context is cancelled
+	logsPath    chan string
 
 	api          string        // API-Version reported by _ping (default "1.45")
 	pingFail     atomic.Int32  // number of pings to fail with 500 first
@@ -148,7 +149,9 @@ func startFakeDocker(t *testing.T, fd *fakeDocker) string {
 			http.NotFound(w, r)
 			return
 		}
-		if fd.tty {
+		if fd.inspectJSON != "" {
+			io.WriteString(w, fd.inspectJSON)
+		} else if fd.tty {
 			io.WriteString(w, `{"Config":{"Tty":true}}`)
 		} else {
 			io.WriteString(w, `{"Config":{"Tty":false}}`)
