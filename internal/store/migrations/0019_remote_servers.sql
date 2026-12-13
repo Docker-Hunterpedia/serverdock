@@ -12,6 +12,12 @@ CREATE TRIGGER projects_server_fixed BEFORE UPDATE OF server_name ON projects
 WHEN ifnull(OLD.server_name, '') <> ifnull(NEW.server_name, '') COLLATE NOCASE
 BEGIN SELECT RAISE(ABORT, 'a project cannot change server'); END;
 
+-- A service stays in its project: it reaches its server only through the project, so moving it
+-- would move the service to another server's containers without a deploy.
+CREATE TRIGGER services_project_fixed BEFORE UPDATE OF project_id ON services
+WHEN OLD.project_id <> NEW.project_id
+BEGIN SELECT RAISE(ABORT, 'a service cannot change project'); END;
+
 -- Project subnets are unique per server. An expression has no column collation in SQLite, so
 -- ifnull(...) would compare BINARY: NOCASE is said again here. Writers also store the registry's
 -- canonical spelling of the name.

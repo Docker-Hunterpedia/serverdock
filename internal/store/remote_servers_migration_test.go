@@ -215,3 +215,23 @@ func TestIPUniquePerServer(t *testing.T) {
 		t.Error("the same address live twice on one server")
 	}
 }
+
+// A service cannot move to another project (and so to another server).
+func TestServiceCannotChangeProject(t *testing.T) {
+	s := openFresh(t)
+	addServer(t, s, "web1")
+	if err := addProject(t, s, "shop", "web1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := addProject(t, s, "home", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustW(t, s, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT 1, id, 'api', 'img:1', 'none', 5, 1, 'blue_green', 10, 10, 'x', 'x' FROM projects WHERE name = 'shop'`)
+	err := execW(t, s, `UPDATE services SET project_id = (SELECT id FROM projects WHERE name = 'home') WHERE id = 1`)
+	if err == nil || !strings.Contains(err.Error(), "a service cannot change project") {
+		t.Fatalf("%v", err)
+	}
+	mustW(t, s, `UPDATE services SET name = 'api2', updated_at = 'y' WHERE id = 1`)
+	mustW(t, s, `UPDATE services SET project_id = project_id WHERE id = 1`)
+}
