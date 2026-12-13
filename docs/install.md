@@ -20,14 +20,14 @@ ServerDock is early software (pre-1.0). Use it only for apps whose data is dispo
 One command, as root, on a fresh server:
 
 ```sh
-curl -fsSL --proto '=https' https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh | sudo sh
+curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sudo sh
 ```
 
 The script verifies the signed release manifest with `openssl` against the release keys it carries, checks the server, and hands over to the verified binary (`serverdock install`), which does the install. It refuses when it cannot verify; there is no `--no-verify`.
 
 ### Verify first (recommended)
 
-The one-line form trusts `install.sh` as GitHub serves it over HTTPS. To trust only the release keys instead, verify before running anything:
+The short address forwards to `install.sh` of the latest GitHub release, so the one-line form trusts the project website and GitHub over HTTPS. To use GitHub alone, put `https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download/install.sh` in the same command instead. To trust only the release keys instead, verify before running anything:
 
 ```sh
 base=https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download

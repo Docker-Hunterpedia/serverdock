@@ -60,7 +60,7 @@ test.describe('Home', () => {
 		const doc = readFileSync(resolve(process.cwd(), '../docs/install.md'), 'utf8');
 		const cmd = (await page.locator('.hm-cmd code').textContent())!;
 		expect(doc, 'the command is the documented one').toContain(cmd);
-		expect(cmd).toMatch(/^curl -fsSL --proto '=https' https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest\/download\/install\.sh \| sudo sh$/);
+		expect(cmd).toBe("curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sudo sh");
 		await expect(page.locator('.hm-cmd')).toHaveAttribute('tabindex', '0');
 		expect(await page.locator('.hm-cmd code').evaluate((el) => getComputedStyle(el).userSelect)).toBe('all');
 		expect(await page.locator('script').count()).toBe(0);
