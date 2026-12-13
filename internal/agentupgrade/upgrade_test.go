@@ -139,7 +139,7 @@ func TestReconcileSettlesAStaleTrialAtStart(t *testing.T) {
 		t.Fatalf("another version: %v %v", acted, err)
 	}
 	s, acted, err := Reconcile(l, "0.1.0", Hooks{})
-	if err != nil || !acted || s.Phase != PhaseRolledBack || !strings.Contains(s.Reason, "did not take") {
+	if err != nil || !acted || s.Phase != PhaseRolledBack || !strings.Contains(s.Reason, "did not complete") {
 		t.Fatalf("%+v %v %v", s, acted, err)
 	}
 	if got := read(t, filepath.Join(l.Data, ProxyStateFile)); got != "OLD-STATE" {
@@ -800,5 +800,112 @@ func TestAgentDowngradeDoesNotRetrustRetiredKey(t *testing.T) {
 	os.Remove(filepath.Join(f.rootDir, RetiredName))
 	if _, err := u.Upgrade(context.Background(), Request{Version: "0.1.0", Downgrade: true}); err != nil {
 		t.Fatalf("a downgrade by hand: %v", err)
+	}
+}
+
+// --- fix pass on M10c ---
+
+// A failed directory fsync after the rename is not a failed swap: the new program is in place.
+func TestSwapDirSyncFailureAfterRenameIsSuccess(t *testing.T) {
+	l := rig(t)
+	err := Swap(l, "0.1.0", "0.2.0", "0.1.0", Hooks{SyncDir: func(dir string) error {
+		if dir == parent(l.Binary) && read(t, l.Binary) == "NEW-PROGRAM" {
+			return errors.New("fsync: I/O error")
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatalf("Swap after the rename reported %v", err)
+	}
+	if read(t, l.Binary) != "NEW-PROGRAM" {
+		t.Error("the new program is not in place")
+	}
+	if s, _, _ := ReadState(l); s.Phase != PhaseTrial {
+		t.Errorf("phase %s", s.Phase)
+	}
+}
+
+// Reconcile and Guard leave upgrade.json alone while the upgrade lock is held (an upgrade or the
+// installer is at work), and act once it is free.
+func TestReconcileAndGuardSkipWhileLockHeld(t *testing.T) {
+	l := swapped(t, "0.1.0")
+	unlock, err := l.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, acted, err := Reconcile(l, "0.1.0", Hooks{}); acted || err != nil {
+		t.Fatalf("Reconcile under the lock: %v %v", acted, err)
+	}
+	if _, acted, err := Guard(l, "0.1.0", Hooks{}); acted || err != nil {
+		t.Fatalf("Guard under the lock: %v %v", acted, err)
+	}
+	if s, _, _ := ReadState(l); s.Phase != PhaseTrial || s.Attempts != 0 {
+		t.Fatalf("upgrade.json changed under the lock: %+v", s)
+	}
+	unlock()
+	if _, acted, err := Reconcile(l, "0.1.0", Hooks{}); !acted || err != nil {
+		t.Fatalf("Reconcile after the lock: %v %v", acted, err)
+	}
+}
+
+// The proxy-state restore is a copy: killed between the restore and the program's rename it can be
+// run again, and the copy goes only after the program is back.
+func TestRollbackProxyStateRestoreIsRepeatable(t *testing.T) {
+	l := rig(t)
+	ps, prev := filepath.Join(l.Data, ProxyStateFile), filepath.Join(l.Data, ProxyStatePrev)
+	write(t, ps, "OLD-STATE", 0o600)
+	if err := Swap(l, "0.1.0", "0.2.0", "0.1.0", Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, ps, "NEW-FORMAT-STATE", 0o600)
+	kill := Hooks{Step: func(n int) error {
+		if n == StepRollbackProxyState {
+			return errKill
+		}
+		return nil
+	}}
+	for i := 0; i < MaxAttempts; i++ {
+		Guard(l, "0.1.0", Hooks{})
+	}
+	for i := 0; i < 2; i++ { // killed twice at the same point
+		if _, _, err := Guard(l, "0.1.0", kill); !errors.Is(err, errKill) {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if read(t, ps) != "OLD-STATE" || read(t, prev) != "OLD-STATE" || read(t, l.Binary) != "NEW-PROGRAM" {
+			t.Fatalf("run %d: state %q, copy kept: %v", i, read(t, ps), read(t, prev))
+		}
+		write(t, ps, "NEW-FORMAT-STATE-AGAIN", 0o600) // the new program ran again in between
+	}
+	if _, acted, err := Guard(l, "0.1.0", Hooks{}); !acted || err != nil {
+		t.Fatal(acted, err)
+	}
+	if read(t, ps) != "OLD-STATE" || read(t, l.Binary) != "OLD-PROGRAM" {
+		t.Errorf("state %q program %q", read(t, ps), read(t, l.Binary))
+	}
+	if _, err := os.Stat(prev); err == nil {
+		t.Error("the proxy-state copy was not removed after the rollback")
+	}
+}
+
+// hub_timeout of this very version: a Hello still completes the upgrade, with no timer.
+func TestTrialHubTimeoutPhaseCompletesOnHello(t *testing.T) {
+	l := swapped(t, "0.1.0")
+	s, _, _ := ReadState(l)
+	s.Phase = PhaseHubTimeout
+	if err := WriteState(l, s); err != nil {
+		t.Fatal(err)
+	}
+	var timedOut atomic.Bool
+	tr := StartTrial(l, "0.2.0", quiet, Hooks{}, 10*time.Millisecond, func() { timedOut.Store(true) })
+	if tr == nil {
+		t.Fatal("no trial in hub_timeout")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if timedOut.Load() {
+		t.Error("a timer ran in hub_timeout")
+	}
+	tr.Hello()
+	if s, _, _ := ReadState(l); s.Phase != PhaseDone {
+		t.Errorf("phase %s", s.Phase)
 	}
 }

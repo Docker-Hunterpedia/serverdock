@@ -208,11 +208,7 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 
 	// The binary, owned by the agent user (it upgrades itself), and what an upgrade that was on
 	// trial or cut off left behind: a re-run starts from a clean slate (plan 0032 D5, Q2).
-	if err := h.placeBinary(shape, uid, gid); err != nil {
-		h.say("serverdock-agent install: %v", err)
-		return 1
-	}
-	if err := h.settleUpgrade(shape); err != nil {
+	if err := h.placeAndSettle(shape, uid, gid); err != nil {
 		h.say("serverdock-agent install: %v", err)
 		return 1
 	}
@@ -235,6 +231,11 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 	}
 	if _, err := h.Exec(ctx, "systemctl", "daemon-reload"); err != nil {
 		h.say("serverdock-agent install: systemctl daemon-reload failed: %v", err)
+		return 1
+	}
+	// The unit now names this shape's binary; only now can the other one go.
+	if err := h.removeOtherShape(shape); err != nil {
+		h.say("serverdock-agent install: %v", err)
 		return 1
 	}
 
@@ -518,22 +519,49 @@ func (h *Host) ownedByRoot(st os.FileInfo) bool {
 	return false
 }
 
-// settleUpgrade removes what an agent upgrade leaves behind, before the install starts the program
-// it has just placed: the kept old program and the new one under both names, the binary of the
-// other shape (a worker made an edge server or the reverse), the proxy-state copy, and an
-// upgrade.json that still says trial (or cannot be read). Nothing of it describes this install.
-func (h *Host) settleUpgrade(shape Shape) error {
-	other := Shape{Edge: !shape.Edge}.BinaryName()
-	for _, name := range []string{shape.BinaryName(), other} {
-		base := h.path(BinDir + "/" + name)
-		leftovers := []string{base + ".prev", base + ".prev.tmp", base + ".new"}
-		if name == other {
-			leftovers = append(leftovers, base)
+// placeAndSettle settles what an agent upgrade left behind and then places this binary, under the
+// upgrade lock (DATA/upgrade.lock): an upgrade that is running at this moment holds it, and the
+// install refuses rather than settle files that are its. Settling comes first, so a failure of it
+// leaves the program that was there untouched.
+func (h *Host) placeAndSettle(shape Shape, uid, gid int) error {
+	l := agentupgrade.Layout{Binary: h.path(BinDir + "/" + shape.BinaryName()), Data: h.path(DataDir)}
+	unlock, err := l.Lock()
+	if err != nil {
+		var ref *agentupgrade.Refusal
+		if errors.As(err, &ref) {
+			return fmt.Errorf("an upgrade of the agent is running on this server (%s is held); try again when it has finished", filepath.Join(DataDir, agentupgrade.LockFile))
 		}
-		for _, p := range leftovers {
-			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("removing %s: %w", p, err)
-			}
+		return fmt.Errorf("taking the upgrade lock: %w", err)
+	}
+	defer unlock()
+	if err := h.settleUpgrade(shape); err != nil {
+		return err
+	}
+	return h.placeBinary(shape, uid, gid)
+}
+
+// removeOtherShape removes the binary of the other shape (a worker made an edge server or the
+// reverse) and its upgrade leftovers. It runs after daemon-reload succeeded: until then the unit
+// on disk may still name that binary.
+func (h *Host) removeOtherShape(shape Shape) error {
+	base := h.path(BinDir + "/" + Shape{Edge: !shape.Edge}.BinaryName())
+	for _, p := range []string{base, base + ".prev", base + ".prev.tmp", base + ".new"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("removing %s: %w", p, err)
+		}
+	}
+	return nil
+}
+
+// settleUpgrade removes what an agent upgrade leaves behind, before the install places the program
+// it is about to start: the kept old program and the new one under this shape's name, the
+// proxy-state copy, and an upgrade.json that still says trial (or cannot be read). Nothing of it
+// describes this install. The caller holds the upgrade lock.
+func (h *Host) settleUpgrade(shape Shape) error {
+	base := h.path(BinDir + "/" + shape.BinaryName())
+	for _, p := range []string{base + ".prev", base + ".prev.tmp", base + ".new"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("removing %s: %w", p, err)
 		}
 	}
 	for _, f := range []string{agentupgrade.ProxyStatePrev, agentupgrade.ProxyStatePrev + ".tmp", agentupgrade.StateFile + ".tmp"} {

@@ -22,13 +22,14 @@ type Trial struct {
 // StartTrial returns nil when there is nothing to do. In phase trial it starts the one timer of
 // the trial: with no Hello within TrialWindow it records hub_timeout and calls onTimeout (the
 // caller exits ExitHubTimeout so the guard decides). In phase kept_below_floor_risk there is no
-// timer, but a Hello still completes the upgrade.
+// timer, but a Hello still completes the upgrade; so it does in hub_timeout (the timer ran out in
+// an earlier start of this program and the guard has not rolled it back).
 func StartTrial(l Layout, own string, log *slog.Logger, h Hooks, window time.Duration, onTimeout func()) *Trial {
 	s, ok, err := ReadState(l)
 	if err != nil || !ok || s.To != own {
 		return nil
 	}
-	if s.Phase != PhaseTrial && s.Phase != PhaseKeptBelow {
+	if s.Phase != PhaseTrial && s.Phase != PhaseKeptBelow && s.Phase != PhaseHubTimeout {
 		return nil
 	}
 	t := &Trial{l: l, own: own, log: log, h: h, st: s}

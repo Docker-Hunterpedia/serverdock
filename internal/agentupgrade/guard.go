@@ -27,6 +27,14 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 	if !IsLive(s.Phase) {
 		return s, false, nil
 	}
+	unlock, skip, err := tryLock(l)
+	if skip || err != nil {
+		return s, false, err
+	}
+	defer unlock()
+	if s, ok, err = ReadState(l); err != nil || !ok || s.From != own || !IsLive(s.Phase) {
+		return s, false, err
+	}
 	pst, perr := os.Stat(l.Prev())
 	cst, cerr := os.Stat(l.Binary)
 	if perr != nil {
@@ -96,10 +104,11 @@ func rollback(l Layout, s State, reason string, h Hooks) (State, bool, error) {
 	if err := syncDir(parent(l.Binary)); err != nil {
 		return s, true, err
 	}
+	// Only now does the proxy-state copy go, with the other leftovers.
+	removeLeftovers(l)
 	if err := h.step(StepRollbackBinary); err != nil {
 		return s, true, err
 	}
 	s.Phase, s.Reason, s.At = PhaseRolledBack, reason, stamp(h.now())
-	_ = os.Remove(l.New())
 	return s, true, WriteState(l, s)
 }

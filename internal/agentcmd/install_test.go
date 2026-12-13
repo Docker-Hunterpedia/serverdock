@@ -747,3 +747,56 @@ func TestRealHostChownsTheOpenFile(t *testing.T) {
 		t.Error("the real host lacks Fchown, Keys or PortIsOurs")
 	}
 }
+
+// The other shape's program goes only after daemon-reload succeeded: until then the unit on disk
+// may still name it.
+func TestInstallKeepsTheOtherShapeUntilDaemonReloadSucceeds(t *testing.T) {
+	f := newFake(t)
+	full := filepath.Join(f.Root, BinDir, "serverdock")
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte("other"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inner := f.Host.Exec
+	f.Host.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && len(args) > 0 && args[0] == "daemon-reload" {
+			return nil, errors.New("reload failed")
+		}
+		return inner(ctx, name, args...)
+	}
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code == 0 {
+		t.Fatal("the install went on after a failed daemon-reload")
+	}
+	if !f.has(BinDir + "/serverdock") {
+		t.Error("the other shape's program was removed before daemon-reload succeeded")
+	}
+	f.Host.Exec = inner
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatal(f.out.String())
+	}
+	if f.has(BinDir + "/serverdock") {
+		t.Error("the other shape's program was kept")
+	}
+}
+
+// An upgrade that holds the upgrade lock is not disturbed: the install refuses, and touches nothing.
+func TestInstallRefusesWhileAnUpgradeHoldsTheLock(t *testing.T) {
+	f := newFake(t)
+	if err := os.MkdirAll(filepath.Join(f.Root, DataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l := agentupgrade.Layout{Binary: filepath.Join(f.Root, BinDir, "serverdock-agent"), Data: filepath.Join(f.Root, DataDir)}
+	unlock, err := l.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code == 0 {
+		t.Fatal("the install ran during an upgrade")
+	}
+	if !strings.Contains(f.out.String(), "upgrade of the agent is running") || f.has(BinDir+"/serverdock-agent") {
+		t.Errorf("out %q; program placed: %v", f.out.String(), f.has(BinDir+"/serverdock-agent"))
+	}
+}

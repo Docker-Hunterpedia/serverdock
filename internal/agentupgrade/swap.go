@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 )
@@ -15,6 +16,15 @@ type Hooks struct {
 	Now  func() time.Time
 	// Link makes the hard link of .prev; a test makes it fail to take the copy path.
 	Link func(oldname, newname string) error
+	// SyncDir fsyncs a directory; a test makes it fail.
+	SyncDir func(dir string) error
+}
+
+func (h Hooks) syncDir(dir string) error {
+	if h.SyncDir != nil {
+		return h.SyncDir(dir)
+	}
+	return syncDir(dir)
 }
 
 func (h Hooks) now() time.Time {
@@ -73,8 +83,10 @@ func Swap(l Layout, from, to, floor string, h Hooks) error {
 	if err := os.Rename(l.New(), l.Binary); err != nil {
 		return abortSwap(l, from, to, floor, h, fmt.Errorf("putting the new program in place: %w", err))
 	}
-	if err := syncDir(parent(l.Binary)); err != nil {
-		return err
+	if err := h.syncDir(parent(l.Binary)); err != nil {
+		// The new program IS the program now: reporting a failure would tell the operator "the old
+		// program is unchanged" and no restart would follow. The rename is done; say so and go on.
+		slog.Warn("upgrade: the directory could not be synced after the swap; continuing with the restart", "err", err)
 	}
 	return h.step(5)
 }

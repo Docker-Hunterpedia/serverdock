@@ -3,6 +3,7 @@ package agentupgrade
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 )
 
@@ -25,7 +26,9 @@ func removeLeftovers(l Layout) {
 }
 
 // restoreProxyState puts proxy-state.prev.json back as proxy-state.json when the copy exists:
-// the new program may have saved a file the old one cannot read. It is repeatable: with the copy
+// the new program may have saved a file the old one cannot read. It COPIES (temp file, fsync,
+// rename onto proxy-state.json) and leaves proxy-state.prev.json where it is: removeLeftovers
+// removes it only after the program is back, so a kill in between can run it again. With the copy
 // gone it does nothing.
 func restoreProxyState(l Layout) error {
 	prev := l.Data + "/" + ProxyStatePrev
@@ -34,7 +37,15 @@ func restoreProxyState(l Layout) error {
 	} else if err != nil {
 		return err
 	}
-	if err := os.Rename(prev, l.Data+"/"+ProxyStateFile); err != nil {
+	dst := l.Data + "/" + ProxyStateFile
+	tmp := dst + ".tmp"
+	_ = os.Remove(tmp)
+	if err := copyFile(prev, tmp, 0o600); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("restoring the proxy state: %w", err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
 		return fmt.Errorf("restoring the proxy state: %w", err)
 	}
 	return syncDir(l.Data)
@@ -56,11 +67,20 @@ func Reconcile(l Layout, own string, h Hooks) (State, bool, error) {
 	if err != nil || !ok || s.From != own || !IsLive(s.Phase) {
 		return State{}, false, err
 	}
+	unlock, skip, err := tryLock(l)
+	if skip || err != nil {
+		return State{}, false, err
+	}
+	defer unlock()
+	// What was read before the lock may have been settled by its holder.
+	if s, ok, err = ReadState(l); err != nil || !ok || s.From != own || !IsLive(s.Phase) {
+		return State{}, false, err
+	}
 	if err := restoreProxyState(l); err != nil {
 		return s, false, err
 	}
 	removeLeftovers(l)
-	s.Phase, s.Reason, s.At = PhaseRolledBack, "the swap did not take: the old program was never replaced", stamp(h.now())
+	s.Phase, s.Reason, s.At = PhaseRolledBack, "the old program is running again; the upgrade did not complete", stamp(h.now())
 	return s, true, WriteState(l, s)
 }
 
@@ -77,3 +97,21 @@ func abortSwap(l Layout, from, to, floor string, h Hooks, cause error) error {
 	}
 	return cause
 }
+
+// tryLock takes DATA/upgrade.lock without waiting, for Reconcile and Guard: while it is held an
+// upgrade (or the installer) is at work and the file is its, so they skip (skip is true, logged).
+func tryLock(l Layout) (unlock func(), skip bool, err error) {
+	unlock, err = l.lock()
+	if err == nil {
+		return unlock, false, nil
+	}
+	var ref *Refusal
+	if errors.As(err, &ref) {
+		slog.Warn("upgrade: the upgrade lock is held; leaving upgrade.json to its holder", "lock", l.Data+"/"+LockFile)
+		return nil, true, nil
+	}
+	return nil, false, err
+}
+
+// Lock takes the upgrade lock without waiting, for the installer; a held lock is a *Refusal.
+func (l Layout) Lock() (func(), error) { return l.lock() }
