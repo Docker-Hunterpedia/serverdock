@@ -1,20 +1,63 @@
-# 0031 — Agent distribution: a separate slim binary, SSH install from the admin's own OpenSSH, upgrades by version from signed releases
+# 0031 — Agent distribution: a slim worker binary, SSH install with the admin's own OpenSSH, upgrades by version from signed releases
 
-**Status:** proposed with plan 0032 (M10c) · **Date:** 2026-12-13 · **Builds on:** [ADR 0008](0008-footprint-gates.md) (decision 3: the slim agent), [ADR 0016](0016-install-shape.md) (install shape), [ADR 0017](0017-release-signing.md) (signed manifest), [ADR 0018](0018-self-update-handover.md) (self-update with a trial), [ADR 0030](0030-remote-servers-run-their-own-apps.md) (enrolled ops, capabilities)
+**Status:** proposed with plan 0032 (M10c), **Revision 1** (review round 1) · **Date:** 2026-12-13 · **Builds on:** [ADR 0008](0008-footprint-gates.md) (decision 3: the slim agent), [ADR 0016](0016-install-shape.md) (install shape), [ADR 0017](0017-release-signing.md) (signed manifest), [ADR 0018](0018-self-update-handover.md) (self-update with a trial), [ADR 0030](0030-remote-servers-run-their-own-apps.md) (enrolled ops, capabilities, the per-server gate)
 
-**Context.** ADR 0003 allows SSH "only for an optional one-time install". The tools ServerDock replaces store SSH keys and run shell commands over SSH as root, which is the source of most of their CVEs. A remote server must also run a binary small enough for the 20 MB scenario 3 gate (ADR 0008), and remote agents must be upgradable without giving the hub a way to push code.
+**Context.** ADR 0003 allows SSH "only for an optional one-time install". The tools ServerDock replaces store SSH keys and run shell commands over SSH as root, and that is where most of their CVEs come from.
+
+A remote server must run a binary small enough for the 20 MB scenario 3 gate (ADR 0008). Remote agents must also be upgradable without giving the hub a way to push code.
+
+The existing release manifest's parser refuses unknown file names, so new artifacts cannot be added to it without breaking older hubs.
 
 **Decision.**
 
-1. **The slim agent is its own `main`, `cmd/serverdock-agent`, shipped as its own signed artifact** (`serverdock-agent-linux-amd64`, `-arm64` in the release manifest). It links only the agent-side packages (`internal/agent/...`, `internal/agentops`, `internal/policy`, `internal/pki`, `internal/limits` and the release verifier). A dependency test forbids SQLite, the SPA, the action registry, the deploy engine, the store and the HTTP API. It includes the embedded Caddy for edge mode. If its idle memory without `--proxy` misses the 20 MB gate because of Caddy's package initialisation, a second build without the proxy is the fallback (plan 0032 step 1 decides it on measurement). Build tags inside `cmd/serverdock` were rejected: one `main` with two meanings is harder to test and to reason about in release verification.
-2. **SSH install runs from the admin's terminal with the admin's own OpenSSH client.** `serverdock servers install` runs the system `ssh` with an argument list (no local shell). The admin's keys, agent and password prompts stay inside OpenSSH; ServerDock never reads, receives, stores or logs an SSH credential. During the step that may ask for a `sudo` password, the terminal is connected straight to `ssh`, so ServerDock's process never holds those bytes. **The hub process never opens SSH connections**: the panel only shows the command. The reasons: credentials kept in a network-facing service are the attack class to avoid; the server unit's `NoExecPaths=/` forbids running `ssh` from it; and an SSH client library would cost about as much binary size as is left under the 23 MB ceiling.
-3. **The host key is verified, never accepted blindly.** `StrictHostKeyChecking=yes` always. The key comes either from the admin's existing `known_hosts` entry or from `--host-key SHA256:…` (the fingerprint shown in the provider's console). In the second case `ssh-keyscan` fetches the host's keys, ServerDock compares their fingerprints and writes only the matching key into a temporary 0600 `known_hosts` file used for this run. `accept-new` and `no` are never used. Agent forwarding, X11, port forwarding, local commands and connection sharing are switched off on the command line.
-4. **What runs on the remote host is the signed installer, in agent mode.** The token and the `install.sh` embedded in the local binary (the same bytes the release ships) are copied over the SSH channel's standard input into a new `mktemp -d` directory with mode 0700. They are never put in an argument list on either side. Then `sudo sh install.sh --agent …` runs with validated, single-quoted values. The installer downloads the agent binary and its manifest and verifies them with `openssl` against its embedded keys, exactly as a hub install does. It creates the `serverdock-agent` user, the data directory, the hardened unit and the environment file. It enrolls with the token, deletes the token and starts the service. The temporary directory is removed on every exit path.
-5. **Agents upgrade themselves to a version number, never to bytes from the hub.** The new enrolled op `agent_upgrade {version}` (capability `upgrade/1`) makes the agent download the manifest, the signature and its own binary from the release URL compiled into it, and verify them with its embedded keys and floor. It refuses a downgrade, a version other than the one asked for and a non-HTTPS redirect. It swaps the binary with a `.prev` copy and a trial file, then exits so systemd starts the new binary. A new binary that does not reach the hub within 5 minutes, or that crashes three times, restores `.prev`. A compromised hub can therefore only ask for a newer signed release. `serverdock-agent upgrade` on the host does the same by hand.
+1. **Two agent shapes, one new artifact.**
+   - **Workers** (no domains) run `cmd/serverdock-agent`, a separate `main` with **no Caddy**, shipped as its own signed artifact.
+   - **Edge servers** (serving domains) run the existing full `serverdock` binary as `serverdock agent --proxy`.
+   - The agent packages reach the proxy only through an interface (`agentops.ProxyApplier`) and the Caddy-free `internal/proxyspec`. The Caddy-backed implementation registers only in the full binary.
+   - A dependency test forbids Caddy, certmagic, SQLite, the SPA, the store, the deploy engine, the action registry and the HTTP API in the slim build.
+   - **The S3 gate is measured before anything depends on it.** The metric is VmRSS. It becomes RssAnon plus a binary-size gate only with a written reason. A gate that cannot pass is re-based with a written reason, never shipped failing.
+   - Rejected:
+     - build tags inside `cmd/serverdock` (one `main` with two meanings);
+     - a slim binary that embeds Caddy (it cannot meet the gate's intent);
+     - a third, slim edge artifact (more release surface for little gain).
+2. **SSH install runs with the admin's own OpenSSH client, on a Linux machine that has the `serverdock` binary** (normally the hub host). **The hub process never opens SSH.**
+   - `serverdock servers install` runs the system `ssh` with an argument list.
+   - Keys, agents and passwords stay inside OpenSSH. ServerDock never reads, receives, stores or logs an SSH credential.
+   - During the `sudo` step the terminal is connected straight to `ssh`.
+   - Reasons: credentials in a network-facing service are the attack class to avoid; the hub unit's `NoExecPaths=/` forbids it; and an SSH library would cost most of the remaining binary headroom.
+3. **Host keys are verified, never accepted blindly.**
+   - `StrictHostKeyChecking=yes` always, against the admin's `known_hosts` or `--host-key SHA256:…`.
+   - With `--host-key`, `ssh-keyscan` fetches the keys and OpenSSH's own `ssh-keygen -lf -` prints their fingerprints. Only the matching key goes into a temporary 0600 file.
+   - **`--host-key` is refused when `ssh -G` shows a ProxyJump or ProxyCommand**, because `ssh-keyscan` would not follow it.
+   - Forwarding, local commands and connection sharing are switched off on the command line.
+4. **Root runs only a hash-checked copy of the signed installer, from a root-owned directory.**
+   - One SSH connection streams the token line and the embedded installer over standard input into a 0700 `mktemp -d`. A second connection runs a fixed `sudo sh -c` script that:
+     - copies both into a root-owned 0700 directory, removes the user's copy, and
+     - checks the installer's SHA-256 (built into the binary) before running it.
+   - The embedded installer is the release's stamped `install.sh`. An unstamped development build refuses.
+   - `install.sh --agent` only downloads and verifies the agent's signed release with `openssl`, then execs the verified binary's Go installer. That installer creates the user, the directories and the hardened unit (`RestrictAddressFamilies` including `AF_NETLINK`), writes `agent.env` with the **release base URL, recorded at install, root-owned, never set by the hub**, enrolls, deletes the token, starts the unit and waits for the agent's "connected to hub" log line.
+5. **A separate signed agent manifest.**
+   - `serverdock-agent-release.txt` and `.sig`, same keys, same ceremony, its own header and allowed names.
+   - The main manifest's format stays byte-for-byte compatible with the previous release's parser, and a test checks that.
+6. **Agents upgrade themselves to a version number, never to bytes from the hub.**
+   - The enrolled op `agent_upgrade {version}` (capability `upgrade/1`) makes the agent fetch and verify the release from its recorded base URL with its embedded keys and floor. No downgrades.
+   - On the hub it is `servers.upgrade_agent`: admin, **session-only** (the upgrade drops the session, and on an edge server its sites, for seconds). It is refused with 409 while the per-server ops gate is busy.
+   - **ADR 0018's order:**
+     1. write `upgrade.json` before anything is swapped;
+     2. create `.prev` with `link()` (never a rename of the running binary);
+     3. snapshot `proxy-state.json`;
+     4. rename and fsync the directory;
+     5. wait for in-flight handlers, then exit.
+   - **Rollback runs from outside the new binary:**
+     - `ExecStartPre=-<binary>.prev upgrade-guard` runs the old binary before each start. It acts only on a file whose `from` is its own version, and rolls back after three failed starts. `Type=notify` and `TimeoutStartSec` turn a hang before ready into a failed start.
+     - The new binary acts only on a file whose `to` is its own version. It marks the trial done once `hello` succeeds on an enrolled session. With no session in 5 minutes it hands the decision to the guard.
+     - **When the verified floor is above the `.prev` version, a hub timeout does not roll back**; a crash still does.
+     - Every rollback and every kept-despite-timeout is recorded and shown.
 
 **Consequences.**
-- A remote host runs nothing that ServerDock did not sign. The admin needs an OpenSSH client (and `ssh-keyscan` for `--host-key`) wherever they run the install command. The SSH user must be root or able to use `sudo`.
-- No SSH credential, host key list or install session is stored by the hub. Re-running the install is the repair path; it keeps the identity and the instance id.
-- Releases gain two artifacts and two manifest lines. The release check installs an agent on its amd64 and arm64 runners.
-- Upgrades need the remote host to reach the release URL over HTTPS. An air-gapped server is upgraded by hand (copy the release files; `serverdock-agent upgrade --from DIR`).
-- The full `serverdock agent` command stays for development and the hub's own host; the guide and the installer use `serverdock-agent`.
+- A remote host runs nothing that ServerDock did not sign. The machine that runs the install needs Linux, the `serverdock` binary and OpenSSH. The SSH user must be root or able to use `sudo`.
+- No SSH credential, host key list or install session is stored by the hub. Re-running is the repair path; it keeps the identity, the instance id and the base URL.
+- Releases gain two binaries and one more signed manifest. The release check installs a worker and an edge agent on amd64 and arm64.
+- Upgrades need the release URL (or a mirror recorded at install). An air-gapped server is upgraded with `upgrade --from DIR`.
+- A hang after start-up is not rolled back automatically. A watchdog would be idle work. The page shows "not back after 5 minutes" and the guide gives the manual rollback.
+- Hub first, then agents. Older agents keep working for the capabilities they list.

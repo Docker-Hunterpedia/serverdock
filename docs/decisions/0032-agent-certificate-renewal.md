@@ -1,23 +1,44 @@
-# 0032 — Agent certificate renewal: hub-initiated over the live session, a fresh key every time, no grace after expiry
+# 0032 — Agent certificate renewal: hub-initiated over a stable session, a fresh key every time, promotion after the re-check, no grace after expiry
 
-**Status:** proposed with plan 0033 (M10d) · **Date:** 2026-12-13 · **Amends:** [ADR 0027](0027-server-enrollment.md) (consequence "no automatic renewal until M10d")
+**Status:** proposed with plan 0033 (M10d), **Revision 1** (review round 1) · **Date:** 2026-12-13 · **Amends:** [ADR 0027](0027-server-enrollment.md) (consequence "no automatic renewal until M10d") · **Builds on:** [ADR 0030](0030-remote-servers-run-their-own-apps.md) (the sync on the hello goroutine, the per-server ops gate)
 
-**Context.** Agent certificates last one year (ADR 0027). A server left alone for a year would lose its identity and need a new enrollment token from an admin. Renewal must keep the private key on the agent, must not create a second way to get a certificate that is weaker than enrollment, and must leave honest state when it is interrupted. Agents never open streams (ADR 0009), so the hub has to start it.
+**Context.** Agent certificates last one year (ADR 0027), and agents never open streams (ADR 0009), so the hub has to start a renewal. Renewal must:
+- keep the private key on the agent;
+- be no weaker than enrollment;
+- never lock a healthy server out when interrupted;
+- not make a stolen agent key more useful.
 
 **Decision.**
 
-1. **The hub starts renewal over the existing mTLS session.** It renews when the certificate has **120 days or less** left (a third of its life), at each sync and in the daily housekeeping job, or at once when an admin asks for a re-key (`servers.rekey`). Two enrolled ops (capability `identity/1`):
-   - `identity_csr`: the agent makes a **new P-256 key** (`identity/agent.key.next`, 0600) and returns a CSR.
-   - `identity_install`: the agent receives the certificate the hub signed, checks it (the pinned CA, `clientAuth` only, its `.next` key, its own name, a later `NotAfter`) and stores it as `identity/agent.crt.next`.
+1. **When.**
+   - The hub renews when the certificate has **120 days or less** left. Renewal is the **last step of a sync**, run with the server's **ops gate held exclusively**, and only when all of these hold:
+     - the session has been attached for **10 minutes**;
+     - no takeover signal (below) in the last 24 h;
+     - no issuance in the last 24 h unless it was promoted;
+     - the certificate has not expired.
+   - Triggers: the daily housekeeping run (a busy server is skipped until the next day) and the admin's **"Renew now"** (`servers.renew`: admin, audited, no step-up; it waives only the threshold). There is no timer, no job kind and no separate "re-key a server" action.
+2. **How.** Two enrolled ops (capability `identity/1`):
+   - `identity_csr`: the agent makes a **new P-256 key** (`agent.key.next`) and returns a CSR. The hub ignores its subject.
+   - `identity_install`: the agent checks the signed certificate (the pinned CA, `clientAuth`, its own name, its `.next` key, a later `NotAfter`) and stores `agent.crt.next`.
+   - The hub then closes the session with the reason `renewed`, shown as **disconnected, never revoked**.
+3. **Two serials, promoted after the re-check.**
+   - The registry keeps the current serial and one `next` serial. An unused `next` expires after 7 days.
+   - A session that authenticates with `next` is promoted **in `attachAs` after the post-attach re-check passes**, with a **compare-and-set** on the current and next serials. A lost race (revoke, re-enroll) promotes nothing.
+   - Other sessions of the name are then closed. Revoking or re-enrolling clears both serials.
+4. **The agent cannot lock itself out.**
+   - It dials with a complete `.next` pair first, and renames it into place only when `hello` succeeds on that session. The roll-forward runs in the dial loop.
+   - After an explicit 401 for `.next` it dials at once with the current certificate. **It deletes `.next` only after that current certificate was accepted.**
+   - On 503, 429 or network errors it keeps both. When both get 401 it alternates between them with normal back-off. This covers a hub that promoted but whose `hello` was lost.
+5. **Takeover signals.** The hub raises Needs attention and an alert when:
+   - a **live** session is replaced by one from a different address;
+   - the **replaced** serial is presented more than 15 minutes after a promotion.
 
-   The hub ignores the CSR's subject, exactly as at enrollment: the name comes from the session's certificate.
-2. **Two serials for a short time.** The registry keeps the current serial and one `next` serial. Both authenticate. The first connection made with the `next` certificate promotes it and clears the old serial in one transaction; any session still on the old serial is then closed. Issuing a new `next` replaces an unused one. Revoking or re-enrolling clears both.
-3. **The agent switches by reconnecting.** After a successful install the hub closes the session. The agent dials with the `.next` pair; once the hub accepts it, the agent renames `.next` into place (rolled forward after a crash, as M10a does). If the hub refuses the `.next` certificate (for example a hub restored from an older backup), the agent deletes `.next` and dials again at once with its current certificate.
-4. **No grace after expiry.** An expired certificate never authenticates, for renewal or anything else. A server that was offline past its expiry is re-enrolled with a new one-time token (`servers.add` with `reenroll`, or the SSH install with `--force`). The 120-day threshold means a server renews when it reconnects after being offline up to about eight months into the certificate's year.
-5. **The hub CA is not rotated here.** It is valid for 10 years from first start; its rotation (agents must pin a new fingerprint) needs its own plan before year 9.
+   Repeated address changes pause automatic renewal. The documented answer to a copied key is **revoke and re-enroll**.
+6. **No grace after expiry.** An expired certificate never authenticates. The server is re-enrolled with a new one-time token.
+7. **The hub CA is not rotated here**; that needs its own plan before year 9.
 
 **Consequences.**
-- A connected server renews with no admin action; the panel shows the expiry and the last renewal.
-- Every renewal is a new key, so a re-key costs nothing extra and is the same code path.
-- A server that cannot renew (an M10b agent without `identity/1`, or a hub that cannot sign) shows the expiry and what to do, with Needs attention entries at 30 and 7 days and an alert.
-- Cost: one signature and three small writes per renewal, about once a year per server; no timer or goroutine.
+- A connected server renews with no admin action; the panel shows the expiry, the last renewal, and pending, paused or failed with the reason.
+- A hub restored from a backup made before a renewal cannot authenticate a server that already promoted its files. The restore output, the guide and `doctor` say "re-enroll servers renewed after this backup", naming the ADR 0018 rollback snapshot as one way this happens.
+- Cost: one signature and a few small writes per renewal, about once a year per server; no timer or goroutine.
+- M10b agents without `identity/1` cannot renew. The panel warns at 30 and 7 days.

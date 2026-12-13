@@ -1,17 +1,34 @@
-# 0033 — Master key re-key: a key ring with retired keys, one re-seal transaction, console only
+# 0033 — Master key re-key: a key ring where retired keys open only backups, one durable re-seal transaction, console only
 
-**Status:** proposed with plan 0033 (M10d) · **Date:** 2026-12-13 · **Builds on:** M2's `internal/secretbox` (each ciphertext carries a 4-byte key id), [ADR 0015](0015-backups.md) (backups), [ADR 0023](0023-state-archives-off-site.md) (state archives)
+**Status:** proposed with plan 0033 (M10d), **Revision 1** (review round 1) · **Date:** 2026-12-13 · **Builds on:** M2's `internal/secretbox` (a 4-byte key id in each ciphertext; `meta.secretbox_key_id` checked by `LoadOrCreate`), [ADR 0015](0015-backups.md), [ADR 0018](0018-self-update-handover.md) (pre-update snapshot and rollback), [ADR 0023](0023-state-archives-off-site.md)
 
-**Context.** Every sealed value (TOTP seeds, app environment versions, registry passwords, git tokens, webhook secrets, the GitHub App key, notification secrets, stored certificate keys, the S3 secret) is sealed under `DATA/keys/master.key`. Today there is no way to change that key after a suspected exposure (a copied data directory, a leaked state archive and its passphrase) other than `admin reset --forget-app-secrets`, which deletes the secrets. Database backups on S3 also carry a data key wrapped by the master key in each object's header, and those objects cannot be rewritten in place.
+**Context.** Every sealed value (TOTP seeds, environment versions, registry, git, webhook, GitHub App and notification secrets, stored certificate keys, the S3 secret, the state backup MAC key) is sealed under `DATA/keys/master.key`. After a suspected exposure the only option today is `admin reset --forget-app-secrets`, which deletes the secrets. S3 backup objects carry a data key wrapped by the master key in their header and cannot be rewritten. Snapshots and restores can bring back a database sealed with an older key.
 
 **Decision.**
 
-1. **A key ring.** `DATA/keys/master.key` is the current key, the only one that seals. `DATA/keys/retired/<key id>.key` (0600, in a 0700 directory) are earlier keys, used only to open. `secretbox` picks the opening key by the key id in the ciphertext header, which every ciphertext already carries.
-2. **Re-key is a console command with the server stopped:** `serverdock admin rekey-master`. It takes a pre-re-key snapshot, writes the new key as `master.key.next`, and in **one write transaction** re-seals every registered sealed column and records `meta.master_key_id`. Only after the commit does it retire the old key and rename the new one into place. Start-up rolls a half-finished re-key forward (the database names the new key) or back (it does not). The running server holds the database lock, and an online re-key would have to stop every writer anyway.
-3. **Every sealed column is registered** in one list (`table`, row key, column, AAD), and a test fails when a `Seal` call site's AAD prefix is not in it. So a new secret column cannot be forgotten by a re-key.
-4. **S3 backup objects are not rewritten.** Their headers keep the old key id; the retired key opens them. A retired key is deleted only by an explicit `rekey-master --drop-retired <id>`, which says how many recorded backups need it and asks for the id typed again.
+1. **A key ring with a narrow role for old keys.**
+   - `master.key` is the only key that seals and the only one that opens database values at run time.
+   - `retired/<id>.key` files open only the `backups/` class (S3 object headers) and, through an explicit opener, the re-key and `--resume` paths.
+   - A database value under any other key fails loudly.
+2. **The existing `meta.secretbox_key_id` names the key the database is sealed with.** No new meta key.
+3. **`secretbox.Recover` runs before `LoadOrCreate`** in every program that opens the key: the server, `admin` commands, `state restore`, `doctor` (report only) and the self-update rollback path.
+   - It rolls a half re-key forward (meta names `.next`: make sure the retired copy exists and matches, then rename).
+   - It rolls one back (meta names `master.key`: delete `.next`).
+   - It refuses and keeps both files when meta names neither.
+   - A database whose meta names a **retired** key (a restored backup or snapshot) stops start-up with `admin rekey-master --resume`, which re-seals it with the current key.
+4. **Re-key is a console command with the server stopped:** `admin rekey-master`.
+   - It is refused during an ADR 0018 update trial.
+   - It checks free space for the snapshot and the WAL, then takes a snapshot.
+   - It writes a new key as `.next`, regenerating on a key-id collision with the current key or any retired one.
+   - It copies the old key into `retired/` first.
+   - It re-seals every registered value and updates `secretbox_key_id` in **one transaction with `synchronous=FULL`**, followed by a WAL checkpoint and fsync.
+   - Only then does it rename the new key into place.
+5. **Every sealed value is registered at run time.** `secretbox.Column` gains the class (AAD prefix), the row key and the AAD builder, and covers key/value rows such as `meta.state_backup_mac`. **`Seal` refuses an unregistered class**, so a new secret cannot be forgotten by a re-key.
+6. **Honest scope.** The command and the guide say that a re-key protects future copies of the database against an old key file taken alone. It does **not** protect secrets already read with a copy of the database or an archive. They list the secrets to rotate, TOTP to set up again, and the pre-re-key backups and snapshot to consider deleting.
+7. **Retired keys are deleted by deleting the file.** `doctor` lists each retired key and the recorded S3 backups that need it. There is no `--drop-retired` command.
 
 **Consequences.**
-- After a re-key, a copy of the old key no longer opens anything sealed in the database. It still opens S3 backups made before the re-key, until the admin drops the retired key, and state archives made before it (they contain the old key ring by design).
-- The state backup and archives include `DATA/keys/retired/`. A new state backup is needed after a re-key; the command says so.
+- After a re-key, a copy of the old key opens no database value. It still opens pre-re-key S3 backups and state archives until the admin deletes those backups or the retired key.
+- State backups and archives include `retired/`; a new state backup is needed after a re-key, and the command says so.
+- Restoring an older database needs `rekey-master --resume` once. Earlier ServerDock versions refuse such a database through the existing key-id check, which is honest but needs the current version to repair.
 - The server is down for the re-key: seconds for a typical install.

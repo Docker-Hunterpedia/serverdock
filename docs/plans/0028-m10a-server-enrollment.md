@@ -15,9 +15,9 @@ Phase 2 is large; each milestone gets its own plan and PR. The order puts the mu
 | Milestone | Scope | Plan |
 |---|---|---|
 | **M10a** | Server enrollment: single-use token, per-agent client certificate, revocation; console commands and read/revoke actions | this plan |
-| M10b | Remote ops: the op table widened for enrolled agents only (deploy, proxy apply, inventory), server selection in deploys, the Servers page | next |
-| M10c | Slim agent build (no SQLite, SPA or control plane; scenario 3 gate ≤ 20 MB, ADR 0008); SSH-assisted one-time install | |
-| M10d | Agent certificate renewal and re-key; master key re-key; internal CA for private names | |
+| M10b | Remote ops: the op table widened for enrolled agents only (deploy, proxy apply; remote inventory deferred), server selection in deploys, the Servers page, the shared token retired | [plan 0031](0031-m10b-remote-operations.md), [ADR 0030](../decisions/0030-remote-servers-run-their-own-apps.md) |
+| M10c | Slim worker agent (no Caddy, SQLite, SPA or control plane; scenario 3 gate ≤ 20 MB, ADR 0008); SSH-assisted one-time install; agent upgrades | [plan 0032](0032-m10c-slim-agent-and-ssh-install.md), [ADR 0031](../decisions/0031-agent-distribution-ssh-install-and-upgrades.md) |
+| M10d | Agent certificate renewal; master key re-key; internal CA for private names deferred | [plan 0033](0033-m10d-certificate-renewal.md), [ADRs 0032](../decisions/0032-agent-certificate-renewal.md) and [0033](../decisions/0033-master-key-ring-and-rekey.md) |
 | M11+ | Builds (builder servers, CI mode, Railpack), git providers and previews, environments, the rest of the roadmap list | |
 
 ## What this milestone delivers

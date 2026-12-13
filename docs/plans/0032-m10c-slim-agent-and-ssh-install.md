@@ -1,58 +1,73 @@
 # Plan 0032 — M10c: the slim agent, SSH-assisted one-time install, and agent upgrades
 
-**Status:** DRAFT, revision 0, not yet reviewed. It builds on [plan 0031](0031-m10b-remote-operations.md) (M10b) and ships in the same PR at the maintainer's request (coordinator, 2026-12-13). Steps start only after plan 0031's steps are merged into the branch and this plan is approved.
+**Status:** DRAFT, **Revision 1**: review round 1 resolved (reviewer, security, systems and footprint: changes required; all items and the coordinator's D-F, D-G and D-H are taken, see the table at the end). It builds on [plan 0031](0031-m10b-remote-operations.md) (M10b) and ships in the same PR at the maintainer's request. Steps start after plan 0031's steps are merged into the branch and this revision is approved.
 
 **Author:** planner (AI) · **Date:** 2026-12-13
 
-**Roadmap:** Phase 2: "Remote agent (outbound, enrollment token, mTLS), SSH-assisted one-time install" (the SSH part) and "Slim agent build (no SQLite/SPA/control plane); scenario 3 gate ≤ 20 MB, hard fail 25 (ADR 0008)". It also covers the architecture's "agents self-update from the control plane, signature-checked" (Failure-handling rules).
+**Roadmap:** Phase 2: "Remote agent (outbound, enrollment token, mTLS), SSH-assisted one-time install" (the SSH part) and "Slim agent build (no SQLite/SPA/control plane); scenario 3 gate ≤ 20 MB, hard fail 25 (ADR 0008)". It also covers the architecture's "agents self-update from the control plane, signature-checked".
 
-**Binding inputs:** `CLAUDE.md`; [ADR 0003](../decisions/0003-outbound-agent.md) (SSH only for an optional one-time install); [ADR 0008](../decisions/0008-footprint-gates.md) decision 3 (S3 returns as a gate at 20 MB, hard fail 25) and [ADR 0011](../decisions/0011-footprint-ceiling.md); [ADR 0016](../decisions/0016-install-shape.md) (install shape, the unit's hardening); [ADR 0017](../decisions/0017-release-signing.md) (manifest, `openssl` verification, floor, no `--no-verify`); [ADR 0018](../decisions/0018-self-update-handover.md) (trial and rollback); [ADR 0027](../decisions/0027-server-enrollment.md) (enrollment); [ADR 0030](../decisions/0030-remote-servers-run-their-own-apps.md) (enrolled ops, capabilities, edge proxy); `docs/security.md` rules 3, 4 ("No stored SSH keys. SSH is used once for install, then discarded") and 10 (signed releases). **This plan proposes [ADR 0031](../decisions/0031-agent-distribution-ssh-install-and-upgrades.md).**
+**Binding inputs:** `CLAUDE.md`; [ADR 0003](../decisions/0003-outbound-agent.md) (SSH only for an optional one-time install); [ADR 0008](../decisions/0008-footprint-gates.md) decision 3 and [ADR 0011](../decisions/0011-footprint-ceiling.md); [ADR 0016](../decisions/0016-install-shape.md) (install shape, unit hardening, the binary owned by the service user); [ADR 0017](../decisions/0017-release-signing.md) (signed manifest, `openssl` verification, floor, no `--no-verify`); [ADR 0018](../decisions/0018-self-update-handover.md) (the trial file before the swap, `.prev`, rollback); [ADR 0027](../decisions/0027-server-enrollment.md); [ADR 0030](../decisions/0030-remote-servers-run-their-own-apps.md); `docs/security.md` rules 3, 4 and 10. **This plan proposes [ADR 0031](../decisions/0031-agent-distribution-ssh-install-and-upgrades.md).**
 
-**Code read:** `cmd/serverdock/agent.go` (agent flags, `agentMemLimit` 20 MiB, enroll), `cmd/serverdock/tokenfile.go`, `cmd/serverdock/installtmpl.go` (the server unit: `MemoryMax=384M` …), `installenv.go`, `installplace.go`, `upgrade.go`, `verifymanifest.go`, `selfupdate.go`; `build/install.sh`; `bench/run.sh` (scenarios 1–9; S3 report only) and `bench/report/main.go` (`hardRSS` empty "until the slim agent"); ADR 0017's manifest format.
+**Code read (references checked in review round 1):**
+- `cmd/serverdock`: `agent.go` (`agentMemLimit` 20 MiB); `tokenfile.go`; `installtmpl.go` (the hub unit: `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` at 68, `MemoryMax=384M`); `installenv.go`, `installplace.go`; `upgrade.go` (the download code); `verifymanifest.go`, `selfupdate.go`.
+- `internal/release`, which already exists:
+  - `ParseManifest` (`manifest.go:116`); the closed list of allowed file names (`manifest.go:36–41`), whose parser **refuses any other name** (176);
+  - `Verify` and `Check` (`verify.go:18, 42`), `KeySet` (`keys.go:43`), `CompareVersions` (`semver.go:159`);
+  - `StampInstaller` with the `@@FLOOR@@`/`@@KEY_*@@` places (`stamp.go:13–17`).
+- `build/install.sh` (`--install-docker` exists).
+- `bench/run.sh`; `bench/report/main.go` (`hardRSS` empty "until the slim agent").
+- The packages that import `internal/agent/proxy`: `internal/agent/local.go` and `internal/agentops` (`proxyapply.go`, `certs.go`, `types.go`, `client.go`). `internal/policy` and `internal/agent/dockerapi` do not import it.
 
 ## Goal
 
-A remote server runs a small, separately signed `serverdock-agent` binary that meets the 20 MB scenario 3 gate in CI. An admin can install and enroll it from their own terminal over SSH with one command. ServerDock never sees an SSH credential, and every host key is checked. The hub can then ask an agent to upgrade to the hub's version. The agent fetches and verifies the signed release itself and rolls back when the new version does not come up.
+A worker server runs a small, separately signed `serverdock-agent` binary with no Caddy, which meets the 20 MB scenario 3 gate in CI. A server that serves domains runs the full `serverdock` binary in agent mode. An admin installs and enrolls either from a Linux machine that has the `serverdock` binary (normally the hub host) with one command over SSH. ServerDock never sees an SSH credential, and every host key is checked. The hub can ask an agent to upgrade to the hub's version. The agent fetches and verifies the signed release itself, and a failed start is rolled back from outside the new binary.
 
 ## Out of scope
 
 | Not in M10c | Where |
 |---|---|
-| SSH from the hub process or the panel (an SSH client in the server, stored keys, keys pasted into a form) | **Never** for stored keys (security rule 4). A hub-run SSH session is rejected in ADR 0031 decision 2; revisit only with a new ADR |
-| Installing Docker on the remote host unasked | The installer's existing `--install-docker` opt-in is reused; nothing more |
-| Non-systemd hosts, the RHEL family, containers as the agent's host | Same limits as the hub install (plan 0009) |
-| Automatic upgrades without an admin's click (on hub upgrade, on a schedule) | A later plan; M10c has a button and an on-host command |
-| Windows or macOS agents | not planned |
+| SSH from the hub process or the panel; stored SSH keys; keys pasted into a form | **Never** for stored keys (rule 4); a hub-run SSH session is rejected in ADR 0031; revisit only with a new ADR |
+| Running `servers install` on macOS or Windows | The helper is part of the Linux `serverdock` binary; run it on the hub host or any Linux machine with the release binary (D3) |
+| Installing Docker unasked | the existing `--install-docker` opt-in only |
+| Non-systemd hosts, the RHEL family, containers as the agent's host | same limits as the hub install |
+| Automatic upgrades without an admin's click | a later plan |
+| A hang **after** start-up of a new agent (a deadlock while running) | detected by the in-process trial deadline and shown as "not back after 5 minutes"; a systemd watchdog would be idle work (D5) |
 | Certificate renewal | [plan 0033](0033-m10d-certificate-renewal.md) |
-| The remote features plan 0031 deferred (binds, public ports, probe, cleanup, events) | a later Phase 2 plan |
+| The remote features plan 0031 deferred | a later Phase 2 plan |
 
 ## Decisions
 
-### D1. The slim agent binary (ADR 0031 decision 1)
+### D1. Two agent shapes, one new artifact (D-F; ADR 0031 decision 1)
 
-- **`cmd/serverdock-agent`**, a separate `main` with the subcommands `run` (the default; the flags of `serverdock agent` from plan 0031: `--server`, `--ca-fingerprint`, `--data`, `--docker-socket`, `--proxy`, `--http-listen`, `--https-listen`, `--app-subnet`), `enroll`, `upgrade` and `version`.
-- The agent command code moves from `cmd/serverdock/agent.go` and `tokenfile.go` into **`internal/agentcmd`**, which both mains call. `serverdock agent` stays (development, tests, the hub's own host) and behaves the same.
-- **What it links:** `internal/agent/...` (including `proxy` with Caddy, for edge mode), `internal/agentops`, `internal/policy`, `internal/pki`, `internal/limits`, `internal/datadir`, and the release verifier (`internal/release`: manifest parsing, ECDSA verification, the floor, which `upgrade.go` and `verifymanifest.go` use today and which moves to its own package). **What it must not link:** `internal/store`, `internal/deploy`, `internal/actions`, `internal/api`, `internal/servers`, `internal/jobs`, `internal/auth`, `internal/backup`, the SPA embed, `modernc.org/sqlite`. `TestSlimAgentDeps` (`go list -deps ./cmd/serverdock-agent`) pins the forbidden set. Plan 0031's `TestAgentSideImportsNoControlPlane` already keeps the packages ready for this.
-- `internal/agentops` imports `internal/backup/stream` today (for the local backup ops, which are local-only). Those handlers move behind a `Deps` hook registered by the server, so the slim agent does not link the backup format. The local-only ops are absent from a remote table anyway.
-- **The 20 MB question.** Caddy's packages register modules at initialisation, and the slim binary links them for edge mode. **Step 1 measures S3** (the slim agent without `--proxy`, enrolled, connected, idle) before anything else is built on it. Rule: with a median ≤ 19 MB over three runs, one artifact. Above that, a build tag `noedge` makes a second artifact, `serverdock-agent-lite` (no Caddy; `--proxy` refused with "use serverdock-agent"), and S3 gates that build. The maintainer is told the result in the step's PR note. This is a measured choice, not an open question.
-- `GOMEMLIMIT` stays at 20 MiB (`agentMemLimit`), as a soft limit.
+| Shape | Binary | Command | Caddy | Gate |
+|---|---|---|---|---|
+| **Worker** (no domains) | **`serverdock-agent`**, new, slim | `serverdock-agent run …` | **none** | **S3: 20 MB target, 25 MB hard fail** |
+| **Edge** (serves domains) | the existing full `serverdock` | `serverdock agent --proxy …` | yes (edge mode, plan 0031 D1) | S4: tripwire 50 MB |
 
-### D2. Footprint gates in CI (`bench/run.sh`)
+- **`cmd/serverdock-agent`** is a separate `main` with the subcommands `run` (the default), `enroll`, `install` (D3), `upgrade`, `upgrade-guard` (D5) and `version`. The agent command code moves from `cmd/serverdock/agent.go` and `tokenfile.go` into **`internal/agentcmd`**, which both mains call. `serverdock agent` keeps every flag, including `--proxy`.
+- **Refactor first (step 1).** Only `internal/agent/local.go` and `internal/agentops` import `internal/agent/proxy` today (`policy` and `dockerapi` do not).
+  - `agentops` gets a `ProxyApplier` interface (`Apply`, `CertStatus`, `CertPut/Drop/List`).
+  - The pure data it needs moves to a new Caddy-free package, `internal/proxyspec` (`MaxDomains`, the route and domain types).
+  - The Caddy-backed implementation registers only in the full binary.
+  - `internal/agent/local.go`'s proxy wiring moves to `cmd/serverdock`.
+- **`TestSlimAgentDeps`** (`go list -deps ./cmd/serverdock-agent`) forbids `github.com/caddyserver/*`, `github.com/mholt/*` (certmagic), `internal/agent/proxy`, `internal/store`, `internal/deploy`, `internal/actions`, `internal/api`, `internal/servers`, `internal/jobs`, `internal/auth`, `internal/backup` (the backup ops move behind a server-registered hook) and `modernc.org/sqlite`, and the SPA embed.
+- A slim agent lists only `deploy/1` and `upgrade/1` (and `identity/1` after plan 0033); never `proxy/1`. Asked to serve domains, the panel says "web1 runs the worker agent; reinstall it with --proxy".
+- `GOMEMLIMIT`: 20 MiB for the slim agent and for `serverdock agent` without `--proxy`; 80 MiB with `--proxy` (plan 0031 D7).
 
-| Scenario | Shape | Gate |
-|---|---|---|
-| **S3** | slim agent (or `-lite`, per D1), enrolled over `wss`, no `--proxy`, idle 10 min | **target 20 MB, hard fail 25 MB** (`hardRSS[3] = 25`, `tripwireRSS[3] = 20`); idle CPU < 0.3 % |
-| **S4** | slim agent with `--proxy` (edge mode), no domains | tripwire 50 MB, ceiling 100 MB (unchanged; moves from the full binary to the slim one) |
-| S2 | hub | unchanged |
+### D2. The S3 gate, measured first (D-F)
 
-- The bench image builds `cmd/serverdock-agent` with the release flags (`-trimpath -ldflags "-s -w"`, `CGO_ENABLED=0`) and asserts `serverdock-agent version` prints the same version as the server.
-- The enrollment for S3 and S4 uses plan 0031 step 11's sequence (CA, `servers add`, `enroll`).
-- **Binary size:** the slim agent's gzip size is reported for each release, with a **target of 14 MB gzip** (report only in M10c). The maintainer sets a ceiling after the first release measurement, as was done for the server binary (ADR 0029). The server binary grows only by `servers install` (D3), about **+25 KB gzip**: `os/exec`, the fingerprint parser and the embedded `install.sh` copy (about 10 KB) are the whole cost, and no SSH library is linked.
-- **No idle goroutine or timer** in the agent beyond plan 0031's. The upgrade trial adds one timer **only while a trial runs** (at most 5 minutes; D5); it gets a row in the Background work table.
+- **Step 1 builds the slim agent and measures S3 three times** (enrolled over `wss`, connected, idle 10 min; the median), before anything else depends on it.
+- **The metric is VmRSS**, as for every other gate. If the measurement shows that the binary's file-backed pages alone make 20 MB unreachable, the gate changes to **RssAnon plus a binary-size gate**, with the written reason in `docs/research/05`.
+- **A miss is re-based, never shipped failing.** The maintainer pre-approved re-basing a budget with a written reason when the measurement misses; a gate that cannot pass is never committed.
+- `bench/report`: `hardRSS[3] = 25`, `tripwireRSS[3] = 20` (or the re-based figures); idle CPU < 0.3 %.
+- The bench image builds `cmd/serverdock-agent` with the release flags and checks that its version matches the server's.
+- S4 is unchanged in shape (the full binary with `--proxy`, plan 0031) and is judged on the median of ≥ 3 runs.
+- **The gzip size target for the slim binary is set from step 1's measurement** (recorded there and reported per release; the ceiling by the maintainer after the first release, like ADR 0029).
+- **Server binary:** about +20 KB gzip. That is `servers install`: `os/exec`, the embedded stamped `install.sh` (about 10 KB), templates. Fingerprints come from `ssh-keygen -lf -`, so there is no parser of our own. Measured by plan 0031's CI size check at step 8; the pre-agreed raise rule (D-G) applies.
 
 ### D3. SSH-assisted install (ADR 0031 decisions 2–4)
 
-**Where it runs.** On the admin's own computer, or on the hub's host as a normal user: wherever the full `serverdock` binary and OpenSSH are. Never in the server process. The panel's Add server dialog (plan 0031 D12) gains a second tab, "Install over SSH", which shows the command with the one-time token written through a `mktemp` here-document, as in M10a:
+**Where it runs:** on a Linux machine where a release `serverdock` binary exists (normally the hub host, as a normal user) and OpenSSH (`ssh`, `ssh-keyscan`, `ssh-keygen`) is installed. Never in the server process. The panel's Add server dialog gains the "Install over SSH" tab with the command, the one-time token written through a `mktemp` here-document as in M10a, and "run this on the hub host or any Linux machine with serverdock":
 
 ```
 umask 077
@@ -65,114 +80,245 @@ serverdock servers install --ssh 'admin@203.0.113.7' --host-key 'SHA256:…' \
 rm -f "$T"
 ```
 
-**Inputs and validation (all before any connection):**
-- `--ssh USER@HOST`: user `^[a-z_][a-z0-9_.-]{0,31}$`; host a DNS name (LDH labels, ≤ 253) or an IP literal (IPv6 in brackets). `--port` 1–65535, default 22. Nothing else is accepted. The value never starts with `-`, so it can never be taken for an option of `ssh`.
-- `--server` and `--ca-fingerprint`: plan 0028's rules. `--enroll-token-file`: the M10a file rules (regular file, owned by the user, mode 0600, `sde_` + 43 characters). `--version` defaults to this binary's version; it must be a release version string.
-- Every value that reaches the remote side is checked against a strict character set and then single-quoted. Validation runs first, so quoting never has to cope with a quote character.
+**Refused before any connection:**
+- **An unstamped installer.** A development build embeds `build/install.sh` with its `@@` places unfilled (`stamp.go:13–17`). The command refuses: "this build's installer is not stamped with release keys; use a release binary".
+  - Release builds stamp the installer into the embed path before `go build`, from the committed public keys and the floor. The result is deterministic, so `make release-verify`'s rebuild produces the same bytes (the stamp step is part of the pinned build image's recipe, and a test compares the embedded copy with the release's `install.sh`).
+- **Bad values:**
+  - `--ssh USER@HOST`: user `^[a-z_][a-z0-9_.-]{0,31}$`; host a DNS name or an IP literal; never starting with `-`. `--port` 1–65535.
+  - `--server`, `--ca-fingerprint` and the token file follow plan 0028's rules. `--version` defaults to this binary's.
+  - `--release-base-url` must be `https://` (default: the official releases).
+  - Every value sent to the remote side passes a strict character set before it is single-quoted.
+- **`--host-key` through a jump host.** With `--host-key`, `ssh -G` prints the effective configuration for the host. If `proxyjump` or `proxycommand` is set, the command stops: "--host-key cannot be checked through a jump host (ssh-keyscan does not follow it): add the host to known_hosts and leave --host-key out".
 
 **Host key verification:**
-- **With `--host-key SHA256:<base64>`:** run `ssh-keyscan -T 10 -p PORT -t ed25519,ecdsa,rsa HOST`. Parse each line (key type, base64 blob) and compute `SHA256:` + base64 (no padding) of SHA-256 of the blob, the format OpenSSH prints. Keep only the one line whose fingerprint matches, and write it to a temporary 0600 `known_hosts` file. No match: stop with "the host's keys do not match --host-key (it offered: …); check the fingerprint in your provider's console". `ssh-keyscan` is unauthenticated, but the match is decided locally, so a forged answer cannot match.
-- **Without `--host-key`:** the admin's own `known_hosts` must already hold the host. Otherwise stop with "this host is not in your known_hosts: connect once with ssh and compare the fingerprint, or pass --host-key".
-- **Fixed `ssh` options** (given on the command line, so they win over the user's config): `-o StrictHostKeyChecking=yes`, `-o UserKnownHostsFile=<temp or default>` (with `--host-key` also `-o GlobalKnownHostsFile=/dev/null`), `-o UpdateHostKeys=no`, `-o ForwardAgent=no`, `-o ForwardX11=no`, `-o ClearAllForwardings=yes`, `-o PermitLocalCommand=no`, `-o ControlMaster=no`, `-o ControlPath=none`, `-o ConnectTimeout=15`, `-p PORT`. Never `accept-new` or `no`. The user's `IdentityFile`, `ProxyJump` and agent settings are left to OpenSSH.
+- **With `--host-key SHA256:…`:**
+  - `ssh-keyscan -T 10 -p PORT -t ed25519,ecdsa,rsa HOST` fetches the keys, and `ssh-keygen -lf -` prints their fingerprints in OpenSSH's own format.
+  - Only the matching line is written to a 0600 `known_hosts` file in the run's private directory (`mktemp -d`, 0700, removed at the end).
+  - No match stops the command: "the host's keys do not match --host-key (it offered: …)".
+- **Without it:** the admin's `known_hosts` must hold the host. Otherwise the command stops and says how to check the fingerprint.
+- **Fixed `ssh` options**, on the command line so they win over the user's config:
+  - `-o StrictHostKeyChecking=yes`, `-o UserKnownHostsFile=…` (with `--host-key` also `GlobalKnownHostsFile=/dev/null`), `-o UpdateHostKeys=no`;
+  - `-o ForwardAgent=no`, `-o ForwardX11=no`, `-o ClearAllForwardings=yes`, `-o PermitLocalCommand=no`;
+  - `-o ControlMaster=no`, `-o ControlPath=none`, `-o ConnectTimeout=15`, `-p PORT`.
 
-**SSH credentials:** ServerDock never asks for, reads, receives, stores or logs a password, key or passphrase. OpenSSH reads them from the user's agent, key files or terminal. In the stage that may prompt for `sudo`, `ssh -t` gets the user's terminal as its standard input and output directly (`cmd.Stdin = os.Stdin`, no pipe through ServerDock), so the prompt and the typed password never pass through ServerDock's memory. Nothing is written to the hub or its database. `TestServersInstallNeverReadsTheTerminal` checks that the stage-3 child gets the real terminal descriptors.
+  Never `accept-new` or `no`.
 
-**The three remote stages** (each one `ssh` process; the remote command strings are constants with only validated, quoted values inserted):
-1. `ssh … HOST 'umask 077; d=$(mktemp -d) && cat > "$d/token" && printf "%s\n" "$d"'`, with the token on standard input. The answer must be one line matching `^/[A-Za-z0-9._/-]{1,200}$`.
-2. `ssh … HOST 'umask 077; cat > '"'$d'"'/install.sh'`, with the `install.sh` **embedded in this binary** on standard input. It is the release's own stamped file, with the same keys; `TestEmbeddedInstallerMatchesBuild` checks the bytes against `build/install.sh` after stamping. The script is never fetched from the network on this path.
-3. `ssh -t … HOST sudo sh '<d>/install.sh' --agent --version '<V>' --server '<URL>' --ca-fingerprint '<FP>' --enroll-token-file '<d>/token' [--proxy] [--install-docker] --cleanup '<d>'`. When the user is root, `sudo` is left out.
+**SSH credentials:**
+- ServerDock never asks for, reads, receives, stores or logs a password, key or passphrase. OpenSSH reads them from the user's agent, key files or terminal.
+- For the step that may prompt for `sudo`, `ssh -t` gets the real terminal (`cmd.Stdin = os.Stdin`, no pipe), so the typed password never passes through ServerDock. `TestServersInstallNeverReadsTheTerminal` checks this.
 
-If a stage fails, the next one does not run. After a failure in stage 1 or 2, a best-effort `ssh … HOST rm -rf '<d>'` runs. Stage 3's script removes the directory itself on every exit path (`trap`), and the token is deleted right after `enroll` reads it. The command prints which stage failed and that the token may still be unused, so `servers.add` can issue a new one.
+**Two remote stages** (merged so password SSH asks at most twice):
+- **A. Upload (one connection).** The command string is a constant:
+  `ssh … HOST 'umask 077; d=$(mktemp -d) && IFS= read -r t && printf "%s\n" "$t" > "$d/token" && cat > "$d/install.sh" && printf "%s\n" "$d"'`
+  - Standard input carries the token line, then the embedded installer.
+  - `read -r` reads byte by byte from a pipe, so it never consumes the script's bytes.
+  - The answer must be one line matching `^/[A-Za-z0-9._/-]{1,200}$`.
+- **B. Run as root from a root-owned copy (one connection, `-t`).**
+  `ssh -t … HOST sudo sh -c '<CONST>' sh '<d>'`, where `<CONST>` is a fixed script in the binary with the installer's SHA-256 built in:
+  1. make a root-owned 0700 `mktemp -d` (`$r`);
+  2. copy `install.sh` and `token` from `$1` into it, then `rm -rf "$1"`;
+  3. `printf '%s  %s\n' <SHA256> "$r/install.sh" | sha256sum -c --quiet` or exit;
+  4. run `sh "$r/install.sh" --agent …` with every value validated and single-quoted, `--enroll-token-file "$r/token" --cleanup "$r"`.
 
-**What runs on the remote host as root (`install.sh --agent`):**
-1. Pre-flight: Linux, systemd, amd64 or arm64, `openssl`, Docker Engine ≥ 25 reachable (or `--install-docker`, the existing opt-in path with the shipped `docker.asc`), free disk. With `--proxy`: ports 80 and 443 are free, otherwise it stops and names the process that holds them.
-2. Download `serverdock-release.txt`, its `.sig` and `serverdock-agent-linux-<arch>` for `--version` (capped, HTTPS only, no redirect to `http`). Verify with `openssl` against the script's embedded keys, then the floor, version, arch and hash. Refuse on any mismatch; there is no `--no-verify`.
-3. Create the system user `serverdock-agent` (no shell, no home login, in the `docker` group; the group is checked to be Docker's socket group). Create `/var/lib/serverdock-agent` (0700, owned by it) with `bin/` (0755). Place the binary owned by the agent user (so it can upgrade itself, ADR 0016's pattern), and the manifest pair.
-4. Write `/etc/serverdock-agent/agent.env` (root, 0600: `SERVERDOCK_AGENT_FLAGS=--server … --ca-fingerprint … [--proxy]`, no secret) and `/etc/systemd/system/serverdock-agent.service`: `User=serverdock-agent`, `SupplementaryGroups=docker`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ReadWritePaths=/var/lib/serverdock-agent`, `NoExecPaths=/`, `ExecPaths=/var/lib/serverdock-agent/bin/`, `PrivateTmp=yes`, `ProtectHome=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `AmbientCapabilities=CAP_NET_BIND_SERVICE` **only with `--proxy`** (otherwise `CapabilityBoundingSet=` empty), `MemoryHigh=96M`, `MemoryMax=160M`, `Environment=GODEBUG=disablethp=1`, `Restart=always`, `RestartPreventExitStatus=78`.
-5. Move the token file into the agent's ownership (0600), run `serverdock-agent enroll --data /var/lib/serverdock-agent --enroll-token-file …` as that user, and delete the token whatever the result.
-6. `systemctl daemon-reload`, enable and start, then wait at most 60 s for the unit's first connection line ("agent connected") in the journal. Print the result honestly: "connected", "started but not connected yet (see journalctl -u serverdock-agent)", or the failure.
+  The installer therefore never runs as root from a directory the SSH user can write to. When the user is root, `sudo` is left out.
 
-**Re-running** on an installed host is the repair and upgrade path. It keeps `identity/`, `instance` and `proxy-state.json`, replaces the binary only after verification, and enrolls only with a token given with `--force`. A host that also runs a ServerDock hub is allowed (the instance ids keep them apart) and gets a warning.
+**Failure handling:** after a failure in A, a best-effort `ssh … HOST rm -rf '<d>'` runs. B's script removes `$1` at once and `$r` on every exit path (`trap`). The command prints which stage failed and that the token may still be unused.
 
-**Audit:** the hub records the enrollment as M10a does (`servers.enroll`, with the source address). The SSH install itself happens outside the hub and is not audited there. The guide says so.
+**What runs on the remote host as root** (step 4; D-F item 4: `install.sh --agent` only downloads and verifies, then hands over):
+1. `install.sh --agent`: pre-flight (Linux, systemd, amd64/arm64, `openssl`, free disk; Docker ≥ 25 or `--install-docker`). Then it downloads and verifies, with `openssl` against its embedded keys:
+   - the **agent manifest** (D4) and `serverdock-agent-linux-<arch>` for a worker;
+   - or the **main manifest** and `serverdock-linux-<arch>` with `--proxy`.
 
-### D4. Release artifacts
+   It checks version, floor, arch and hash; there is no `--no-verify`. Then it **execs the verified binary's installer**: `serverdock-agent install …` or `serverdock agent install --proxy …`, with the same arguments.
+2. **The Go installer** (`internal/agentcmd`, templates and tests in the style of `installtmpl.go` and the existing script harness):
+   - With `--proxy` it checks ports 80 and 443 are free (it names the holder otherwise).
+   - It creates the system user `serverdock-agent` (no shell, in Docker's socket group, checked) and `/var/lib/serverdock-agent` (0700) with `bin/` (0755). The binary and the manifest pair are owned by the agent user, so it can upgrade itself (ADR 0016's pattern).
+   - **`/etc/serverdock-agent/agent.env`** (root, 0600): `SERVERDOCK_AGENT_FLAGS=--server … --ca-fingerprint … [--proxy]` and **`SERVERDOCK_RELEASE_BASE_URL=…`**, recorded at install (mirrors work). The agent reads it and the hub can never change it.
+   - **`/etc/systemd/system/serverdock-agent.service`:**
+     - `Type=notify`, `User=serverdock-agent`, `SupplementaryGroups=<docker gid>`, `NoNewPrivileges=yes`;
+     - `ProtectSystem=strict`, `ReadWritePaths=/var/lib/serverdock-agent`, `NoExecPaths=/`, `ExecPaths=/var/lib/serverdock-agent/bin/`;
+     - `PrivateTmp=yes`, `ProtectHome=yes`, **`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`** (netlink for `net.Interfaces`, as in the hub's unit);
+     - `AmbientCapabilities=CAP_NET_BIND_SERVICE` only with `--proxy` (otherwise `CapabilityBoundingSet=` empty);
+     - `MemoryHigh=48M`/`MemoryMax=96M` for a worker, `MemoryHigh=128M`/`MemoryMax=192M` for edge;
+     - `Environment=GODEBUG=disablethp=1`, `TimeoutStartSec=120`, `Restart=always`, `RestartPreventExitStatus=78`;
+     - the upgrade guard line of D5: `ExecStartPre=-/var/lib/serverdock-agent/bin/<binary>.prev upgrade-guard`. The `-` makes a missing `.prev` harmless.
+   - It moves the token into the agent's ownership (0600), runs `enroll` as that user, and deletes the token whatever the result.
+   - It runs `systemctl daemon-reload`, enables and starts the unit, then waits at most 60 s for the agent's **"connected to hub" log line** (added in step 3: `RunClient`'s `OnConnect` logs it with the server's name) in the unit's journal. It prints "connected", "started but not connected yet (see journalctl -u serverdock-agent)", or the failure.
 
-- The manifest gains `file serverdock-agent-linux-amd64 linux amd64 …` and `-arm64` lines (and `serverdock-agent-lite-*` only if D1's fallback is taken). The format, the signature and the floor are unchanged (ADR 0017: one signature binds every tuple). The agent binary carries the same build-time floor constant, and a test checks it.
-- The release workflow, the maintainer's rebuild (`make release-verify`) and the pre-publish check include the new artifacts. The release check installs an agent with `install.sh --agent` on its amd64 and arm64 runners against a hub on the same runner.
+**Re-running** repairs or changes shape (worker ↔ edge). It keeps `identity/`, `instance`, `proxy-state.json` and the recorded base URL (unless given again), replaces the binary only after verification, and enrolls only with a token given with `--force`. A host that also runs a hub is allowed, with a warning.
+
+**Audit:** the hub records the enrollment (M10a). The SSH session happens outside the hub and is not audited there; the guide says so.
+
+### D4. Release artifacts: a separate agent manifest (review blocker)
+
+- **The main manifest is unchanged.** Its parser refuses unknown names (`manifest.go:36–41, 176`), so adding lines would break `serverdock upgrade` on every existing hub.
+- **A new, separately signed agent manifest:** `serverdock-agent-release.txt` and `.sig`.
+  - Format: `serverdock-agent-release-manifest 1`, `version`, `floor`, then `file serverdock-agent-linux-amd64 linux amd64 <size> <sha256>` and the arm64 line.
+  - Same rules as ADR 0017 (ASCII, ≤ 16 KiB, canonical order).
+  - Same key set and the same signing ceremony, signed in the same session as the main manifest.
+- `internal/release` gains `ParseAgentManifest`, sharing the line parser with its own allowed list. `Check` and `Verify` are reused unchanged.
+- **Tests:**
+  - `TestMainManifestFormatUnchanged`: `AllowedNames()` and a golden main manifest from the generator are byte-identical to the previous release's.
+  - `TestPreviousParserAcceptsNewMainManifest`: the parser source of the previous release tag, copied under `testdata`, accepts the new main manifest.
+  - `TestAgentManifestRefusedByMainParser` and the reverse: neither parser accepts the other format.
+- The slim binary carries the same floor constant (`TestAgentFloorMatchesManifest`).
+- The release workflow, `make release-verify` and the pre-publish check cover both manifests. The release check installs a worker and an edge agent on its amd64 and arm64 runners.
+- **Step 3 is re-scoped:** `internal/release` already has `ParseManifest`, `Check`, `KeySet` and `CompareVersions`. The step moves only the **download code** of `cmd/serverdock/upgrade.go` (capped, HTTPS-only fetch with no HTTPS → HTTP redirect, hash while writing) into `internal/release/fetch.go`, so the slim agent can use it without the server's command code.
 
 ### D5. The agent's upgrade path (ADR 0031 decision 5)
 
-- **On the host:** `serverdock-agent upgrade [--version V] [--from DIR]`, run as the agent user (`sudo -u serverdock-agent …`) or by root through `systemctl` (D3's unit). With `--from DIR` it reads the three files from a directory (air-gapped hosts); otherwise it downloads them from the release URL compiled into the binary. Verification is the same in both cases.
-- **From the hub:** the enrolled op **`agent_upgrade`** (`EnrolledOK`, capability `upgrade/1`).
-  - Arguments: `{version}` (a release version string, ≤ 32 bytes). Result ≤ 1 KiB: `{accepted, from, to}`. Timeout 10 minutes (the download and the self-check). Idempotent: the same version while a trial of it runs answers `accepted` again and does nothing more.
-  - **Agent checks:** the version must be newer than its own (a downgrade is refused: by hand only, with `--downgrade-to`, on the host); it must be at or above its floor; there must be no trial running. The manifest, signature and binary come from the fixed release URL with its embedded keys, never from the hub. Downloads are capped (16 KiB, 80 B, the manifest's size) and an HTTPS → HTTP redirect is refused. The binary's hash must match the manifest. `.new version --self-check` must pass, and there must be room for 2.5 times the binary.
-  - **Swap:** write `bin/serverdock-agent.new`, keep the current binary as `.prev`, rename `.new` into place, write `DATA/upgrade.json` (`{from, to, phase: "trial", attempts: 0}`, atomic). Answer the result line, then exit 0 after the stream closes. systemd starts the new binary.
-  - **Trial:** the new binary counts the attempt first. It runs normally; once its first hub session completes `hello` and `server_info`, it writes `phase: done`. If it crashes three times, or 5 minutes pass without a hub session (one timer, only in the trial), it restores `.prev`, writes `phase: rolled_back` and exits 75 so systemd starts the old binary. A hub that is down during the trial therefore rolls the upgrade back: the honest outcome, because nothing proved the new version works.
-  - **Reporting:** `server_info` gains `last_upgrade {from, to, phase, at}`, sent only to hubs that know the field, per plan 0031 D4's capability rule (`upgrade/1`). The server page shows "Upgraded to 0.6.0 at 14:02", "Upgrade to 0.6.0 rolled back (the new version did not reach this hub within 5 minutes)" or "Upgrading…" (while the hub has sent the op and the server is not back).
-- **The panel:** the server page (plan 0031 D12) shows "Upgrade agent to <hub version>" when the agent is older than the hub and lists `upgrade/1`. It calls **`servers.upgrade_agent {name}`** (mutate, admin scope, session or token with admin scope, audited; not Sensitive, because the agent accepts only signed, newer releases). The hub always sends its own version and nothing else. With an agent that lacks `upgrade/1` (M10b), the page shows the SSH install command (re-run) and the on-host command instead.
-- **Order of upgrades** (guide and changelog): hub first, then agents. Plan 0031's capability rule keeps an older agent working read-only for what it lacks.
+**On the host:** `serverdock-agent upgrade [--version V] [--from DIR]` (as the agent user), or `serverdock agent upgrade …` for an edge server. `--from DIR` reads the files from a directory (air-gapped hosts); otherwise they come from `SERVERDOCK_RELEASE_BASE_URL` (D3). Verification is the same either way.
+
+**From the hub: the enrolled op `agent_upgrade`** (`EnrolledOK`, capability `upgrade/1`):
+- Arguments `{version}` (≤ 32 bytes). Result ≤ 1 KiB `{accepted, from, to}`. Timeout 10 minutes.
+- Idempotent: the same version while its trial runs answers `accepted` and does nothing more.
+
+**The hub's side** (`servers.upgrade_agent {name}`):
+- **mutate, admin scope, SessionOnly** (the outage choice below), audited.
+- The summary and the dialog say: "Upgrades the agent on web1 to <hub version>. Its session drops for a few seconds; **on an edge server its sites are unreachable for those seconds**".
+- The hub sends only its own version, and refuses with 409 while plan 0031's **ops-in-use gate** is busy ("a deploy is running on web1"). It takes the gate exclusively for the call.
+
+**The agent's checks:**
+- the version is newer than its own (downgrade only by hand, `--downgrade-to`, on the host) and at or above its floor;
+- no trial is running;
+- the manifest (agent or main, by its own shape), signature and binary come from its recorded base URL with its embedded keys, never from the hub;
+- downloads are capped and an HTTPS → HTTP redirect is refused; the hash matches;
+- `.new version --self-check` passes, and there is room for 2.5 times the binary.
+
+**Swap order** (ADR 0018; a kill point between every step in the tests):
+1. Write `bin/<binary>.new` and fsync.
+2. **Write `DATA/upgrade.json` before anything is swapped**, atomically: `{from, to, floor (from the verified manifest), phase: "trial", attempts: 0, started_at}`.
+3. **Create `.prev` with `link()`** of the current binary (or copy + fsync when `link` fails); **never rename** the running binary away.
+4. Copy `DATA/proxy-state.json` to `DATA/proxy-state.prev.json` (fsync), so a rollback brings back a file the old binary wrote.
+5. Rename `.new` onto the current name, then fsync the directory.
+6. Answer the result line. Wait for every other in-flight handler (`handlers.Wait`, plan 0031 D7). Exit 0. systemd starts the new binary.
+
+**Rollback from outside the new binary:**
+- **The guard.** `ExecStartPre=-…/<binary>.prev upgrade-guard` runs the **old** binary before every start while `.prev` exists. It reads `upgrade.json` and acts only on a file whose `from` is its own version.
+  - It counts the attempt (atomic write).
+  - It rolls back when attempts reach 3 (crashes, or `TimeoutStartSec` kills of a start that hung before `READY=1`).
+  - It also rolls back when the file says `phase: hub_timeout` and the verified `floor` is not above the `.prev` version.
+  - **Rollback:** rename `.prev` back onto the current name, restore `proxy-state.prev.json`, write `phase: rolled_back` with the reason, fsync.
+- **The new binary acts only on a file whose `to` is its own version.**
+  - It sends `READY=1` after its start-up checks.
+  - It marks **`phase: done` once `hello` succeeded on an enrolled session** (not when `server_info` arrives). It then removes `.prev` and `proxy-state.prev.json`.
+  - With no such session within 5 minutes (one timer, only during the trial), it writes `phase: hub_timeout` and exits 75, so the guard decides.
+- **The floor rule.** When the verified manifest's floor is above the `.prev` version, a hub timeout never rolls back (the old version is below the security floor). The new binary stays, writes `phase: kept_below_floor_risk`, and is shown under Needs attention. **Crashes still roll back**, and the rollback is reported as running below the floor.
+- **Reporting:** every rollback, and every kept-despite-timeout, is recorded in `upgrade.json` and reported by `server_info.last_upgrade {from, to, phase, reason, at}` (sent only with `upgrade/1`). The server page shows it and adds a Needs attention entry. "Upgrading…" is shown while the hub has sent the op and the server is not back.
+- **A hang after `READY=1`** (a deadlock while running) is detected only by the in-process 5-minute timer. If that cannot fire, the page shows "not back after 5 minutes" and the guide gives the manual rollback (`systemctl stop`; `mv <binary>.prev <binary>`; start). Out of scope above.
+- **Upgrade order** (guide and changelog): the hub first, then agents. Plan 0031's capability rule keeps an older agent working for what it lists. An M10b agent without `upgrade/1` is upgraded by re-running `servers install` or by hand.
 
 ### D6. Honest state
 
-- The Add server dialog says the hub does not see the SSH session: once the token is used, the server shows "Enrolled" and then "Connected" (M10a and M10b states). Until then it stays "Waiting for enrollment (token expires …)".
-- `servers install` prints only what it saw: stage outcomes, the installer's last line and the connection check. It never claims "installed" while stage 3 is still running or after a failure.
-- The upgrade states of D5.
+- The Add server dialog says the hub cannot see the SSH session. The server shows "Waiting for enrollment" until the token is used, then M10b's states.
+- `servers install` prints only what it saw (stage outcomes, the installer's last line, the connection check). It never claims "installed" before the connection check or after a failure.
+- The upgrade states of D5, each with its time.
 
 ## Footprint budget
 
 | What | Budget |
 |---|---|
-| S3 (slim, no proxy) | **≤ 20 MB target, 25 MB hard fail**, idle CPU < 0.3 % |
-| S4 (slim, edge mode, no domains) | ≤ 50 MB tripwire (expected lower than the full binary's 48 MB) |
-| Hub (S2) | unchanged: no new goroutine, timer or cache; one new read action field and one action |
-| Server binary | ≤ +25 KB gzip (no SSH library; embedded installer ≈ 10 KB) |
-| Slim agent binary | report only, target 14 MB gzip; ceiling set by the maintainer after the first release |
-| SPA JS | ≤ +1,200 B gzip on the `servers` track (the SSH tab, the upgrade button and states) |
-| Remote idle work | none new; a timer only during an upgrade trial (≤ 5 min) |
+| S3 (slim worker agent, idle) | **20 MB target, 25 MB hard fail** (VmRSS; or the re-based metric of D2 with its written reason), idle CPU < 0.3 %; median of 3 |
+| S4 (full binary, edge mode, no domains) | tripwire 50 MB, median of ≥ 3 (plan 0031) |
+| Hub (S2) | unchanged: no goroutine, timer or cache; one action |
+| Server binary | about +20 KB gzip; plan 0031's CI size check; the D-G raise rule on a miss |
+| Slim agent binary | the gzip target is set from step 1's measurement; reported per release |
+| SPA JS | ≤ +1,200 B gzip on the `remoteServers` track (about 340.1 KB total after this plan) |
+| Remote idle work | none new; one timer only during an upgrade trial (≤ 5 min); the guard runs only at a start while `.prev` exists |
+
+Background work: one row for the trial timer.
 
 ## Security notes
 
-- **No stored or handled SSH credentials** (rule 4, ADR 0031 decision 2). The hub process cannot open SSH. The install command passes the terminal straight to `ssh` for prompts.
-- **Host keys** are verified by OpenSSH with `StrictHostKeyChecking=yes`, against the admin's `known_hosts` or a fingerprint they supply. There is no trust-on-first-use path.
-- **Injection:** the local side uses argument lists only. The remote command strings are constants with strictly validated and single-quoted values. Tokens and scripts travel on standard input, never in `argv` on either host.
-- **The enrollment token** follows M10a's rules (file 0600, here-document, `mktemp`). On the remote host it lives in a 0700 temporary directory and then in the agent's 0600 file, and is deleted after `enroll`. It is never in a log: the installer has no `set -x`, and `TestInstallerNeverEchoesToken` runs the script in a container with a sentinel token.
-- **Root on the remote host** runs only the signed installer (verified by `openssl`, as for the hub, with the verify-first form documented), and the agent itself runs unprivileged with the hardened unit. The agent's power comes from its Docker group (root-equivalent, as on the hub, documented).
-- **Upgrades** accept only newer signed releases fetched by the agent. A compromised hub cannot push code or force a downgrade. A failed upgrade rolls back.
-- **New action:** `servers.upgrade_agent` (admin, audited). New op: `agent_upgrade` (enrolled only, pinned in plan 0031's allowlist test by a security review).
+- **No stored or handled SSH credentials** (rule 4). The hub process cannot open SSH, and the `sudo` prompt goes straight from the terminal to `ssh`.
+- **Host keys:** `StrictHostKeyChecking=yes`, against the user's `known_hosts` or a supplied fingerprint, with OpenSSH's own fingerprint tool. Refused through a jump host. No trust on first use.
+- **Injection:** argument lists locally. Constant remote command strings carry only validated, single-quoted values. Tokens and scripts go over standard input, never in argv on either host.
+- **Root runs only a hash-checked copy in a root-owned directory** of the signed installer. The installer verifies the release with `openssl` before it hands over to the verified binary. The agent runs unprivileged under a hardened unit; its Docker group is root-equivalent, as on the hub (documented).
+- **Upgrades:**
+  - only newer signed releases, fetched by the agent from an address set at install that the hub can never change;
+  - no downgrade from the hub;
+  - a crash rollback from outside the new binary; a floor rule against timeout rollbacks to a vulnerable version;
+  - every rollback reported;
+  - session-only and gated, so a token cannot cause the outage and no deploy is cut.
+- **The token:** M10a's rules locally; on the remote host a 0700 directory, then the root-owned copy, then the agent's 0600 file, deleted after `enroll`. `TestInstallerNeverEchoesToken`.
+- **New action:** `servers.upgrade_agent` (admin, session-only, audited). **New op:** `agent_upgrade` (enrolled, added to plan 0031's pinned allowlist after security review).
 
 ## Steps
 
-1. **Slim main and the measurement spike.** `internal/agentcmd` (code moved from `cmd/serverdock`), `cmd/serverdock-agent` (`run`, `enroll`, `version`), the backup-op hook, `TestSlimAgentDeps`; build it and run S3 and S4 locally; record the numbers and take D1's decision (one artifact, or the `-lite` fallback with its tag). Tests: the existing agent tests run against `internal/agentcmd`; `TestServerdockAgentMatchesServerdockAgentRun` (the same flags and behaviour).
-2. **CI gates.** `bench/run.sh` builds the slim agent; S3 and S4 use it with enrollment; `bench/report` sets `hardRSS[3]=25` and `tripwireRSS[3]=20`; the CI bench job runs S3. Tests: a report unit test for the new gate, and a dispatched CI bench run recorded in `docs/research/05`.
-3. **Release verifier package and artifacts.** `internal/release` (moved from `upgrade.go`/`verifymanifest.go` with no behaviour change), the manifest lines, the floor constant in the agent, the release workflow, `make release-verify` and the release check. Tests: the existing manifest tests pass from the new package; `TestAgentFloorMatchesManifest`.
-4. **`install.sh --agent`.** The agent mode of `build/install.sh` (D3's list), the unit template, `--cleanup`, idempotent re-runs. Tests: the script harness (`scripts_install_test.go` style, in a systemd container): fresh install, re-run keeps the identity, a bad signature refuses, ports taken with `--proxy`, the token deleted on success and failure, `TestInstallerNeverEchoesToken`, the unit's lines.
-5. **`serverdock servers install`.** Validation, the host-key modes with the fingerprint parser, the fixed `ssh` options, the three stages, clean-up on failure, honest output; the embedded installer. Tests with a fake `ssh` and `ssh-keyscan` on `PATH` that record their `argv` and standard input: `TestServersInstallArgvHasNoSecretAndFixedOptions`, `TestHostKeyMismatchStopsBeforeConnecting`, `TestUnknownHostWithoutHostKeyStops`, `TestRemoteCommandQuoting` (fuzzed values that pass validation), `TestServersInstallNeverReadsTheTerminal`, `TestEmbeddedInstallerMatchesBuild`; and one integration test against a real `sshd` in a container with a pinned host key.
-6. **Agent upgrade.** `serverdock-agent upgrade` (`--version`, `--from`), the `agent_upgrade` op with its checks, the trial and rollback, `last_upgrade` in `server_info`, `servers.upgrade_agent`, the allowlist update. Tests: `TestAgentUpgradeRefusesDowngradeOtherVersionAndUnsigned`, `TestAgentUpgradeDownloadsOnlyFromItsOwnURL` (the hub's arguments cannot name a URL), `TestTrialRollsBackAfterFiveMinutesWithoutHub`, `TestTrialRollsBackAfterThreeCrashes`, `TestTrialDoneAfterFirstSession`, `TestUpgradeAgentActionSendsOnlyTheHubVersion`; the trial timer in the Background work table.
-7. **Panel.** The SSH tab in Add server, the upgrade button and states on the server page, the version-mismatch hint pointing to the right path. Tests: `web/e2e/servers.spec.ts` additions (tabs and copy buttons, the upgrade states, a disabled upgrade with a visible reason), axe in the eight projects; the size track.
-8. **Docs and the real-host check.** `docs/guides/add-a-server.md` (the SSH path first, the manual path second, the verify-first form, upgrade order, air-gapped upgrade), `docs/install.md` (the agent install shape table), `docs/architecture.md` (install shape for agents, the trial timer row, S3 gate in the budget table, repository layout), `docs/security.md` (rule 4 as built, the SSH rows), `docs/security-evidence.md`, ADR 0008 (S3 gate live), `docs/roadmap.md` (both Phase 2 lines), the changelog; ADR 0031 accepted after review.
+1. **Refactor and the S3 measurement.**
+   - `internal/proxyspec`, the `agentops.ProxyApplier` interface, and the proxy wiring of `local.go` moved to `cmd/serverdock`.
+   - `internal/agentcmd`; `cmd/serverdock-agent` (`run`, `enroll`, `version`); the backup-op hook; `TestSlimAgentDeps`.
+   - Build the slim binary and **measure S3 three times** (median), and the gzip size. Record both and D2's metric decision (VmRSS, or RssAnon plus binary size with the written reason; a re-base if needed) in `docs/research/05`.
+   - Tests: the agent tests over `internal/agentcmd`, `TestServerdockAgentMatchesServerdockAgentRun`, `TestSlimAgentHasNoProxyCap`.
+2. **CI gate.** `bench/run.sh` builds and enrolls the slim agent (plan 0031 step 2's sequence); `bench/report` sets the S3 gate from step 1; the CI bench runs S3 (median of 3). Tests: a report unit test for the gate; a dispatched CI bench recorded in `docs/research/05`.
+3. **Release download code, agent manifest, the connected log line.** `internal/release/fetch.go` (moved from `upgrade.go`), `ParseAgentManifest`, the workflow, `make release-verify` and the release check for both manifests, the stamped installer embed path, and the agent's "connected to hub" log line. Tests: `TestMainManifestFormatUnchanged`, `TestPreviousParserAcceptsNewMainManifest`, `TestAgentManifestRefusedByMainParser`, `TestAgentFloorMatchesManifest`, `TestEmbeddedInstallerIsStampedInReleaseBuild`, `TestUpgradeDownloadBehaviourUnchanged`, `TestAgentLogsConnectedToHub`.
+4. **`install.sh --agent` and the Go installer.** The script's download-verify-exec part; `serverdock-agent install` and `serverdock agent install --proxy` with templates (the unit with `AF_NETLINK`, the guard line, the memory limits, `agent.env` with the base URL), user, directories, enroll, start and the connection check; re-runs. Tests (the existing script harness, systemd container): fresh worker and edge installs, a re-run keeps the identity and base URL, a bad signature refuses, ports taken with `--proxy`, the token deleted on success and failure, `TestInstallerNeverEchoesToken`, `TestAgentUnitLines`.
+5. **`serverdock servers install`.** Validation and the unstamped refusal; the host-key modes with `ssh-keyscan`/`ssh-keygen -lf -` and the jump-host refusal; the fixed options; the merged upload stage and the root-owned, hash-checked run stage; clean-up and honest output. Tests (fake `ssh`, `ssh-keyscan` and `ssh-keygen` on `PATH` that record `argv` and standard input): `TestServersInstallArgvHasNoSecretAndFixedOptions`, `TestHostKeyMismatchStopsBeforeConnecting`, `TestHostKeyRefusedThroughJumpHost`, `TestUnknownHostWithoutHostKeyStops`, `TestUnstampedInstallerRefused`, `TestRemoteCommandQuoting` (fuzzed valid values), `TestStageBChecksHashInRootOwnedDir`, `TestUploadStageReadDoesNotEatScript`, `TestServersInstallNeverReadsTheTerminal`; an integration test against a real `sshd` container with a pinned host key and a password-only `sudo` user.
+6. **Agent upgrade.** `upgrade`, `upgrade-guard`, the `agent_upgrade` op and its checks, the swap order, the trial, the guard, the floor rule, `last_upgrade`, `servers.upgrade_agent` with the gate, and the allowlist. Tests: `TestUpgradeSwapOrderKillPoints` (a kill between each of steps 1–6 leaves a startable binary and a consistent file), `TestPrevIsALinkNeverARename`, `TestGuardRollsBackAfterThreeFailedStarts` (a new binary that exits during start-up, and one that hangs before `READY=1`), `TestHubTimeoutRollsBackOnlyAtOrAboveFloor`, `TestFileActedOnOnlyByMatchingVersion`, `TestTrialDoneOnHelloNotServerInfo`, `TestRollbackRestoresProxyStateAfterNewBinarySavedState`, `TestUpgradeRefusedWhileOpsInUse`, `TestUpgradeWaitsForHandlers`, `TestUpgradeAgentIsSessionOnlyAndSendsOnlyHubVersion`, `TestAgentUpgradeDownloadsOnlyFromRecordedBaseURL`; the trial timer row.
+7. **Panel.** The SSH tab (with "run on a Linux machine with serverdock"), the upgrade button with its outage text, the upgrade states and Needs attention entries, the shape hint (worker vs edge). Tests: `web/e2e/servers.spec.ts` additions; axe in the eight projects; the size track.
+8. **Docs and the real-host check.**
+   - `docs/guides/add-a-server.md`: SSH first, manual second, the verify-first form, worker vs edge, upgrades and the manual rollback, air-gapped upgrade.
+   - `docs/install.md`: the agent install shape.
+   - `docs/architecture.md`: agent install shape, the S3 gate, the trial timer row, repository layout.
+   - `docs/security.md`: rule 4 as built, the SSH rows. `docs/security-evidence.md`.
+   - ADR 0008 (S3 live), the roadmap, the changelog.
+   - The server binary delta from plan 0031's size check. ADR 0031 accepted after review.
 
 ## Test plan
 
-- **Unit:** listed per step.
-- **Integration (CI):** the `sshd` container test (step 5); `install.sh --agent` in a systemd container (step 4); upgrade from the previous release's agent to the candidate on the release check's runners (step 6), including a forced rollback with the hub stopped.
-- **Bench:** S3 gated, S4 gated on the slim binary.
+- **Unit:** per step.
+- **Integration (CI):**
+  - the `sshd` container test (step 5);
+  - worker and edge installs in a systemd container (step 4);
+  - on the release check's runners, an upgrade from the previous release's agent to the candidate, including a forced crash rollback and a hub-timeout rollback (step 6).
+- **Bench:** S3 gated (median of 3), S4 gated.
 - **Playwright:** step 7.
-- **Manual on 1 GB VPSes (maintainer, before release):** from a laptop, `servers install` to a fresh Debian 12 and a fresh Ubuntu 24.04 VPS (one with `--proxy`), each once with `--host-key` and once with a `known_hosts` entry, and once with a deliberately wrong fingerprint (it must stop before connecting); check that `/var/lib/serverdock-agent` has no token left and that `journalctl` holds no token; record each agent's RSS against the 20 MB and 50 MB figures; upgrade one agent from the panel and see the trial complete; stop the hub during a second upgrade and see it roll back.
+- **Manual on 1 GB VPSes (maintainer, before release):**
+  1. From the hub host, run `servers install` to fresh Debian 12 and Ubuntu 24.04 VPSes (one worker, one edge with `--proxy`). Do it once with `--host-key` and once with `known_hosts`, and once with a wrong fingerprint: it must stop before connecting. Also through a jump host with `--host-key`: it must refuse.
+  2. Check that no token is left in `/var/lib/serverdock-agent`, `/tmp` or the journal.
+  3. Record the worker's RSS against the S3 gate and the edge's against 50 MB.
+  4. Upgrade the worker from the panel and see the trial finish.
+  5. Stop the hub during the edge's upgrade and see the rollback (or the floor rule) reported.
 
 ## Reviews required
 
 | Review | Why |
 |---|---|
 | `reviewer` | plan approval; every diff |
-| `security` | SSH handling, host keys, the remote root script, token handling, the upgrade op and trust in releases (required on steps 3–6) |
-| `systems` | upgrade trial and rollback, re-run idempotency, failure stages |
-| `footprint` | the S3 gate and the D1 decision, slim and server binary sizes, the trial timer |
+| `security` | SSH handling, host keys, root-owned staging, the token, the release manifests, the upgrade op, guard and floor rule (steps 3–6) |
+| `systems` | swap order and kill points, guard and trial, re-run idempotency, failure stages (steps 4–6) |
+| `footprint` | the refactor and S3 measurement, the gate metric, binary sizes, the trial timer (steps 1, 2, 8) |
 | `accessibility` | step 7 |
 
 ## Questions for the maintainer
 
-None blocks the plan. The defaults chosen:
-1. SSH runs from the admin's terminal, never from the hub (ADR 0031). A panel-run SSH install would need a new ADR.
-2. Upgrades are by click (`servers.upgrade_agent`) or on the host, not automatic.
-3. If Caddy keeps the slim agent above 19 MB idle, a second `-lite` artifact without the proxy is shipped (D1), and you are told in step 1's PR note.
+None blocks the plan. Defaults:
+1. The SSH install runs from a Linux machine with `serverdock`, never from the hub process (ADR 0031).
+2. Agent upgrades are a click (session-only) or an on-host command, never automatic.
+3. Worker servers get the slim agent; edge servers the full binary (D-F).
+4. If S3 misses 20 MB, the budget is re-based with a written reason rather than shipping a gate that fails (pre-approved).
+
+## Review round 1 (2026-12-13)
+
+| # | From | Finding | Resolution |
+|---|---|---|---|
+| D-F | coordinator | Refactor so the agent packages do not import the proxy; the slim artifact is the worker shape without Caddy; edge runs the full binary; one new artifact; measure S3 three times; define the metric; re-base instead of shipping a failing gate; gzip target from measurement | D1, D2, step 1. Verified that only `internal/agent/local.go` and `internal/agentops` import `internal/agent/proxy` (the item's list also named `policy` and `dockerapi`, which do not: noted, nothing to change there) |
+| D-G | coordinator | Measure the binary delta; raise rule | D2, step 8 |
+| D-H | coordinator | The upgrade uses the per-server gate; busy is 409 | D5 |
+| 1 | reviewer (blocker) | New manifest lines would break old hubs' parsers | D4: a separate signed agent manifest; the main format unchanged; tests against the previous parser (verified `manifest.go:36–41, 176`) |
+| 2 | reviewer | `internal/release` already exists | D4: step 3 moves only the download code (verified `ParseManifest`, `Check` at `verify.go:42`, `KeySet`, `CompareVersions`) |
+| 3 | reviewer | `AF_NETLINK` in the agent unit | D3 unit lines. The hub's unit already has it (`installtmpl.go:68`); my draft's agent unit had left it out |
+| 4 | reviewer | `install.sh --agent` only downloads and verifies, then execs the Go installer | D3 "What runs on the remote host", step 4 |
+| 5 | reviewer | An "agent connected" log line in a named step; the check waits for it | Step 3 (`TestAgentLogsConnectedToHub`); D3 item 2 |
+| 6 | reviewer | Record the release base URL at install, root-owned, never from the hub | D3 `agent.env`; D5 |
+| 7 | reviewer | Dev builds embed an unstamped installer; release reproduction | D3 "Refused before any connection"; step 3 (verified `stamp.go:13–17`) |
+| 8 | reviewer | `--host-key` cannot work through ProxyJump | Refused after `ssh -G`; `TestHostKeyRefusedThroughJumpHost` |
+| 9 | systems (HIGH) | Swap order per ADR 0018; link `.prev`; trial file first; act only on a matching version; kill points | D5 swap order; `TestUpgradeSwapOrderKillPoints`, `TestPrevIsALinkNeverARename`, `TestFileActedOnOnlyByMatchingVersion` |
+| 10 | systems, security | Gate busy → 409; wait for handlers; honest outage text; pick token-reachable or session-only | D5: **session-only**, with the outage text in the summary and dialog; `TestUpgradeRefusedWhileOpsInUse`, `TestUpgradeWaitsForHandlers` |
+| 11 | security | Roll back a crash or hang at start from outside the new binary | `ExecStartPre=-….prev upgrade-guard` plus `Type=notify` and `TimeoutStartSec`; tests with a binary that exits and one that hangs before `READY=1`. A hang after `READY=1` is listed out of scope with its manual fix |
+| 12 | security | Floor above `.prev`: no timeout rollback; crash rollback reported; every rollback recorded and shown | D5 floor rule; `TestHubTimeoutRollsBackOnlyAtOrAboveFloor` |
+| 13 | systems | Trial done means `hello` on an enrolled session | D5; `TestTrialDoneOnHelloNotServerInfo` |
+| 14 | systems | Snapshot `proxy-state.json` with the binary | D5 swap step 4 and the rollback; `TestRollbackRestoresProxyStateAfterNewBinarySavedState` (and the versioned file of plan 0031 D7) |
+| 15 | security | The installer must not run as root from a user-writable directory | D3 stage B: root-owned copy with a built-in SHA-256 check; `TestStageBChecksHashInRootOwnedDir` |
+| 16 | systems | Say where the helper runs (or a POSIX script); `ssh-keygen -lf -`; fewer password prompts | D3: on a Linux machine with `serverdock` (stated in the dialog and the guide); `ssh-keygen -lf -` replaces the parser; stages 1 and 2 merged (two connections in all) |
+| 17 | footprint | The refactor in step 1; the gate and target from measurement | Step 1, D2 |
