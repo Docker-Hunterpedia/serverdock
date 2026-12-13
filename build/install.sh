@@ -353,7 +353,7 @@ download_agent_and_verify() {
 # at the hand-over (T_ORIG), once the copy has the shape of a token.
 stage_token() {
 	[ -f "$A_TOKEN" ] && [ ! -L "$A_TOKEN" ] && [ "$(wc -c <"$A_TOKEN")" -le 1024 ] || die "--enroll-token-file must be a regular file of at most 1024 bytes"
-	(umask 077 && cat <"$A_TOKEN" >"$STAGE/token") && grep -Eqx 'sde_[A-Za-z0-9_-]{43}' "$STAGE/token" || die "--enroll-token-file does not hold an enrollment token"
+	{ (umask 077 && cat <"$A_TOKEN" >"$STAGE/token") && grep -Eqx 'sde_[A-Za-z0-9_-]{43}' "$STAGE/token"; } || die "--enroll-token-file does not hold an enrollment token"
 	T_ORIG=$A_TOKEN; A_TOKEN=$STAGE/token
 }
 
