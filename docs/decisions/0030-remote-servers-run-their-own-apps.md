@@ -1,6 +1,6 @@
 # 0030 — Remote servers run their own apps: a per-server proxy, an enrolled-only op scope, sync on connect
 
-**Status:** proposed with plan 0031 (M10b), Revision 1 (review round 1 taken) · **Date:** 2026-12-13 · **Amends:** [ADR 0009](0009-agent-channel-tls.md) decision 7 (the shared token is removed) and decision 8 (remote agents are no longer read-only once enrolled), [ADR 0012](0012-docker-client-and-op-protocol.md) (a third op scope), [ADR 0027](0027-server-enrollment.md) decision 7 and its consequence on the shared token
+**Status:** proposed with plan 0031 (M10b), Revision 2 (review rounds 1 and 2 taken) · **Date:** 2026-12-13 · **Amends:** [ADR 0009](0009-agent-channel-tls.md) decision 7 (the shared token is removed) and decision 8 (remote agents are no longer read-only once enrolled), [ADR 0012](0012-docker-client-and-op-protocol.md) (a third op scope), [ADR 0027](0027-server-enrollment.md) decision 7 and its consequence on the shared token
 
 **Context.** M10a gave every remote server its own identity: a client certificate checked against the registry before every op. Remote agents still run only `hello` and `logs`. Phase 2 needs apps deployed to other servers, reachable on their own domains, with the local server's safety rules: health gate, blue-green, rollback, honest state. Four questions have lasting answers:
 - where a remote app's traffic enters;
@@ -31,6 +31,9 @@
 5. **Secrets travel inside the mTLS channel only, not sealed again.** Environment values go in `container_create`. Registry credentials go in `image_pull`, and only to servers that registry's settings allow (this server by default). The agent must give Docker plain values, and **Docker keeps them in plain text in the container's `config.v2.json` on that host**, readable by anyone with Docker or root access there. A second seal would protect against nothing the channel does not already cover. The agent never logs, echoes or stores op arguments.
 6. **Sync on connect, on the session's existing goroutine, with no live events for remote servers.**
    - The hub adds no goroutine or timer per server beyond the session. After `hello`, and only after the post-attach registry re-check has passed, the session's hello goroutine runs one sync: facts, network, settle flags, apply routes, finish (remove and start), mark synced.
+   - The sync's context ends when the session closes. At most 4 syncs run at once across the hub, which bounds the reconnect burst after a hub restart.
+   - If the reported instance id differs from the recorded one, the sync only reads. It sends no routes and no changes, and raises a takeover-class alert until the server is revoked or re-enrolled.
+   - Re-enrollment clears the name's instance, subnets and registry permissions.
    - Jobs wait at most 60 s for it. Each op is bound to the session it started on, and a replaced session reads as disconnected, never as revoked.
    - Remote state carries its time. After a hub restart it is "unknown" until the server reconnects.
    - Docker's `unless-stopped` restarts a crashed app without the hub. Crash alerts, metrics and OOM data for remote apps are "not available" until a later milestone. A server that stays disconnected for 5 minutes raises an alert.

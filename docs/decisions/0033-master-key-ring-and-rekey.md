@@ -1,6 +1,6 @@
 # 0033 — Master key re-key: a key ring where retired keys open only backups, one durable re-seal transaction, console only
 
-**Status:** proposed with plan 0033 (M10d), **Revision 1** (review round 1) · **Date:** 2026-12-13 · **Builds on:** M2's `internal/secretbox` (a 4-byte key id in each ciphertext; `meta.secretbox_key_id` checked by `LoadOrCreate`), [ADR 0015](0015-backups.md), [ADR 0018](0018-self-update-handover.md) (pre-update snapshot and rollback), [ADR 0023](0023-state-archives-off-site.md)
+**Status:** proposed with plan 0033 (M10d), **Revision 2** (review rounds 1 and 2) · **Date:** 2026-12-13 · **Builds on:** M2's `internal/secretbox` (a 4-byte key id in each ciphertext; `meta.secretbox_key_id` checked by `LoadOrCreate`), [ADR 0015](0015-backups.md), [ADR 0018](0018-self-update-handover.md) (pre-update snapshot and rollback), [ADR 0023](0023-state-archives-off-site.md)
 
 **Context.** Every sealed value (TOTP seeds, environment versions, registry, git, webhook, GitHub App and notification secrets, stored certificate keys, the S3 secret, the state backup MAC key) is sealed under `DATA/keys/master.key`. After a suspected exposure the only option today is `admin reset --forget-app-secrets`, which deletes the secrets. S3 backup objects carry a data key wrapped by the master key in their header and cannot be rewritten. Snapshots and restores can bring back a database sealed with an older key.
 
@@ -12,10 +12,12 @@
    - A database value under any other key fails loudly.
 2. **The existing `meta.secretbox_key_id` names the key the database is sealed with.** No new meta key.
 3. **`secretbox.Recover` runs before `LoadOrCreate`** in every program that opens the key: the server, `admin` commands, `state restore`, `doctor` (report only) and the self-update rollback path.
-   - It rolls a half re-key forward (meta names `.next`: make sure the retired copy exists and matches, then rename).
-   - It rolls one back (meta names `master.key`: delete `.next`).
+   - It checks first whether meta names `master.key`. If so and a `.next` exists, it rolls back: delete `.next`, and delete the retired copy of the current key only when it is byte-equal.
+   - Otherwise it rolls a half re-key forward (meta names `.next`: make sure the retired copy exists and matches, then rename).
    - It refuses and keeps both files when meta names neither.
-   - A database whose meta names a **retired** key (a restored backup or snapshot) stops start-up with `admin rekey-master --resume`, which re-seals it with the current key.
+   - A database whose meta names a **retired** key (a pre-update, pre-migrate or pre-re-key snapshot copied back) stops start-up with `admin rekey-master --resume`.
+     - `--resume` checks every value with that exact key, then re-seals with the current key in one transaction, and is safe to run again after a crash.
+     - `state restore` offers the re-seal at once; the unattended update rollback prints the instruction.
 4. **Re-key is a console command with the server stopped:** `admin rekey-master`.
    - It is refused during an ADR 0018 update trial.
    - It checks free space for the snapshot and the WAL, then takes a snapshot.

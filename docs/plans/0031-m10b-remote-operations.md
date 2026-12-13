@@ -1,6 +1,9 @@
 # Plan 0031 — M10b: remote operations (deploy and proxy on enrolled servers), the Servers page, and retiring the shared agent token
 
-**Status:** DRAFT, **Revision 1**: review round 1 resolved (reviewer, security, systems and footprint: changes required; every item and the coordinator's defaults D-A to D-H are taken, see the table at the end). Needs the reviewer's approval of Revision 1 before step 1.
+**Status:** DRAFT, **Revision 2**.
+- Review round 1 is resolved (Revision 1, committed at cb9c5b5).
+- Round 2: footprint, systems and security approved; the reviewer asked for changes. All round 2 items are taken; see the "Review round 2" table at the end.
+- Needs the reviewer's approval of Revision 2 before step 1.
 
 **Author:** planner (AI) · **Date:** 2026-12-13
 
@@ -68,7 +71,7 @@ An admin creates a project on a server and deploys image services into it there.
 3. A **sync on each connect**, on the session's existing hello goroutine, that settles the server's containers and routes (D6). No job kind, goroutine or timer is added.
 4. Deploy, redeploy, rollback, restart and delete of an image service on a remote server, with stated outcomes when the server disconnects at any stage (D8, D10).
 5. App domains on remote servers, with automatic HTTPS from that server (D9).
-6. A **Servers** page (`/servers`) and a per-server page (`/servers/[name]`); a server choice in New project and New service; the server shown on every project and service (D12).
+6. A **Servers** page (`/servers`) and a per-server page (`/servers/[name]`); a server choice in New service's project field (there is no separate New project form); the server shown on every project and service (D12).
 7. The shared agent token is removed, with a migration path (D13).
 8. A CI check of the release binary's size against the ceiling, added first (D14, D-G).
 
@@ -128,7 +131,7 @@ Timeouts are the existing table's unless marked **new**. Every op is bounded by 
 | `proxy_apply` | EnrolledOK | The complete state. **Remote-only rules:** `routes` must be empty. `domains` ≤ `MaxDomains`, and every upstream is **the address of a running container carrying the own instance label** (the agent's own list, one call per apply). `acme` may set only `directory` (`https://`) and `email`. `panel`, `uploaded`, `acme.ca_root_file` and `acme.issuer` are refused. Refused when edge mode is off. **New result fields:** `saved` (bool) and `save_reason` for `DATA/proxy-state.json` (D7) | 16 KiB | 20 s | yes: full state; no Caddy load when the config hash is unchanged |
 | `cert_status` | EnrolledOK | `hosts` ≤ `MaxDomains` | 192 KiB | 10 s | read |
 | `hello` | RemoteOK | unchanged | | | |
-| `logs` | RemoteOK | unchanged arguments. **New (both remote modes): refused with `refused_unowned` unless the container carries the own instance label**, read from the same inspect that reads `Config.Tty` (`dockerapi.go:421–433` gains `Config.Labels`) | | | |
+| `logs` | RemoteOK | unchanged arguments. **New (both remote modes): refused with `refused_unowned` unless the container carries the own instance label**, read from the same inspect that reads `Config.Tty` (`dockerapi.go:421–433` gains `Config.Labels` and `Id`). **The logs request then uses the inspect's 64-hex `Id`, never the name or prefix the caller sent** (R0031-3). Today `dockerapi.go:442` passes the caller's value, so a name re-pointed between the two calls could read another container. `TestLogsUseInspectedID` | | | |
 
 **Stays local-only** (refused by the hub and missing from every remote table): `events`, `container_ports`, `tls_cert_put`, `tls_cert_drop`, `tls_cert_list`, `backup_run`, `backup_verify`, `backup_restore`, `image_list`, `image_remove`, `image_distribution`, `disk_usage`, **`docker_inventory`** (D-D), `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`.
 
@@ -174,13 +177,14 @@ CREATE TRIGGER projects_server_fixed BEFORE UPDATE OF server_name ON projects
 WHEN ifnull(OLD.server_name, '') <> ifnull(NEW.server_name, '') COLLATE NOCASE
 BEGIN SELECT RAISE(ABORT, 'a project cannot change server'); END;
 DROP INDEX projects_subnet;
-CREATE UNIQUE INDEX projects_subnet ON projects(ifnull(server_name, ''), subnet) WHERE subnet IS NOT NULL;
+-- An expression has no column collation in SQLite, so ifnull(...) would compare BINARY: say NOCASE.
+CREATE UNIQUE INDEX projects_subnet ON projects(ifnull(server_name, '') COLLATE NOCASE, subnet) WHERE subnet IS NOT NULL;
 CREATE INDEX projects_server ON projects(server_name) WHERE server_name IS NOT NULL;
 
 -- History: the server a deploy ran on, copied from its project in the enqueue transaction. No FK.
 ALTER TABLE deploys ADD COLUMN server_name TEXT COLLATE NOCASE;
 DROP INDEX deploys_ip_live;
-CREATE UNIQUE INDEX deploys_ip_live ON deploys(ifnull(server_name, ''), ip)
+CREATE UNIQUE INDEX deploys_ip_live ON deploys(ifnull(server_name, '') COLLATE NOCASE, ip)
   WHERE ip IS NOT NULL AND status IN ('queued', 'running');
 
 -- Registry credentials go only to the servers listed here; this server always may.
@@ -198,12 +202,14 @@ ALTER TABLE servers ADD COLUMN last_seen_at TEXT;  -- end of the last session or
 
 **Design rules:**
 - **The project owns the server** (D-A). Services have no server column: every reader reaches the server through `services.project_id → projects.server_name`.
-  - The project is created with a server (`projects` are created by `services.create` or the new project form); after that it cannot change.
+  - The project is created with a server. Projects are created only by `services.create`, through `INSERT OR IGNORE INTO projects` (`services.go:1195`); there is no project-create action. After that the server cannot change.
+  - An empty project is deleted with its last service (`delete.go:397`). Creating a service later under the same project name makes a new project, which may be on a different server. The New service form and the guide say so.
   - Service DNS is a per-host network, so a project cannot span servers.
   - The draft's `services_one_server_per_project` and `services_server_fixed` triggers are dropped.
+- **Server names are stored in the registry's canonical spelling** (R0031-1). Writers copy `servers.name` as read from the `servers` row, never the user's input. The columns and the two unique expression indexes are also `COLLATE NOCASE`, so a stray spelling cannot create a second key. `TestServerNameMixedCaseSharesIndexes` inserts `Web1` and `web1` rows for the subnet and the live IP, and expects the unique violation.
 - **`NULL` is this server.** `local` can never be a `servers` row, and SQLite allows `ADD COLUMN … REFERENCES` only with a `NULL` default. Existing rows stay local with no rewrite. Code reads it as `Server{Local bool; Name string}` and never compares the string `local`.
 - **Project subnets are unique per server.** Two servers may use the same /25 (`TestTwoRemoteServersPickSameProjectSubnet`). For a remote project the agent picks the subnet and the hub records it; the "never changed afterwards" rule holds, except after re-enrollment (next point).
-- **Re-enrollment** (`servers.add` with `reenroll`, consumed by a new certificate) clears `instance_id`, `app_subnet` and `projects.subnet` for that server's projects, in the same transaction that records the new certificate (D-C). The next sync records what the agent reports. On the same machine the agent's kept instance id and existing networks give back the same values (D2: "an existing own network: its subnet").
+- **Re-enrollment** (`servers.add` with `reenroll`, consumed by a new certificate) clears `instance_id`, `app_subnet`, `projects.subnet` for that server's projects, **and that name's `registry_servers` rows** (X0031-2). This happens in the same transaction that records the new certificate (D-C). A new machine under an old name therefore never inherits registry credentials. The re-enroll dialog names the registries whose permission will be cleared. The next sync records what the agent reports. On the same machine the agent's kept instance id and existing networks give back the same values (D2: "an existing own network: its subnet").
 - **Services on a revoked or offline server keep their rows.** The hub never marks them failed or stopped. Their state is computed when read (D6).
 - **`registry_servers`:** with no row, a registry's credentials are sent to this server only. `registries.set_servers` (D11) edits the list. The pull at the check stage refuses with a reason when the image's registry has credentials not allowed for that server (D8).
 
@@ -260,9 +266,21 @@ Bundles are created when a server's session first passes its re-check, and dropp
 **4. The sync** (`internal/deploy/serversync.go`; D-B):
 - **Where it runs:** on the session's **existing hello goroutine** (`attachAs` `drain.Go`), right after `hello` and only after the post-attach re-check has passed.
 - **Hooks:** the hub gets `OnAttach` and `OnDetach` hooks, called only for sessions that passed the re-check. The "agent connected" log line moves after the re-check's success (it was logged at `hub.go:363` even after a failed re-check). A failed re-check logs only the refusal.
-- **Bounds:** the sync is bounded by a 10-minute context derived from the session context. It holds `inUse` while it runs. There is no job kind, no extra goroutine and no in-memory mutex. One `Session.syncing` flag (compare-and-swap) stops a second concurrent sync on the same session.
+- **Bounds:**
+  - **The session context (R0031-2).** `s.hello(ctx)` gets the request context (`hub.go:370`), and that context does not end when the yamux session closes; `attachAs` itself waits on `ys.CloseChan()` (389–392).
+    - The sync therefore runs on a context that is **also cancelled when `ys.CloseChan()` closes** (`context.AfterFunc`-style, with no extra goroutine).
+    - A replaced or dropped session's sync stops at once instead of running its remaining ops until each fails.
+    - `TestSyncStopsWhenSessionCloses`.
+  - **A global cap of 4 concurrent syncs (F8).** One buffered-channel semaphore in the hub, taken on the hello goroutine before the sync's first op, and released at its end.
+    - The wait for a slot ends with the session context. The 10-minute bound starts after the slot is taken.
+    - A waiting session counts as not synced, so the resolver's 60 s wait and `ErrServerSyncing` apply.
+  - The sync is bounded by a 10-minute context derived from that session context. It holds `inUse` while it runs. There is no job kind, no extra goroutine and no in-memory mutex. One `Session.syncing` flag (compare-and-swap) stops a second concurrent sync on the same session.
 - **Steps, in the order of the local resync** (`resync.go`: settle, routes, finish):
-  1. `server_info`: record `info_json` and the offset. Record `instance_id` when it is NULL. When it differs, mark the session `instance_changed` and stop after step 4 with only reads (routes are re-applied from the database).
+  1. `server_info`: record `info_json` and the offset. Record `instance_id` when it is NULL. When it differs, mark the session `instance_changed` (X0031-1):
+     - **The sync stops after step 3's reads.** It changes no flags, and **step 4's route apply is skipped**: the hub must not send another machine the routes, upstream addresses or domains of the recorded one.
+     - Nothing is sent until re-enrollment.
+     - It raises a **takeover-class alert** `server_instance_changed` (the M8 engine, deduplicated hourly, the same severity as plan 0033's session-takeover alert) and the Needs attention entry: "web1's Docker identity changed. If you did not reinstall or move it, revoke it; otherwise re-enroll it".
+     - `TestInstanceChangedSkipsRouteApplyAndAlerts`.
   2. `network_ensure` (recorded subnet, or empty on the first sync, recording the agent's choice). A refusal is stored as the server's attention reason.
   3. `container_list` and inspect, then **settle the database flags**: a committed deploy whose job ended with an unknown outcome is finished in the database; `app_safe` is raised; stop-first candidates are flagged. The shared `resync.go` code takes an `Ops`, a server and a per-server state map. Services held by a running job are skipped (`TryLock`).
   4. **Apply that server's routes and confirm** (`proxy_apply` with `proxy/1`; without it an empty list counts as applied). Record `saved`/`save_reason` (D7).
@@ -275,6 +293,7 @@ Bundles are created when a server's session first passes its re-check, and dropp
 **5. After each remote job** (deploy, restart, redeploy, rollback, delete):
 - When its server's **current** session is synced, the job's end runs a per-service resync inline through the resolver. It is bounded by 2 minutes, and the job's worker holds no lock while it runs.
 - When the session is not synced, nothing is queued: that session's sync covers the service.
+- Plan 0033 adds: after that resync, the renewal-only entry runs when a renewal is due and was skipped.
 
 **6. Honest state** (computed when read):
 
@@ -285,7 +304,7 @@ Bundles are created when a server's session first passes its re-check, and dropp
 | Connecting | session up, sync not done | "Connected, checking…" | last state seen in this process, marked "checking" |
 | Connected | session synced | "Connected · checked 2 min ago" | the sync's and later ops' state, with its time |
 | Agent needs an upgrade | session up, no `server_info` | "Connected, but its agent (0.x) can only send logs" | `unknown` |
-| Instance changed | reported id ≠ recorded | "Its Docker identity changed: re-enroll this server" (D-C), with the clean-up pointer | `unknown` |
+| Instance changed | reported id ≠ recorded | "Its Docker identity changed: revoke it, or re-enroll it if you reinstalled or moved it" (D-C), with the clean-up pointer; the `server_instance_changed` alert | `unknown` |
 | Offline | enrolled, no session | "Offline since 13:02" (or "not connected since ServerDock started") | `unknown`, with the last state seen in this process and its time |
 | Revoked | revoked | "Revoked: ServerDock no longer manages it; its apps may still run there" | `unknown` |
 
@@ -304,7 +323,11 @@ Bundles are created when a server's session first passes its re-check, and dropp
 ### D8. Deploys on a remote server
 
 - **Where it is chosen:**
-  - `services.create` puts a new project on the server it names (`server`, optional, default this server). An existing project keeps its own server, and naming a different one is a 409.
+  - **The server is part of the project choice** (R0031-4). In New service, the project field picks an existing project, which shows its server read-only, or names a new one, which shows the "Server" select.
+  - `services.create` takes `server` (optional; default this server). Inside the insert transaction, after `INSERT OR IGNORE INTO projects` (`services.go:1195`), it **reads the project's `server_name` back**:
+    - when the row was just inserted, the server is the one named;
+    - when the project already existed and the named server differs, it answers **409** "project shop is on web1; choose web1 or another project name". This also covers two creates racing on one new name.
+  - `TestCreateIntoExistingProjectOtherServerIs409`.
   - Only image sources may be on a remote project; git, Compose and databases answer 409 with the reason.
   - The server must be `enrolled`. `deploy: true` needs it connected (D10).
 - **Settings refused for a remote service** (on save, and again at the check stage), each with the server and the alternative: `public_port`, bind mounts, uploaded certificates on its domains. Named volumes, resources, health settings, strategies and env all work.
@@ -350,7 +373,7 @@ Bundles are created when a server's session first passes its re-check, and dropp
 | Routes applied but not saved | the apply result is the truth | live routes; after a restart, none until the hub | Needs attention with `save_reason` |
 | Hub down for hours | nothing runs for that server | apps serve, certificates renew | Offline until the sync |
 | Revoke during a deploy | next op `ErrRevoked`; `server_revoked`; nothing more sent | unchanged | Failed; Revoked |
-| New machine under the same name (instance changed without re-enrollment) | mutations refused (`ErrInstanceChanged`) | | "re-enroll this server"; the guide shows how to remove the old instance's containers (`docker rm -f $(docker ps -aq --filter label=serverdock.instance=<old>)`) |
+| New machine under the same name (instance changed without re-enrollment) | mutations refused (`ErrInstanceChanged`); the sync skips the route apply; the takeover-class alert | nothing sent | "re-enroll this server"; the guide shows how to remove the old instance's containers (`docker rm -f $(docker ps -aq --filter label=serverdock.instance=<old>)`) |
 | Registry read error | `ErrRegistryUnavailable`, the session stays; transient retry once | | "try again" |
 | Agent missing a capability | refused when asked for (409) | | Agent needs an upgrade |
 | Clock skew | measured, warned over 120 s, never used | ACME may fail | warning |
@@ -367,7 +390,7 @@ No job waits for a server beyond the 60 s sync wait. An op on a missing session 
 | `servers.list` | read | | a first row for this server (`kind: local`); per server: `status` (D6 table), `projects`, `services`, `agent_version`, `hub_version`, `caps`, `docker_version`, `clock_offset_s`, `docker_root_free_bytes`, `last_seen_at`, `attention` |
 | `servers.get` **new** | read | | `{name}` (or `local`): the above plus `instance_id`, `app_subnet`, `cert_not_after`, `enrolled_at/from`, `proxy_state`, its projects and services with state and state time |
 | `servers.sync` **new** | mutate / write | | `{name}`: the sync now (D6 item 4); 409 when offline or a sync is running |
-| `servers.add`, `servers.revoke` | unchanged | | the revoke dialog names the projects on the server and says they keep running unmanaged; a consumed re-enrollment clears instance, app subnet and project subnets (D5) |
+| `servers.add`, `servers.revoke` | unchanged | | the revoke dialog names the projects on the server and says they keep running unmanaged. A consumed re-enrollment clears the instance, the app subnet, the project subnets and the name's `registry_servers` rows (D5). The re-enroll dialog names the registries that will be cleared (X0031-2) |
 | `registries.set_servers` **new** | mutate / admin | **Sensitive, SessionOnly** | `{host, servers[]}`: the servers this registry's credentials may be sent to. The audit row names the servers, never the credential |
 | `registries.list` | unchanged | | `servers` per registry |
 | `services.create` | unchanged | | `server` (for a new project); the D8 refusals |
@@ -391,7 +414,10 @@ Plan 0029 places **Servers** in the sidebar's Infrastructure group. Its URL beco
   - **Needs attention:** one line per reason, each with its fix.
   - **Projects and services on this server.**
   - **Actions:** Check now (announced), Re-enroll, Revoke.
-- **New project and New service** (image source): a "Server" select, shown when at least one server is enrolled. Each option carries its state. An existing project shows its server read-only. Choosing a remote server hides Public port and Bind mounts with a one-line reason.
+- **New service** (image source):
+  - A "Server" select, tied to the project field (R0031-4) and shown when at least one server is enrolled and the project name is new. Each option carries its state.
+  - An existing project shows its server read-only.
+  - A hint under the project field: "a project's server is fixed; if all its services are deleted, the name can be reused on another server". Choosing a remote server hides Public port and Bind mounts with a one-line reason.
 - **Settings › Registries:** "Servers allowed to use these credentials", a checkbox group (this server checked and fixed).
 - **Project and service pages:** "on web1" in the header. When the server is not connected, a banner gives what is known and since when, and deploy buttons are disabled with the reason as visible text. Metrics show "Not available for servers other than this one yet".
 - **Overview › Needs attention:** one entry per server reason.
@@ -426,7 +452,8 @@ Plan 0029 places **Servers** in the sidebar's Infrastructure group. Its URL beco
 | What | Budget | Gate or test |
 |---|---|---|
 | Hub idle, no remote server (S2) | no change (≤ +0.3 MB noise) | CI S2 gate, tripwire 80 MB |
-| Hub heap per connected server | **≤ 300 KiB** | **`TestHeapPerEnrolledServer`**: `HeapInuse` after `runtime.GC()` with 0 and with 3 fake enrolled agents (synced, with 20 services each); the difference divided by 3 must be ≤ 300 KiB |
+| Hub heap per connected server | **≤ 300 KiB** | **`TestHeapPerEnrolledServer`**: **`HeapInuse + StackInuse`** after `runtime.GC()` (F7: the session goroutines' stacks count), with 0 and with 3 fake enrolled agents (synced, with 20 services each); the difference divided by 3 must be ≤ 300 KiB |
+| Reconnect burst (F8) | **at most 4 syncs at once** (global semaphore, D6 item 4). Each sync holds about 8 MB transiently (container list, inspects, the route state), so the **peak is about 32 MB above idle** whatever the number of servers, against the hub unit's `MemoryMax=384M`. Up to 16 servers reconnecting after a hub restart sync in at most 4 waves | **`TestReconnectBurstSyncCap`**: 16 fake agents connect at once; at most 4 syncs overlap; the peak `HeapInuse` delta is recorded and stays ≤ 40 MB |
 | Hub goroutines per server | the M10a session only; **the sync runs on the existing hello goroutine** (D-B) | `TestNoGoroutinePerServerBeyondSession` (0 and 3 agents, after sync) |
 | Hub background work | none at idle. Per disconnect: at most one queued `server_offline_check` row (scheduler timer) | one Background work row |
 | Remote node with edge mode, no domains (S4) | ≤ **+1.0 MB** over the current median 48.0 MB (tripwire 50 MB), **median of ≥ 3 runs** | CI S4 gate; above +1 MB needs a written reason and `footprint` review |
@@ -476,7 +503,7 @@ Each step is one implementer session, keeps every existing test green, and is te
    - `openStream`'s refusal and the new `ErrLocalOnly` text.
    - `server_info` and `DATA/instance`.
    - The `logs` ownership rule in both remote modes.
-   - Tests: `TestEnrolledAllowlistPinned` (`server_info` only at this step), `TestEnrolledOpRefusedOnTokenSession`, `TestEnrolledOpNotInRemoteModeTable`, `TestRunOnceModeFollowsIdentity`, `TestInstanceIDCreatedOnceAndKeptAcrossForceEnroll`, `TestServerInfoBoundedAndStrict`, `TestRemoteLogsRefuseUnownedContainer`, `TestAgentDrainsOldSessionBeforeRedial`.
+   - Tests: `TestEnrolledAllowlistPinned` (`server_info` only at this step), `TestEnrolledOpRefusedOnTokenSession`, `TestEnrolledOpNotInRemoteModeTable`, `TestRunOnceModeFollowsIdentity`, `TestInstanceIDCreatedOnceAndKeptAcrossForceEnroll`, `TestServerInfoBoundedAndStrict`, `TestRemoteLogsRefuseUnownedContainer`, `TestLogsUseInspectedID`, `TestAgentDrainsOldSessionBeforeRedial`.
 4. **Agent least privilege and handlers.**
    - `internal/netpolicy` (moved code) and `agentops.Deps.Remote` with every D2 refusal.
    - Upstream and health targets checked against the own running-container list; the per-op redactor.
@@ -487,7 +514,7 @@ Each step is one implementer session, keeps every existing test green, and is te
    - Versioned `proxy-state.json` with `saved`/`save_reason`, applied at start before dialling.
    - Remove the preview flags; S4 moves to `--proxy`.
    - Tests: `TestEdgeConfigGolden`, `TestRemoteProxyApplyRefusesPanelUploadsCARootIssuerPorts`, `TestProxyStateSavedAndAppliedBeforeDial`, `TestProxyStateUnknownVersionStartsEmpty`, `TestProxyStateWriteFailureReportedNotFatal`, `TestGeneratorInvariants` over edge mode.
-6. **Migration and registry.** `0019_remote_servers.sql`; `servers.Registry` gains `RecordInfo`, `RecordInstance`, `RecordSubnet`, `Seen`, and the re-enrollment clearing; projects get their server at creation; deploys copy it; `registry_servers` reads and writes. Tests: `TestMigration0019RemoteServers` (N-5 → N), `TestIPUniquePerServer`, `TestTwoRemoteServersPickSameProjectSubnet`, `TestProjectCannotChangeServer`, `TestReenrollClearsInstanceAndSubnets`, `TestRegistryCredentialsLocalOnlyByDefault`.
+6. **Migration and registry.** `0019_remote_servers.sql`; `servers.Registry` gains `RecordInfo`, `RecordInstance`, `RecordSubnet`, `Seen`, and the re-enrollment clearing; projects get their server at creation; deploys copy it; `registry_servers` reads and writes. Tests: `TestMigration0019RemoteServers` (N-5 → N), `TestIPUniquePerServer`, `TestTwoRemoteServersPickSameProjectSubnet`, `TestProjectCannotChangeServer`, `TestReenrollClearsInstanceAndSubnets`, `TestReenrollClearsRegistryServers`, `TestServerNameMixedCaseSharesIndexes`, `TestRegistryCredentialsLocalOnlyByDefault`.
 7. **Readers, bundle, resolver, gate.**
    - Scope every reader of the D6 item-1 table; the per-server bundle of item 2.
    - `serverops.go` with the session binding, the 60 s `Synced` wait and the error set; the ops-in-use gate. `localCaller` becomes the resolver's local case.
@@ -496,15 +523,16 @@ Each step is one implementer session, keeps every existing test green, and is te
    - The sync on the hello goroutine after the re-check, and the `OnAttach`/`OnDetach` hooks.
    - The moved "agent connected" log; `Session.Synced(seq)` and the `syncing` flag.
    - The shared `resync.go` code over an `Ops`; `server_offline_check` and its alert; `servers.sync`.
-   - Tests with an in-process fake enrolled agent: `TestSyncRunsOnlyAfterRecheckPasses`, `TestNoConnectedLogAfterFailedRecheck`, `TestSyncOrderSettleRoutesFinish`, `TestSyncWithoutProxyCapCountsEmptyRoutesApplied`, `TestSyncStopFirstGapRemovesCandidateFirst`, `TestSyncSkipsBusyService`, `TestInstanceChangeBlocksMutations`, `TestOfflineAlertAfterFiveMinutesOnly`, `TestOneSyncPerSession`, `TestCheckNowReusesSync`.
+   - The session-close cancellation of the sync context and the global cap of 4 syncs.
+   - Tests with an in-process fake enrolled agent: `TestSyncRunsOnlyAfterRecheckPasses`, `TestNoConnectedLogAfterFailedRecheck`, `TestSyncStopsWhenSessionCloses`, `TestReconnectBurstSyncCap`, `TestInstanceChangedSkipsRouteApplyAndAlerts`, `TestSyncOrderSettleRoutesFinish`, `TestSyncWithoutProxyCapCountsEmptyRoutesApplied`, `TestSyncStopFirstGapRemovesCandidateFirst`, `TestSyncSkipsBusyService`, `TestInstanceChangeBlocksMutations`, `TestOfflineAlertAfterFiveMinutesOnly`, `TestOneSyncPerSession`, `TestCheckNowReusesSync`.
 9. **Remote deploys.**
    - `services.create` with `server` and the D8 refusals.
    - The runner, restart, redeploy, rollback and delete (`forget`) through the resolver; the post-job per-service resync.
    - Queue-time refusals; registry credential checks per server; remote logs and kept tails; `services.runtime` per server.
-   - Tests: `TestRemoteDeployBlueGreen`, `TestRemoteDeployStopFirst`, `TestRemoteRollbackUsesThatServersImage`, the D10 matrix including `TestReconnectAndSyncWhileJobHoldsLock`, `TestPostJobResyncOnCurrentSyncedSession`, `TestOfflineServerRefusedAtQueue`, `TestRemoteServiceRefusesPublicPortBindsAndOtherKinds`, `TestRegistryCredentialRefusedForServerNotAllowed`, `TestRemoteSecretsNeverLeak`, `TestForgetOnlyForRevokedServer`.
+   - Tests: `TestRemoteDeployBlueGreen`, `TestRemoteDeployStopFirst`, `TestRemoteRollbackUsesThatServersImage`, the D10 matrix including `TestReconnectAndSyncWhileJobHoldsLock`, `TestPostJobResyncOnCurrentSyncedSession`, `TestOfflineServerRefusedAtQueue`, `TestRemoteServiceRefusesPublicPortBindsAndOtherKinds`, `TestRegistryCredentialRefusedForServerNotAllowed`, `TestRemoteSecretsNeverLeak`, `TestForgetOnlyForRevokedServer`, `TestCreateIntoExistingProjectOtherServerIs409`.
 10. **Remote domains.** Per-server domain routes, ACME only, the budget per server's apply, `cert_status` reads, the `domains.check` wording, the "without --proxy" refusal. Tests: `TestRemoteDomainGoesToItsServerOnly`, `TestPanelDomainNeverOnRemote`, `TestRemoteCertStatusUnknownWhenOffline`, `TestRestartBudgetCountsRemoteApplies`, `TestUploadRefusedForRemoteDomain`.
 11. **Actions, API, MCP.** `servers.list` (local row), `servers.get`, `servers.sync`, `registries.set_servers`, the D11 fields and refusals, the MCP "from the remote server" marking; regenerate `docs/api/openapi.json` and `web/src/lib/api-types.ts`. Tests: `TestRESTActionPolicyMatrix` rows (`registries.set_servers` session-only and Sensitive), `TestMCPMarksRemoteServerStrings`, `TestOpenAPIGolden`.
-12. **Web.** `/servers`, `/servers/[name]`, the redirect, the sidebar, the server select in New project and New service, the registry servers checkboxes, project and service banners, the Overview entries, the `remoteServers` size track. Tests: `web/e2e/servers.spec.ts` (every D6 state, detail, Check now announced, dialogs, redirect and focus), `services.spec.ts` (server select, hidden settings with their reason, disabled deploy with a visible reason, metrics "not available"), `registries.spec.ts` (servers checkboxes), axe in the eight projects, a request count showing no poll; the checklist file.
+12. **Web.** `/servers`, `/servers/[name]`, the redirect, the sidebar, the server select tied to New service's project field, the registries named in the re-enroll dialog, the registry servers checkboxes, project and service banners, the Overview entries, the `remoteServers` size track. Tests: `web/e2e/servers.spec.ts` (every D6 state, detail, Check now announced, dialogs, redirect and focus), `services.spec.ts` (server select, hidden settings with their reason, disabled deploy with a visible reason, metrics "not available"), `registries.spec.ts` (servers checkboxes), axe in the eight projects, a request count showing no poll; the checklist file.
 13. **Retire the shared token.** D13: remove the code; keep `--agent-token-file` accepted and ignored with its warning; the `doctor` line and the bundle comment; the agent's exit message; tests moved to `hubtest.EnrolledAgent`; the bench already enrolls (step 2). Tests: `TestTokenRequestGets401WithTheMigrationText`, `TestServerStartsWithOldTokenFlagAndWarns`, `TestAgentWithoutIdentityExits78`, `TestNoTokenCodeLeft`.
 14. **Integration, measurements, docs.** The integration tests below; the kill-9 matrix; S2, S4 (median of 3), S4d (with CPU under load) and S12 numbers; the binary delta from step 1's check and the JS delta in `docs/research/05`; the docs list; ADR 0030 accepted after review; `docs/security-evidence.md` M10b rows.
 
@@ -556,7 +584,7 @@ Each step is one implementer session, keeps every existing test green, and is te
 
 | Review | Why | When |
 |---|---|---|
-| `reviewer` | plan approval; every diff | Revision 1 before step 1; per PR |
+| `reviewer` | plan approval; every diff | Revision 2 before step 1; per PR |
 | `security` | the widened op table, `logs` ownership, secrets to remote servers, registry server lists, the edge proxy, token removal | the diff of steps 3–5, 9–11, 13 |
 | `systems` | sync placement and order, resolver wait, session binding, the gate, failure matrix, readers' scoping | the diff of steps 6–9 |
 | `footprint` | size check, heap test, S4/S4d/S12, Background work rows, the import test | steps 1, 2, 5, 8, 12, 14 |
@@ -598,3 +626,18 @@ References were checked against the code. Except where the Resolution column say
 | 14 | reviewer | Keep the server's `--agent-token-file` accepted and ignored for a release; `doctorbundle.go:203` | D13 (verified `server.go:215, 397–401`, `doctorbundle.go:203`) |
 | 15 | reviewer | `network_ensure` is 45 s today; `ErrLocalOnly` text; `ClientConfig` has no `Ops`, `runOnce` hard-codes `ModeRemote` | D2 marks 135 s as new; new `ErrLocalOnly` text; step 3 names the `ClientConfig.Ops` and mode change (all verified) |
 | 16 | footprint | Heap test or drop the figure; certmagic row for the edge; S4 median ≥ 3; S12 needs the bench enrollment first | D14: `TestHeapPerEnrolledServer`; the Background work row; median rule; step 2 precedes S12 |
+
+## Review round 2 (2026-12-13)
+
+Verdicts: footprint, systems and security approved; the reviewer asked for changes. References were checked against the code.
+
+| # | From | Finding | Resolution |
+|---|---|---|---|
+| F7 | footprint | The heap test should count stacks | D14: `TestHeapPerEnrolledServer` measures `HeapInuse + StackInuse` |
+| F8 | footprint (coordinator: add the cap) | Reconnect burst: up to 16 syncs of about 8 MB at once | D6 item 4: a global semaphore of 4 syncs, taken on the hello goroutine. D14: about 32 MB peak, stated; `TestReconnectBurstSyncCap` |
+| X0031-1 | security | Skip the route re-apply when the instance changed; raise a takeover-class alert | D6 item 4 step 1 (the sync stops after reads, sends nothing; `server_instance_changed` alert); D6 state table, D10 row; `TestInstanceChangedSkipsRouteApplyAndAlerts` |
+| X0031-2 | security (coordinator: clear them) | Re-enrollment must not inherit registry permissions | D5 and D11: a consumed re-enrollment deletes the name's `registry_servers` rows in its transaction. The re-enroll dialog names the registries that will be cleared. `TestReenrollClearsRegistryServers` |
+| R0031-1 | reviewer | Expression indexes on `ifnull(server_name,'')` compare BINARY | D5: `COLLATE NOCASE` on both expression indexes; writers store the registry's canonical spelling; `TestServerNameMixedCaseSharesIndexes` |
+| R0031-2 | reviewer | The sync context must also end when the yamux session closes | D6 item 4 bounds: cancelled on `ys.CloseChan()` (verified: `hello` gets the request context at `hub.go:370`; `attachAs` waits on `CloseChan` at 389–392); `TestSyncStopsWhenSessionCloses` |
+| R0031-3 | reviewer | Fetch logs by the inspected 64-hex `Id` | D2 `logs` row (verified: `dockerapi.go:442` uses the caller's value after the inspect at 424); `TestLogsUseInspectedID` |
+| R0031-4 | reviewer | The server is chosen in New service's project field; the `INSERT OR IGNORE` path reads the existing project's server and answers 409 on a mismatch; re-creation may land elsewhere | D8 and D12 (verified `services.go:1195`; there is no project-create action, so the "New project form" wording is removed; `delete.go:397` deletes an empty project, which is why a re-created name may land on another server, now documented); `TestCreateIntoExistingProjectOtherServerIs409` |

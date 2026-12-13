@@ -1,6 +1,6 @@
 # 0031 — Agent distribution: a slim worker binary, SSH install with the admin's own OpenSSH, upgrades by version from signed releases
 
-**Status:** proposed with plan 0032 (M10c), **Revision 1** (review round 1) · **Date:** 2026-12-13 · **Builds on:** [ADR 0008](0008-footprint-gates.md) (decision 3: the slim agent), [ADR 0016](0016-install-shape.md) (install shape), [ADR 0017](0017-release-signing.md) (signed manifest), [ADR 0018](0018-self-update-handover.md) (self-update with a trial), [ADR 0030](0030-remote-servers-run-their-own-apps.md) (enrolled ops, capabilities, the per-server gate)
+**Status:** proposed with plan 0032 (M10c), **Revision 2** (review rounds 1 and 2) · **Date:** 2026-12-13 · **Builds on:** [ADR 0008](0008-footprint-gates.md) (decision 3: the slim agent), [ADR 0016](0016-install-shape.md) (install shape), [ADR 0017](0017-release-signing.md) (signed manifest), [ADR 0018](0018-self-update-handover.md) (self-update with a trial), [ADR 0030](0030-remote-servers-run-their-own-apps.md) (enrolled ops, capabilities, the per-server gate)
 
 **Context.** ADR 0003 allows SSH "only for an optional one-time install". The tools ServerDock replaces store SSH keys and run shell commands over SSH as root, and that is where most of their CVEs come from.
 
@@ -31,8 +31,12 @@ The existing release manifest's parser refuses unknown file names, so new artifa
    - **`--host-key` is refused when `ssh -G` shows a ProxyJump or ProxyCommand**, because `ssh-keyscan` would not follow it.
    - Forwarding, local commands and connection sharing are switched off on the command line.
 4. **Root runs only a hash-checked copy of the signed installer, from a root-owned directory.**
-   - One SSH connection streams the token line and the embedded installer over standard input into a 0700 `mktemp -d`. A second connection runs a fixed `sudo sh -c` script that:
-     - copies both into a root-owned 0700 directory, removes the user's copy, and
+   - Both remote commands are fixed `sh -c '<CONST>'` strings, so any login shell works.
+   - One SSH connection streams the token line and the embedded installer over standard input into a 0700 directory with a fixed `mktemp` template. Its path must match an exact pattern.
+   - A second connection runs a fixed `sudo sh -c` script, one `&&` chain, that:
+     - checks the directory is real (not a symlink), owned by the SSH user, mode 0700, and that both files are regular files;
+     - copies them by content into a root-owned 0700 directory;
+     - removes only those two files and the directory (never `rm -rf`);
      - checks the installer's SHA-256 (built into the binary) before running it.
    - The embedded installer is the release's stamped `install.sh`. An unstamped development build refuses.
    - `install.sh --agent` only downloads and verifies the agent's signed release with `openssl`, then execs the verified binary's Go installer. That installer creates the user, the directories and the hardened unit (`RestrictAddressFamilies` including `AF_NETLINK`), writes `agent.env` with the **release base URL, recorded at install, root-owned, never set by the hub**, enrolls, deletes the token, starts the unit and waits for the agent's "connected to hub" log line.
@@ -41,7 +45,9 @@ The existing release manifest's parser refuses unknown file names, so new artifa
    - The main manifest's format stays byte-for-byte compatible with the previous release's parser, and a test checks that.
 6. **Agents upgrade themselves to a version number, never to bytes from the hub.**
    - The enrolled op `agent_upgrade {version}` (capability `upgrade/1`) makes the agent fetch and verify the release from its recorded base URL with its embedded keys and floor. No downgrades.
-   - On the hub it is `servers.upgrade_agent`: admin, **session-only** (the upgrade drops the session, and on an edge server its sites, for seconds). It is refused with 409 while the per-server ops gate is busy.
+   - On the hub it is `servers.upgrade_agent`: admin, **session-only** (the upgrade drops the session, and on an edge server its sites, for seconds).
+     - It is refused with 409 while the per-server ops gate is busy.
+     - Afterwards the server reads as busy ("upgrading") until a new session has synced or 6 minutes pass.
    - **ADR 0018's order:**
      1. write `upgrade.json` before anything is swapped;
      2. create `.prev` with `link()` (never a rename of the running binary);
@@ -49,7 +55,9 @@ The existing release manifest's parser refuses unknown file names, so new artifa
      4. rename and fsync the directory;
      5. wait for in-flight handlers, then exit.
    - **Rollback runs from outside the new binary:**
-     - `ExecStartPre=-<binary>.prev upgrade-guard` runs the old binary before each start. It acts only on a file whose `from` is its own version, and rolls back after three failed starts. `Type=notify` and `TimeoutStartSec` turn a hang before ready into a failed start.
+     - `ExecStartPre=-<binary>.prev upgrade-guard` runs the old binary before each start. It acts only on a file whose `from` is its own version, and rolls back after three failed starts.
+       - `Type=notify` and `TimeoutStartSec` turn a hang before ready into a failed start.
+       - `RestartSec=2` with `StartLimitIntervalSec=60`/`StartLimitBurst=6` makes the rollback start happen before systemd's start limit stops the unit.
      - The new binary acts only on a file whose `to` is its own version. It marks the trial done once `hello` succeeds on an enrolled session. With no session in 5 minutes it hands the decision to the guard.
      - **When the verified floor is above the `.prev` version, a hub timeout does not roll back**; a crash still does.
      - Every rollback and every kept-despite-timeout is recorded and shown.

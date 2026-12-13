@@ -1,6 +1,8 @@
 # Plan 0032 — M10c: the slim agent, SSH-assisted one-time install, and agent upgrades
 
-**Status:** DRAFT, **Revision 1**: review round 1 resolved (reviewer, security, systems and footprint: changes required; all items and the coordinator's D-F, D-G and D-H are taken, see the table at the end). It builds on [plan 0031](0031-m10b-remote-operations.md) (M10b) and ships in the same PR at the maintainer's request. Steps start after plan 0031's steps are merged into the branch and this revision is approved.
+**Status:** DRAFT, **Revision 2**.
+- Review round 1 is resolved (Revision 1, committed at cb9c5b5).
+- Round 2: footprint and systems approved; security and the reviewer asked for changes. All round 2 items are taken; see the "Review round 2" table at the end. It builds on [plan 0031](0031-m10b-remote-operations.md) (M10b) and ships in the same PR at the maintainer's request. Steps start after plan 0031's steps are merged into the branch and this revision is approved.
 
 **Author:** planner (AI) · **Date:** 2026-12-13
 
@@ -58,6 +60,12 @@ A worker server runs a small, separately signed `serverdock-agent` binary with n
 
 - **Step 1 builds the slim agent and measures S3 three times** (enrolled over `wss`, connected, idle 10 min; the median), before anything else depends on it.
 - **The metric is VmRSS**, as for every other gate. If the measurement shows that the binary's file-backed pages alone make 20 MB unreachable, the gate changes to **RssAnon plus a binary-size gate**, with the written reason in `docs/research/05`.
+- **Exact fallback thresholds, written by step 1 (F6).** In that case step 1 writes the numbers into `docs/research/05` and into `bench/report` as constants (`tripwireRssAnon[3]`, `hardRssAnon[3]`, `maxSlimAgentBinary`), derived from the three-run medians by fixed rules:
+  - RssAnon tripwire = 20 MB − the median `RssFile`, rounded down to 0.5 MB;
+  - RssAnon hard fail = that tripwire + 5 MB (the same 5 MB margin as VmRSS 20/25);
+  - binary-size cap (uncompressed, stripped) = the measured size + 1 MB, rounded up to 0.5 MB.
+
+  The reviewer checks both files carry the same numbers.
 - **A miss is re-based, never shipped failing.** The maintainer pre-approved re-basing a budget with a written reason when the measurement misses; a gate that cannot pass is never committed.
 - `bench/report`: `hardRSS[3] = 25`, `tripwireRSS[3] = 20` (or the re-based figures); idle CPU < 0.3 %.
 - The bench image builds `cmd/serverdock-agent` with the release flags and checks that its version matches the server's.
@@ -107,22 +115,31 @@ rm -f "$T"
 - ServerDock never asks for, reads, receives, stores or logs a password, key or passphrase. OpenSSH reads them from the user's agent, key files or terminal.
 - For the step that may prompt for `sudo`, `ssh -t` gets the real terminal (`cmd.Stdin = os.Stdin`, no pipe), so the typed password never passes through ServerDock. `TestServersInstallNeverReadsTheTerminal` checks this.
 
-**Two remote stages** (merged so password SSH asks at most twice):
-- **A. Upload (one connection).** The command string is a constant:
-  `ssh … HOST 'umask 077; d=$(mktemp -d) && IFS= read -r t && printf "%s\n" "$t" > "$d/token" && cat > "$d/install.sh" && printf "%s\n" "$d"'`
-  - Standard input carries the token line, then the embedded installer.
-  - `read -r` reads byte by byte from a pipe, so it never consumes the script's bytes.
-  - The answer must be one line matching `^/[A-Za-z0-9._/-]{1,200}$`.
+**Two remote stages** (merged so password SSH asks at most twice). Both remote command strings are `sh -c '<CONST>' …`, so the remote user's login shell (bash, zsh, fish, csh) only has to pass one single-quoted word to `sh` (R0032-1). The constants contain no single quote, and a test checks this.
+
+- **A. Upload (one connection).**
+  `ssh … HOST "sh -c '<CONST_A>'"`. `<CONST_A>` is:
+
+  `umask 077 && d=$(mktemp -d /tmp/serverdock-install.XXXXXXXXXX) && IFS= read -r t && printf "%s\n" "$t" > "$d/token" && cat > "$d/install.sh" && printf "%s\n" "$d"`
+  - The `mktemp` template is fixed.
+  - Standard input carries the token line, then the embedded installer. `read -r` reads byte by byte from a pipe, so it never consumes the script's bytes.
+  - **The answer must match exactly `^/tmp/serverdock-install\.[A-Za-z0-9]{10}$`** (X0032-1), or the command stops.
 - **B. Run as root from a root-owned copy (one connection, `-t`).**
-  `ssh -t … HOST sudo sh -c '<CONST>' sh '<d>'`, where `<CONST>` is a fixed script in the binary with the installer's SHA-256 built in:
-  1. make a root-owned 0700 `mktemp -d` (`$r`);
-  2. copy `install.sh` and `token` from `$1` into it, then `rm -rf "$1"`;
-  3. `printf '%s  %s\n' <SHA256> "$r/install.sh" | sha256sum -c --quiet` or exit;
-  4. run `sh "$r/install.sh" --agent …` with every value validated and single-quoted, `--enroll-token-file "$r/token" --cleanup "$r"`.
+  `ssh -t … HOST "sudo sh -c '<CONST_B>' sh '<d>'"`. When the SSH user is root, `sudo` is left out. `<CONST_B>` is a fixed script in the binary with the installer's SHA-256 built in, written as one `&&` chain (every step must succeed before the next) (X0032-1):
+  1. **Check the directory:** `$1` matches the same pattern; it is a real directory and not a symlink (`[ -d "$1" ] && [ ! -L "$1" ]`); and it is owned by the SSH user, `stat -c %u "$1"` = `${SUDO_UID:-0}`. Its mode is exactly 700 (`stat -c %a`). (`stat -c` is GNU coreutils; the supported targets are Debian and Ubuntu.)
+  2. **Check each file:** `token` and `install.sh` are regular files and not symlinks (`[ -f … ] && [ ! -L … ]`).
+  3. Make a root-owned 0700 `r=$(mktemp -d /tmp/serverdock-root.XXXXXXXXXX)` and `trap` its removal on every exit.
+  4. **Copy by content:** `cat < "$1/token" > "$r/token"` and the same for `install.sh`. They are opened as regular files already checked, inside a 0700 directory no other user can change.
+  5. **Remove only the two named files and the directory:** `rm -f "$1/token" "$1/install.sh" && rmdir "$1"`. **Never `rm -rf`.**
+  6. `printf '%s  %s\n' <SHA256> "$r/install.sh" | sha256sum -c --quiet`.
+  7. Run `sh "$r/install.sh" --agent …`, every value validated and single-quoted, with `--enroll-token-file "$r/token" --cleanup "$r"`.
 
-  The installer therefore never runs as root from a directory the SSH user can write to. When the user is root, `sudo` is left out.
+  The installer therefore never runs as root from a directory the SSH user can write to, and root never follows a link the SSH user placed.
 
-**Failure handling:** after a failure in A, a best-effort `ssh … HOST rm -rf '<d>'` runs. B's script removes `$1` at once and `$r` on every exit path (`trap`). The command prints which stage failed and that the token may still be unused.
+**Failure handling:**
+- After a failure in A, a best-effort `ssh … HOST "sh -c 'rm -f \"\$1/token\" \"\$1/install.sh\" && rmdir \"\$1\"' sh '<d>'"` runs, and only for a `<d>` that matched the pattern.
+- B's `trap` removes `$r` on every exit path.
+- The command prints which stage failed and that the token may still be unused.
 
 **What runs on the remote host as root** (step 4; D-F item 4: `install.sh --agent` only downloads and verifies, then hands over):
 1. `install.sh --agent`: pre-flight (Linux, systemd, amd64/arm64, `openssl`, free disk; Docker ≥ 25 or `--install-docker`). Then it downloads and verifies, with `openssl` against its embedded keys:
@@ -140,7 +157,12 @@ rm -f "$T"
      - `PrivateTmp=yes`, `ProtectHome=yes`, **`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`** (netlink for `net.Interfaces`, as in the hub's unit);
      - `AmbientCapabilities=CAP_NET_BIND_SERVICE` only with `--proxy` (otherwise `CapabilityBoundingSet=` empty);
      - `MemoryHigh=48M`/`MemoryMax=96M` for a worker, `MemoryHigh=128M`/`MemoryMax=192M` for edge;
-     - `Environment=GODEBUG=disablethp=1`, `TimeoutStartSec=120`, `Restart=always`, `RestartPreventExitStatus=78`;
+     - `Environment=GODEBUG=disablethp=1`, `TimeoutStartSec=120`, `Restart=always`, **`RestartSec=2`**, `RestartPreventExitStatus=78`;
+     - in `[Unit]`, **`StartLimitIntervalSec=60` and `StartLimitBurst=6`** (X0032-2):
+       - A crash loop needs four starts: the new binary's three, then the guard's rollback start (D5).
+       - With `RestartSec=2`, those four fall within about 10 s, under the burst, so the rollback runs before systemd's `start-limit-hit` stops the unit.
+       - A start that hangs until `TimeoutStartSec` is about 120 s from the next, so hangs never reach the limit.
+       - `TestGuardRollbackBeforeStartLimit` (systemd container);
      - the upgrade guard line of D5: `ExecStartPre=-/var/lib/serverdock-agent/bin/<binary>.prev upgrade-guard`. The `-` makes a missing `.prev` harmless.
    - It moves the token into the agent's ownership (0600), runs `enroll` as that user, and deletes the token whatever the result.
    - It runs `systemctl daemon-reload`, enables and starts the unit, then waits at most 60 s for the agent's **"connected to hub" log line** (added in step 3: `RunClient`'s `OnConnect` logs it with the server's name) in the unit's journal. It prints "connected", "started but not connected yet (see journalctl -u serverdock-agent)", or the failure.
@@ -177,6 +199,12 @@ rm -f "$T"
 - **mutate, admin scope, SessionOnly** (the outage choice below), audited.
 - The summary and the dialog say: "Upgrades the agent on web1 to <hub version>. Its session drops for a few seconds; **on an edge server its sites are unreachable for those seconds**".
 - The hub sends only its own version, and refuses with 409 while plan 0031's **ops-in-use gate** is busy ("a deploy is running on web1"). It takes the gate exclusively for the call.
+- **The server stays "upgrading" after the call (R0032-2).** When the agent accepts, the hub marks the server's bundle `upgrading_until = now + 6 min` (in memory). Until a **new** session of that server has finished its sync, or that time passes:
+  - plan 0031's resolver `For` fails **`ErrServerBusy`** ("web1 is upgrading its agent; retried");
+  - no job starts an op against the old or the restarting agent, and none sees a misleading "offline".
+  - After 6 minutes without a synced session the mark is dropped, and the normal states (Offline, the trial's `last_upgrade`) apply.
+  - A hub restart drops the mark: honest, since the hub no longer knows.
+  - `TestServerBusyUntilNewSessionSyncedOrSixMinutes`.
 
 **The agent's checks:**
 - the version is newer than its own (downgrade only by hand, `--downgrade-to`, on the host) and at or above its floor;
@@ -196,7 +224,7 @@ rm -f "$T"
 **Rollback from outside the new binary:**
 - **The guard.** `ExecStartPre=-…/<binary>.prev upgrade-guard` runs the **old** binary before every start while `.prev` exists. It reads `upgrade.json` and acts only on a file whose `from` is its own version.
   - It counts the attempt (atomic write).
-  - It rolls back when attempts reach 3 (crashes, or `TimeoutStartSec` kills of a start that hung before `READY=1`).
+  - It rolls back when the file already records 3 failed attempts, that is, at the fourth start. The failures are crashes, or `TimeoutStartSec` kills of a start that hung before `READY=1`.
   - It also rolls back when the file says `phase: hub_timeout` and the verified `floor` is not above the `.prev` version.
   - **Rollback:** rename `.prev` back onto the current name, restore `proxy-state.prev.json`, write `phase: rolled_back` with the reason, fsync.
 - **The new binary acts only on a file whose `to` is its own version.**
@@ -248,13 +276,13 @@ Background work: one row for the trial timer.
 1. **Refactor and the S3 measurement.**
    - `internal/proxyspec`, the `agentops.ProxyApplier` interface, and the proxy wiring of `local.go` moved to `cmd/serverdock`.
    - `internal/agentcmd`; `cmd/serverdock-agent` (`run`, `enroll`, `version`); the backup-op hook; `TestSlimAgentDeps`.
-   - Build the slim binary and **measure S3 three times** (median), and the gzip size. Record both and D2's metric decision (VmRSS, or RssAnon plus binary size with the written reason; a re-base if needed) in `docs/research/05`.
+   - Build the slim binary and **measure S3 three times** (median), and the gzip size. Record both in `docs/research/05`, with D2's metric decision (VmRSS, or RssAnon plus binary size with the written reason; a re-base if needed). For the fallback, write its exact thresholds into `docs/research/05` and the `bench/report` constants (F6).
    - Tests: the agent tests over `internal/agentcmd`, `TestServerdockAgentMatchesServerdockAgentRun`, `TestSlimAgentHasNoProxyCap`.
 2. **CI gate.** `bench/run.sh` builds and enrolls the slim agent (plan 0031 step 2's sequence); `bench/report` sets the S3 gate from step 1; the CI bench runs S3 (median of 3). Tests: a report unit test for the gate; a dispatched CI bench recorded in `docs/research/05`.
 3. **Release download code, agent manifest, the connected log line.** `internal/release/fetch.go` (moved from `upgrade.go`), `ParseAgentManifest`, the workflow, `make release-verify` and the release check for both manifests, the stamped installer embed path, and the agent's "connected to hub" log line. Tests: `TestMainManifestFormatUnchanged`, `TestPreviousParserAcceptsNewMainManifest`, `TestAgentManifestRefusedByMainParser`, `TestAgentFloorMatchesManifest`, `TestEmbeddedInstallerIsStampedInReleaseBuild`, `TestUpgradeDownloadBehaviourUnchanged`, `TestAgentLogsConnectedToHub`.
-4. **`install.sh --agent` and the Go installer.** The script's download-verify-exec part; `serverdock-agent install` and `serverdock agent install --proxy` with templates (the unit with `AF_NETLINK`, the guard line, the memory limits, `agent.env` with the base URL), user, directories, enroll, start and the connection check; re-runs. Tests (the existing script harness, systemd container): fresh worker and edge installs, a re-run keeps the identity and base URL, a bad signature refuses, ports taken with `--proxy`, the token deleted on success and failure, `TestInstallerNeverEchoesToken`, `TestAgentUnitLines`.
-5. **`serverdock servers install`.** Validation and the unstamped refusal; the host-key modes with `ssh-keyscan`/`ssh-keygen -lf -` and the jump-host refusal; the fixed options; the merged upload stage and the root-owned, hash-checked run stage; clean-up and honest output. Tests (fake `ssh`, `ssh-keyscan` and `ssh-keygen` on `PATH` that record `argv` and standard input): `TestServersInstallArgvHasNoSecretAndFixedOptions`, `TestHostKeyMismatchStopsBeforeConnecting`, `TestHostKeyRefusedThroughJumpHost`, `TestUnknownHostWithoutHostKeyStops`, `TestUnstampedInstallerRefused`, `TestRemoteCommandQuoting` (fuzzed valid values), `TestStageBChecksHashInRootOwnedDir`, `TestUploadStageReadDoesNotEatScript`, `TestServersInstallNeverReadsTheTerminal`; an integration test against a real `sshd` container with a pinned host key and a password-only `sudo` user.
-6. **Agent upgrade.** `upgrade`, `upgrade-guard`, the `agent_upgrade` op and its checks, the swap order, the trial, the guard, the floor rule, `last_upgrade`, `servers.upgrade_agent` with the gate, and the allowlist. Tests: `TestUpgradeSwapOrderKillPoints` (a kill between each of steps 1–6 leaves a startable binary and a consistent file), `TestPrevIsALinkNeverARename`, `TestGuardRollsBackAfterThreeFailedStarts` (a new binary that exits during start-up, and one that hangs before `READY=1`), `TestHubTimeoutRollsBackOnlyAtOrAboveFloor`, `TestFileActedOnOnlyByMatchingVersion`, `TestTrialDoneOnHelloNotServerInfo`, `TestRollbackRestoresProxyStateAfterNewBinarySavedState`, `TestUpgradeRefusedWhileOpsInUse`, `TestUpgradeWaitsForHandlers`, `TestUpgradeAgentIsSessionOnlyAndSendsOnlyHubVersion`, `TestAgentUpgradeDownloadsOnlyFromRecordedBaseURL`; the trial timer row.
+4. **`install.sh --agent` and the Go installer.** The script's download-verify-exec part; `serverdock-agent install` and `serverdock agent install --proxy` with templates (the unit with `AF_NETLINK`, the guard line, the memory limits, `agent.env` with the base URL), user, directories, enroll, start and the connection check; re-runs. Tests (the existing script harness, systemd container): fresh worker and edge installs, a re-run keeps the identity and base URL, a bad signature refuses, ports taken with `--proxy`, the token deleted on success and failure, `TestInstallerNeverEchoesToken`, `TestAgentUnitLines` (including `RestartSec` and the start limits), `TestGuardRollbackBeforeStartLimit`.
+5. **`serverdock servers install`.** Validation and the unstamped refusal; the host-key modes with `ssh-keyscan`/`ssh-keygen -lf -` and the jump-host refusal; the fixed options; the merged upload stage and the root-owned, hash-checked run stage; clean-up and honest output. Tests (fake `ssh`, `ssh-keyscan` and `ssh-keygen` on `PATH` that record `argv` and standard input): `TestServersInstallArgvHasNoSecretAndFixedOptions`, `TestHostKeyMismatchStopsBeforeConnecting`, `TestHostKeyRefusedThroughJumpHost`, `TestUnknownHostWithoutHostKeyStops`, `TestUnstampedInstallerRefused`, `TestRemoteCommandQuoting` (fuzzed valid values), `TestStageBChecksHashInRootOwnedDir`, `TestStageARemoteDirMustMatchFixedPattern`, `TestStageBRefusesSymlinkDirOrFile` (a symlinked directory, a symlinked `token`, a symlinked `install.sh`), `TestStageBRefusesWrongOwnerOrMode`, `TestStageBNeverUsesRmRf`, `TestStageBIsOneAndChain`, `TestRemoteConstantsHaveNoSingleQuote`, `TestStagesRunUnderNonPosixLoginShell` (the `sshd` container with a `fish` and a `csh` user), `TestUploadStageReadDoesNotEatScript`, `TestServersInstallNeverReadsTheTerminal`; an integration test against a real `sshd` container with a pinned host key and a password-only `sudo` user.
+6. **Agent upgrade.** `upgrade`, `upgrade-guard`, the `agent_upgrade` op and its checks, the swap order, the trial, the guard, the floor rule, `last_upgrade`, `servers.upgrade_agent` with the gate, and the allowlist. Tests: `TestUpgradeSwapOrderKillPoints` (a kill between each of steps 1–6 leaves a startable binary and a consistent file), `TestPrevIsALinkNeverARename`, `TestGuardRollsBackAfterThreeFailedStarts` (a new binary that exits during start-up, and one that hangs before `READY=1`), `TestHubTimeoutRollsBackOnlyAtOrAboveFloor`, `TestFileActedOnOnlyByMatchingVersion`, `TestTrialDoneOnHelloNotServerInfo`, `TestRollbackRestoresProxyStateAfterNewBinarySavedState`, `TestUpgradeRefusedWhileOpsInUse`, `TestUpgradeWaitsForHandlers`, `TestUpgradeAgentIsSessionOnlyAndSendsOnlyHubVersion`, `TestServerBusyUntilNewSessionSyncedOrSixMinutes`, `TestAgentUpgradeDownloadsOnlyFromRecordedBaseURL`; the trial timer row.
 7. **Panel.** The SSH tab (with "run on a Linux machine with serverdock"), the upgrade button with its outage text, the upgrade states and Needs attention entries, the shape hint (worker vs edge). Tests: `web/e2e/servers.spec.ts` additions; axe in the eight projects; the size track.
 8. **Docs and the real-host check.**
    - `docs/guides/add-a-server.md`: SSH first, manual second, the verify-first form, worker vs edge, upgrades and the manual rollback, air-gapped upgrade.
@@ -322,3 +350,15 @@ None blocks the plan. Defaults:
 | 15 | security | The installer must not run as root from a user-writable directory | D3 stage B: root-owned copy with a built-in SHA-256 check; `TestStageBChecksHashInRootOwnedDir` |
 | 16 | systems | Say where the helper runs (or a POSIX script); `ssh-keygen -lf -`; fewer password prompts | D3: on a Linux machine with `serverdock` (stated in the dialog and the guide); `ssh-keygen -lf -` replaces the parser; stages 1 and 2 merged (two connections in all) |
 | 17 | footprint | The refactor in step 1; the gate and target from measurement | Step 1, D2 |
+
+## Review round 2 (2026-12-13)
+
+Verdicts: footprint and systems approved; security and the reviewer asked for changes.
+
+| # | From | Finding | Resolution |
+|---|---|---|---|
+| F6 | footprint | Step 1 writes exact RssAnon and binary-size fallback thresholds into `docs/research/05` and `bench/report` | D2: the fixed derivation rules (tripwire = 20 MB − median `RssFile`; hard = tripwire + 5 MB; binary cap = measured + 1 MB) and the constants' names; step 1 writes both files |
+| X0032-1 | security (medium) | Stage B: fixed `mktemp` template and an exact client regex; a real directory owned by `SUDO_UID`, mode 0700; refuse symlinks when copying; remove the two named files and `rmdir`, never `rm -rf`; an `&&` chain; tests | D3 stages A and B and failure handling; step 5's tests. `SUDO_UID` falls back to 0 when the SSH user is root and `sudo` is skipped |
+| X0032-2 | security | `RestartSec=2` and explicit `StartLimitBurst`/`StartLimitIntervalSec`, so the guard rolls back before `start-limit-hit` | D3 unit lines (`RestartSec=2`, `StartLimitIntervalSec=60`, `StartLimitBurst=6`, with the arithmetic). D5 now says the rollback happens at the fourth start. `TestGuardRollbackBeforeStartLimit` |
+| R0032-1 | reviewer | Wrap stage A in `sh -c '<CONST>'` | Both stages, and the clean-up command, are `sh -c '<CONST>'`; `TestRemoteConstantsHaveNoSingleQuote`, `TestStagesRunUnderNonPosixLoginShell` |
+| R0032-2 | reviewer | The server stays "upgrading" (`For` → `ErrServerBusy`) until a new session has synced or 6 minutes pass | D5 hub side: `upgrading_until` in the bundle; `TestServerBusyUntilNewSessionSyncedOrSixMinutes` |
