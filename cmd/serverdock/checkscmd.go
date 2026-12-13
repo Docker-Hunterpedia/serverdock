@@ -172,6 +172,9 @@ func doctorMain(args []string, stdout, stderr io.Writer) int {
 	rep := checks.Run(context.Background(), env)
 	code := printReport(rep, *asJSON, stdout, stderr)
 	writeHostStatus(rep, os.Geteuid(), checks.HostStateDir, time.Now(), stderr)
+	if !*asJSON {
+		doctorKeyNotes(*data, stdout)
+	}
 	if *bundlePath != "" {
 		if bcode := writeSupportBundle(*bundlePath, *data, rep, stdout, stderr); bcode != 0 {
 			return bcode

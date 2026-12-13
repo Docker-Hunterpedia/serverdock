@@ -25,6 +25,9 @@ import (
 // recovery for a lost password or authenticator. Exit codes: 0 done, 1 refused or
 // failed, 2 usage.
 func adminMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "rekey-master" {
+		return adminRekey(args[1:], stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
+	}
 	return adminReset(args, stdin, stdinIsTerminal(), os.Geteuid(), stdout, stderr)
 }
 
@@ -42,7 +45,7 @@ func adminResetMain(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 
 func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "reset" {
-		fmt.Fprintln(stderr, "usage: serverdock admin reset [--data DIR] [--forget-app-secrets] [--yes]")
+		fmt.Fprintln(stderr, "usage: serverdock admin reset [--data DIR] [--forget-app-secrets] [--yes] | serverdock admin rekey-master [--data DIR] [--yes] [--resume]")
 		return 2
 	}
 	fs := flag.NewFlagSet("admin reset", flag.ContinueOnError)
@@ -96,6 +99,13 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		return 1
 	}
 	defer stor.Close()
+	if rec, err := recoverKeyFiles(ctx, stor, *data, true, log); err != nil {
+		fmt.Fprintln(stderr, "serverdock admin reset:", err)
+		return 1
+	} else if rec.Row == 5 {
+		fmt.Fprintln(stderr, "serverdock admin reset:", rec.Note)
+		return 1
+	}
 	auditLog, err := audit.New(stor, log)
 	if err != nil {
 		fmt.Fprintln(stderr, "serverdock admin reset: audit log:", err)

@@ -518,6 +518,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The master key seals TOTP seeds; creating it (or refusing to start without
 	// it) belongs to this point of the startup order.
+	// Plan 0033 D7: finish or undo an interrupted re-key before the key is read.
+	if rec, rerr := recoverKeyFiles(ctx, st, cfg.Data, true, log); rerr != nil {
+		return refuse(rerr)
+	} else if rec.Row == 5 {
+		return refuse(errors.New(rec.Note))
+	}
 	box, keyCreated, err := secretbox.LoadOrCreate(ctx, cfg.Data, secretbox.SQLMeta{R: st.R, W: st.W}, func() (bool, error) {
 		return secretbox.CiphertextsExist(ctx, st.R, secretbox.Columns())
 	})
