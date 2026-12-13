@@ -5558,7 +5558,7 @@ export interface components {
             services: number;
             /** @description pending (a token was issued, not used yet), enrolled or revoked */
             state: string;
-            /** @description connected, syncing, offline, pending, revoked, too_old or instance_changed */
+            /** @description connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed */
             status: string;
             /** @description when the unused enrollment token stops working */
             token_expires_at?: string;
@@ -5597,7 +5597,7 @@ export interface components {
                 services: number;
                 /** @description pending (a token was issued, not used yet), enrolled or revoked */
                 state: string;
-                /** @description connected, syncing, offline, pending, revoked, too_old or instance_changed */
+                /** @description connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed */
                 status: string;
                 /** @description when the unused enrollment token stops working */
                 token_expires_at?: string;
@@ -6073,6 +6073,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -6113,6 +6115,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -6412,6 +6416,8 @@ export interface components {
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
                 status: string;
             } | null;
+            /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+            last_known_state?: string;
             /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
             last_oom_at?: string;
             /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -6452,6 +6458,8 @@ export interface components {
             service: string;
             /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
             state: string;
+            /** @description how many seconds ago that last state was read (the server's last check) */
+            state_age_s?: number | null;
             stop_grace_s: number;
             /** @description blue_green or stop_first */
             strategy: string;
@@ -6645,6 +6653,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -6685,6 +6695,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -6950,6 +6962,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -6990,6 +7004,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7259,6 +7275,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -7299,6 +7317,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7534,6 +7554,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -7574,6 +7596,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7797,6 +7821,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -7837,6 +7863,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -8062,6 +8090,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -8102,6 +8132,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -8323,6 +8355,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -8363,6 +8397,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -8594,6 +8630,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -8634,6 +8672,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -8871,6 +8911,8 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -8911,6 +8953,8 @@ export interface components {
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;

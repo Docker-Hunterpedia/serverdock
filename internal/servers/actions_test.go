@@ -174,6 +174,12 @@ func TestServersSyncAction(t *testing.T) {
 			t.Errorf("%v: %v", c.err, err)
 		}
 	}
+	// R-8: a check that failed answers with its reason, never a server error.
+	answer = errors.New("asking the server for its facts: the session closed")
+	out, err = e.run(w, "servers.sync", `{"name":"web-1"}`)
+	if o, _ := out.(SyncOut); err != nil || o.Synced || o.Applied || o.Name != "web-1" || !strings.Contains(o.Reason, "session closed") {
+		t.Fatalf("a failed check: %+v %v", out, err)
+	}
 	answer = nil
 	// Y-4: "synced" only when the routes were applied.
 	applied = false
@@ -246,5 +252,38 @@ func TestServersListHasLocalRowAndGetShowsFacts(t *testing.T) {
 	out, _ = e.run(tok, "servers.list", `{}`)
 	if s := out.(ListOut).Servers[1].Status; s != "offline" {
 		t.Fatalf("status %s", s)
+	}
+}
+
+// R-2: a server's status uses only the sync of its CURRENT session (its Seq); an older session's
+// finished sync never makes a new one "connected", and a failed check is sync_failed with its reason.
+func TestServerStatusUsesTheCurrentSessionsSync(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	a, _ := e.fixture.reg.Add(ctx, "web-1", 0, false)
+	en, _ := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "203.0.113.9")
+	e.sessions = []Session{{Name: "web-1", Serial: en.Cert.Serial, Since: e.clk.Now(), Seq: 2}}
+	status := map[uint64]Live{1: {Synced: true}} // session 1 synced earlier; session 2 has no status yet
+	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
+	Register(e.reg, Deps{Registry: e.fixture.reg, Sessions: func() []Session { return e.sessions },
+		Live: func(_ string, seq uint64) (Live, bool) { l, ok := status[seq]; return l, ok }})
+	tok := actions.TokenActor("t", actions.ScopeRead)
+	row := func() ServerOut {
+		t.Helper()
+		out, err := e.run(tok, "servers.list", `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(ListOut).Servers[1]
+	}
+	if r := row(); r.Status != "syncing" {
+		t.Fatalf("an older session's sync counted: %+v", r)
+	}
+	status[2] = Live{Failed: true, Err: "asking the server for its facts: timed out"}
+	if r := row(); r.Status != "sync_failed" || !strings.Contains(r.Attention, "timed out") {
+		t.Fatalf("a failed check: %+v", r)
+	}
+	status[2] = Live{Synced: true}
+	if r := row(); r.Status != "connected" || r.Attention != "" {
+		t.Fatalf("a finished check: %+v", r)
 	}
 }

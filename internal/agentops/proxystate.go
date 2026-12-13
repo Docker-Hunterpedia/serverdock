@@ -43,6 +43,7 @@ type proxyStateFile struct {
 type ProxyStateStore struct {
 	path string
 	now  func() time.Time
+	euid int // the user the agent runs as: the file must be owned by it
 
 	mu     sync.Mutex
 	saved  bool
@@ -51,7 +52,7 @@ type ProxyStateStore struct {
 
 // NewProxyStateStore returns a store for DATA/proxy-state.json under dataDir.
 func NewProxyStateStore(dataDir string) *ProxyStateStore {
-	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, saved: true}
+	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, euid: os.Geteuid(), saved: true}
 }
 
 // Status is "saved" and the reason when not: what server_info reports.
@@ -71,6 +72,15 @@ func (s *ProxyStateStore) Save(a ApplyArgs) (saved bool, reason string) {
 	if err != nil {
 		s.reason = "the saved routes could not be written: " + errText(err)
 	}
+	return s.saved, s.reason
+}
+
+// MarkStale records that an apply landed its routes but not its configuration, so the saved file
+// is not what runs now. It writes nothing.
+func (s *ProxyStateStore) MarkStale() (saved bool, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved, s.reason = false, "the last apply did not load its domain settings; the saved routes are from an earlier apply"
 	return s.saved, s.reason
 }
 
@@ -100,11 +110,12 @@ func (s *ProxyStateStore) write(a ApplyArgs) error {
 	if len(b) > maxProxyStateBytes {
 		return errors.New("the state is too large")
 	}
-	tmp := s.path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	// A temporary file of its own name in the same directory (mode 0600, never a shared name).
+	f, err := os.CreateTemp(filepath.Dir(s.path), ProxyStateFile+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	if _, err = f.Write(b); err == nil {
 		err = f.Sync()
 	}
@@ -129,7 +140,7 @@ func (s *ProxyStateStore) write(a ApplyArgs) error {
 // file that does not parse or one that is too large is an error: the agent then starts with
 // no routes. Fields this version does not know are ignored (only version 1 fields apply).
 func (s *ProxyStateStore) load() (a ApplyArgs, found bool, err error) {
-	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return a, false, nil
 	}
@@ -137,6 +148,19 @@ func (s *ProxyStateStore) load() (a ApplyArgs, found bool, err error) {
 		return a, true, fmt.Errorf("the saved routes could not be read: %s", errText(err))
 	}
 	defer f.Close()
+	// The same rules as the token and identity files: a regular file (a fifo or device would block
+	// or lie), owned by the agent's user, not writable by group or others. Anything else is
+	// "cannot read": the proxy starts with no routes.
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return a, true, errors.New("the saved routes are not a regular file")
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || int(sys.Uid) != s.euid {
+		return a, true, errors.New("the saved routes are not owned by the user the agent runs as")
+	}
+	if st.Mode().Perm()&0o022 != 0 {
+		return a, true, errors.New("the saved routes can be written by group or others")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxProxyStateBytes+1))
 	if err != nil || len(b) > maxProxyStateBytes {
 		return a, true, errors.New("the saved routes could not be read or are too large")

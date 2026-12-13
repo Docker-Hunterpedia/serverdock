@@ -227,3 +227,50 @@ func TestRemoteDomainRefusedWithoutProxyCap(t *testing.T) {
 func asUserErr(err error, target **actions.UserError) bool { return errorsAs(err, target) }
 
 func errorsAs(err error, target **actions.UserError) bool { return errors.As(err, target) }
+
+// Test certificates work for a domain on an enrolled server (plan 0031 D9): the trust check is
+// that server's cert_status, the change goes into that server's route list only, and a trusted
+// certificate there refuses turning them on.
+func TestSetTestCertsWorksForARemoteDomain(t *testing.T) {
+	g := newRemoteDomRig(t)
+	g.start(t, "web1")
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": "app.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	// Trusted on that server: turning them on is refused (the production certificate would be replaced).
+	g.box.mu.Lock()
+	g.box.trusted = true
+	g.box.mu.Unlock()
+	_, err := g.call("domains.set_test_certs", m{"name": "app.example.org", "on": true})
+	wantKindErr(t, err, actions.ErrConflict)
+	if !strings.Contains(err.Error(), "trusted certificate") {
+		t.Errorf("%v", err)
+	}
+	g.box.mu.Lock()
+	g.box.trusted = false
+	g.box.mu.Unlock()
+	before, _ := g.lastApply()
+	localBefore := len(g.local.args)
+	out, err := g.call("domains.set_test_certs", m{"name": "app.example.org", "on": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(DomainChangeOut); !o.Applied || !o.Domain.Test {
+		t.Fatalf("%+v", o)
+	}
+	n, hosts := g.lastApply()
+	if n <= before || len(hosts) != 1 || hosts[0] != "app.example.org" {
+		t.Fatalf("the server's apply: %d (was %d) %v", n, before, hosts)
+	}
+	if len(g.local.args) != localBefore {
+		t.Fatalf("this server's proxy was sent %d applies", len(g.local.args)-localBefore)
+	}
+	// Off again: applied on that server, test flag cleared.
+	out, err = g.call("domains.set_test_certs", m{"name": "app.example.org", "on": false})
+	if err != nil || !out.(DomainChangeOut).Applied || out.(DomainChangeOut).Domain.Test {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if len(g.local.args) != localBefore {
+		t.Fatal("turning them off reached this server's proxy")
+	}
+}

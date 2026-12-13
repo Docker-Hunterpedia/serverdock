@@ -323,13 +323,14 @@ func codeWord(err error) string {
 // LogView implements LogServers (and the runtime read): the server's state map, always, and a
 // lease for reading its output while it is connected and has finished its sync. The logs op is
 // read-only and allowed for any session of the server, so an instance change does not refuse it.
+// The lease is a stream's: it does not enter the ops-in-use gate (R-5).
 func (ss *ServerSync) LogView(ctx context.Context, server string) (*Routes, LiveLogSource, func(), error) {
 	row, err := ss.cfg.Servers.Get(ctx, server)
 	if err != nil {
 		return nil, nil, nil, serr(server, ErrServerRevoked)
 	}
 	routes := ss.Routes(row.Name)
-	lease, err := ss.cfg.Resolver.ForRead(ctx, RemoteServer(row.Name))
+	lease, err := ss.cfg.Resolver.ForStream(ctx, RemoteServer(row.Name))
 	if err != nil {
 		return routes, nil, nil, err
 	}
@@ -356,8 +357,32 @@ type DomainServers interface {
 	// (its agent runs without --proxy).
 	DomainRoutes(ctx context.Context, server string) (*Routes, *Lease, error)
 	Routes(name string) *Routes
+	// View is what services.get may show of the server's services: its state map, whether its
+	// current session has finished its sync, and when it last did (zero: not since the start).
+	View(ctx context.Context, server string) ServerView
 	// CertStatus is cert_status on that server (an error when it is not connected).
 	CertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error)
+}
+
+// ServerView is the read of one enrolled server's state map (plan 0031 R-1).
+type ServerView struct {
+	Routes *Routes
+	Synced bool
+	AsOf   time.Time
+}
+
+// View implements DomainServers.View. The server counts as synced only when its current session
+// (the one of its current certificate) is synced AND that session's own sync is the one recorded.
+func (ss *ServerSync) View(ctx context.Context, server string) ServerView {
+	v := ServerView{Routes: ss.Routes(server)}
+	st, ok := ss.Status(server)
+	if ok {
+		v.AsOf = st.At
+	}
+	if s, cur := ss.cfg.Resolver.CurrentSynced(ctx, RemoteServer(server)); cur && ok && st.Seq == s.Seq {
+		v.Synced = true
+	}
+	return v
 }
 
 type domainServerKey struct{}

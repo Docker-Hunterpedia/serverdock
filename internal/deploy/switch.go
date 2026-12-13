@@ -253,6 +253,14 @@ func (rn *run) switchTraffic(ctx context.Context) *failure {
 		rn.switchDetail = "no routes were applied (the proxy is not ready); they follow this version when it is"
 	default:
 		rn.r.cfg.Log.Warn("the switch failed", "deploy", rn.deploy, "err", err.Error())
+		if isServerErr(err) {
+			// The server dropped or was revoked mid-switch: say so (plan 0031 D10). The routes
+			// may already name the candidate, so revert keeps it and the app state is unknown.
+			f := rn.serverFailure(err)
+			f.retry = false
+			f.msg = "traffic could not be switched to the new version: " + f.msg
+			return rn.revert(f)
+		}
 		return rn.revert(&failure{code: CodeSwitchFailed, msg: "the proxy could not switch traffic to the new version: " + routeErrText(err)})
 	}
 	return nil

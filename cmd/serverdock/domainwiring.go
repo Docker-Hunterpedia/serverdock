@@ -228,6 +228,13 @@ func (l lateServers) Routes(name string) *deploy.Routes {
 	return nil
 }
 
+func (l lateServers) View(ctx context.Context, server string) deploy.ServerView {
+	if ss := l.p.Load(); ss != nil {
+		return ss.View(ctx, server)
+	}
+	return deploy.ServerView{}
+}
+
 func (l lateServers) CertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
 	if ss := l.p.Load(); ss != nil {
 		return ss.CertStatus(ctx, server, hosts)

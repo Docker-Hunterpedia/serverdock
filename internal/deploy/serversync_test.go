@@ -38,6 +38,7 @@ type fakeBox struct {
 	applyCount int
 	failList   error // container_list answers this, when set
 	applies    []agentops.ApplyArgs
+	trusted    bool // cert_status says every asked host has a trusted certificate
 }
 
 type fakeCtr struct {
@@ -159,6 +160,21 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			}
 			b.mu.Unlock()
 			return agentops.Empty{}, nil
+		},
+		agent.OpCertStatus: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.CertStatusArgs
+			_ = json.Unmarshal(raw, &a)
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			out := agentops.CertStatusResult{}
+			for _, h := range a.Hosts {
+				st := agentops.HostCertStatus{Host: h, Source: "none"}
+				if b.trusted {
+					st.Source, st.Present, st.Trusted = "managed", true, true
+				}
+				out.Hosts = append(out.Hosts, st)
+			}
+			return out, nil
 		},
 		agent.OpProxyApply: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 			b.note("proxy_apply")

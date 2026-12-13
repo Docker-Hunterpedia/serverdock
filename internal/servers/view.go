@@ -14,6 +14,7 @@ import (
 type Live struct {
 	Synced  bool   // the sync reached its end
 	Failed  bool   // it ended in an error
+	Err     string // why (cleaned), when Failed
 	TooOld  bool   // the agent has no server_info
 	Changed bool   // the instance id differs from the recorded one
 	Reason  string // the attention reason, "" for none
@@ -31,6 +32,8 @@ func statusOf(s Server, connected bool, l Live, known bool) string {
 		return "offline"
 	case !known || (!l.Synced && !l.Failed):
 		return "syncing"
+	case l.Failed:
+		return "sync_failed"
 	case l.TooOld:
 		return "too_old"
 	case l.Changed:
@@ -82,10 +85,13 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 	var l Live
 	var known bool
 	if d.Live != nil {
-		l, known = d.Live(s.Name)
+		l, known = d.Live(s.Name, o.seq)
 	}
 	o.Status = statusOf(s, o.Connected, l, known)
 	o.Attention, o.LastSeenAt, o.HubVersion = l.Reason, s.LastSeenAt, d.HubVersion
+	if l.Failed {
+		o.Attention = l.Err // the check did not finish: its reason
+	}
 	if known && o.Connected {
 		off := l.OffsetS
 		o.ClockOffsetS = &off

@@ -210,15 +210,22 @@ func (l localCaller) Call(ctx context.Context, op string, args any, onLine func(
 // the job needs (agent.CapDeploy, agent.CapProxy); the server's last server_info must list
 // them. It waits for the session's sync for at most SyncWait.
 func (r *Resolver) For(ctx context.Context, srv Server, caps ...string) (*Lease, error) {
-	return r.resolve(ctx, srv, true, caps)
+	return r.resolve(ctx, srv, true, true, caps)
 }
 
 // ForRead is For for a read: an instance id that changed does not refuse it.
 func (r *Resolver) ForRead(ctx context.Context, srv Server, caps ...string) (*Lease, error) {
-	return r.resolve(ctx, srv, false, caps)
+	return r.resolve(ctx, srv, false, true, caps)
 }
 
-func (r *Resolver) resolve(ctx context.Context, srv Server, mutating bool, caps []string) (*Lease, error) {
+// ForStream is ForRead for a live log stream: the lease is bound to the session like any other
+// but never enters the ops-in-use gate, so a page left open does not hold off an upgrade or a
+// renewal (an exclusive holder ends the streams by closing the session; plan 0031 R-5).
+func (r *Resolver) ForStream(ctx context.Context, srv Server) (*Lease, error) {
+	return r.resolve(ctx, srv, false, false, nil)
+}
+
+func (r *Resolver) resolve(ctx context.Context, srv Server, mutating, gated bool, caps []string) (*Lease, error) {
 	if srv.Local {
 		return &Lease{Ops: agentops.NewClient(r.LocalCaller()), release: func() {}}, nil
 	}
@@ -257,6 +264,9 @@ func (r *Resolver) resolve(ctx context.Context, srv Server, mutating bool, caps 
 	}
 	if err := r.facts(row, s, mutating, caps); err != nil {
 		return nil, err
+	}
+	if !gated {
+		return r.lease(s, row.Name, func() {}), nil
 	}
 	release, ok := r.enter(row.Name)
 	if !ok {

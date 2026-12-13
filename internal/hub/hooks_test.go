@@ -291,3 +291,48 @@ func TestOneSyncPerSession(t *testing.T) {
 	s.MarkSynced() // twice is harmless
 	<-s.Synced()
 }
+
+// TestHooksReadyHoldsTheSyncBackAndTakesNoSlot: while Hooks.Ready is open-pending (an update
+// trial), OnAttach does not run and no slot of the global cap is held by the waiting session; a
+// session that closes meanwhile never runs its hook; once Ready is closed the hook runs.
+func TestHooksReadyHoldsTheSyncBackAndTakesNoSlot(t *testing.T) {
+	ready := make(chan struct{})
+	var attached atomic.Int32
+	e := newPipeEnv(t, Hooks{Ready: ready, OnAttach: func(ctx context.Context, s *Session) {
+		attached.Add(1)
+	}})
+	conn, ret := e.attach(t, "web1", "s1")
+	waitSession(t, e.h, "web1", 0)
+	time.Sleep(150 * time.Millisecond)
+	if attached.Load() != 0 {
+		t.Fatal("a hook ran during the trial")
+	}
+	// The waiting session holds no slot: the whole cap can still be taken.
+	var rel []func()
+	for range MaxConcurrentSyncs {
+		r, err := e.h.SyncSlot(context.Background())
+		if err != nil {
+			t.Fatalf("a waiting session held a slot: %v", err)
+		}
+		rel = append(rel, r)
+	}
+	for _, r := range rel {
+		r()
+	}
+	// A session that closes while it waits never runs its hook.
+	conn.Close()
+	select {
+	case <-ret:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a session waiting for Ready did not end when it closed")
+	}
+	if attached.Load() != 0 {
+		t.Fatal("the hook ran for a session that closed during the trial")
+	}
+	// After the trial passes, a session syncs.
+	close(ready)
+	conn2, ret2 := e.attach(t, "web2", "s2")
+	waitUntil(t, "OnAttach after Ready", func() bool { return attached.Load() == 1 })
+	conn2.Close()
+	<-ret2
+}

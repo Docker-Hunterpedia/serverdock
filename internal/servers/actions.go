@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
 
 // The servers actions (plan 0028 D7): servers.list, servers.add (Sensitive,
@@ -19,6 +20,8 @@ type Session struct {
 	Serial       string
 	AgentVersion string
 	Since        time.Time
+	// Seq identifies the session; a sync's status counts only for the session it ran on.
+	Seq uint64
 }
 
 // Deps wires the actions.
@@ -44,9 +47,10 @@ type Deps struct {
 	// Gate, if set, refuses a check while the process is in an update trial (nothing acts on a
 	// server then): it returns the reason.
 	Gate func() error
-	// Live reports what the last sync of a server found (false: it has not synced since the
-	// start). Nil: unknown.
-	Live func(name string) (Live, bool)
+	// Live reports what the last sync of the server's CURRENT session (seq) found; false: that
+	// session has no finished or failed sync yet (a status of an older session never counts).
+	// Nil: unknown.
+	Live func(name string, seq uint64) (Live, bool)
 	// HubVersion is this hub's version, for the local row.
 	HubVersion string
 }
@@ -75,6 +79,7 @@ type SyncOut struct {
 
 // ServerOut is one server as servers.list shows it.
 type ServerOut struct {
+	seq            uint64 // the connected session's id, for the sync status lookup
 	Name           string `json:"name"`
 	State          string `json:"state" doc:"pending (a token was issued, not used yet), enrolled or revoked"`
 	TokenExpiresAt string `json:"token_expires_at,omitempty" doc:"when the unused enrollment token stops working"`
@@ -87,7 +92,7 @@ type ServerOut struct {
 	CreatedAt      string `json:"created_at"`
 	// Kind is local for the first row (this server) and remote for an enrolled one.
 	Kind   string `json:"kind" doc:"local (this server) or remote (an enrolled agent)"`
-	Status string `json:"status" doc:"connected, syncing, offline, pending, revoked, too_old or instance_changed"`
+	Status string `json:"status" doc:"connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed"`
 	// Projects and Services count what is assigned to the server.
 	Projects int `json:"projects"`
 	Services int `json:"services"`
@@ -268,7 +273,8 @@ func Register(r *actions.Registry, d Deps) {
 			case errors.Is(err, ErrSyncRunning):
 				return SyncOut{}, actions.Conflict("a check of %s is already running", row.Name)
 			default:
-				return SyncOut{}, err
+				// A check that failed is an answer, not a server fault (R-8): the reason is cleaned and bounded.
+				return SyncOut{Name: row.Name, Reason: agent.CleanText(err.Error(), 200)}, nil
 			}
 		},
 	})
@@ -304,7 +310,7 @@ func (d Deps) row(_ context.Context, s Server) ServerOut {
 	if d.Sessions != nil {
 		for _, l := range d.Sessions() {
 			if key(l.Name) == key(s.Name) && s.State == StateEnrolled && l.Serial != "" && l.Serial == s.CertSerial {
-				o.Connected, o.ConnectedSince, o.AgentVersion = true, stamp(l.Since), l.AgentVersion
+				o.Connected, o.ConnectedSince, o.AgentVersion, o.seq = true, stamp(l.Since), l.AgentVersion, l.Seq
 			}
 		}
 	}

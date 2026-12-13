@@ -18,6 +18,7 @@ export const serverPath = (name: string) => `/servers/${encodeURIComponent(name)
 const STATUS: Record<string, Mark> = {
 	connected: { icon: 'ok', word: 'Connected' },
 	syncing: { symbol: '…', word: 'Checking' },
+	sync_failed: { icon: 'warn', word: 'Check failed' },
 	offline: { icon: 'warn', word: 'Offline' },
 	pending: { symbol: '○', word: 'Waiting to enroll' },
 	revoked: { symbol: '◌', word: 'Revoked' },
@@ -32,7 +33,7 @@ export function statusMark(status: string, tokenExpired = false): Mark {
 
 /** Whether a server's status needs the user (the Overview lists these). Every status that hides its services' own entries is here. */
 export const needsAttention = (r: Pick<ServerRow, 'status' | 'attention' | 'kind'>): boolean =>
-	r.kind !== 'local' && (['offline', 'too_old', 'instance_changed', 'revoked', 'syncing'].includes(r.status) || (r.status === 'connected' && !!r.attention));
+	r.kind !== 'local' && (['offline', 'too_old', 'instance_changed', 'revoked', 'syncing', 'sync_failed'].includes(r.status) || (r.status === 'connected' && !!r.attention));
 
 /** What is wrong and what to do about it, one line per reason. The agent's own reason text is added when it sent one. */
 export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attention' | 'last_seen_at'>): string[] {
@@ -50,13 +51,16 @@ export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attenti
 		case 'syncing':
 			out.push(`ServerDock is checking ${name} now. Deploys wait for it to finish. Use Check now to see the result.`);
 			break;
+		case 'sync_failed':
+			out.push(`The last check of ${name} did not finish, so its state is not known. Deploys and changes are refused until a check finishes. ServerDock tries again; you can use Check now.`);
+			break;
 		case 'revoked':
 			out.push(`${name} was revoked: its certificate is refused. Its apps keep running there unmanaged. To manage it again, add it again with a new token.`);
 			break;
 		default:
 			break;
 	}
-	if (r.attention && (r.status === 'connected' || r.status === 'instance_changed' || r.status === 'too_old' || r.status === 'offline')) out.push(`Reported: ${r.attention}`);
+	if (r.attention && (r.status === 'connected' || r.status === 'instance_changed' || r.status === 'too_old' || r.status === 'offline' || r.status === 'sync_failed')) out.push(`Reported: ${r.attention}`);
 	return out;
 }
 
@@ -77,6 +81,8 @@ export function refusalText(server: string, status: string | undefined): string 
 			return '';
 		case 'syncing':
 			return `${server} is being checked. Deploys and changes wait until the check ends: try again in a moment.`;
+		case 'sync_failed':
+			return `The last check of ${server} did not finish. Deploys and changes are refused until a check finishes: use Check now on its page.`;
 		case 'offline':
 			return `${server} is offline. Deploys and changes are refused until it connects.`;
 		case 'revoked':

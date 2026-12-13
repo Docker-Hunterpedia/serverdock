@@ -752,8 +752,18 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	},
 		OnDone: func(j jobs.Job) {
 			builds.engine.DeployDone(j) // a GitHub build's final commit status (non-blocking)
-			if svc := deploy.ServiceOfJob(j); runner == nil || runner.ServiceServer(context.Background(), svc).Local {
-				rec.ResyncService(svc) // a remote service is settled by its own server's resync
+			svc := deploy.ServiceOfJob(j)
+			if runner == nil {
+				rec.ResyncService(svc)
+				return
+			}
+			// A remote service is settled by its own server's resync. Only a missing row means
+			// this server; a read error settles nothing here (the next resync does).
+			switch srv, err := runner.ServiceServer(context.Background(), svc); {
+			case err != nil:
+				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
+			case srv.Local:
+				rec.ResyncService(svc)
 			}
 		}})
 	if err != nil {
@@ -885,7 +895,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync},
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
@@ -1009,12 +1019,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
-	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string) (servers.Live, bool) {
+	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string, seq uint64) (servers.Live, bool) {
 		st, ok := ss.Status(name)
-		if !ok {
-			return servers.Live{}, false
+		if !ok || st.Seq != seq {
+			return servers.Live{}, false // none yet for this session: it is still being checked
 		}
-		return servers.Live{Synced: st.Synced, Failed: st.Err != "", TooOld: st.TooOld, Changed: st.Changed, Reason: st.Reason,
+		return servers.Live{Synced: st.Synced, Failed: st.Err != "", Err: st.Err, TooOld: st.TooOld, Changed: st.Changed, Reason: st.Reason,
 			OffsetS: float64(st.OffsetMS) / 1000}, true
 	}, Gate: func() error {
 		select {
@@ -1039,7 +1049,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		var out []servers.Session
 		for _, i := range h.List() {
 			if i.ID != hub.LocalID {
-				out = append(out, servers.Session{Name: i.ID, Serial: i.Serial, AgentVersion: i.AgentVersion, Since: i.Since})
+				out = append(out, servers.Session{Name: i.ID, Serial: i.Serial, AgentVersion: i.AgentVersion, Since: i.Since, Seq: i.Seq})
 			}
 		}
 		return out

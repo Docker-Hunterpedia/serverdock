@@ -8651,7 +8651,7 @@
             "type": "string"
           },
           "status": {
-            "description": "connected, syncing, offline, pending, revoked, too_old or instance_changed",
+            "description": "connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed",
             "type": "string"
           },
           "token_expires_at": {
@@ -8762,7 +8762,7 @@
                   "type": "string"
                 },
                 "status": {
-                  "description": "connected, syncing, offline, pending, revoked, too_old or instance_changed",
+                  "description": "connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed",
                   "type": "string"
                 },
                 "token_expires_at": {
@@ -10211,6 +10211,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -10306,6 +10310,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -11246,6 +11257,10 @@
               "null"
             ]
           },
+          "last_known_state": {
+            "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+            "type": "string"
+          },
           "last_oom_at": {
             "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
             "type": "string"
@@ -11341,6 +11356,13 @@
           "state": {
             "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
             "type": "string"
+          },
+          "state_age_s": {
+            "description": "how many seconds ago that last state was read (the server's last check)",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "stop_grace_s": {
             "type": "integer"
@@ -11944,6 +11966,10 @@
                     "null"
                   ]
                 },
+                "last_known_state": {
+                  "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                  "type": "string"
+                },
                 "last_oom_at": {
                   "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                   "type": "string"
@@ -12039,6 +12065,13 @@
                 "state": {
                   "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                   "type": "string"
+                },
+                "state_age_s": {
+                  "description": "how many seconds ago that last state was read (the server's last check)",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "stop_grace_s": {
                   "type": "integer"
@@ -12885,6 +12918,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -12980,6 +13017,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -13817,6 +13861,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -13912,6 +13960,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -14642,6 +14697,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -14737,6 +14796,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -15436,6 +15502,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -15531,6 +15601,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -16240,6 +16317,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -16335,6 +16416,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -17028,6 +17116,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -17123,6 +17215,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -17845,6 +17944,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -17940,6 +18043,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"
@@ -18700,6 +18810,10 @@
                   "null"
                 ]
               },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
@@ -18795,6 +18909,13 @@
               "state": {
                 "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
                 "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "stop_grace_s": {
                 "type": "integer"

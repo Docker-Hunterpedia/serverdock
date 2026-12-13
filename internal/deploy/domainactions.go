@@ -729,9 +729,6 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
-			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
-				return DomainChangeOut{}, err
-			}
 			cur, err := d.DomainStore.Get(ctx, in.Name)
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
@@ -742,6 +739,19 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if in.On == cur.TestCerts {
 				out, err := d.oneDomainOut(ctx, cur.Name)
 				return DomainChangeOut{Domain: out, Applied: true}, err
+			}
+			// A domain of a service on another server: its own server must be able to serve it, and
+			// the change goes into that server's route list (plan 0031 D9).
+			if server, err := d.serverOfDomain(ctx, cur.Name); err != nil {
+				return DomainChangeOut{}, err
+			} else if server != "" {
+				if d.Gate == nil {
+					return DomainChangeOut{}, actions.Conflict("domains of services on %s are not available here", agent.CleanText(server, 64))
+				}
+				if err := d.proxyGate(ctx, server); err != nil {
+					return DomainChangeOut{}, err
+				}
+				ctx = withDomainServer(ctx, server)
 			}
 			if in.On {
 				// Not because it evicts (it does not), but because the production certificate
@@ -851,6 +861,18 @@ type jobRunOut struct {
 // agentStatus reads one name's certificate state; ok is false when the agent does not
 // answer (the caller must not read "not trusted" into that).
 func (d *svcDeps) agentStatus(ctx context.Context, name string) (st agentops.HostCertStatus, ok bool) {
+	if server := domainServerOf(ctx); server != "" {
+		if d.Servers == nil {
+			return agentops.HostCertStatus{}, false
+		}
+		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		sts, err := d.Servers.CertStatus(cctx, server, []string{name})
+		if err != nil || len(sts) == 0 {
+			return agentops.HostCertStatus{}, false
+		}
+		return sts[0], true
+	}
 	dom := d.Routes.dom
 	if dom == nil || dom.cfg.Status == nil {
 		return agentops.HostCertStatus{}, false

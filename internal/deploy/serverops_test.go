@@ -322,6 +322,38 @@ func TestOpsInUseGate(t *testing.T) {
 	}
 }
 
+// R-5: a live log stream's lease is bound to the session but never enters the ops-in-use gate.
+func TestStreamLeaseDoesNotHoldTheGate(t *testing.T) {
+	e := newResolverEnv(t)
+	ctx := context.Background()
+	_, _ = e.connect(t, "web1", nil, goodFacts())
+	l, err := e.res.ForStream(ctx, RemoteServer("web1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := e.res.InUse("web1"); n != 0 {
+		t.Fatalf("a stream holds the gate: %d", n)
+	}
+	rel, ok := e.res.TryExclusive("web1")
+	if !ok {
+		t.Fatal("an open log stream held off an exclusive holder")
+	}
+	rel()
+	l.Release() // harmless
+	if n := e.res.InUse("web1"); n != 0 {
+		t.Fatalf("in use %d", n)
+	}
+	// A job's lease still counts.
+	j, err := e.res.For(ctx, RemoteServer("web1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := e.res.InUse("web1"); n != 1 {
+		t.Fatalf("a job's lease: %d", n)
+	}
+	j.Release()
+}
+
 type fakeHub struct{ s *hub.Session }
 
 func (f fakeHub) Get(string) (*hub.Session, bool) { return f.s, f.s != nil }

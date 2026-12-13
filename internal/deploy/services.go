@@ -121,6 +121,9 @@ type ServiceDeps struct {
 	// Servers is where a domain of a service on another server is applied and read
 	// (*ServerSync). Nil: a domain of such a service is refused.
 	Servers DomainServers
+	// LogRoot is DATA/deploy-logs: forgetting a service removes <LogRoot>/<service id> (the logs of
+	// its deploys are kept on this server). Empty: no logs are kept.
+	LogRoot string
 	Now     func() time.Time
 	Log     *slog.Logger
 }
@@ -245,7 +248,11 @@ type ServiceOut struct {
 	// Server is the enrolled server the service runs on; "local" for this server.
 	Server       string `json:"server" doc:"the server the service runs on: local, or the name of an enrolled server"`
 	ServerStatus string `json:"server_status,omitempty" doc:"for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now"`
-	Metrics      string `json:"metrics,omitempty" doc:"not_available for a service on another server: CPU and memory are not read from it yet"`
+	// A service on another server shows "unknown" unless that server's current session has finished
+	// its sync; the last state this process saw and its age say what was known.
+	LastKnownState string `json:"last_known_state,omitempty" doc:"for a service on another server whose state is unknown: the last state ServerDock saw there"`
+	StateAgeS      *int64 `json:"state_age_s,omitempty" doc:"how many seconds ago that last state was read (the server's last check)"`
+	Metrics        string `json:"metrics,omitempty" doc:"not_available for a service on another server: CPU and memory are not read from it yet"`
 	// Domains are the service's domains with their certificate states.
 	Domains []DomainOut `json:"domains,omitempty"`
 	// AutoUpdate is the service's auto-update policy and whether it can have one (plan
@@ -872,7 +879,7 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err != nil {
 		return ServiceOut{}, err
 	}
-	o := d.outWith(r, mounts)
+	o := d.outWith(ctx, r, mounts)
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT name, target FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NOT NULL ORDER BY id`, r.id)
 	if err != nil {
 		return ServiceOut{}, err
@@ -924,7 +931,7 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 
 // outWith is out with the service's mounts already read (services.list reads them
 // for every service in one query, after its own cursor is closed).
-func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
+func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) ServiceOut {
 	o := ServiceOut{
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
@@ -933,8 +940,12 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 		ActiveDeploy: intPtr(r.activeNumber), NeedsAttention: r.attention.String,
 		RoutesReady: d.Routes.Ready(), RoutesStale: d.Routes.Stale(), Warnings: []Warning{}, CreatedAt: r.created, UpdatedAt: r.updated,
 	}
-	o.State = d.state(r)
 	o.Server = "local"
+	if r.server.Valid {
+		o.State, o.LastKnownState, o.StateAgeS = d.remoteState(ctx, r)
+	} else {
+		o.State = d.state(r)
+	}
 	if r.server.Valid {
 		o.Server = r.server.String
 		o.Metrics = "not_available"
@@ -1043,11 +1054,47 @@ func (d *svcDeps) state(r svcRow) string {
 	if !r.activeDeploy.Valid {
 		return "not_deployed"
 	}
-	if !d.Routes.Ready() || d.Routes.State().Unknown(r.id) || (d.StreamUp != nil && !d.StreamUp()) {
+	if d.StreamUp != nil && !d.StreamUp() {
+		return ServiceUnknown
+	}
+	return stateFromMap(d.Routes, r)
+}
+
+// remoteState is the state of a service on an enrolled server (plan 0031 R-1): read from THAT
+// server's state map, and only while its current session has finished its sync. Otherwise the
+// state is unknown, with the last state this process knew and how old it is (the age of the last
+// sync; none when the server has not synced since the start). It never shows this server's map.
+func (d *svcDeps) remoteState(ctx context.Context, r svcRow) (state, last string, ageS *int64) {
+	if !r.activeDeploy.Valid {
+		return "not_deployed", "", nil
+	}
+	if d.Servers == nil {
+		return ServiceUnknown, "", nil
+	}
+	v := d.Servers.View(ctx, r.server.String)
+	if v.Routes == nil {
+		return ServiceUnknown, "", nil
+	}
+	if v.Synced {
+		return stateFromMap(v.Routes, r), "", nil
+	}
+	if v.AsOf.IsZero() || !v.Routes.Ready() {
+		return ServiceUnknown, "", nil
+	}
+	age := int64(d.Now().Sub(v.AsOf).Seconds())
+	if age < 0 {
+		age = 0
+	}
+	return ServiceUnknown, stateFromMap(v.Routes, r), &age
+}
+
+// stateFromMap derives a service's state from one server's state map.
+func stateFromMap(routes *Routes, r svcRow) string {
+	if !routes.Ready() || routes.State().Unknown(r.id) {
 		return ServiceUnknown
 	}
 	seen := false
-	for _, c := range d.Routes.State().snapshot() {
+	for _, c := range routes.State().snapshot() {
 		if c.Service != r.id || c.Deploy != r.activeDeploy.Int64 {
 			continue
 		}
@@ -1100,7 +1147,7 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	}
 	out := ServicesOut{Services: make([]ServiceOut, 0, len(rows))}
 	for _, r := range rows {
-		out.Services = append(out.Services, d.outWith(r, mounts[r.id]))
+		out.Services = append(out.Services, d.outWith(ctx, r, mounts[r.id]))
 	}
 	ptrs := make([]*ServiceOut, len(out.Services))
 	for i := range out.Services {

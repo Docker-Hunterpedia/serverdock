@@ -3,11 +3,16 @@ package agentops
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -198,14 +203,126 @@ func TestProxyStateWriteFailureReportedNotFatal(t *testing.T) {
 	if ok, _ := r.store.Status(); !ok {
 		t.Error("status stayed unsaved")
 	}
-	// A config error (the domain part did not load) saves nothing: the file keeps the last
-	// state that ran.
+	// A config error (the domain part did not load) rewrites nothing: the file keeps the last
+	// state that loaded, and the result and the status say the saved routes are not current.
 	r.ap.res.ConfigError = "Caddy refused the configuration"
 	before, _ := os.ReadFile(filepath.Join(dir, "missing", ProxyStateFile))
 	res, _ = r.call(t, ApplyArgs{Domains: []DomainSpec{{Host: "other.example.com", Page: PageNotRunning}}})
 	after, _ := os.ReadFile(filepath.Join(dir, "missing", ProxyStateFile))
-	if res.Saved != nil || string(before) != string(after) {
-		t.Errorf("a config error was saved: %+v", res)
+	if res.Saved == nil || *res.Saved || res.SaveReason == "" || string(before) != string(after) {
+		t.Errorf("a config error was saved or not marked stale: %+v", res)
+	}
+	if ok, why := r.store.Status(); ok || why == "" {
+		t.Errorf("status after a config error: %v %q", ok, why)
+	}
+	// The next apply that loads saves again and clears it.
+	r.ap.res.ConfigError = ""
+	if res, _ := r.call(t, ApplyArgs{Domains: []DomainSpec{{Host: "other.example.com", Page: PageNotRunning}}}); res.Saved == nil || !*res.Saved {
+		t.Errorf("after the config loaded: %+v", res)
+	}
+}
+
+// The saved file is read under the rules of the token and identity files: a regular file owned by
+// the agent's user and not writable by group or others. Anything else starts the proxy with no
+// routes (a fifo is not even opened for reading to block).
+func TestProxyStateLoadIsStrict(t *testing.T) {
+	good := mustState(t, 1, ApplyArgs{Domains: []DomainSpec{{Host: "off.example.com", Page: PageNotRunning}}})
+	cases := map[string]func(t *testing.T, r *stateRig){
+		"group writable": func(t *testing.T, r *stateRig) {
+			os.WriteFile(r.file(), good, 0o600)
+			os.Chmod(r.file(), 0o620)
+		},
+		"world writable": func(t *testing.T, r *stateRig) {
+			os.WriteFile(r.file(), good, 0o600)
+			os.Chmod(r.file(), 0o602)
+		},
+		"symlink": func(t *testing.T, r *stateRig) {
+			other := filepath.Join(r.dir, "other.json")
+			os.WriteFile(other, good, 0o600)
+			if err := os.Symlink(other, r.file()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"fifo": func(t *testing.T, r *stateRig) {
+			if err := syscall.Mkfifo(r.file(), 0o600); err != nil {
+				t.Skip("no fifo here")
+			}
+		},
+		"directory": func(t *testing.T, r *stateRig) {
+			if err := os.Mkdir(r.file(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another owner": func(t *testing.T, r *stateRig) {
+			os.WriteFile(r.file(), good, 0o600)
+			r.store.euid = os.Geteuid() + 1
+		},
+	}
+	for name, setup := range cases {
+		r := newStateRig(t, "")
+		setup(t, r)
+		done := make(chan bool, 1)
+		go func() { done <- r.restore() }()
+		select {
+		case ok := <-done:
+			if ok || len(r.ap.want) != 0 {
+				t.Errorf("%s: the file was applied", name)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: the load blocked", name)
+		}
+	}
+	// The same file with the right owner and mode loads (the control of the cases above).
+	r := newStateRig(t, "")
+	os.WriteFile(r.file(), good, 0o640) // group-readable is fine: only write bits count
+	os.Chmod(r.file(), 0o640)
+	if !r.restore() {
+		t.Errorf("a good file was refused: %s", r.logs)
+	}
+}
+
+// Applies and saves run one at a time, so the file is the last apply's, and each write has its
+// own temporary file (no shared ".tmp" name, none left behind).
+func TestProxyStateApplyAndSaveAreSerialised(t *testing.T) {
+	r := newStateRig(t, "")
+	var in, peak atomic.Int32
+	r.ap.hook = func() {
+		n := in.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		in.Add(-1)
+	}
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			host := fmt.Sprintf("h%d.example.com", i)
+			if _, err := r.call(t, ApplyArgs{Domains: []DomainSpec{{Host: host, Page: PageNotRunning}}}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if peak.Load() != 1 {
+		t.Errorf("%d applies were in the proxy at once", peak.Load())
+	}
+	ents, _ := os.ReadDir(r.dir)
+	for _, e := range ents {
+		if e.Name() != ProxyStateFile {
+			t.Errorf("a leftover file: %s", e.Name())
+		}
+	}
+	// What is saved is the last apply that reached the proxy.
+	last := r.ap.want[len(r.ap.want)-1].TLS.Domains[0].Host
+	b, _ := os.ReadFile(r.file())
+	if !strings.Contains(string(b), last) {
+		t.Errorf("the file does not hold the last applied list (%s): %s", last, b)
 	}
 }
 

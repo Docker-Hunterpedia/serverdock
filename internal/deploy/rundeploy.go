@@ -222,7 +222,11 @@ func (rn *run) releaseProject() {
 
 func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (out RunDeployOut, err error) {
 	if !r.bundled && r.cfg.Servers != nil {
-		if srv, service := r.serverOfJobDeploy(ctx, jobID); !srv.Local {
+		srv, service, serr := r.serverOfJobDeploy(ctx, jobID)
+		if serr != nil {
+			return RunDeployOut{}, errors.New("the deploy could not be read, so nothing was run")
+		}
+		if !srv.Local {
 			rr, release := r.pick(ctx, srv)
 			defer release()
 			out, err = rr.runDeploy(rr.leaseCtx(ctx), c, jobID)
@@ -779,7 +783,15 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 		}
 	}
-	if rn.snap.ImageID != "" { // redeploy or rollback: the pinned image, if it is still here
+	if rn.snap.ImageID != "" && !rn.r.server.Local && rn.snap.RepoDigest != "" {
+		// On another server the agent creates containers only from images it pulled itself, so
+		// an image that is merely present there may be refused at create (its record of pulled
+		// ids is bounded). A pull by digest is cheap when the layers are there and records the
+		// id; the same registry rules apply as for the tag, now (plan 0031 R-4).
+		if pullRef, err = policy.ValidateImageRef(rn.snap.RepoDigest, rn.r.cfg.Policy); err != nil {
+			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
+		}
+	} else if rn.snap.ImageID != "" { // redeploy or rollback: the pinned image, if it is still here
 		info, err := rn.r.cfg.Ops.ImageInspect(ctx, rn.snap.ImageID, true)
 		rn.op(ctx, err)
 		if err == nil {

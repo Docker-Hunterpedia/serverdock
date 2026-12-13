@@ -211,9 +211,14 @@ func (r *Runner) pick(ctx context.Context, srv Server) (rr *Runner, release func
 	c := &cp.cfg
 	c.Ops, c.Alloc, c.Tracker, c.Routes, c.Net, c.AppNet = b.Ops, b.Alloc, b.Tracker, b.Routes, b.Net, b.AppNet
 	c.Instance, c.Projects, c.Host, c.OOM = b.Instance, b.Projects, b.Host, nil
-	if b.Registries != nil {
-		c.Registries = b.Registries
+	// The credential gate is the server's own (per-server allow list). The local resolver is never
+	// kept for a remote job: a bundle without a gate while this runner has one fails closed.
+	if b.Registries == nil && r.cfg.Registries != nil {
+		b.Release()
+		cp.lease, cp.pickErr = nil, errors.New("the registry credential gate for this server is not available, so nothing was pulled")
+		return &cp, func() {}
 	}
+	c.Registries = b.Registries
 	c.KeepLog, c.KeepLogNote = b.KeepLog, b.KeepNote
 	return &cp, b.Release
 }
@@ -227,26 +232,37 @@ func (r *Runner) leaseCtx(ctx context.Context) context.Context {
 }
 
 // serverOfJobDeploy is the server of the deploy a job runs (copied onto the deploy at queue time).
-func (r *Runner) serverOfJobDeploy(ctx context.Context, job int64) (Server, int64) {
+// A job with no deploy row runs on this server; any other read error is returned, so the job
+// fails instead of running on the wrong server (R-3).
+func (r *Runner) serverOfJobDeploy(ctx context.Context, job int64) (Server, int64, error) {
 	var n sql.NullString
 	var service int64
-	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT server_name, service_id FROM deploys WHERE job_id = ?`, job).Scan(&n, &service); err != nil {
-		return LocalServer(), 0
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT server_name, service_id FROM deploys WHERE job_id = ?`, job).Scan(&n, &service)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return LocalServer(), 0, nil
+	case err != nil:
+		return Server{}, 0, err
 	}
-	return OfProject(n.String, n.Valid), service
+	return OfProject(n.String, n.Valid), service, nil
 }
 
-// serverOfService is the server a service's project runs on (the project's never changes).
-func (r *Runner) serverOfService(ctx context.Context, service int64) Server {
+// serverOfService is the server a service's project runs on (the project's never changes). A
+// service with no row is this server's; any other read error is returned (R-3).
+func (r *Runner) serverOfService(ctx context.Context, service int64) (Server, error) {
 	var n sql.NullString
-	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&n); err != nil {
-		return LocalServer()
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&n)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return LocalServer(), nil
+	case err != nil:
+		return Server{}, err
 	}
-	return OfProject(n.String, n.Valid)
+	return OfProject(n.String, n.Valid), nil
 }
 
 // ServiceServer is the server of a service (this server when it has no row).
-func (r *Runner) ServiceServer(ctx context.Context, service int64) Server {
+func (r *Runner) ServiceServer(ctx context.Context, service int64) (Server, error) {
 	return r.serverOfService(ctx, service)
 }
 

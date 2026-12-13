@@ -39,7 +39,8 @@ const list = {
 		remote({ name: 'db-1', state: 'pending', status: 'pending', connected: false, token_expires_at: later, agent_version: undefined, cert_not_after: undefined, last_seen_at: undefined }),
 		remote({ name: 'old-1', state: 'revoked', status: 'revoked', connected: false }),
 		remote({ name: 'low-1', status: 'too_old', agent_version: '0.1.0', cert_not_after: soon, attention: 'the agent needs an upgrade (it can only send logs)' }),
-		remote({ name: 'moved-1', status: 'instance_changed', attention: 'moved-1’s Docker identity changed.' })
+		remote({ name: 'moved-1', status: 'instance_changed', attention: 'moved-1’s Docker identity changed.' }),
+		remote({ name: 'fail-1', status: 'sync_failed', attention: 'asking the server for its facts: timed out' })
 	]
 };
 
@@ -80,7 +81,7 @@ test.describe('Servers', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers`);
 		const rows = page.locator('[data-row]:visible');
-		await expect(rows).toHaveCount(8);
+		await expect(rows).toHaveCount(9);
 		await expect(rows.first()).toHaveAttribute('data-row', 'local');
 		await expect(rows.first()).toContainText('This server');
 		const expected: Record<string, string> = {
@@ -90,7 +91,8 @@ test.describe('Servers', () => {
 			'db-1': 'Waiting to enroll',
 			'old-1': 'Revoked',
 			'low-1': 'Agent too old',
-			'moved-1': 'Docker identity changed'
+			'moved-1': 'Docker identity changed',
+			'fail-1': 'Check failed'
 		};
 		for (const [n, word] of Object.entries(expected)) await expect(page.locator(`[data-row="${n}"]:visible`)).toContainText(word);
 		await expect(page.locator('[data-row="low-1"]:visible')).toContainText('upgrade');

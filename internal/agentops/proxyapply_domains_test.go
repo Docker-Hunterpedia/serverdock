@@ -19,9 +19,13 @@ type fakeDesired struct {
 	want []proxy.Desired
 	res  proxy.Result
 	err  error
+	hook func() // runs inside ApplyDesired, without the lock (a test measures overlap)
 }
 
 func (f *fakeDesired) ApplyDesired(_ context.Context, d proxy.Desired, _ bool) (proxy.Result, error) {
+	if f.hook != nil {
+		f.hook()
+	}
 	f.mu2.Lock()
 	defer f.mu2.Unlock()
 	f.want = append(f.want, d)

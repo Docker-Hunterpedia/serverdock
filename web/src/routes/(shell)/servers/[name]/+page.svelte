@@ -76,7 +76,7 @@
 	const mark = $derived(s ? statusMark(s.status, !!s.token_expires_at && new Date(s.token_expires_at).getTime() <= Date.now()) : undefined);
 	const shownError = $derived(alert ?? (loadError ? `Status unknown: could not load this server. ${loadError}` : null));
 	const reasons = $derived(s ? reasonLines(label, s) : []);
-	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
+	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'sync_failed' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
 	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
 
 	async function fail(err: unknown, what: string) {

@@ -206,6 +206,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			return nil, err
 		}
 	}
+	// One apply at a time reaches the proxy and the saved file, so what is saved is what the last
+	// apply to land left running (two applies cannot save in the opposite order of their loads).
+	h.applyMu.Lock()
+	defer h.applyMu.Unlock()
 	var failed []int
 	var res proxy.Result
 	if da, ok := h.Proxy.(DesiredApplier); ok {
@@ -239,7 +243,9 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 				failed = []int{}
 			}
 			sort.Ints(failed)
-			return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
+			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
+			h.markStale(ctx, &out)
+			return out, nil
 		}
 		return nil, opErr(agent.CodeConflict, "the proxy could not apply the routes; the previous routes keep running")
 	}
@@ -248,13 +254,28 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		failed = []int{}
 	}
 	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
-	if h.ProxyStore != nil && !isStartup(ctx) && res.ConfigError == "" {
-		// The result is the truth: what runs now is what is saved. A failed write does not
-		// fail the apply; the result says so.
-		saved, why := h.ProxyStore.Save(a)
-		out.Saved, out.SaveReason = &saved, why
+	if h.ProxyStore != nil && !isStartup(ctx) {
+		if res.ConfigError == "" {
+			// The result is the truth: what runs now is what is saved. A failed write does not
+			// fail the apply; the result says so.
+			saved, why := h.ProxyStore.Save(a)
+			out.Saved, out.SaveReason = &saved, why
+		} else {
+			h.markStale(ctx, &out)
+		}
 	}
 	return out, nil
+}
+
+// markStale is for an apply whose tables landed but whose configuration did not load: what runs
+// is not what the file holds and the file is not rewritten with a state that did not load, so
+// the result says the saved routes are not current.
+func (h *handlers) markStale(ctx context.Context, out *ApplyResult) {
+	if h.ProxyStore == nil || isStartup(ctx) {
+		return
+	}
+	saved, why := h.ProxyStore.MarkStale()
+	out.Saved, out.SaveReason = &saved, why
 }
 
 // recordedSubnet is the recorded app subnet, or CodeNotFound while none is
@@ -274,24 +295,24 @@ func (h *handlers) recordedSubnet(ctx context.Context) (string, error) {
 	return s, nil
 }
 
-// acmeDirectoryHosts is the allowlist of ACME directories a remote server may use (plan 0031
-// security follow-up C3): Let's Encrypt production and staging, and ZeroSSL. The hub names
-// the directory but this agent decides, so a compromised hub cannot point the agent's ACME
-// client at an address inside the server's own network. The plan allowed a registry-style
-// address check instead; a fixed list is the simpler of the two. No other directory is
-// accepted.
-var acmeDirectoryHosts = map[string]bool{
-	"acme-v02.api.letsencrypt.org":         true,
-	"acme-staging-v02.api.letsencrypt.org": true,
-	"acme.zerossl.com":                     true,
+// acmeDirectories is the allowlist of ACME directories a remote server may use (plan 0031
+// security follow-ups C3 and the step-5 review): the Let's Encrypt production and staging
+// directories, by exact host and path. ZeroSSL is not on it: it needs External Account Binding,
+// which a remote server cannot be given. The hub names the directory but this agent decides, so
+// a compromised hub cannot point the agent's ACME client at an address inside the server's own
+// network.
+var acmeDirectories = map[string]string{
+	"acme-v02.api.letsencrypt.org":         "/directory",
+	"acme-staging-v02.api.letsencrypt.org": "/directory",
 }
 
-// checkACMEDirectory accepts an https URL with no user, port, query or fragment whose host
-// is on the allowlist.
+// checkACMEDirectory accepts an https URL with no user, port, query or fragment whose host is on
+// the allowlist and whose path is exactly that host's directory path.
 func checkACMEDirectory(dir string) error {
 	u, err := url.Parse(dir)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" || !acmeDirectoryHosts[u.Hostname()] {
-		return opErr(agent.CodePolicy, "a remote server accepts only the ACME directories of Let's Encrypt (production and staging) and ZeroSSL")
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		u.Opaque != "" || u.RawPath != "" || acmeDirectories[u.Hostname()] == "" || u.Path != acmeDirectories[u.Hostname()] {
+		return opErr(agent.CodePolicy, "a remote server accepts only the ACME directories of Let's Encrypt (production and staging)")
 	}
 	return nil
 }

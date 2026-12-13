@@ -105,7 +105,11 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		return RunRestartOut{}, errors.New("the job has no service")
 	}
 	if !r.bundled && r.cfg.Servers != nil {
-		if srv := r.serverOfService(ctx, p.Service); !srv.Local {
+		srv, serr := r.serverOfService(ctx, p.Service)
+		if serr != nil {
+			return RunRestartOut{}, errors.New("the service could not be read, so nothing was restarted")
+		}
+		if !srv.Local {
 			rr, release := r.pick(ctx, srv)
 			defer release()
 			out, err := rr.runRestart(rr.leaseCtx(ctx), c, jobID)

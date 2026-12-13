@@ -332,8 +332,9 @@ func TestRemoteProxyApplyRefusesPanelUploadsCARootIssuerPorts(t *testing.T) {
 		"issuer":      {ACME: &ACMESpec{Issuer: "internal"}},
 		"http dir":    {ACME: &ACMESpec{Directory: "http://ca.example.com/dir"}},
 		"file scheme": {ACME: &ACMESpec{Directory: "file:///etc/passwd"}},
-		// Security C3: only Let's Encrypt and ZeroSSL directories; never an address of the
-		// server's own network, whatever the name resolves to.
+		// Security C3: only the Let's Encrypt directories, by exact host and path; never an
+		// address of the server's own network, whatever the name resolves to. ZeroSSL needs
+		// External Account Binding, which a remote server cannot be given.
 		"other host":  {ACME: &ACMESpec{Directory: "https://acme.example.com/dir"}},
 		"loopback":    {ACME: &ACMESpec{Directory: "https://127.0.0.1/dir"}},
 		"metadata":    {ACME: &ACMESpec{Directory: "https://169.254.169.254/latest"}},
@@ -342,7 +343,16 @@ func TestRemoteProxyApplyRefusesPanelUploadsCARootIssuerPorts(t *testing.T) {
 		"userinfo":    {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org@10.0.0.5/directory"}},
 		"suffix host": {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org.evil.example/directory"}},
 		"prefix host": {ACME: &ACMESpec{Directory: "https://evil-acme.zerossl.com/v2/DV90"}},
-		"query":       {ACME: &ACMESpec{Directory: "https://acme.zerossl.com/v2/DV90?x=1"}},
+		"zerossl":     {ACME: &ACMESpec{Directory: "https://acme.zerossl.com/v2/DV90"}},
+		"query":       {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/directory?x=1"}},
+		"other path":  {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/acme/new-order"}},
+		"subpath":     {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/directory/x"}},
+		"slash":       {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/directory/"}},
+		"root":        {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org"}},
+		"dot dot":     {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/x/../directory"}},
+		"encoded":     {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/%64irectory"}},
+		"staging dir": {ACME: &ACMESpec{Directory: "https://acme-staging-v02.api.letsencrypt.org/dir"}},
+		"empty query": {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/directory?"}},
 		"not a url":   {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/dir%zz"}},
 	}
 	for name, a := range cases {
@@ -356,7 +366,6 @@ func TestRemoteProxyApplyRefusesPanelUploadsCARootIssuerPorts(t *testing.T) {
 	for _, dir := range []string{
 		"https://acme-v02.api.letsencrypt.org/directory",
 		"https://acme-staging-v02.api.letsencrypt.org/directory",
-		"https://acme.zerossl.com/v2/DV90",
 		"",
 	} {
 		ok := ApplyArgs{ACME: &ACMESpec{Directory: dir, Email: "ops@example.com"}}

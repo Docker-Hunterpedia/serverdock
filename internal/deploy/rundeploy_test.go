@@ -74,6 +74,7 @@ type fakeOps struct {
 	restartFn    func(c *fcont, grace int) error      // container_restart: nil leaves the container running
 	stopGraceFn  func(grace int)
 	stopErrFn    func(id string) error // an error for a stop of this container id
+	startErrFn   func(id string) error // an error for a start of this container id
 	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
 	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen   []map[string]string
@@ -238,6 +239,11 @@ func (f *fakeOps) ContainerStart(ctx context.Context, id string) error {
 	}
 	if err := dead(ctx); err != nil {
 		return err
+	}
+	if fn := f.startErrFn; fn != nil {
+		if err := fn(id); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	c := f.cs[id]

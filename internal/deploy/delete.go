@@ -216,7 +216,11 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return RunDeleteOut{}, errors.New("the job has no service")
 	}
 	if !r.bundled && r.cfg.Servers != nil {
-		if srv := r.serverOfService(ctx, p.Service); !srv.Local {
+		srv, serr := r.serverOfService(ctx, p.Service)
+		if serr != nil {
+			return RunDeleteOut{}, errors.New("the service could not be read, so nothing was deleted")
+		}
+		if !srv.Local {
 			rr, release := r.pick(ctx, srv)
 			defer release()
 			out, err := rr.runDelete(rr.leaseCtx(ctx), c, jobID)
@@ -647,6 +651,10 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 	})
 	if err != nil {
 		return DeleteOut{}, err
+	}
+	// The rows are gone; so are the deploy logs kept for them (the directory is the service's id).
+	if err := removeLogs(d.LogRoot, r.id); err != nil && d.Log != nil {
+		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", r.id, "err", agent.CleanText(err.Error(), 120))
 	}
 	return DeleteOut{Service: target, Status: "forgotten: the containers and volumes on the revoked server were not touched"}, nil
 }

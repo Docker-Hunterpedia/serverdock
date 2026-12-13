@@ -123,6 +123,8 @@ type handlers struct {
 	labels  []string // the label filter that selects this install's containers
 	// pulled is the image ids a remote agent pulled (nil on a local one).
 	pulled *pulledSet
+	// applyMu serialises proxy_apply from the proxy's load to the saved file.
+	applyMu sync.Mutex
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in
