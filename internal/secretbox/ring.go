@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -15,14 +14,25 @@ import (
 // a file there is the only way to drop a retired key.
 const retiredDir = "retired"
 
-var keyIDRe = regexp.MustCompile(`^[0-9a-f]{8}$`)
+// validKeyID reports whether s is a key id: 8 lower-case hex digits.
+func validKeyID(s string) bool {
+	if len(s) != 2*keyIDLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // RetiredDir is where the retired master keys live under the data directory.
 func RetiredDir(dataDir string) string { return filepath.Join(dataDir, keyDir, retiredDir) }
 
 // RetiredPath is the file of the retired key with the given id (8 hex digits).
 func RetiredPath(dataDir, id string) (string, error) {
-	if !keyIDRe.MatchString(id) {
+	if !validKeyID(id) {
 		return "", fmt.Errorf("secretbox: %q is not a key id", id)
 	}
 	return filepath.Join(RetiredDir(dataDir), id+".key"), nil
@@ -39,7 +49,7 @@ func ListRetired(dataDir string) ([]string, error) {
 	}
 	var ids []string
 	for _, e := range ents {
-		if id, ok := strings.CutSuffix(e.Name(), ".key"); ok && keyIDRe.MatchString(id) && e.Type().IsRegular() {
+		if id, ok := strings.CutSuffix(e.Name(), ".key"); ok && validKeyID(id) && e.Type().IsRegular() {
 			ids = append(ids, id)
 		}
 	}
