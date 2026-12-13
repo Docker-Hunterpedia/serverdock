@@ -139,6 +139,11 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	if h.Remote {
+		if err := checkRemoteApply(a); err != nil {
+			return nil, err
+		}
+	}
 	routes, err := h.appRoutes(a)
 	if err != nil {
 		return nil, err
@@ -161,6 +166,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	// missing, foreign or drifted network. AppSubnet is read on each call (it is
 	// recorded lazily, after the agent starts); nothing is cached.
 	subnet := ""
+	var own map[netip.Addr]bool
 	checkUpstream := func(upstream, what string) error {
 		if upstream == "" {
 			return nil
@@ -175,6 +181,17 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		host, _, _ := net.SplitHostPort(upstream) // shape checked by appRoutes and TLSPart.Validate
 		if err := policy.StaticAddr(subnet, "", "", netip.MustParseAddr(host)); err != nil {
 			return opErr(agent.CodePolicy, "%s: the upstream is not a host address of the app network's static range", what)
+		}
+		if h.Remote {
+			// A remote agent proxies only to its own running containers (its own list,
+			// read once per apply), never to an address the hub merely says is one.
+			if own == nil {
+				var err error
+				if own, err = h.ownRunningAddrs(ctx, agent.OpProxyApply); err != nil {
+					return err
+				}
+			}
+			return checkOwnTarget(own, netip.MustParseAddr(host), what)
 		}
 		return nil
 	}
@@ -247,4 +264,28 @@ func (h *handlers) recordedSubnet(ctx context.Context) (string, error) {
 		return "", opErr(agent.CodeNotFound, "the app network has no recorded subnet yet")
 	}
 	return s, nil
+}
+
+// checkRemoteApply is the remote-only rule set of proxy_apply (plan 0031 D2): a remote
+// proxy serves app domains only. No public-port routes, no panel, no uploaded certificates,
+// and an ACME setting that names only a directory (https) and an e-mail: no CA root file
+// and no other issuer.
+func checkRemoteApply(a ApplyArgs) error {
+	switch {
+	case len(a.Routes) > 0:
+		return opErr(agent.CodePolicy, "a remote server takes no public-port routes")
+	case a.Panel != nil:
+		return opErr(agent.CodePolicy, "a remote server serves no panel domain")
+	case len(a.Uploaded) > 0:
+		return opErr(agent.CodePolicy, "a remote server takes no uploaded certificates")
+	}
+	if a.ACME != nil {
+		if a.ACME.CARootFile != "" || a.ACME.Issuer != "" {
+			return opErr(agent.CodePolicy, "a remote server takes only an ACME directory and an e-mail")
+		}
+		if a.ACME.Directory != "" && !strings.HasPrefix(a.ACME.Directory, "https://") {
+			return opErr(agent.CodePolicy, "the ACME directory must be an https:// URL")
+		}
+	}
+	return nil
 }

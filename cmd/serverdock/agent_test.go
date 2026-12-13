@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
 func TestParseAgentFlags(t *testing.T) {
@@ -82,4 +84,35 @@ func TestRunAgentStopsOnCancelAndNeverLogsToken(t *testing.T) {
 		t.Logf("logs: %s", logs.String())
 	}
 	_ = io.Discard
+}
+
+// TestRemoteDepsAreLeastPrivilege pins the wiring of an enrolled agent (plan 0031 D3): the
+// remote rules on, no bind check, no S3 dialer, no loopback registry, no proxy applier and no
+// uploads manager of its own at this step, and handlers that build.
+func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
+	docker := dockerapi.New("/nonexistent")
+	defer docker.Close()
+	d := remoteDeps(docker, "0123456789abcdef0123456789abcdef", slog.New(slog.DiscardHandler))
+	if !d.Remote {
+		t.Error("Remote is off")
+	}
+	if d.BindCheck != nil || d.CheckBindSource != nil {
+		t.Error("a bind check is wired: bind mounts must be off on a remote server")
+	}
+	if d.S3Dial != nil {
+		t.Error("an S3 dialer is wired: backups are local-only")
+	}
+	if d.AllowLoopbackRegistry {
+		t.Error("the loopback registry is allowed")
+	}
+	if d.CheckCreate == nil {
+		t.Error("no create policy")
+	}
+	ops, err := remoteOps(docker, "0123456789abcdef0123456789abcdef", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) == 0 {
+		t.Error("no handlers")
+	}
 }

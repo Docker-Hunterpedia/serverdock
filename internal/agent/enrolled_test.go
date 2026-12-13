@@ -18,10 +18,15 @@ import (
 )
 
 // TestEnrolledAllowlistPinned pins the exact EnrolledOK set (plan 0031 D2). Adding an op
-// here needs a security review; plans 0032 and 0033 add theirs the same way. At step 3 the
-// only one is server_info.
+// here needs a security review; plans 0032 and 0033 add theirs the same way. This is the
+// D2 table, nothing more.
 func TestEnrolledAllowlistPinned(t *testing.T) {
-	want := map[string]bool{OpServerInfo: true}
+	want := map[string]bool{}
+	for _, n := range []string{OpServerInfo, OpImagePull, OpImageInspect, OpNetworkEnsure, OpNetworkInspect, OpProjectNetworkEnsure, OpNetworkRemove,
+		OpContainerCreate, OpContainerStart, OpContainerStop, OpContainerRestart, OpContainerRemove, OpContainerInspect, OpContainerList,
+		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus} {
+		want[n] = true
+	}
 	got := map[string]bool{}
 	for _, s := range Specs() {
 		if s.EnrolledOK {
@@ -44,6 +49,21 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	if s, _ := SpecFor(OpServerInfo); s.MaxResult != 4<<10 || s.Timeout != 10*time.Second {
 		t.Errorf("server_info spec: %+v", s)
+	}
+	// D2's timeouts: network_ensure is 135 s (it was 45 s), and stays within the pull's 30 minutes.
+	for op, d := range map[string]time.Duration{OpNetworkEnsure: 135 * time.Second, OpProjectNetworkEnsure: 135 * time.Second, OpNetworkRemove: 135 * time.Second,
+		OpContainerCreate: 135 * time.Second, OpVolumeEnsure: 135 * time.Second, OpImagePull: 30 * time.Minute, OpContainerStop: 390 * time.Second,
+		OpContainerRestart: 390 * time.Second, OpVolumeRemove: 6 * time.Minute, OpProxyApply: 20 * time.Second, OpCertStatus: 10 * time.Second} {
+		if s, _ := SpecFor(op); s.Timeout != d {
+			t.Errorf("%s timeout %v, want %v", op, s.Timeout, d)
+		}
+	}
+	// None of the local-only ops became enrolled.
+	for _, n := range []string{OpEvents, OpContainerPorts, OpTLSCertPut, OpTLSCertDrop, OpTLSCertList, OpBackupRun, OpBackupVerify, OpBackupRestore,
+		OpImageList, OpImageRemove, OpImageDistribution, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove} {
+		if s, ok := SpecFor(n); !ok || s.EnrolledOK || s.RemoteOK {
+			t.Errorf("%s must stay local-only: %+v", n, s)
+		}
 	}
 }
 

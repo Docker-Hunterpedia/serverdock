@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -27,7 +28,7 @@ import (
 const CodeProjectNet = "project_net"
 
 // projectBits is the size of a project's network (a /25: 125 addresses).
-const projectBits = 25
+const projectBits = netpolicy.ProjectBits
 
 // minPoolBits is the largest pool --project-pool accepts (a /16 holds 512 networks).
 const minPoolBits = 16
@@ -275,29 +276,9 @@ func (p *ProjectNets) avoidInTx(ctx context.Context, tx *sql.Tx, nets []dockerap
 	return avoid, rows.Err()
 }
 
-// firstFree25 is the first /25 of pool that overlaps none of avoid.
+// firstFree25 is the first /25 of pool that overlaps none of avoid (internal/netpolicy).
 func firstFree25(pool netip.Prefix, avoid []netip.Prefix) (netip.Prefix, bool) {
-	if pool.Bits() > projectBits || !pool.Addr().Is4() {
-		return netip.Prefix{}, false
-	}
-	n := 1 << (projectBits - pool.Bits())
-	base := pool.Masked().Addr().As4()
-	start := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8 | uint32(base[3])
-	for i := 0; i < n; i++ {
-		a := start + uint32(i)<<(32-projectBits)
-		cand := netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(a >> 24), byte(a >> 16), byte(a >> 8), byte(a)}), projectBits)
-		free := true
-		for _, u := range avoid {
-			if u.Overlaps(cand) {
-				free = false
-				break
-			}
-		}
-		if free {
-			return cand, true
-		}
-	}
-	return netip.Prefix{}, false
+	return netpolicy.FirstFree25(pool, avoid)
 }
 
 // overlap checks the project's recorded range against the host and the other Docker

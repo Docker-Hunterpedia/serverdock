@@ -104,33 +104,33 @@ var opSpecs = []OpSpec{
 	// Local-only (RemoteOK false): they change Docker state or read it widely.
 	// Every one except `events` has a Timeout; `events` is bounded by its
 	// context (the hub's reconnect loop owns it).
-	{Name: OpImagePull, MaxProgressLines: MaxPullProgressLines, Timeout: 30 * time.Minute},
-	{Name: OpImageInspect, MaxResult: 32 << 10, Timeout: shortOpTimeout},
-	{Name: OpContainerCreate, Timeout: 3 * shortOpTimeout}, // network inspect + image inspect + create + 409 inspect, each ≤ 30 s
-	{Name: OpContainerStart, Timeout: shortOpTimeout},
-	{Name: OpContainerRestart, Timeout: stopOpTimeout},
-	{Name: OpContainerInspect, Timeout: shortOpTimeout},
-	{Name: OpContainerStop, Timeout: stopOpTimeout},
-	{Name: OpContainerRemove, Timeout: shortOpTimeout},
-	{Name: OpContainerList, MaxResult: 512 << 10, Timeout: shortOpTimeout},
+	{Name: OpImagePull, EnrolledOK: true, MaxProgressLines: MaxPullProgressLines, Timeout: 30 * time.Minute},
+	{Name: OpImageInspect, EnrolledOK: true, MaxResult: 32 << 10, Timeout: shortOpTimeout},
+	{Name: OpContainerCreate, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // network inspect + image inspect + create + 409 inspect, each ≤ 30 s
+	{Name: OpContainerStart, EnrolledOK: true, Timeout: shortOpTimeout},
+	{Name: OpContainerRestart, EnrolledOK: true, Timeout: stopOpTimeout},
+	{Name: OpContainerInspect, EnrolledOK: true, Timeout: shortOpTimeout},
+	{Name: OpContainerStop, EnrolledOK: true, Timeout: stopOpTimeout},
+	{Name: OpContainerRemove, EnrolledOK: true, Timeout: shortOpTimeout},
+	{Name: OpContainerList, EnrolledOK: true, MaxResult: 512 << 10, Timeout: shortOpTimeout},
 	{Name: OpContainerPorts, MaxResult: 512 << 10, Timeout: shortOpTimeout},
-	{Name: OpNetworkEnsure, Timeout: shortOpTimeout},
-	{Name: OpNetworkInspect, MaxResult: 64 << 10, Timeout: shortOpTimeout},
+	{Name: OpNetworkEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // host read + network list + create + inspect (was 45 s; plan 0031 D2)
+	{Name: OpNetworkInspect, EnrolledOK: true, MaxResult: 64 << 10, Timeout: shortOpTimeout},
 	{Name: OpEvents, MaxProgressLines: 1, Timeout: 0}, // one progress line: "the stream is open"
-	{Name: OpHealthCheck, Timeout: shortOpTimeout},
+	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
 	// bind-failure retries (a reload does not wait for the old servers' grace).
-	{Name: OpProxyApply, Timeout: ProxyApplyTimeout},
+	{Name: OpProxyApply, EnrolledOK: true, Timeout: ProxyApplyTimeout},
 	// Plan 0005 step 3. Local-only like every state-changing op.
-	{Name: OpVolumeEnsure, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
-	{Name: OpVolumeRemove, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
-	{Name: OpProjectNetworkEnsure, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
-	{Name: OpNetworkRemove, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
+	{Name: OpVolumeEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
+	{Name: OpVolumeRemove, EnrolledOK: true, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
+	{Name: OpProjectNetworkEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
+	{Name: OpNetworkRemove, EnrolledOK: true, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
 	// Plan 0006 step 5. They touch memory only (no Docker call): a short bound.
 	{Name: OpTLSCertPut, Timeout: certOpTimeout},
 	{Name: OpTLSCertDrop, Timeout: certOpTimeout},
 	{Name: OpTLSCertList, MaxResult: 128 << 10, Timeout: certOpTimeout},
-	{Name: OpCertStatus, MaxResult: 192 << 10, Timeout: certOpTimeout},
+	{Name: OpCertStatus, EnrolledOK: true, MaxResult: 192 << 10, Timeout: certOpTimeout},
 	// Plan 0008. A dump, its upload and its verification are bounded by BackupOpTimeout.
 	{Name: OpBackupRun, Timeout: BackupOpTimeout},
 	{Name: OpBackupVerify, Timeout: BackupOpTimeout},

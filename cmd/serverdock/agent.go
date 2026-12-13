@@ -178,7 +178,14 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 // only the EnrolledOK and RemoteOK ops from this map, whatever it holds: its serving mode
 // leaves every local-only op out of the table.
 func remoteOps(docker *dockerapi.Client, instance string, log *slog.Logger) (map[string]agent.Handler, error) {
-	return agentops.Handlers(agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, Version: version, Log: log})
+	return agentops.Handlers(remoteDeps(docker, instance, log))
+}
+
+// remoteDeps is the least-privilege wiring of an enrolled agent (plan 0031 D3): Remote on,
+// no bind check (bind mounts off), no S3 dialer, no loopback registry, no uploads manager.
+// TestRemoteDepsAreLeastPrivilege pins it.
+func remoteDeps(docker *dockerapi.Client, instance string, log *slog.Logger) agentops.Deps {
+	return agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, Remote: true, Version: version, Log: log}
 }
 
 // errIdentityUnusable: the enrolled identity can no longer be used (expired,

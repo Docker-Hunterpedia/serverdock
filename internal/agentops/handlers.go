@@ -68,6 +68,9 @@ type Deps struct {
 	S3Dial func(allowPrivate bool) stream.DialFunc
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
+	// Remote turns on the remote-only rules (plan 0031 D2, D3): the agent serves an
+	// enrolled server and assumes the hub may be compromised. See remote.go.
+	Remote bool
 	// Version is this binary's version, reported by server_info.
 	Version string
 	// ProxyFacts says whether the edge proxy runs and its listen addresses
@@ -80,6 +83,7 @@ type Deps struct {
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
 	progressEvery time.Duration
+	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
 	dial          func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
@@ -123,6 +127,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	case d.CheckCreate == nil:
 		return nil, errors.New("agentops: a CheckCreate policy is required")
 	}
+	if d.Remote {
+		if err := checkRemoteDeps(d); err != nil {
+			return nil, err
+		}
+	}
 	if d.freeBytes == nil {
 		d.freeBytes = freeBytes
 	}
@@ -138,7 +147,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
-	return map[string]agent.Handler{
+	table := map[string]agent.Handler{
 		agent.OpBackupRun:        h.backupRun,
 		agent.OpBackupVerify:     h.backupVerify,
 		agent.OpBackupRestore:    h.backupRestore,
@@ -177,7 +186,13 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerVolumeSizes:  h.dockerVolumeSizes,
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
-	}, nil
+	}
+	if d.Remote {
+		for op, fn := range table {
+			table[op] = h.redacting(op, fn)
+		}
+	}
+	return table, nil
 }
 
 // opErr builds a protocol error.
@@ -283,6 +298,13 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	}
 	if err != nil {
 		return nil, opErr(agent.CodePolicy, "registry refused: %v", err)
+	}
+	if h.Remote {
+		// The hub's check ran on another machine: resolve the host here and judge the
+		// addresses this agent would connect to.
+		if err := h.checkPullRegistry(ctx, pr.Host, a.AllowPrivate); err != nil {
+			return nil, err
+		}
 	}
 	if a.Auth != "" {
 		if err := checkAuthHost(a.Auth, pr.Host); err != nil {
@@ -475,6 +497,11 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	}
 	if a.Spec.Image != a.ImageID {
 		return nil, opErr(agent.CodePolicy, "the image must be the expected image id")
+	}
+	if h.Remote {
+		if err := refuseRemoteBinds(a.Spec.HostConfig.Mounts); err != nil {
+			return nil, err
+		}
 	}
 	if a.Spec.HostConfig.NetworkMode != h.network {
 		return nil, opErr(agent.CodePolicy, "the container must join the app network")
@@ -837,6 +864,17 @@ func (h *handlers) networkEnsure(ctx context.Context, raw json.RawMessage, _ *ag
 	if a.Name != h.network {
 		return nil, opErr(agent.CodePolicy, "the agent manages only the network %s", h.network)
 	}
+	if h.Remote {
+		// The agent picks (or keeps) its own subnet; a subnet from the hub must equal it.
+		picked, err := h.pickAppSubnet(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if a.Subnet != "" && a.Subnet != picked {
+			return nil, opErr(agent.CodeConflict, "the app network's subnet is chosen by this server (%s)", picked)
+		}
+		a.Subnet = picked
+	}
 	n, err := h.Docker.NetworkEnsure(ctx, dockerapi.NetworkSpec{
 		Name: a.Name, Subnet: a.Subnet, Labels: map[string]string{LabelInstance: h.Instance},
 	})
@@ -921,6 +959,15 @@ func (h *handlers) health(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	}
 	if err := StaticAddr(n, ap.Addr()); err != nil {
 		return nil, opErr(agent.CodePolicy, "target refused: %v", err)
+	}
+	if h.Remote {
+		own, err := h.ownRunningAddrs(ctx, agent.OpHealthCheck)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkOwnTarget(own, ap.Addr(), "target refused"); err != nil {
+			return nil, err
+		}
 	}
 	timeout := time.Duration(a.TimeoutMS) * time.Millisecond
 	cctx, cancel := context.WithTimeout(ctx, timeout)

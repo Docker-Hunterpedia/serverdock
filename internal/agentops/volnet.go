@@ -104,6 +104,16 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 	if !policy.ValidObjectID(a.Project) || a.Name != policy.ProjectNetworkName(h.Instance, a.Project) {
 		return nil, opErr(agent.CodePolicy, "the network name must be %s-p<project>", NetworkName(h.Instance))
 	}
+	if h.Remote {
+		picked, err := h.pickProjectSubnet(ctx, a.Name)
+		if err != nil {
+			return nil, err
+		}
+		if a.Subnet != "" && a.Subnet != picked {
+			return nil, opErr(agent.CodeConflict, "the project network's subnet is chosen by this server (%s)", picked)
+		}
+		a.Subnet = picked
+	}
 	p, err := netip.ParsePrefix(a.Subnet)
 	if err != nil || !p.Addr().Is4() || p.Bits() != 25 || p.Masked() != p || p.String() != a.Subnet {
 		return nil, opErr(agent.CodeInvalid, "subnet must be a canonical IPv4 /25")
@@ -118,7 +128,7 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 		}
 		return nil, h.fail(agent.OpProjectNetworkEnsure, err)
 	}
-	return ProjectNetworkResult{ID: agent.CleanText(n.ID, 80)}, nil
+	return ProjectNetworkResult{ID: agent.CleanText(n.ID, 80), Subnet: a.Subnet}, nil
 }
 
 func (h *handlers) networkRemove(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {

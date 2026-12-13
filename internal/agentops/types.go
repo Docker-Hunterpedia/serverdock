@@ -66,6 +66,10 @@ type PullArgs struct {
 	Ref    string `json:"ref"`
 	StallS int    `json:"stall_s,omitempty"`
 	Auth   string `json:"auth,omitempty"`
+	// AllowPrivate lets a remote agent pull from a registry on a private address (the
+	// registry host's own setting on the hub). It never covers loopback, link-local or
+	// metadata addresses.
+	AllowPrivate bool `json:"allow_private,omitempty"`
 }
 
 // PullProgress is one image_pull progress line.
@@ -390,6 +394,9 @@ type ProjectNetworkArgs struct {
 // ProjectNetworkResult is the project_network_ensure result.
 type ProjectNetworkResult struct {
 	ID string `json:"id"`
+	// Subnet is the /25 of the network. A remote agent picks it itself (plan 0031 D3), so
+	// the control plane records what it reports.
+	Subnet string `json:"subnet,omitempty"`
 }
 
 // NetworkRemoveArgs is the network_remove request: a project network by name.
