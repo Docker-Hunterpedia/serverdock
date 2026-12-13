@@ -119,7 +119,7 @@ test.describe('shell states', () => {
 		await page.addInitScript(() => localStorage.setItem('sd-sidebar', 'collapsed'));
 		await openOverview(page);
 		await page.getByRole('banner').getByRole('button', { name: 'Menu' }).click();
-		await expect(page.getByRole('group', { name: 'Theme' }).getByText('Light', { exact: true })).toBeVisible();
+		await expect(page.getByRole('group', { name: 'Theme' }).getByRole('radio', { name: 'Light' })).toBeAttached();
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByText('Services', { exact: true })).toBeVisible();
 	});
 

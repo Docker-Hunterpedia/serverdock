@@ -2,7 +2,7 @@
 	// The theme choice of this browser (plan 0020 D4): System (the default) follows the OS, Light and Dark force one.
 	// It is kept in localStorage['sd-theme'] ("light" or "dark"; System removes the key). Every access is in
 	// try/catch: with blocked storage the choice still applies to this page, it is just not remembered.
-	// Compact (the collapsed sidebar rail) stacks the three choices as icons; their words stay for screen readers.
+	// It is a small icon pill (stacked in the collapsed rail); each choice's word stays for screen readers and as its hover title.
 	import Icon from './Icon.svelte';
 	type Choice = 'system' | 'light' | 'dark';
 	let { compact = false }: { compact?: boolean } = $props();
@@ -46,67 +46,73 @@
 </script>
 
 <fieldset class="theme" class:compact>
-	<legend class:sr={compact}>Theme</legend>
+	<legend class="sr">Theme</legend>
+	{#if !compact}<span class="word" aria-hidden="true">Theme</span>{/if}
 	<div class="seg">
 		{#each choices as c (c.value)}
-			<label class:on={choice === c.value} data-tip={compact ? c.label : undefined}
-				><input type="radio" name="theme" value={c.value} checked={choice === c.value} onchange={() => pick(c.value)} /><Icon name={c.icon} /><span class:sr={compact}>{c.label}</span></label
+			<label class:on={choice === c.value} title={compact ? undefined : c.label} data-tip={compact ? c.label : undefined}
+				><input type="radio" name="theme" value={c.value} checked={choice === c.value} onchange={() => pick(c.value)} /><Icon name={c.icon} /><span class="sr">{c.label}</span></label
 			>
 		{/each}
 	</div>
 </fieldset>
 
 <style>
+	/* "Theme" on the left, a small icon pill on the right; the words stay for screen readers and in the hover title. */
 	.theme {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap; /* with larger text or spacing the pill moves under the word instead of overflowing */
+		justify-content: space-between;
+		gap: 0.5rem;
 		border: 0;
 		border-top: 1px solid var(--line);
+		border-radius: 0;
+		background: none;
 		margin: 0 0 0.75rem;
 		padding: 0.75rem 0 0;
 		min-width: 0;
 	}
-	legend {
+	/* The legend names the group for screen readers; the visible word beside the pill is its twin. */
+	.word {
 		font-size: 0.8125rem;
 		color: var(--muted);
-		padding: 0 0.25rem 0.375rem;
-		float: left;
-		width: 100%;
+		padding: 0 0.25rem;
 	}
-	/* One pill with three segments; the chosen one is raised and outlined, so it never relies on colour alone. */
 	.seg {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
+		display: inline-flex;
 		gap: 0.125rem;
 		padding: 0.1875rem;
-		border: 1px solid var(--field);
+		border: 1px solid var(--line);
 		border-radius: 0.75rem;
-		background: var(--surface-2);
-		clear: both;
+		background: var(--surface);
+	}
+	.compact {
+		justify-content: center;
 	}
 	.compact .seg {
-		grid-template-columns: 1fr;
-	}
-	label {
-		display: flex;
 		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 0.125rem;
-		min-height: var(--target);
-		border: 2px solid transparent;
+	}
+	/* Each choice is a 44 px target; the chosen one is filled and outlined, so it never relies on colour alone. */
+	label {
+		display: grid;
+		place-items: center;
+		width: var(--target);
+		height: var(--target);
+		border: 1px solid transparent;
 		border-radius: 0.5625rem;
-		font-size: 0.75rem;
 		color: var(--muted);
 		position: relative;
 		cursor: pointer;
 	}
 	label:hover {
 		color: var(--text);
+		background: var(--surface-2);
 	}
 	label.on {
-		border-color: var(--text);
+		border-color: var(--field);
 		color: var(--text);
-		font-weight: 700;
-		background: var(--surface);
+		background: var(--surface-2);
 	}
 	input {
 		position: absolute;
@@ -123,12 +129,12 @@
 	}
 	@media (prefers-reduced-motion: no-preference) {
 		label {
-			transition: background-color 0.15s, color 0.15s;
+			transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 		}
 	}
 	@media (forced-colors: active) {
 		label.on {
-			border-color: Highlight;
+			border: 2px solid Highlight;
 		}
 	}
 </style>
