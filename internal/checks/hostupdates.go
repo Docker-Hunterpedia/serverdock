@@ -309,7 +309,12 @@ type HostUpdatesLog struct {
 // partial first line is dropped, and the text is valid UTF-8 without control characters
 // (root cleaned it already; the reader does not trust that).
 func ReadHostUpdatesLog(fsys FS, dir string, gid uint32) (HostUpdatesLog, error) {
-	if err := checkUpdatesOwner(fsys, dir, 0, gid, true); err != nil {
+	return ReadHostUpdatesLogAs(fsys, dir, 0, gid)
+}
+
+// ReadHostUpdatesLogAs is ReadHostUpdatesLog for a directory owned by uid (tests).
+func ReadHostUpdatesLogAs(fsys FS, dir string, uid, gid uint32) (HostUpdatesLog, error) {
+	if err := checkUpdatesOwner(fsys, dir, uid, gid, true); err != nil {
 		return HostUpdatesLog{}, err
 	}
 	p := dir + "/" + HostUpdatesLogFile
@@ -320,7 +325,7 @@ func ReadHostUpdatesLog(fsys FS, dir string, gid uint32) (HostUpdatesLog, error)
 		}
 		return HostUpdatesLog{}, errors.New("the host updates log could not be looked at")
 	}
-	if err := checkUpdatesOwner(fsys, p, 0, gid, false); err != nil {
+	if err := checkUpdatesOwner(fsys, p, uid, gid, false); err != nil {
 		return HostUpdatesLog{}, err
 	}
 	b, err := fsys.ReadTailNoFollow(p, HostUpdatesLogTail)

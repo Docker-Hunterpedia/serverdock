@@ -39,6 +39,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -711,6 +712,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var sysInv *actions.SystemInvoker     // set below, before the scheduler runs
 	var maint *maintenance                // set below, before the scheduler runs
 	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
+	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -725,6 +727,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return maint.upd.run(ctx, j)
 		case jobs.KindRestartCheck:
 			return restartWatch.RunJob(ctx, j)
+		case jobs.KindHostUpdate:
+			return hostUpd.RunJob(ctx, j)
 		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
@@ -905,6 +909,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The update steps that need the database: record a rollback, finish a "done"
 	// update, settle update jobs older boots left running (before the scheduler runs).
 	maint.afterOpen(ctx, inv)
+	// Server (Linux) updates from the panel (plan 0030): the actions, the job's dependencies, and the
+	// settle pass for jobs an earlier process left running. Nothing here starts a goroutine or a timer.
+	hostName, _ := os.Hostname()
+	hostUpd = &hostupdate.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Hostname: hostupdate.SafeHostname(hostName),
+		Queue: sched, Jobs: jobStore, Paused: sched.Paused, SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Stopping: sched.Stopping,
+		Act: inv, Alert: alertEngine.HostUpdateFailed, Log: log, InContainer: checks.RunningInContainer(checks.OSFS{})}
+	hostupdate.Register(reg, hostUpd)
+	hostUpd.CleanLeftovers()
+	if n := hostUpd.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
+		log.Warn("server updates interrupted by the last stop were settled", "jobs", n)
+	}
 	// A trial closes writes until it has passed (plan 0010 D7): the API stays readable,
 	// but no action, webhook or MCP call changes anything that a rollback would throw
 	// away. The start-up steps above (lifecycle rows, the update bookkeeping) ran first.

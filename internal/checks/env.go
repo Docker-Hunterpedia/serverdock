@@ -131,6 +131,8 @@ type Env struct {
 	Now       func() time.Time                                    // nil: the clock
 	Sleep     func(ctx context.Context, d time.Duration) error    // nil: a timer that stops with ctx
 	Version   string                                              // this program's version
+	// ServiceGID is the service group's id, for reading root's server update files (0: not known).
+	ServiceGID uint32
 }
 
 const (
