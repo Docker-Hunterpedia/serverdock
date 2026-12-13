@@ -36,3 +36,36 @@ func TestRunnerAliveProbe(t *testing.T) {
 		t.Error("a dropped lock: not alive")
 	}
 }
+
+// A read lock from another descriptor never makes a live run read as dead, and it cannot
+// share the file with the runner's write lock.
+func TestRunnerAliveProbeSeesReadLocks(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "run.alive")
+	probe := RunnerAlive(p)
+	runner, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o640)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	wr := unix.Flock_t{Type: unix.F_WRLCK}
+	if err := unix.FcntlFlock(runner.Fd(), unix.F_OFD_SETLK, &wr); err != nil {
+		t.Skip("OFD locks are not available:", err)
+	}
+	stranger, _ := os.Open(p)
+	defer stranger.Close()
+	rd := unix.Flock_t{Type: unix.F_RDLCK}
+	if err := unix.FcntlFlock(stranger.Fd(), unix.F_OFD_SETLK, &rd); err == nil {
+		t.Error("a read lock was granted beside the runner's write lock")
+	}
+	if !probe() {
+		t.Error("a live run read as dead")
+	}
+	// Only a read lock held (no runner): any lock reads as alive.
+	runner.Close()
+	if err := unix.FcntlFlock(stranger.Fd(), unix.F_OFD_SETLK, &rd); err != nil {
+		t.Fatal(err)
+	}
+	if !probe() {
+		t.Error("a read lock was taken for no lock")
+	}
+}

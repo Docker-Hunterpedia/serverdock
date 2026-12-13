@@ -57,8 +57,8 @@ func (d *Deps) SettleInterrupted(ctx context.Context, s Settler, bootID string) 
 		}
 		n++
 		rec := state
-		if strings.HasPrefix(text, TextInterrupted) {
-			rec = "interrupted"
+		if strings.HasPrefix(text, TextInterrupted) || follow {
+			rec = "interrupted" // a follow-only job records the real end
 		}
 		d.record(row.ID, p.Kind, rec, seq)
 		if alert && d.Alert != nil {
@@ -67,8 +67,10 @@ func (d *Deps) SettleInterrupted(ctx context.Context, s Settler, bootID string) 
 		if follow && d.Queue != nil {
 			// ServerDock restarted but the root run goes on: a follow-only job takes it to its end.
 			raw, _ := json.Marshal(Payload{Kind: p.Kind, SeqBefore: seq - 1, BootID: d.CurrentBootID(), RequestedBy: "system", FollowSeq: seq})
-			if _, _, qerr := d.Queue.EnqueueHostUpdate(ctx, raw); qerr != nil {
+			if _, inserted, qerr := d.Queue.EnqueueHostUpdate(ctx, raw); qerr != nil {
 				d.log().Warn("a server update could not be followed after the restart", "err", qerr.Error())
+			} else if !inserted {
+				d.log().Warn("a server update is still going but another server update job is queued, so it is not followed", "job", row.ID)
 			}
 		}
 	}
@@ -90,6 +92,10 @@ func (d *Deps) settleOne(p Payload, bad bool) (state, text string, seq int64, al
 	}
 	h, err := d.Status()
 	if err != nil || h.Run == nil || h.Run.Seq <= p.SeqBefore || h.Run.Kind != p.Kind {
+		if d.RunnerAlive != nil && d.RunnerAlive() {
+			// A root runner is alive but its run is not on file yet: follow the run that comes next.
+			return "failed", TextRestartedMid, p.SeqBefore + 1, false, true
+		}
 		return "failed", "The server did not start the update.", 0, false, false
 	}
 	r := h.Run

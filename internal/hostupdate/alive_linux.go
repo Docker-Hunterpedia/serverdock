@@ -20,7 +20,9 @@ func RunnerAlive(path string) func() bool {
 			return !errors.Is(err, os.ErrNotExist)
 		}
 		defer f.Close()
-		lk := unix.Flock_t{Type: unix.F_RDLCK, Whence: 0}
+		// A write-lock probe reports any lock, read locks included, so nothing but the runner's own lock
+		// is ever mistaken for "not alive" the other way round: a held lock of any kind reads as alive.
+		lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}
 		if err := unix.FcntlFlock(f.Fd(), unix.F_OFD_GETLK, &lk); err != nil {
 			return true
 		}

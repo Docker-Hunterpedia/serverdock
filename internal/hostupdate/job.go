@@ -111,11 +111,19 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 		return err
 	}
 	if p.FollowSeq > 0 {
-		h, serr := d.Status()
-		if serr != nil || h.Run == nil || h.Run.Seq != p.FollowSeq || h.Run.Kind != p.Kind {
-			return d.end(ctx, j, p, 0, failure{text: "The status of the server update is not readable any more."})
+		// The run may not be on file yet (the runner was alive but had not written it): wait for it like pickUp does.
+		start := d.now()
+		for {
+			if h, serr := d.Status(); serr == nil && h.Run != nil && h.Run.Seq == p.FollowSeq && h.Run.Kind == p.Kind {
+				return d.end(ctx, j, p, p.FollowSeq, d.follow(ctx, p, h.Run))
+			}
+			if d.now().Sub(start) >= startWithin {
+				return d.end(ctx, j, p, 0, failure{text: "The status of the server update is not readable any more."})
+			}
+			if err := d.sleep(ctx, pollEvery); err != nil {
+				return d.end(ctx, j, p, 0, err)
+			}
 		}
-		return d.end(ctx, j, p, p.FollowSeq, d.follow(ctx, p, h.Run))
 	}
 	if text := d.Refuse(ctx, p.Kind, j.ID); text != "" {
 		return d.end(ctx, j, p, 0, failure{text: text})

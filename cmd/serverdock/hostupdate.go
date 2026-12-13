@@ -294,7 +294,13 @@ func runHostUpdate(ctx context.Context, e *hostUpdateEnv, kind string) int {
 		return 1
 	}
 	defer unlock()
-	defer holdAlive(e.p(checks.RunAlivePath))() // the service asks whether a runner is alive (it never takes the run lock)
+	// The service asks whether a runner is alive through this lock. Without it nothing has run yet: refuse.
+	dropAlive, aerr := holdAlive(e.p(checks.RunAlivePath), e.UID, e.GID)
+	if aerr != nil {
+		e.say("serverdock host-update %s: the alive lock could not be taken: %v", kind, aerr)
+		return e.refuse(kind, checks.ReasonBusy, ctime)
+	}
+	defer dropAlive()
 
 	now := e.now().UTC()
 	h, err := e.load()

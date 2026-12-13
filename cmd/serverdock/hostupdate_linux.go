@@ -101,20 +101,28 @@ func secureDir(parent, name string, uid, gid int) error {
 	return unix.Fchmod(fd, 0o700)
 }
 
-// holdAlive takes an OFD write lock on path (world-readable, created 0644) and returns the
-// function that drops it. The service only asks F_OFD_GETLK, never taking a lock, so no local
-// user can block a run with it. Best effort: a failure means the panel cannot tell that a
-// runner is alive, and it then assumes it is.
-func holdAlive(path string) func() {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o644)
+// holdAlive takes an OFD write lock on path for the whole run and returns the function that
+// drops it. The file is root:gid 0640 (set on the descriptor every time, even when it already
+// exists), so only root and the service's group can open it. The service only asks
+// F_OFD_GETLK and never takes a lock, so it cannot block a run. Without the lock the panel
+// could not tell a live run from a dead one, so a failure is an error and the run must not start.
+func holdAlive(path string, uid, gid int) (func(), error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o640)
 	if err != nil {
-		return func() {}
+		return nil, err
 	}
-	_ = f.Chmod(0o644)
+	if err := f.Chown(uid, gid); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Chmod(0o640); err != nil {
+		f.Close()
+		return nil, err
+	}
 	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}
 	if err := unix.FcntlFlock(f.Fd(), unix.F_OFD_SETLK, &lk); err != nil {
 		f.Close()
-		return func() {}
+		return nil, err
 	}
-	return func() { f.Close() }
+	return func() { f.Close() }, nil
 }
