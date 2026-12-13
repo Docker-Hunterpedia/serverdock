@@ -38,6 +38,21 @@
 	/** The registries re-enrolling this name will clear: the ones that list it. */
 	const clearing = $derived((registries ?? []).filter((r) => (r.servers ?? []).some((s) => s.toLowerCase() === name.trim().toLowerCase())));
 
+	/** The registries part of the clears sentence ('' while they are being read); shown in the box and said once in the status region. */
+	const clearsText = $derived(
+		registries === undefined
+			? ''
+			: registries === null
+				? 'Could not read the registries, so it is not known which of them list this server. Any that do will be cleared.'
+				: clearing.length > 0
+					? `It also stops using the credentials of ${clearing.length === 1 ? 'this registry' : 'these registries'} until you allow it again under Settings › Registries: ${clearing.map((r) => r.host).join(', ')}.`
+					: 'No registry lists this server, so none is cleared.'
+	);
+	/** Said once, through the dialog's status region, when the registries are known and the box is ticked. */
+	function sayClears() {
+		if (reenroll && clearsText && !added) dlgStatus = `Re-enrolling clears what was recorded about this server. ${clearsText}`;
+	}
+
 	export function open(forName = '', again = false) {
 		name = forName;
 		reenroll = again;
@@ -46,8 +61,14 @@
 		registries = undefined;
 		dlg?.open();
 		runAction<{ registries: Registry[] }>('registries.list', {}).then(
-			(r) => (registries = r.registries),
-			() => (registries = null)
+			(r) => {
+				registries = r.registries;
+				sayClears();
+			},
+			() => {
+				registries = null;
+				sayClears();
+			}
 		);
 	}
 	/** The dialog went away: the token and command are wiped with it. */
@@ -140,21 +161,13 @@
 					<option value="1440">24 hours</option>
 				</select>
 			</div>
-			<label class="chk"><input type="checkbox" id="server-reenroll" bind:checked={reenroll} aria-describedby="server-reenroll-h server-reenroll-clears" /> Re-enroll</label>
+			<label class="chk"><input type="checkbox" id="server-reenroll" bind:checked={reenroll} onchange={sayClears} aria-describedby="server-reenroll-h server-reenroll-clears" /> Re-enroll</label>
 			<p id="server-reenroll-h" class="hint">Only for a server that is already enrolled and lost its key or was rebuilt. Whoever uses the token takes the name over.</p>
 			<div id="server-reenroll-clears" data-testid="reenroll-clears">
 				{#if reenroll}
 					<p class="hint clears">
 						<StatusIcon name="warn" /> Re-enrolling clears what ServerDock recorded about this server: its Docker identity, its app network and its projects’ addresses. They are recorded again when it connects.
-						{#if registries === undefined}
-							Checking which registries it may use…
-						{:else if registries === null}
-							Could not read the registries, so it is not known which of them list this server. Any that do will be cleared.
-						{:else if clearing.length > 0}
-							It also stops using the credentials of {clearing.length === 1 ? 'this registry' : 'these registries'} until you allow it again under Settings › Registries: <strong>{clearing.map((r) => r.host).join(', ')}</strong>.
-						{:else}
-							No registry lists this server, so none is cleared.
-						{/if}
+						{clearsText || 'Checking which registries it may use…'}
 					</p>
 				{/if}
 			</div>

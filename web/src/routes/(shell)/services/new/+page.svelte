@@ -195,7 +195,7 @@
 		envErrors = env?.rows ?? {};
 		summary = msg;
 		links = [
-			...Object.keys(errs).map((k) => ({ id: FIELD_IDS[k], text: `${FIELD_LABELS[k]}: ${errs[k]}` })),
+			...Object.keys(errs).map((k) => ({ id: k === 'server' && existingServer !== undefined ? 'f-server-fixed' : FIELD_IDS[k], text: `${FIELD_LABELS[k]}: ${errs[k]}` })),
 			...(env?.summary ?? []).map((p) => ({ id: p.key === null ? 'nenv-add' : envFieldId('nenv', p.key, p.field === 'form' ? 'value' : p.field), text: p.text }))
 		];
 		// A field inside the closed disclosure must be reachable from the summary: it opens by itself.
@@ -209,7 +209,7 @@
 	/** Typing in a field clears that field's error and aria-invalid (the summary stays until the next submit). */
 	function clearError(e: Event) {
 		const id = (e.target as HTMLElement | null)?.id;
-		const key = Object.keys(FIELD_IDS).find((k) => FIELD_IDS[k] === id);
+		const key = Object.keys(FIELD_IDS).find((k) => FIELD_IDS[k] === id) ?? (id === 'f-server-fixed' ? 'server' : undefined);
 		if (key && key in errors) {
 			const { [key]: _gone, ...rest } = errors;
 			errors = rest;
@@ -336,7 +336,7 @@
 				</div>
 			{:else if existingServer !== undefined}
 				<div>
-					<Field id="f-server-fixed" label="Server" value={existingServer === 'local' ? 'This server' : existingServer} readonly describedby="f-server-fixed-hint" />
+					<Field id="f-server-fixed" label="Server" value={existingServer === 'local' ? 'This server' : existingServer} readonly error={errors.server} describedby="f-server-fixed-hint" />
 					<p id="f-server-fixed-hint" class="hint">The project already runs here, so its new services do too.{serverNote ? ` ${serverNote}` : ''}</p>
 				</div>
 			{/if}

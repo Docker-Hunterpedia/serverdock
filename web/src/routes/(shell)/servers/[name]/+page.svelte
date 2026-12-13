@@ -32,7 +32,7 @@
 	let ctrl: AbortController | undefined;
 	let loadedName = '';
 
-	async function load(announce = false) {
+	async function load(announce = false, quiet = false) {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		const n = name;
@@ -43,16 +43,20 @@
 			services = list?.filter((x) => x.server === (d.kind === 'local' ? 'local' : d.name));
 			notFound = false;
 			loadError = null;
-			status = `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${announce ? ' Updated.' : ''}`;
+			if (!quiet) status = `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${announce ? ' Updated.' : ''}`;
 		} catch (e) {
 			if (c !== ctrl) return;
 			if (e instanceof ApiError && e.status === 404) {
 				notFound = true;
+				status = '';
 				s = undefined;
 				return;
 			}
 			const msg = await loadErrorMessage(e);
-			if (msg !== undefined) loadError = msg;
+			if (msg !== undefined) {
+				loadError = msg;
+				status = '';
+			}
 		}
 	}
 	$effect(() => {
@@ -61,7 +65,7 @@
 		loadedName = n;
 		s = undefined;
 		services = undefined;
-		status = '';
+		status = 'Loading the server…';
 		alert = null;
 		void load();
 	});
@@ -70,6 +74,7 @@
 	const local = $derived(s?.kind === 'local');
 	const label = $derived(local ? 'This server' : (s?.name ?? name));
 	const mark = $derived(s ? statusMark(s.status, !!s.token_expires_at && new Date(s.token_expires_at).getTime() <= Date.now()) : undefined);
+	const shownError = $derived(alert ?? (loadError ? `Status unknown: could not load this server. ${loadError}` : null));
 	const reasons = $derived(s ? reasonLines(label, s) : []);
 	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
 	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
@@ -95,7 +100,7 @@
 		status = `Checking ${n}…`;
 		try {
 			const out = await runAction<SyncResult>('servers.sync', { name: n });
-			await load();
+			await load(false, true);
 			status = syncText(n, out) + (s?.status && s.status !== 'connected' ? ` Status: ${statusMark(s.status).word}.` : '');
 		} catch (err) {
 			await fail(err, `${n} was not checked. Use Check now to try again.`);
@@ -163,7 +168,7 @@
 		<div class="actions">
 			<button type="button" onclick={() => load(true)}>Refresh</button>
 			{#if s && !local}
-				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Checking…' : 'Check now'}</button>{/if}
+				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
 				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
@@ -171,10 +176,9 @@
 		</div>
 	</div>
 
-	<Alerts error={alert} {status} bind:this={alerts} />
+	<Alerts error={shownError} {status} bind:this={alerts} />
 
 	{#if loadError}
-		<Alerts error={`Status unknown: could not load this server. ${loadError}`} />
 		<p><button type="button" onclick={() => load(true)}>Try again</button></p>
 	{:else if !s}
 		<p class="note">Loading the server…</p>

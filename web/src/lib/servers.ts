@@ -30,9 +30,9 @@ export function statusMark(status: string, tokenExpired = false): Mark {
 	return STATUS[status] ?? { symbol: '◌', word: 'Unknown' };
 }
 
-/** Whether a server's status needs the user (the Overview lists these). */
+/** Whether a server's status needs the user (the Overview lists these). Every status that hides its services' own entries is here. */
 export const needsAttention = (r: Pick<ServerRow, 'status' | 'attention' | 'kind'>): boolean =>
-	r.kind !== 'local' && (r.status === 'offline' || r.status === 'too_old' || r.status === 'instance_changed' || (r.status === 'connected' && !!r.attention));
+	r.kind !== 'local' && (['offline', 'too_old', 'instance_changed', 'revoked', 'syncing'].includes(r.status) || (r.status === 'connected' && !!r.attention));
 
 /** What is wrong and what to do about it, one line per reason. The agent's own reason text is added when it sent one. */
 export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attention' | 'last_seen_at'>): string[] {

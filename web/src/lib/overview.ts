@@ -116,7 +116,8 @@ export type AttentionInput = {
 export function attentionEntries(i: AttentionInput): Entry[] {
 	const out: Entry[] = [];
 	// A service on a server that is not connected has one entry for the server, not one per service (its state is not current).
-	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected') for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
+	const listed = new Set((i.servers ?? []).filter(needsAttention).map((x) => x.name));
+	for (const s of i.services ?? []) if (!s.server_status || s.server_status === 'connected' || !listed.has(s.server)) for (const it of attentionOf(s)) out.push({ key: `service:${s.service}:${it.text}`, kind: 'service', symbol: it.symbol, icon: it.icon, text: it.text, service: s });
 	if (i.docker?.changed && i.docker.engine) {
 		out.push({ key: 'docker', kind: 'docker', symbol: '◆', text: `Docker changed from ${i.docker.acknowledged || 'an earlier version'} to ${i.docker.engine} since you last acknowledged it. Check that your services still run as expected.` });
 	}
@@ -142,7 +143,8 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 		if (!needsAttention(sv)) continue;
 		const m = statusMark(sv.status);
 		const why = sv.attention ? `: ${sv.attention}` : sv.status === 'offline' ? ': not connected, so nothing can be deployed or changed on it' : sv.status === 'too_old' ? ': its agent needs an upgrade' : '';
-		out.push({ key: `server:${sv.name}`, kind: 'server', symbol: m.symbol, icon: m.icon, text: `Server ${sv.name} is ${m.word.toLowerCase()}${why}`, href: serverPath(sv.name), hrefText: `Open ${sv.name}` });
+		const text = sv.status === 'revoked' ? `Server ${sv.name} was revoked: its apps keep running unmanaged` : sv.status === 'syncing' ? `Server ${sv.name} is being checked: its services' state is not current` : `Server ${sv.name} is ${m.word.toLowerCase()}${why}`;
+		out.push({ key: `server:${sv.name}`, kind: 'server', symbol: m.symbol, icon: m.icon, text, href: serverPath(sv.name), hrefText: `Open ${sv.name}` });
 	}
 	out.push(...domainEntries(i.domains));
 	const proxy = i.domains?.config_error || i.domains?.boot_error || '';

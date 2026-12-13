@@ -14,7 +14,7 @@
 	let servers: ServerRow[] | undefined = $state();
 	let enabled = $state(true);
 	let loadError: string | null = $state(null);
-	let status = $state('');
+	let status = $state('Loading the servers…');
 	let ctrl: AbortController | undefined;
 	let enroll: ServerEnroll | undefined = $state();
 	let alerts: Alerts | undefined = $state();
@@ -28,11 +28,14 @@
 			servers = out.servers ?? [];
 			enabled = out.enabled;
 			loadError = null;
-			if (announce) status = `Updated. ${servers.length} ${servers.length === 1 ? 'server' : 'servers'}.`;
+			status = announce ? `Updated. ${servers.length} ${servers.length === 1 ? 'server' : 'servers'}.` : '';
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
-			if (msg !== undefined) loadError = msg;
+			if (msg !== undefined) {
+				loadError = msg;
+				status = '';
+			}
 		}
 	}
 	onMount(() => void load());
@@ -64,13 +67,12 @@
 	</div>
 </div>
 
-<Alerts {status} bind:this={alerts} />
+<Alerts error={loadError ? `Status unknown: could not load the servers. ${loadError}` : null} {status} bind:this={alerts} />
 
 {#if loadError}
-	<Alerts error={`Status unknown: could not load the servers. ${loadError}`} />
 	<p><button type="button" onclick={() => load(true)}>Try again</button></p>
 {:else if servers === undefined}
-	<Alerts status="Loading the servers…" />
+	<p class="note">Loading the servers…</p>
 {:else}
 	{#if !enabled}
 		<section class="panel" aria-labelledby="off-title" data-testid="servers-off">

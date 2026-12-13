@@ -11,7 +11,7 @@
 - Check now is reachable and runs with the keyboard; its result is said once in the page's status region and is the honest one (synced, needs attention, refused);
 - the re-enroll dialog names the registries it will clear, and the checkbox is described by that text; focus returns to the trigger after each dialog;
 - the server select and the registry checkboxes are native controls with visible labels; "This server" is checked and disabled;
-- a deploy button on a service whose server is not connected is `aria-disabled` and described by the visible reason;
+- a deploy button on a service whose server is not connected is `aria-disabled` and described by a short span holding only the refusal text (the banner around it has no live role: it is read where it sits, not announced);
 - no request is sent while a page is idle;
 - `/settings/servers` replaces itself with `/servers` and focus is on the new heading.
 

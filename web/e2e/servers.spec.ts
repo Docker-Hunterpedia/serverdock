@@ -202,6 +202,7 @@ test.describe('Servers', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/web-2`);
 		const check = page.getByRole('button', { name: 'Check now' });
+		await expect(check).not.toHaveAttribute('aria-disabled', 'true');
 		await check.focus();
 		await page.keyboard.press('Enter'); // the keyboard path
 		await expect(page.getByRole('alert').filter({ hasText: 'web-2 was not checked' })).toContainText('web-2 is offline');
@@ -214,6 +215,7 @@ test.describe('Servers', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Checked web-2' })).toContainText('connected, its routes are applied and nothing needs attention');
 		await expect(page.getByTestId('server-attention')).toHaveCount(0);
 		await expect(page.getByTestId('server-status')).toContainText('Connected');
+		await expect(check).toHaveText('Check now'); // the label never changes while it runs
 	});
 
 	test('Re-enroll names the registries it will clear', async ({ page, server, admin }) => {
@@ -235,6 +237,8 @@ test.describe('Servers', () => {
 		await expect(dlg.getByLabel('Re-enroll')).toBeChecked();
 		const clears = dlg.getByTestId('reenroll-clears');
 		await expect(clears).toContainText('ghcr.io, reg.example.com');
+		// said once through the dialog's status region when the registries loaded with the box ticked
+		await expect(dlg.getByRole('status')).toContainText('It also stops using the credentials of these registries');
 		await expect(clears).not.toContainText('quay.io');
 		await expect(dlg.getByLabel('Re-enroll')).toHaveAccessibleDescription(/ghcr\.io/);
 		await expectNoAxeViolations(page, 'Re-enroll dialog');
@@ -291,14 +295,25 @@ test.describe('Servers', () => {
 		await expect(page.getByRole('button', { name: 'Check now' })).toHaveCount(0);
 	});
 
-	test('/settings/servers moves to /servers and focus lands on the new heading', async ({ page, server, admin }) => {
+	test('/settings/servers redirects before showing anything; from inside the panel focus lands on the new heading', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
+		// opened directly (a first load): no "moved" page is ever shown
 		await page.goto(`${server.baseURL}/settings/servers`);
 		await expect(page).toHaveURL(`${server.baseURL}/servers`);
+		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeVisible();
+		await expect(page.getByText('Servers moved')).toHaveCount(0);
+		// an old link inside the panel: a route change, so focus goes to the new h1, and Back skips the old address
+		await page.goto(`${server.baseURL}/settings`);
+		await page.evaluate(() => {
+			const a = document.createElement('a');
+			a.href = '/settings/servers';
+			document.body.append(a);
+			a.click();
+		});
+		await expect(page).toHaveURL(`${server.baseURL}/servers`);
 		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeFocused();
-		// the redirect replaced the old entry: Back does not come back to it
 		await page.goBack();
-		await expect(page).not.toHaveURL(/settings\/servers/);
+		await expect(page).toHaveURL(`${server.baseURL}/settings`);
 	});
 
 	test('the sidebar link and the Settings card go to /servers', async ({ page, server, admin }) => {
