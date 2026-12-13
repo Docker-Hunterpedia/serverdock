@@ -334,6 +334,8 @@ test.describe('Servers', () => {
 		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeFocused();
 		await page.goBack();
 		await expect(page).toHaveURL(`${server.baseURL}/settings`);
+		// let the Settings route finish loading, so the test does not end while its chunks are still in flight
+		await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
 	});
 
 	test('the sidebar link and the Settings card go to /servers', async ({ page, server, admin }) => {
