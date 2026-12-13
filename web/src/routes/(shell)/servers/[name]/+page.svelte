@@ -39,11 +39,12 @@
 		try {
 			const [d, list] = await Promise.all([getServer(n, c.signal), listServices(c.signal).catch((e) => (e instanceof DOMException && e.name === 'AbortError' ? Promise.reject(e) : undefined))]);
 			if (c !== ctrl) return;
+			const before = s?.status;
 			s = d;
 			services = list?.filter((x) => x.server === (d.kind === 'local' ? 'local' : d.name));
 			notFound = false;
 			loadError = null;
-			if (!quiet) status = `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${announce ? ' Updated.' : ''}`;
+			if (!quiet) status = `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${announce ? (before === undefined || before === d.status ? ' Updated: no change in its status.' : ` Updated: its status was ${statusMark(before).word}, now ${statusMark(d.status).word}.`) : ''}`;
 		} catch (e) {
 			if (c !== ctrl) return;
 			if (e instanceof ApiError && e.status === 404) {
@@ -118,7 +119,8 @@
 			title: `Upgrade the agent on ${n}?`,
 			lines: [
 				`Upgrades the agent on ${n} to ${s.hub_version ?? 'this server’s version'}. Its connection drops for a few seconds.${edge ? ` On an edge server its sites are unreachable for those seconds.` : ''}`,
-				'The agent checks the signed release itself and puts the old program back if the new one cannot start or cannot reach this server within five minutes.'
+				`Deploys and changes on ${n} wait while the agent downloads and checks the new program, which can take a few minutes. They wait again until it is back and checked.`,
+				'The agent checks the signed release itself and puts the old program back if the new one cannot start or cannot reach this server within five minutes, unless the old version is below the security floor: then it keeps the new one.'
 			],
 			confirm: `Upgrade ${n}`
 		});
@@ -130,9 +132,12 @@
 		alert = null;
 		status = `Asking the agent on ${n} to upgrade…`;
 		try {
-			const out = await withStepUp(() => runAction<{ name: string; from: string; to: string; upgrading_until: string }>('servers.upgrade_agent', { name: n }));
+			const out = await withStepUp(() => runAction<{ name: string; from: string; to: string; upgrading_until: string; accepted: boolean }>('servers.upgrade_agent', { name: n }));
 			await load(false, true);
-			status = `The agent on ${out.name} accepted the upgrade from ${out.from} to ${out.to}. It is upgrading now; this page does not update by itself: use Refresh. The server stays upgrading until it is back and checked, or until ${absolute(out.upgrading_until)}.`;
+			// What is known, in a few words; the details are in "Needs attention".
+			status = out.accepted ? `Upgrade accepted: ${out.from} to ${out.to}. Use Refresh to see how it went.` : `Upgrade sent to ${out.name}, but it did not answer, so the outcome is not known yet. Use Refresh to see how it went.`;
+			await tick();
+			alerts?.focusStatus();
 		} catch (err) {
 			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`);
 		} finally {
@@ -238,7 +243,7 @@
 							{s.agent_version}<span class="sl">this server: {s.hub_version ?? 'unknown'}</span>{#if s.status === 'too_old'}{' '}<strong>Upgrade it.</strong>{/if}
 						{:else}{unknown(s.status === 'pending' ? 'it has not enrolled yet' : offlineWhy)}{/if}
 					</dd>
-					{#if s.caps?.length}<dt>Kind</dt><dd>{agentShape(s.caps)}</dd>{/if}
+					{#if s.caps?.length}<dt>Role</dt><dd>{agentShape(s.caps)}</dd>{/if}
 					{#if s.last_upgrade}<dt>Last upgrade</dt><dd>{lastUpgradeText(s.last_upgrade)}</dd>{/if}
 					<dt>Docker</dt>
 					<dd>{s.docker_version ? s.docker_version : unknown(s.status === 'pending' ? 'it has not enrolled yet' : 'not read from it yet')}</dd>

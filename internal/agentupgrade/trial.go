@@ -41,7 +41,7 @@ func StartTrial(l Layout, own string, log *slog.Logger, h Hooks, window time.Dur
 			}
 			t.over = true
 			t.st.Phase, t.st.At = PhaseHubTimeout, stamp(t.h.now())
-			t.st.Reason = "no hub session within five minutes of the start"
+			t.st.Reason = "no session with ServerDock within five minutes of the start"
 			err := WriteState(t.l, t.st)
 			t.mu.Unlock()
 			if err != nil {

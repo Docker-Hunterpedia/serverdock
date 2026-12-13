@@ -144,11 +144,19 @@ test.describe('Servers', () => {
 		await expect(shown.locator('pre')).toContainText('serverdock servers install --ssh USER@HOST');
 		await expect(shown.locator('pre')).toContainText("--server 'wss://hub.example:7443/agent/connect'");
 		await expect(shown.locator('pre')).not.toContainText('--proxy');
-		await shown.getByRole('checkbox', { name: 'It serves domains (an edge server)' }).check();
+		// The placeholders are named in the hint (A5), and the command can be read as plain words (no "hub").
+		await expect(shown).toContainText('USER@HOST');
+		await expect(shown).toContainText('SHA256:...');
+		await expect(shown.locator('p.hint').first()).not.toContainText(/\bhub\b/i); // the command itself holds the mock's address
+		const edgeBox = shown.getByRole('checkbox', { name: 'It serves domains (an edge server)' });
+		await expect(edgeBox).toHaveAttribute('aria-controls', 'enroll-cmd');
+		await edgeBox.check();
 		await expect(shown.locator('pre')).toContainText('--proxy');
+		await expect(shown.getByRole('status')).toContainText('The command now includes --proxy.');
 		await expectNoAxeViolations(page, 'Servers, SSH command shown');
 		await shown.getByRole('radio', { name: 'On the server itself' }).check();
 		await expect(shown.locator('pre')).toContainText('serverdock agent enroll');
+		await expect(shown).toContainText('start the agent with --proxy as well');
 		await expectNoAxeViolations(page, 'Servers, token shown');
 		// Escape does not throw the one-time command away; it says how to close.
 		await page.keyboard.press('Escape');
@@ -355,34 +363,47 @@ test.describe('Servers', () => {
 		await page.route('**/api/v1/actions/servers.upgrade_agent', (r) => {
 			asked++;
 			upgraded = true;
-			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { name: 'web-2', from: '0.2.0', to: '0.3.0', upgrading_until: later } }) });
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { name: 'web-2', from: '0.2.0', to: '0.3.0', upgrading_until: later, accepted: true } }) });
 		});
 		await mockAction(page, 'services.list', { services: remoteServices });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/web-2`);
 		await expect(page.getByRole('heading', { name: 'web-2', level: 1 })).toBeVisible();
 		const st = page.getByTestId('server-status');
+		await expect(st).toContainText('Role');
 		await expect(st).toContainText('Edge server: serves its own domains');
 		await expect(st).toContainText('Last upgrade');
-		await expect(st).toContainText('rolled back');
+		await expect(st).toContainText('put back to the old version');
+		await expect(st).not.toContainText(/\bhub\b/i);
 		await expect(page.getByTestId('server-attention')).toContainText('was rolled back');
 		await expectNoAxeViolations(page, 'Server, last upgrade');
 		await page.getByRole('button', { name: 'Upgrade agent on web-2' }).click();
 		const dlg = page.getByRole('alertdialog').or(page.getByRole('dialog')).filter({ hasText: 'Upgrade the agent on web-2?' });
 		await expect(dlg).toContainText('its sites are unreachable for those seconds');
+		await expect(dlg).toContainText('Deploys and changes on web-2 wait while the agent downloads');
+		await expect(dlg).toContainText('unless the old version is below the security floor');
+		await expect(dlg).not.toContainText(/\bhub\b/i);
 		await expectNoAxeViolations(page, 'Server, upgrade dialog');
 		await dlg.getByRole('button', { name: 'Cancel' }).click();
 		expect(asked).toBe(0);
 		await expect(page.getByRole('status').filter({ hasText: 'was not upgraded' })).toBeVisible();
 		await page.getByRole('button', { name: 'Upgrade agent on web-2' }).click();
 		await dlg.getByRole('button', { name: 'Upgrade web-2' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'accepted the upgrade from 0.2.0 to 0.3.0' })).toBeVisible();
+		const done = page.getByRole('status').filter({ hasText: 'Upgrade accepted: 0.2.0 to 0.3.0. Use Refresh to see how it went.' });
+		await expect(done).toBeVisible();
 		expect(asked).toBe(1);
+		// Focus goes to the status after the upgrade, so a screen reader hears it (A1).
+		await expect(done).toBeFocused();
+		await expect(page.locator('body')).not.toContainText(/\bhub\b/i);
 		// The state is "Upgrading agent" in words, with what it means; no Upgrade button while it runs.
 		await expect(page.getByRole('heading', { name: /web-2/, level: 1 })).toContainText('Upgrading agent');
 		await expect(page.getByTestId('server-attention')).toContainText('upgrading itself');
+		await expect(page.getByTestId('server-attention')).toContainText('until');
 		await expect(page.getByRole('button', { name: 'Upgrade agent on web-2' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Server, upgrading');
+		// Refresh says what changed, not only "Updated." (A3).
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Updated: no change in its status.' })).toBeVisible();
 	});
 
 	test('Upgrade agent is not offered for a current or an older agent', async ({ page, server, admin }) => {
@@ -392,5 +413,35 @@ test.describe('Servers', () => {
 		await page.goto(`${server.baseURL}/servers/web-2`);
 		await expect(page.getByTestId('server-status')).toContainText('Worker: runs apps, no domains');
 		await expect(page.getByRole('button', { name: /Upgrade agent/ })).toHaveCount(0);
+	});
+
+	test('Upgrade agent: an answer that never came is not called accepted, and a server that does not know its address says so', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.get', detail({ caps: ['deploy/1', 'upgrade/1'], agent_version: '0.2.0', hub_version: '0.3.0' }));
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await mockAction(page, 'servers.upgrade_agent', { name: 'web-2', from: '0.2.0', to: '0.3.0', upgrading_until: later, accepted: false, note: 'The request was sent, but the agent did not answer.' });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		await page.getByRole('button', { name: 'Upgrade agent on web-2' }).click();
+		await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Upgrade web-2' }).click();
+		const msg = page.getByRole('status').filter({ hasText: 'the outcome is not known yet' });
+		await expect(msg).toBeVisible();
+		await expect(msg).not.toContainText('accepted');
+		await expectNoAxeViolations(page, 'Server, upgrade outcome unknown');
+	});
+
+	test('SSH install command: without the address of this server the hint says what to replace', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.list', list);
+		await mockAction(page, 'registries.list', { registries: [] });
+		await mockAction(page, 'servers.add', { name: 'cache-1', token: 'sde_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', expires_at: later, ca_fingerprint: 'sha256:' + 'ab'.repeat(32), command: 'serverdock agent enroll …', reenroll: false, server_url: '' });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers`);
+		await page.getByRole('button', { name: 'Add server…' }).click();
+		const dlg = page.getByRole('dialog', { name: 'Add server' });
+		await dlg.getByLabel('Name').fill('cache-1');
+		await dlg.getByRole('button', { name: 'Make token…' }).click();
+		const shown = page.getByRole('dialog', { name: 'Enroll cache-1' });
+		await expect(shown.locator('pre')).toContainText('HUB_ADDRESS');
+		await expect(shown).toContainText('This server does not know its own address: replace HUB_ADDRESS');
+		await expectNoAxeViolations(page, 'Servers, SSH command without an address');
 	});
 });

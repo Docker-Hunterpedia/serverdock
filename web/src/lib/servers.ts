@@ -37,7 +37,7 @@ export const needsAttention = (r: Pick<ServerRow, 'status' | 'attention' | 'kind
 	r.kind !== 'local' && (['offline', 'too_old', 'instance_changed', 'revoked', 'syncing', 'sync_failed'].includes(r.status) || (r.status === 'connected' && !!r.attention));
 
 /** What is wrong and what to do about it, one line per reason. The agent's own reason text is added when it sent one. */
-export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attention' | 'last_seen_at'>): string[] {
+export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attention' | 'last_seen_at' | 'upgrading_until'>): string[] {
 	const out: string[] = [];
 	switch (r.status) {
 		case 'offline':
@@ -56,7 +56,7 @@ export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attenti
 			out.push(`The last check of ${name} did not finish, so its state is not known. Deploys and changes are refused until a check finishes. Use Check now to try again.`);
 			break;
 		case 'upgrading':
-			out.push(`The agent on ${name} is upgrading itself and is unreachable for a short while. Its apps keep running. Deploys and changes wait until it is back and checked; this page shows how it went.`);
+			out.push(`The agent on ${name} is upgrading itself and is unreachable for a short while. Its apps keep running. Deploys and changes wait until it is back and checked${r.upgrading_until ? `, or until ${absoluteText(r.upgrading_until)}` : ''}. Use Refresh on this page to see how it went.`);
 			break;
 		case 'revoked':
 			out.push(`${name} was revoked: its certificate is refused. Its apps keep running there unmanaged. To manage it again, add it again with a new token.`);
@@ -138,8 +138,14 @@ export const agentShape = (caps?: string[]): string => (caps?.includes('proxy/1'
 export const canUpgrade = (s: Pick<ServerDetail, 'kind' | 'status' | 'caps' | 'agent_version' | 'hub_version'>): boolean =>
 	s.kind !== 'local' && s.status === 'connected' && !!s.caps?.includes('upgrade/1') && !!s.agent_version && !!s.hub_version && s.agent_version !== s.hub_version;
 
-/** The agent's report of its last upgrade, in words (the text is the remote agent's). */
+/** The agent's report of its last upgrade, in words. The phase decides the wording; the reason is the agent's own text. */
 export function lastUpgradeText(u: NonNullable<ServerDetail['last_upgrade']>): string {
-	const w: Record<string, string> = { done: 'done', trial: 'on trial', rolled_back: 'rolled back', hub_timeout: 'found no hub', kept_below_floor_risk: 'kept, no hub seen' };
+	const w: Record<string, string> = {
+		done: 'done',
+		trial: 'trying the new version: it goes back to the old one if it cannot reach this server',
+		rolled_back: 'put back to the old version',
+		hub_timeout: 'did not reach this server in time, so the old version was put back',
+		kept_below_floor_risk: 'kept, but it has not reached this server since'
+	};
 	return `${u.from} to ${u.to}: ${w[u.phase] ?? u.phase}${u.reason ? ` (${u.reason})` : ''}${u.at ? `, ${u.at.slice(0, 16).replace('T', ' ')} UTC` : ''}`;
 }

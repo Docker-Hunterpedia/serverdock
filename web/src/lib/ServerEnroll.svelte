@@ -157,14 +157,14 @@
 				<label class="chk"><input type="radio" name="how" value="here" bind:group={how} /> On the server itself</label>
 			</fieldset>
 			{#if how === 'ssh'}
-				<p class="hint">Run this on a Linux machine that has <code>serverdock</code> (this server works), with your SSH access to {added.name}. Fill in USER@HOST, and the host key fingerprint from your provider's console (or drop <code>--host-key</code> if the host is already in your known_hosts). ServerDock never sees your SSH login: it only prints this command.</p>
-				<label class="chk"><input type="checkbox" bind:checked={edge} /> It serves domains (an edge server)</label>
+				<p class="hint">Run this on a Linux machine that has <code>serverdock</code> (this server works), with your SSH access to {added.name}. Replace <code>USER@HOST</code> and <code>SHA256:...</code>, the host key fingerprint from your provider's console (or drop <code>--host-key</code> if the host is already in your known_hosts).{added.server_url ? '' : ' This server does not know its own address: replace HUB_ADDRESS in the command with the address agents use to reach it.'} ServerDock never sees your SSH login: it only prints this command.</p>
+				<label class="chk"><input type="checkbox" bind:checked={edge} aria-controls="enroll-cmd" onchange={() => (dlgStatus = edge ? 'The command now includes --proxy.' : 'The command no longer includes --proxy.')} /> It serves domains (an edge server)</label>
 			{:else}
-				<p class="hint">Run this on {added.name}, as the user the agent runs as.</p>
+				<p class="hint">Run this on {added.name}, as the user the agent runs as. If it serves domains, start the agent with <code>--proxy</code> as well.</p>
 			{/if}
-			<pre class="cmd"><code>{shown}</code></pre>
+			<pre class="cmd" id="enroll-cmd"><code>{shown}</code></pre>
 			<p><button type="button" onclick={copyCommand}>Copy command</button></p>
-			<p class="hint">{how === 'ssh' ? 'The agent is installed as a service and starts by itself.' : 'Then start the agent with the same --server and --ca-fingerprint.'} Hub CA: <code class="fp">{added.ca_fingerprint}</code></p>
+			<p class="hint">{how === 'ssh' ? 'The agent is installed as a service and starts by itself.' : 'Then start the agent with the same --server and --ca-fingerprint.'} ServerDock’s CA fingerprint: <code class="fp">{added.ca_fingerprint}</code></p>
 		</div>
 		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
 	{:else}

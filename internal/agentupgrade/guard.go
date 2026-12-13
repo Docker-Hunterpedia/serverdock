@@ -45,11 +45,11 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 	case PhaseHubTimeout:
 		below := floorAbove(s.Floor, own)
 		if !below {
-			return rollback(l, s, "the hub did not answer within five minutes of the start", h)
+			return rollback(l, s, "ServerDock did not answer within five minutes of the start", h)
 		}
 		// Kept: the count of failed starts begins again from here.
 		s.Phase, s.At, s.Attempts, s.LastAttemptAt = PhaseKeptBelow, stamp(h.now()), 0, ""
-		s.Reason = "no hub session within five minutes; kept, because the old version " + own + " is below the security floor " + s.Floor
+		s.Reason = "no session with ServerDock within five minutes; kept, because the old version " + own + " is below the security floor " + s.Floor
 		return s, true, WriteState(l, s)
 	}
 	// Only starts that follow each other closely are failures of one program: a start long after the
