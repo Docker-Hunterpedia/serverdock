@@ -737,14 +737,16 @@ type routeRow struct {
 	ip            string
 }
 
+// rows reads this server's routes only: a service of a project on a remote server (plan 0031
+// D6) is served by that server's own proxy and never reaches this server's route list.
 func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	// The container port comes from the active deploy's snapshot (what that
 	// container was built to listen on), falling back to the service's setting.
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT s.id, s.public_port, COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, '')
-		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE s.public_port IS NOT NULL ORDER BY s.public_port`)
+		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE s.public_port IS NOT NULL AND p.server_name IS NULL ORDER BY s.public_port`)
 	if err != nil {
 		return nil, err
 	}

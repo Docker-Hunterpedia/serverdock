@@ -245,13 +245,15 @@ type domainRow struct {
 	routeErr      string
 }
 
+// domainRows reads the app domains of this server's projects only (the panel domain is always
+// this server's); a remote project's domains go to its server's own route list (plan 0031 D6).
 func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT dm.name, dm.cert_source, dm.test_certs, dm.acme_paused, dm.service_id,
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, '')
-		FROM domains dm JOIN services s ON s.id = dm.service_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE dm.kind = 'app' ORDER BY dm.id`)
+		FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE dm.kind = 'app' AND p.server_name IS NULL ORDER BY dm.id`)
 	if err != nil {
 		return nil, err
 	}

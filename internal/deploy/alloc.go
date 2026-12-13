@@ -132,7 +132,8 @@ func (a *Allocator) Allocate(ctx context.Context, deployID int64) (netip.Addr, e
 	for _, ip := range used.Used {
 		hold(ip)
 	}
-	rows, err := a.st.R.QueryContext(ctx, `SELECT ip FROM deploys WHERE ip IS NOT NULL AND id <> ?
+	// This server's addresses only: another server's apps live in another network (plan 0031 D5).
+	rows, err := a.st.R.QueryContext(ctx, `SELECT ip FROM deploys WHERE ip IS NOT NULL AND id <> ? AND server_name IS NULL
 		AND (status IN ('queued', 'running') OR id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL))`, deployID)
 	if err != nil {
 		return netip.Addr{}, err

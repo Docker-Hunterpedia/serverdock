@@ -124,10 +124,11 @@ func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error
 func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*rsvc, error) {
 	q := `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), s.stop_grace_s,
 		COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, '')
-		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id`
+		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE p.server_name IS NULL` // this server's services only (plan 0031 D6): a remote service is settled by its server's sync
 	args := []any{}
 	if only > 0 {
-		q += ` WHERE s.id = ?`
+		q += ` AND s.id = ?`
 		args = append(args, only)
 	}
 	rs, err := rc.cfg.DB.R.QueryContext(ctx, q, args...)

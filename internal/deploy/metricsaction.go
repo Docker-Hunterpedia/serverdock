@@ -101,12 +101,18 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 			project, name, _ := splitRef(in.Service)
 			var id int64
 			var memMB sql.NullInt64
-			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB)
+			var server sql.NullString
+			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb, p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB, &server)
 			if errors.Is(err, sql.ErrNoRows) {
 				return MetricsOut{}, actions.NotFound("no service %s/%s", project, name)
 			}
 			if err != nil {
 				return MetricsOut{}, err
+			}
+			if server.Valid {
+				// Samples come from this server's own Docker only: a remote service has none, and
+				// "no samples" must never read as zero (plan 0031 D6).
+				return MetricsOut{}, actions.Conflict("metrics are not available for servers other than this one yet (%s runs on %s)", project+"/"+name, server.String)
 			}
 			rng := in.Range
 			if rng == "" {
@@ -207,7 +213,7 @@ func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
 			for i, id := range ids {
 				args[i] = id
 			}
-			rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, s.memory_mb FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id IN (`+
+			rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, s.memory_mb FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NULL AND s.id IN (`+
 				strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
 			if err != nil {
 				return TopOut{}, err

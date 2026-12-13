@@ -43,11 +43,16 @@ type keepQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
+// localServicesSQL selects the services of this server's projects: the keep set protects this
+// server's images only (remote servers are not cleaned up in M10b, plan 0031 D6).
+const localServicesSQL = `(SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NULL)`
+
 // keepWindowSQL ranks each service's versions (one image is one version, named by its
 // newest committed deploy) and leaves out the live one and the images already marked
 // removed. The caller keeps rn <= keep_versions.
 const keepWindowSQL = `WITH v AS (SELECT d.service_id, d.image_id, MAX(d.number) AS last FROM deploys d
 		WHERE d.committed_at IS NOT NULL AND d.image_id IS NOT NULL AND d.image_removed_at IS NULL
+		AND d.service_id IN ` + localServicesSQL + `
 		GROUP BY d.service_id, d.image_id),
 	r AS (SELECT v.*, ROW_NUMBER() OVER (PARTITION BY v.service_id ORDER BY v.last DESC) AS rn
 		FROM v JOIN services s ON s.id = v.service_id
@@ -58,7 +63,7 @@ const keepWindowSQL = `WITH v AS (SELECT d.service_id, d.image_id, MAX(d.number)
 func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 	ks := KeepSet{}
 	// Live versions.
-	if err := scanPairs(ctx, q, `SELECT d.image_id, s.id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE d.image_id IS NOT NULL`,
+	if err := scanPairs(ctx, q, `SELECT d.image_id, s.id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE d.image_id IS NOT NULL AND s.id IN `+localServicesSQL,
 		func(id string, svc int64) {
 			w := ks.at(id)
 			w.Live = true
@@ -71,7 +76,7 @@ func keepSet(ctx context.Context, q keepQuerier) (KeepSet, error) {
 	if err := scanPairs(ctx, q, `SELECT img, service_id FROM (
 			SELECT image_id AS img, service_id FROM deploys WHERE status IN ('queued', 'running') AND image_id IS NOT NULL
 			UNION SELECT json_extract(snapshot_json, '$.image_id'), service_id FROM deploys WHERE status IN ('queued', 'running'))
-		WHERE img IS NOT NULL`, func(id string, _ int64) { ks.at(id).InUse = true }); err != nil {
+		WHERE img IS NOT NULL AND service_id IN `+localServicesSQL, func(id string, _ int64) { ks.at(id).InUse = true }); err != nil {
 		return nil, err
 	}
 	// Each service's window of newest versions.
