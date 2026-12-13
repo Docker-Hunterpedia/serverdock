@@ -1,9 +1,15 @@
 package servers
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
 func enrolledFixture(t *testing.T) (*fixture, Enrolled) {
@@ -39,7 +45,7 @@ func TestMigration0020(t *testing.T) {
 
 func TestNextSerialAuthenticatesUntilPromoted(t *testing.T) {
 	f, e := enrolledFixture(t)
-	next, err := f.reg.IssueNext(ctx, "WEB-1", csr(t), "system", "system")
+	next, err := issue(f.reg, "WEB-1", csr(t), "system", "system")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +76,7 @@ func TestNextSerialAuthenticatesUntilPromoted(t *testing.T) {
 
 func TestUnusedNextExpiresAfter7Days(t *testing.T) {
 	f, e := enrolledFixture(t)
-	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	next, _ := issue(f.reg, "web-1", csr(t), "system", "system")
 	f.clk.Add(NextLifetime - time.Minute)
 	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertNext {
 		t.Fatal("next refused before 7 days")
@@ -94,7 +100,7 @@ func TestUnusedNextExpiresAfter7Days(t *testing.T) {
 
 func TestPromoteIsCompareAndSet(t *testing.T) {
 	f, e := enrolledFixture(t)
-	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	next, _ := issue(f.reg, "web-1", csr(t), "system", "system")
 	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", "deadbeef", next.Serial); ok {
 		t.Fatal("promoted against a wrong current serial")
 	}
@@ -111,7 +117,7 @@ func TestPromoteIsCompareAndSet(t *testing.T) {
 
 func TestRevokeAndReenrollClearNext(t *testing.T) {
 	f, e := enrolledFixture(t)
-	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	next, _ := issue(f.reg, "web-1", csr(t), "system", "system")
 	if _, err := f.reg.Revoke(ctx, "web-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +133,7 @@ func TestRevokeAndReenrollClearNext(t *testing.T) {
 	}
 	// Re-enroll clears too.
 	f2, e2 := enrolledFixture(t)
-	n2, _ := f2.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	n2, _ := issue(f2.reg, "web-1", csr(t), "system", "system")
 	_ = f2.reg.NoteTakeover(ctx, "web-1")
 	b, err := f2.reg.Add(ctx, "web-1", 0, true)
 	if err != nil {
@@ -151,15 +157,15 @@ func TestRevokeAndReenrollClearNext(t *testing.T) {
 
 func TestNewNextReplacesUnused(t *testing.T) {
 	f, _ := enrolledFixture(t)
-	first, err := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	first, err := issue(f.reg, "web-1", csr(t), "system", "system")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system"); !errors.Is(err, ErrRenewalPending) {
+	if _, err := issue(f.reg, "web-1", csr(t), "system", "system"); !errors.Is(err, ErrRenewalPending) {
 		t.Fatalf("a second issue within 24 h: %v", err)
 	}
 	f.clk.Add(RenewalGap + time.Minute)
-	second, err := f.reg.IssueNext(ctx, "web-1", csr(t), "admin", "1")
+	second, err := issue(f.reg, "web-1", csr(t), "admin", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,17 +187,17 @@ func TestIssueNextRefusesAnUnenrolledServer(t *testing.T) {
 	if _, err := f.reg.Add(ctx, "web-2", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.reg.IssueNext(ctx, "web-2", csr(t), "system", "system"); !errors.Is(err, ErrNotEnrolled) {
+	if _, err := issue(f.reg, "web-2", csr(t), "system", "system"); !errors.Is(err, ErrNotEnrolled) {
 		t.Fatalf("pending: %v", err)
 	}
-	if _, err := f.reg.IssueNext(ctx, "nope", csr(t), "system", "system"); !errors.Is(err, ErrNotFound) {
+	if _, err := issue(f.reg, "nope", csr(t), "system", "system"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
 	}
 }
 
 func TestOldCertSignalAfterGraceAndPause(t *testing.T) {
 	f, e := enrolledFixture(t)
-	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
+	next, _ := issue(f.reg, "web-1", csr(t), "system", "system")
 	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial); !ok {
 		t.Fatal("promote")
 	}
@@ -207,7 +213,7 @@ func TestOldCertSignalAfterGraceAndPause(t *testing.T) {
 	if row.OldCertSeenAt == "" {
 		t.Fatal("old_cert_seen_at not recorded")
 	}
-	if _, why, _, ok := f.reg.Paused(row); !ok || why == "" {
+	if p, ok := f.reg.Paused(row); !ok || p.Text("web-1") == "" {
 		t.Fatal("renewal not paused after the old-certificate signal")
 	}
 	if found, _ := f.reg.NoteOldCert(ctx, "web-1", "someotherserial"); found {
@@ -215,7 +221,7 @@ func TestOldCertSignalAfterGraceAndPause(t *testing.T) {
 	}
 	f.clk.Add(PauseFor + time.Minute)
 	row, _ = f.reg.Get(ctx, "web-1")
-	if _, _, _, ok := f.reg.Paused(row); ok {
+	if _, ok := f.reg.Paused(row); ok {
 		t.Fatal("still paused after 24 h")
 	}
 }
@@ -233,7 +239,72 @@ func TestAddressChangeIsInformationOnly(t *testing.T) {
 	if row.AddrChangedAt == "" || row.LastAddr != "198.51.100.2" {
 		t.Fatalf("row: %+v", row)
 	}
-	if _, _, _, ok := f.reg.Paused(row); ok {
+	if _, ok := f.reg.Paused(row); ok {
 		t.Fatal("an address change paused renewal")
+	}
+}
+
+// issue is IssueNext followed by the outcome row the caller writes once the agent has the certificate.
+func issue(r *Registry, name string, der []byte, kind, id string) (pki.AgentCert, error) {
+	is, err := r.IssueNext(ctx, name, der, kind, id)
+	if err != nil {
+		return pki.AgentCert{}, err
+	}
+	r.FinishRenew(ctx, name, kind, id, is.Intent, nil)
+	return is.Cert, nil
+}
+
+// servers.renew: admin scope, a refusal is a 409 with the condition's own text, and the view shows
+// days left, the renewal state and the Needs attention entry of an expired certificate.
+func TestServersRenewActionAndView(t *testing.T) {
+	f, _ := enrolledFixture(t)
+	al, err := audit.New(f.st, nil, audit.WithClock(f.clk.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &actEnv{fixture: f, reg: actions.New(al, nil, actions.WithClock(f.clk.Now))}
+	calls := 0
+	Register(e.reg, Deps{Registry: f.reg, Renew: func(_ context.Context, name, _, _ string) (RenewOut, error) {
+		calls++
+		if calls == 1 {
+			return RenewOut{}, &RenewRefusal{Msg: name + " connected 3 minutes ago: wait until it has been connected for 10 minutes"}
+		}
+		return RenewOut{Name: name, Renewed: true}, nil
+	}})
+	if _, err := e.run(actions.TokenActor("t", actions.ScopeWrite), "servers.renew", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
+		t.Fatalf("a write token: %v", err)
+	}
+	_, err = e.run(e.fresh(), "servers.renew", `{"name":"web-1"}`)
+	if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "connected 3 minutes ago") {
+		t.Fatalf("refusal: %v", err)
+	}
+	out, err := e.run(e.fresh(), "servers.renew", `{"name":"WEB-1"}`)
+	if err != nil || !out.(RenewOut).Renewed || out.(RenewOut).Name != "web-1" {
+		t.Fatalf("renew: %+v %v", out, err)
+	}
+	// The view: days left and no attention while the certificate is young; expired later.
+	d := Deps{Registry: f.reg}
+	row, _ := f.reg.Get(ctx, "web-1")
+	var o ServerOut
+	d.fillCert(row, &o)
+	if o.CertDaysLeft == nil || *o.CertDaysLeft < 360 || o.Attention != "" || o.Renewal == nil || o.Renewal.State != "none" {
+		t.Fatalf("young view: days %v attention %q renewal %+v", o.CertDaysLeft, o.Attention, o.Renewal)
+	}
+	f.clk.Add(366 * 24 * time.Hour)
+	o = ServerOut{}
+	d.fillCert(row, &o)
+	if o.CertDaysLeft == nil || *o.CertDaysLeft >= 0 || !strings.Contains(o.Attention, "Certificate expired on") || !strings.Contains(o.Attention, "re-enroll") {
+		t.Fatalf("expired view: %v attention %q", o.CertDaysLeft, o.Attention)
+	}
+	// A takeover signal is named, with the pause.
+	f.clk.Add(-366 * 24 * time.Hour)
+	if err := f.reg.NoteTakeover(ctx, "web-1"); err != nil {
+		t.Fatal(err)
+	}
+	row, _ = f.reg.Get(ctx, "web-1")
+	o = ServerOut{}
+	d.fillCert(row, &o)
+	if o.Renewal.State != "paused" || !strings.Contains(o.Attention, "a second connection for web-1") || !strings.Contains(o.Attention, "revoke web-1 and re-enroll") {
+		t.Fatalf("paused view: %+v attention %q", o.Renewal, o.Attention)
 	}
 }

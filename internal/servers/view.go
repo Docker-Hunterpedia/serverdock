@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -124,14 +126,70 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 				case "rolled_back":
 					o.Attention = "the last agent upgrade to " + u.To + " was rolled back: " + u.Reason
 				case "kept_below_floor_risk":
-					o.Attention = "the agent upgrade to " + u.To + " found no hub session and was kept: " + u.Reason
+					o.Attention = "the agent upgrade to " + u.To + " did not reach this server and was kept: " + u.Reason
 				case "hub_timeout":
-					o.Attention = "the agent upgrade to " + u.To + " found no hub session within five minutes"
+					o.Attention = "the agent upgrade to " + u.To + " did not reach this server within five minutes"
 				}
 			}
 		}
 	}
+	d.fillCert(s, o)
 	return info, nil
+}
+
+// fillCert adds the certificate facts of one enrolled server (plan 0033): days left, the renewal
+// state, and the Needs attention entries for an expired or soon expiring certificate and for a
+// confirmed takeover signal. A pause is named wherever the expiry is.
+func (d Deps) fillCert(s Server, o *ServerOut) {
+	o.RenewedAt, o.AddressChangedAt = s.RenewedAt, s.AddrChangedAt
+	if s.State != StateEnrolled {
+		return
+	}
+	now := d.Registry.now()
+	rn := &RenewalOut{State: "none"}
+	o.Renewal = rn
+	pause, paused := d.Registry.Paused(s)
+	var info RenewalInfo
+	var haveInfo bool
+	if d.Renewal != nil {
+		info, haveInfo = d.Renewal(s.Name)
+	}
+	switch {
+	case paused:
+		rn.State, rn.At, rn.Until, rn.Reason = "paused", stamp(pause.Since), stamp(pause.Until), pause.Text(s.Name)
+	case s.NextIssuedAt != "":
+		rn.State, rn.At = "pending", s.NextIssuedAt
+	case haveInfo && info.Failed != "":
+		rn.State, rn.At, rn.Reason = "failed", stamp(info.At), info.Failed
+	case haveInfo && info.Skipped != "":
+		rn.State, rn.At, rn.Reason = "skipped", stamp(info.At), info.Skipped
+	}
+	if o.Attention == "" && paused {
+		o.Attention = pause.Text(s.Name) + ". If you did not expect this, revoke " + s.Name + " and re-enroll it. Renewal is paused until " + pause.Until.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	t, err := time.Parse(time.RFC3339, s.CertNotAfter)
+	if err != nil {
+		return
+	}
+	left := t.Sub(now)
+	days := int(left / (24 * time.Hour))
+	if left < 0 {
+		days = -int((-left + 24*time.Hour - 1) / (24 * time.Hour))
+	}
+	o.CertDaysLeft = &days
+	if o.Attention != "" {
+		return
+	}
+	switch {
+	case left <= 0:
+		o.Attention = "Certificate expired on " + t.UTC().Format(time.DateOnly) + ": re-enroll it (servers add " + s.Name + " --reenroll and run the enroll command on it, or install again over SSH)"
+	case left <= 30*24*time.Hour && s.NextIssuedAt == "":
+		o.Attention = s.Name + "'s certificate expires on " + t.UTC().Format(time.DateOnly) + " (" + strconv.Itoa(days) + " days) and was not renewed"
+		if rn.Reason != "" {
+			o.Attention += ": " + rn.Reason
+		}
+		o.Attention += ". Use Renew now, or re-enroll it before then"
+	}
 }
 
 func (d Deps) getOut(ctx context.Context, name string) (GetOut, error) {

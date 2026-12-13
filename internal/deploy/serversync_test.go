@@ -40,6 +40,12 @@ type fakeBox struct {
 	failList   error // container_list answers this, when set
 	applies    []agentops.ApplyArgs
 	trusted    bool // cert_status says every asked host has a trusted certificate
+
+	// The renewal ops (plan 0033): the agent's own identity files behind them, an identity_csr that
+	// waits for csrBlock, and an identity_install that fails with installErr.
+	renewer    func() *agent.Renewer
+	csrBlock   chan struct{}
+	installErr error
 }
 
 type fakeCtr struct {
@@ -187,6 +193,37 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			b.mu.Unlock()
 			return agentops.ApplyResult{Applied: true}, nil
 		},
+	}
+	if b.renewer != nil {
+		h[agent.OpIdentityCSR] = func(ctx context.Context, _ json.RawMessage, _ *agent.Out) (any, error) {
+			b.note("identity_csr")
+			if blk := b.csrBlock; blk != nil {
+				select {
+				case <-blk:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			csr, err := b.renewer().NewCSR()
+			if err != nil {
+				return nil, &agent.OpError{Code: agent.CodeInvalid, Msg: err.Error()}
+			}
+			return agent.IdentityCSRResult{CSR: csr}, nil
+		}
+		h[agent.OpIdentityInstall] = func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			b.note("identity_install")
+			var a agent.IdentityInstallArgs
+			if err := agent.DecodeArgs(raw, &a); err != nil {
+				return nil, err
+			}
+			if b.installErr != nil {
+				return nil, &agent.OpError{Code: agent.CodeInvalid, Msg: b.installErr.Error()}
+			}
+			if err := b.renewer().Install(a.Certificate, a.CA); err != nil {
+				return nil, &agent.OpError{Code: agent.CodeInvalid, Msg: err.Error()}
+			}
+			return agent.IdentityInstallResult{OK: true}, nil
+		}
 	}
 	if !b.noInfo {
 		inst := b.instance
@@ -793,7 +830,7 @@ func TestNoGoroutinePerServerBeyondSession(t *testing.T) {
 			continue
 		}
 		switch k {
-		case "database/sql.OpenDB", "testing.(*T).Run", "github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest.New":
+		case "database/sql.OpenDB", "testing.(*T).Run", "github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest.New", "github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest.NewWithClock":
 		default:
 			t.Errorf("a goroutine created by %s (%d) beyond the session machinery", k, n)
 		}

@@ -60,6 +60,19 @@ type Deps struct {
 	Upgrade func(ctx context.Context, name string) (UpgradeOut, error)
 	// Upgrading reports whether a server's agent is upgrading, and until when.
 	Upgrading func(name string) (time.Time, bool)
+	// Renew renews a connected server's certificate now (plan 0033 D1); nil: remote servers are off.
+	// It returns a *RenewRefusal for a condition that does not hold.
+	Renew func(ctx context.Context, name, actorKind, actorID string) (RenewOut, error)
+	// Renewal reports what the last renewal attempt of a server did (memory only); nil: unknown.
+	Renewal func(name string) (RenewalInfo, bool)
+}
+
+// RenewalInfo is the last renewal attempt of a server as the hub remembers it.
+type RenewalInfo struct {
+	At      time.Time
+	Done    bool
+	Failed  string
+	Skipped string
 }
 
 // Errors of Deps.Sync; the action answers each with a 409.
@@ -116,6 +129,21 @@ type ServerOut struct {
 	UpgradingUntil string `json:"upgrading_until,omitempty" doc:"while the agent upgrades itself: until when the hub waits for it"`
 	// LastUpgrade is the agent's last self-upgrade, as it reported it (text from the remote server).
 	LastUpgrade *LastUpgradeOut `json:"last_upgrade,omitempty"`
+	// The certificate (plan 0033): when it was last renewed, how long it has, and what the renewal is
+	// doing. "Renewed" is shown only after the new certificate was promoted.
+	RenewedAt    string      `json:"renewed_at,omitempty" doc:"when the server's certificate was last renewed (after the hub promoted the new one)"`
+	CertDaysLeft *int        `json:"cert_days_left,omitempty" doc:"whole days until the certificate expires, on the hub's clock (negative once it has)"`
+	Renewal      *RenewalOut `json:"renewal,omitempty" doc:"what the certificate renewal is doing"`
+	// AddressChangedAt is information only: the server last reconnected from a new address then.
+	AddressChangedAt string `json:"address_changed_at,omitempty" doc:"when the server last reconnected from a new address (information only; it never pauses a renewal)"`
+}
+
+// RenewalOut is the state of a server's certificate renewal.
+type RenewalOut struct {
+	State  string `json:"state" doc:"none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given)"`
+	At     string `json:"at,omitempty" doc:"when it was issued (pending), or when the signal was seen (paused)"`
+	Until  string `json:"until,omitempty" doc:"paused: when the pause ends"`
+	Reason string `json:"reason,omitempty" doc:"why it is paused, failed or skipped"`
 }
 
 // LastUpgradeOut is the agent's report of its last upgrade.
@@ -371,6 +399,22 @@ func EnrollCommand(serverURL, fingerprint, token string, force bool) string {
 		"rm -f \"$T\"\n"
 }
 
+// RenewRefusal is a renewal that was not started, with the reason for the operator. "Renew now"
+// answers it with a 409. NotDue marks the one that is no refusal at all: the certificate is not
+// within the renewal threshold.
+type RenewRefusal struct {
+	Msg    string
+	NotDue bool
+}
+
+func (e *RenewRefusal) Error() string { return e.Msg }
+
+// RenewOut is the output of servers.renew.
+type RenewOut struct {
+	Name    string `json:"name"`
+	Renewed bool   `json:"renewed" doc:"the new certificate is installed on the server and its session was closed; it reconnects with the new certificate within seconds"`
+}
+
 // UpgradeRefusal is an upgrade of a server's agent that was not started, with the reason for the
 // operator. The action answers it with a 409.
 type UpgradeRefusal struct{ Msg string }
@@ -388,6 +432,37 @@ type UpgradeOut struct {
 }
 
 func registerUpgrade(r *actions.Registry, d Deps) {
+	actions.Register(r, actions.Def[NameIn, RenewOut]{
+		Name: "servers.renew", Summary: "Renew a connected server's certificate now (it is renewed on its own at 120 days before it expires). The server reconnects with the new certificate within seconds. Not for a stolen key: revoke and re-enroll instead.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
+		Target: func(in NameIn) string { return in.Name },
+		Execute: func(ctx context.Context, c actions.Call, in NameIn) (RenewOut, error) {
+			if d.Renew == nil {
+				return RenewOut{}, actions.Unavailable("remote servers are off: start ServerDock with --agent-listen and --agent-san first")
+			}
+			if d.Gate != nil {
+				if err := d.Gate(); err != nil {
+					return RenewOut{}, actions.Conflict("%v", err)
+				}
+			}
+			row, err := d.Registry.Get(ctx, in.Name)
+			if errors.Is(err, ErrNotFound) {
+				return RenewOut{}, actions.NotFound("no server named %q", in.Name)
+			}
+			if err != nil {
+				return RenewOut{}, err
+			}
+			out, err := d.Renew(ctx, row.Name, string(c.Actor.Kind()), c.Actor.ID())
+			var ref *RenewRefusal
+			if errors.As(err, &ref) {
+				return RenewOut{}, actions.Conflict("%s", ref.Msg)
+			}
+			if err != nil {
+				return RenewOut{}, actions.Conflict("the renewal of %s did not finish: %s", row.Name, agent.CleanText(err.Error(), 200))
+			}
+			return out, nil
+		},
+	})
 	actions.Register(r, actions.Def[NameIn, UpgradeOut]{
 		Name: "servers.upgrade_agent", Summary: "Upgrade the agent on a server to this hub's version. Its session drops for a few seconds; on an edge server its sites are unreachable for those seconds.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,

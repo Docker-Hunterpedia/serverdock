@@ -649,14 +649,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Enrolled servers (plan 0028): the registry is always there (servers.list works with
 	// the listener off); certificates and enrollment need the hub CA.
 	serverReg := &servers.Registry{DB: st, Audit: auditLog}
+	// The sync of an enrolled server runs on its session's hello goroutine (plan 0031 D6); the
+	// hooks and the takeover signals are late-bound because they need the runner's locks and the
+	// alert engine.
+	var serverSync atomic.Pointer[deploy.ServerSync]
 	hubOpts := []hub.Option{hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version)}
 	if mgr != nil {
 		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
-		hubOpts = append(hubOpts, hub.WithRegistry(serverReg, mgr))
+		hubOpts = append(hubOpts, hub.WithRegistry(serverReg, mgr), hub.WithSignals(func(sg hub.Signal) {
+			if ss := serverSync.Load(); ss != nil {
+				ss.SignalAlert(sg)
+			}
+		}))
 	}
-	// The sync of an enrolled server runs on its session's hello goroutine (plan 0031 D6); the
-	// hooks are late-bound because the sync needs the runner's locks and the alert engine.
-	var serverSync atomic.Pointer[deploy.ServerSync]
 	// trialDone is closed when no update trial is pending (at once outside a trial): nothing acts
 	// on Docker or on an enrolled server until then. A sync waits for it before it takes a slot.
 	trialDone := make(chan struct{})
@@ -980,9 +985,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
 		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
+	var caPEM func() []byte
+	if mgr != nil {
+		caPEM = mgr.CAPEM
+	}
 	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
 		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
+		Renew: serverReg, Disconnect: h.DisconnectFor, CAPEM: caPEM,
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
@@ -1013,6 +1023,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+	dailyHK.ServerCerts = ss.DailyServerCerts
 	afterAutoUpdate = dailyHK.AfterAutoUpdate
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
@@ -1046,6 +1057,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return servers.SyncResult{}, servers.ErrSyncRunning
 		}
 		return servers.SyncResult{Applied: st.Applied, Reason: st.Reason}, err
+	}, Renewal: func(name string) (servers.RenewalInfo, bool) {
+		r, ok := ss.Renewal(name)
+		return servers.RenewalInfo{At: r.At, Done: r.Done, Failed: r.Failed, Skipped: r.Skipped}, ok
 	}, Sessions: func() []servers.Session {
 		var out []servers.Session
 		for _, i := range h.List() {
@@ -1059,6 +1073,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		serverDeps.CAFingerprint, serverDeps.ServerURL = mgr.CAFingerprint(), agentConnectURL(cfg.AgentSANs, cfg.AgentListen)
 		up := &deploy.AgentUpgrader{Resolver: resolver, HubVersion: version, Disconnect: h.Disconnect}
 		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
+		serverDeps.Renew = ss.RenewNow
 	}
 	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)

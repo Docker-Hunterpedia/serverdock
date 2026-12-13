@@ -1789,6 +1789,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/servers.renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Renew a connected server's certificate now (it is renewed on its own at 120 days before it expires). The server reconnects with the new certificate within seconds. Not for a stolen key: revoke and re-enroll instead. */
+        post: operations["servers.renew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/servers.revoke": {
         parameters: {
             query?: never;
@@ -3038,7 +3055,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -5539,6 +5556,8 @@ export interface components {
             name: string;
         };
         ServersGetOutput: {
+            /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
+            address_changed_at?: string;
             agent_version?: string;
             app_subnet?: string;
             /** @description the services assigned to this server; services.list has their state */
@@ -5550,6 +5569,8 @@ export interface components {
             attention?: string;
             /** @description what the agent can do, as it reported (text from the remote server) */
             caps?: string[];
+            /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
+            cert_days_left?: number | null;
             /** @description when the server's certificate expires; re-enroll before then */
             cert_not_after?: string;
             /** @description the agent's clock minus the hub's, in seconds, as of the last sync */
@@ -5582,6 +5603,19 @@ export interface components {
             projects: number;
             /** @description saved, or why the server's routes are not saved on it (text from the remote server) */
             proxy_state?: string;
+            /** @description what the certificate renewal is doing */
+            renewal?: {
+                /** @description when it was issued (pending), or when the signal was seen (paused) */
+                at?: string;
+                /** @description why it is paused, failed or skipped */
+                reason?: string;
+                /** @description none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given) */
+                state: string;
+                /** @description paused: when the pause ends */
+                until?: string;
+            } | null;
+            /** @description when the server's certificate was last renewed (after the hub promoted the new one) */
+            renewed_at?: string;
             services: number;
             /** @description pending (a token was issued, not used yet), enrolled or revoked */
             state: string;
@@ -5597,11 +5631,15 @@ export interface components {
             /** @description false when the server runs without --agent-listen: no server can enroll or connect */
             enabled: boolean;
             servers: {
+                /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
+                address_changed_at?: string;
                 agent_version?: string;
                 /** @description why the server needs attention, when it does */
                 attention?: string;
                 /** @description what the agent can do, as it reported (text from the remote server) */
                 caps?: string[];
+                /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
+                cert_days_left?: number | null;
                 /** @description when the server's certificate expires; re-enroll before then */
                 cert_not_after?: string;
                 /** @description the agent's clock minus the hub's, in seconds, as of the last sync */
@@ -5631,6 +5669,19 @@ export interface components {
                 } | null;
                 name: string;
                 projects: number;
+                /** @description what the certificate renewal is doing */
+                renewal?: {
+                    /** @description when it was issued (pending), or when the signal was seen (paused) */
+                    at?: string;
+                    /** @description why it is paused, failed or skipped */
+                    reason?: string;
+                    /** @description none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given) */
+                    state: string;
+                    /** @description paused: when the pause ends */
+                    until?: string;
+                } | null;
+                /** @description when the server's certificate was last renewed (after the hub promoted the new one) */
+                renewed_at?: string;
                 services: number;
                 /** @description pending (a token was issued, not used yet), enrolled or revoked */
                 state: string;
@@ -5641,6 +5692,14 @@ export interface components {
                 /** @description while the agent upgrades itself: until when the hub waits for it */
                 upgrading_until?: string;
             }[];
+        };
+        ServersRenewInput: {
+            name: string;
+        };
+        ServersRenewOutput: {
+            name: string;
+            /** @description the new certificate is installed on the server and its session was closed; it reconnects with the new certificate within seconds */
+            renewed: boolean;
         };
         ServersRevokeInput: {
             name: string;
@@ -5666,9 +5725,13 @@ export interface components {
             name: string;
         };
         ServersUpgradeAgentOutput: {
+            /** @description true when the agent said it accepted the upgrade; false when the request was sent and no answer came back, so the outcome is not known yet */
+            accepted: boolean;
             /** @description the agent's version before the upgrade */
             from: string;
             name: string;
+            /** @description set when accepted is false: what is known and what to do */
+            note?: string;
             /** @description the version it was asked to install: this hub's own */
             to: string;
             /** @description until when the server counts as upgrading; it is back sooner, once its new session has been checked */
@@ -21720,6 +21783,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServersListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.renew": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersRenewInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersRenewOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

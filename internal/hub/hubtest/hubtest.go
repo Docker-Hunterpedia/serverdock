@@ -42,10 +42,15 @@ type Env struct {
 }
 
 // New starts the environment; it is closed with the test.
-func New(t testing.TB, opts ...hub.Option) *Env {
+func New(t testing.TB, opts ...hub.Option) *Env { return NewWithClock(t, nil, opts...) }
+
+// NewWithClock is New with the hub CA and the registry on now (nil: the real clock). A test that
+// moves a certificate close to its expiry moves now after the agents have connected: the hub's
+// certificate for the agents is made at the real time, the agents' own at now.
+func NewWithClock(t testing.TB, now func() time.Time, opts ...hub.Option) *Env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	mgr, err := pki.Open(pki.Options{Dir: filepath.Join(t.TempDir(), "pki"), SANs: []string{"127.0.0.1"}})
+	mgr, err := pki.Open(pki.Options{Dir: filepath.Join(t.TempDir(), "pki"), SANs: []string{"127.0.0.1"}, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +58,7 @@ func New(t testing.TB, opts ...hub.Option) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := &servers.Registry{DB: st, Signer: mgr}
+	reg := &servers.Registry{DB: st, Signer: mgr, Now: now}
 	e := &Env{Reg: reg, DB: st, PKI: mgr, FP: mgr.CAFingerprint(), data: map[string]string{}}
 	e.Hub = hub.New(ctx, Quiet, append([]hub.Option{hub.WithRegistry(reg, mgr)}, opts...)...)
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
@@ -177,6 +182,9 @@ func (e *Env) Reconnect(t testing.TB, name string, ops map[string]agent.Handler)
 	t.Cleanup(a.stop)
 	return a
 }
+
+// DataOf is the data directory of the agent enrolled as name ("" for none).
+func (e *Env) DataOf(name string) string { return e.dataOf(name) }
 
 func (e *Env) dataOf(name string) string {
 	e.mu.Lock()

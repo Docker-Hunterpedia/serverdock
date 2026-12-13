@@ -281,11 +281,11 @@ func TestReplacedSerialAfter15MinutesAlerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := e.reg.IssueNext(context.Background(), "web1", csr, "system", "system")
+	is, err := e.reg.IssueNext(context.Background(), "web1", csr, "system", "system")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := e.reg.PromoteCAS(context.Background(), "web1", cur.CertSerial, next.Serial); !ok || err != nil {
+	if ok, err := e.reg.PromoteCAS(context.Background(), "web1", cur.CertSerial, is.Cert.Serial); !ok || err != nil {
 		t.Fatalf("promote: %v %v", ok, err)
 	}
 	status := func() int {
@@ -320,7 +320,7 @@ func TestReplacedSerialAfter15MinutesAlerts(t *testing.T) {
 		t.Fatal("no old-certificate signal")
 	}
 	row, _ := e.reg.Get(context.Background(), "web1")
-	if _, why, _, paused := e.reg.Paused(row); !paused || why == "" {
+	if p, paused := e.reg.Paused(row); !paused || p.Text("web1") == "" {
 		t.Fatal("renewal is not paused after the old-certificate signal")
 	}
 }
@@ -336,14 +336,14 @@ func TestPauseOnlyAfterConfirmedSignal(t *testing.T) {
 		}
 	}
 	row, _ := e.reg.Get(ctx, "web1")
-	if _, _, _, paused := e.reg.Paused(row); paused {
+	if _, paused := e.reg.Paused(row); paused {
 		t.Fatal("address changes paused renewal")
 	}
 	if err := e.reg.NoteTakeover(ctx, "web1"); err != nil {
 		t.Fatal(err)
 	}
 	row, _ = e.reg.Get(ctx, "web1")
-	if _, _, _, paused := e.reg.Paused(row); !paused {
+	if _, paused := e.reg.Paused(row); !paused {
 		t.Fatal("a confirmed concurrent session did not pause renewal")
 	}
 }

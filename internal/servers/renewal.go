@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -170,72 +171,92 @@ func (r *Registry) PromoteCAS(ctx context.Context, name, curSerial, nextSerial s
 	return n == 1, err
 }
 
+// Issued is a certificate IssueNext stored as the next one, with the audit intent row that the
+// caller resolves with FinishRenew once the agent has the certificate (or has not).
+type Issued struct {
+	Cert   pki.AgentCert
+	Intent int64
+}
+
 // IssueNext signs a certificate for the CSR with the server's own name and stores it as the next
 // one, replacing an unused next that is at least RenewalGap old. The intent audit row is written
-// first (a failed write issues nothing), the outcome row after. actor is "system" or the admin's
-// id; kind is the audit actor kind. It returns the certificate for the agent.
-func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, actorKind, actorID string) (pki.AgentCert, error) {
+// first (a failed write issues nothing); the outcome row is the caller's FinishRenew. actorKind
+// and actorID say who asked: "system" or an admin.
+func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, actorKind, actorID string) (Issued, error) {
 	if r.Signer == nil {
-		return pki.AgentCert{}, ErrNoAuthority
+		return Issued{}, ErrNoAuthority
 	}
-	var cert pki.AgentCert
-	var intent int64
-	var stored string
 	// Read first: the row must be enrolled and not within the gap, before a certificate is signed.
 	row, err := r.Get(ctx, name)
 	if err != nil {
-		return cert, err
+		return Issued{}, err
 	}
 	if row.State != StateEnrolled {
-		return cert, ErrNotEnrolled
+		return Issued{}, ErrNotEnrolled
 	}
-	stored = row.Name
+	stored := row.Name
 	if err := r.checkGap(row); err != nil {
-		return cert, err
+		return Issued{}, err
 	}
-	cert, err = r.Signer.SignAgent(csrDER, stored)
+	cert, err := r.Signer.SignAgent(csrDER, stored)
 	if err != nil {
-		return pki.AgentCert{}, err
+		return Issued{}, err
 	}
-	actx := context.WithoutCancel(ctx)
-	e := audit.Entry{ActorKind: actorKind, ActorID: actorID, Action: "servers.renew", Target: stored, Risk: "mutate", Phase: audit.PhaseIntent, Result: audit.ResultPending}
+	out := Issued{Cert: cert}
 	if r.Audit != nil {
 		args, _ := json.Marshal(map[string]string{"serial": cert.Serial, "sha256": cert.SHA256, "not_after": stamp(cert.NotAfter)})
-		e.ArgsJSON = string(args)
-		if intent, err = r.Audit.Append(actx, e); err != nil {
-			return pki.AgentCert{}, errors.New("servers: the audit log could not be written, so no certificate was issued")
+		e := audit.Entry{ActorKind: actorKind, ActorID: actorID, Action: "servers.renew", Target: stored, Risk: "mutate",
+			Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: string(args)}
+		if out.Intent, err = r.Audit.Append(context.WithoutCancel(ctx), e); err != nil {
+			return Issued{}, errors.New("servers: the audit log could not be written, so no certificate was issued")
 		}
 	}
 	err = r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var cur Server
+		var state string
 		var issued sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT state, next_issued_at FROM servers WHERE name = ?`, stored).Scan(&cur.State, &issued); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT state, next_issued_at FROM servers WHERE name = ?`, stored).Scan(&state, &issued); err != nil {
 			return err
 		}
-		if cur.State != StateEnrolled {
+		if state != StateEnrolled {
 			return ErrNotEnrolled
 		}
-		cur.NextIssuedAt = issued.String
-		if err := r.checkGap(cur); err != nil {
+		if err := r.checkGap(Server{NextIssuedAt: issued.String}); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE servers SET next_serial = ?, next_sha256 = ?, next_not_after = ?, next_issued_at = ?, updated_at = ? WHERE name = ?`,
 			cert.Serial, cert.SHA256, stamp(cert.NotAfter), stamp(r.now()), stamp(r.now()), stored)
 		return err
 	})
-	if r.Audit != nil {
-		e.Phase, e.ArgsJSON, e.IntentID, e.Result = audit.PhaseOutcome, "", intent, audit.ResultOK
-		if err != nil {
-			e.Result, e.Error = audit.ResultError, err.Error()
-		}
-		if _, aerr := r.Audit.Append(actx, e); aerr != nil {
-			r.log().Error("a renewal's audit outcome could not be written", "server", stored, "err", aerr)
-		}
-	}
 	if err != nil {
-		return pki.AgentCert{}, err
+		r.FinishRenew(ctx, stored, actorKind, actorID, out.Intent, err)
+		return Issued{}, err
 	}
-	return cert, nil
+	return out, nil
+}
+
+// FinishRenew writes the outcome row of a renewal's intent row: ok when err is nil. A failed
+// write is logged, never returned (the certificate is out whatever the log says).
+func (r *Registry) FinishRenew(ctx context.Context, name, actorKind, actorID string, intent int64, err error) {
+	if r.Audit == nil || intent == 0 {
+		return
+	}
+	e := audit.Entry{ActorKind: actorKind, ActorID: actorID, Action: "servers.renew", Target: name, Risk: "mutate",
+		Phase: audit.PhaseOutcome, IntentID: intent, Result: audit.ResultOK}
+	if err != nil {
+		e.Result, e.Error = audit.ResultError, cleanReason(err)
+	}
+	if _, aerr := r.Audit.Append(context.WithoutCancel(ctx), e); aerr != nil {
+		r.log().Error("a renewal's audit outcome could not be written", "server", name, "err", aerr)
+	}
+}
+
+// cleanReason is an error text that is safe to store: one short line.
+func cleanReason(err error) string {
+	s := strings.Join(strings.Fields(err.Error()), " ")
+	if len(s) > 300 {
+		s = s[:300]
+	}
+	return s
 }
 
 func (r *Registry) log() *slog.Logger {
@@ -284,20 +305,41 @@ func (r *Registry) ExpireNext(ctx context.Context) ([]string, error) {
 	return names, err
 }
 
-// Paused reports whether renewal is paused by a confirmed takeover signal, since when, why, and
-// until when (D4). Only takeover_at and old_cert_seen_at pause; an address change never does.
-func (r *Registry) Paused(s Server) (since time.Time, why string, until time.Time, ok bool) {
-	for _, c := range []struct{ at, why string }{
-		{s.TakeoverAt, "a second connection for this server was live at the same time"},
-		{s.OldCertSeenAt, "a replaced certificate of this server is still trying to connect"},
-	} {
+// Pause is an active pause of renewal: which confirmed signal started it, when, and until when.
+type Pause struct {
+	Kind         string // PauseTakeover or PauseOldCert
+	Since, Until time.Time
+}
+
+// The two confirmed signals.
+const (
+	PauseTakeover = "takeover"
+	PauseOldCert  = "old_cert"
+)
+
+// Text says what happened, for a refusal or a warning: "a second connection for web1 was seen at
+// <time>".
+func (p Pause) Text(name string) string {
+	at := p.Since.UTC().Format("2006-01-02 15:04 UTC")
+	if p.Kind == PauseOldCert {
+		return "a replaced certificate of " + name + " was seen trying to connect at " + at
+	}
+	return "a second connection for " + name + " was seen at " + at
+}
+
+// Paused reports whether renewal is paused by a confirmed takeover signal in the last PauseFor
+// (D4). Only takeover_at and old_cert_seen_at pause; an address change never does.
+func (r *Registry) Paused(s Server) (Pause, bool) {
+	var best Pause
+	ok := false
+	for _, c := range []struct{ at, kind string }{{s.TakeoverAt, PauseTakeover}, {s.OldCertSeenAt, PauseOldCert}} {
 		t, err := time.Parse(time.RFC3339, c.at)
 		if err != nil {
 			continue
 		}
-		if u := t.Add(PauseFor); r.now().Before(u) && (!ok || t.After(since)) {
-			since, why, until, ok = t, c.why, u, true
+		if u := t.Add(PauseFor); r.now().Before(u) && (!ok || t.After(best.Since)) {
+			best, ok = Pause{Kind: c.kind, Since: t, Until: u}, true
 		}
 	}
-	return
+	return best, ok
 }

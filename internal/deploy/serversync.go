@@ -75,6 +75,14 @@ type SyncConfig struct {
 	Resolve func(key string)
 	// QueueOffline queues the server_offline_check job (*jobs.Scheduler.EnqueueServerOfflineCheck).
 	QueueOffline func(ctx context.Context, server string) error
+	// Renew is the registry's renewal side, CAPEM the hub CA's certificate (public) and Disconnect
+	// closes a server's session with a reason (*hub.Hub.DisconnectFor); nil Renew: no renewal
+	// (plan 0033).
+	Renew      RenewRegistry
+	CAPEM      func() []byte
+	Disconnect func(name, reason string) bool
+	// RenewBound bounds one server's renewal (zero: RenewBound, 60 s; tests shorten it).
+	RenewBound time.Duration
 	// Stopping reports that the hub is shutting down: its sessions end then, which is no
 	// disconnect worth a check (nil: never).
 	Stopping func() bool
@@ -113,6 +121,7 @@ type ServerSync struct {
 	mu      sync.Mutex
 	bundles map[string]*serverBundle
 	status  map[string]*SyncStatus
+	renewal map[string]RenewState // the last renewal attempt of each server (plan 0033)
 }
 
 // serverBundle is what a server keeps between syncs and jobs: its routes (route lock, state
@@ -185,6 +194,7 @@ func (ss *ServerSync) Forget(name string) {
 	ss.mu.Lock()
 	delete(ss.bundles, k)
 	delete(ss.status, k)
+	delete(ss.renewal, k)
 	ss.mu.Unlock()
 }
 
@@ -425,6 +435,9 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	if !applied && st.Reason == "" {
 		st.Reason = "the routes could not be applied; nothing was removed or started"
 	}
+	// 6. A renewal that is due, last (plan 0033 D1): it turns the sync's own hold on the gate into
+	// the exclusive one, and closes the session when it renews.
+	ss.renewInSync(ctx, s, lease)
 	// 7. The session is synced.
 	ss.seen(ctx, name)
 	s.MarkSynced()

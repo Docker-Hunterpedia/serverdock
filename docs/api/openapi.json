@@ -513,7 +513,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
                   "type": "string"
                 },
                 "last_at": {
@@ -8555,6 +8555,10 @@
       "ServersGetOutput": {
         "additionalProperties": false,
         "properties": {
+          "address_changed_at": {
+            "description": "when the server last reconnected from a new address (information only; it never pauses a renewal)",
+            "type": "string"
+          },
           "agent_version": {
             "type": "string"
           },
@@ -8588,6 +8592,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "cert_days_left": {
+            "description": "whole days until the certificate expires, on the hub's clock (negative once it has)",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "cert_not_after": {
             "description": "when the server's certificate expires; re-enroll before then",
@@ -8678,6 +8689,39 @@
             "description": "saved, or why the server's routes are not saved on it (text from the remote server)",
             "type": "string"
           },
+          "renewal": {
+            "additionalProperties": false,
+            "description": "what the certificate renewal is doing",
+            "properties": {
+              "at": {
+                "description": "when it was issued (pending), or when the signal was seen (paused)",
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it is paused, failed or skipped",
+                "type": "string"
+              },
+              "state": {
+                "description": "none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given)",
+                "type": "string"
+              },
+              "until": {
+                "description": "paused: when the pause ends",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "renewed_at": {
+            "description": "when the server's certificate was last renewed (after the hub promoted the new one)",
+            "type": "string"
+          },
           "services": {
             "type": "integer"
           },
@@ -8727,6 +8771,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "address_changed_at": {
+                  "description": "when the server last reconnected from a new address (information only; it never pauses a renewal)",
+                  "type": "string"
+                },
                 "agent_version": {
                   "type": "string"
                 },
@@ -8740,6 +8788,13 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "cert_days_left": {
+                  "description": "whole days until the certificate expires, on the hub's clock (negative once it has)",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "cert_not_after": {
                   "description": "when the server's certificate expires; re-enroll before then",
@@ -8823,6 +8878,39 @@
                 "projects": {
                   "type": "integer"
                 },
+                "renewal": {
+                  "additionalProperties": false,
+                  "description": "what the certificate renewal is doing",
+                  "properties": {
+                    "at": {
+                      "description": "when it was issued (pending), or when the signal was seen (paused)",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "why it is paused, failed or skipped",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given)",
+                      "type": "string"
+                    },
+                    "until": {
+                      "description": "paused: when the pause ends",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "renewed_at": {
+                  "description": "when the server's certificate was last renewed (after the hub promoted the new one)",
+                  "type": "string"
+                },
                 "services": {
                   "type": "integer"
                 },
@@ -8861,6 +8949,35 @@
         "required": [
           "servers",
           "enabled"
+        ],
+        "type": "object"
+      },
+      "ServersRenewInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServersRenewOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "renewed": {
+            "description": "the new certificate is installed on the server and its session was closed; it reconnects with the new certificate within seconds",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "renewed"
         ],
         "type": "object"
       },
@@ -39799,6 +39916,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/servers.renew": {
+      "post": {
+        "operationId": "servers.renew",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServersRenewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServersRenewOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Renew a connected server's certificate now (it is renewed on its own at 120 days before it expires). The server reconnects with the new certificate within seconds. Not for a stolen key: revoke and re-enroll instead.",
+        "tags": [
+          "servers"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
