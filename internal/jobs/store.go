@@ -285,9 +285,10 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 		if n.SourceDeployID != 0 {
 			source = n.SourceDeployID
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO deploys(service_id, number, kind, source_deploy_id, snapshot_json, status, actor_kind, actor_id, created_at)
-			VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM deploys WHERE service_id = ?), ?, ?, ?, 'queued', ?, ?, ?)`,
-			n.ServiceID, n.ServiceID, n.Kind, source, string(n.Snapshot), n.Actor.Kind, n.Actor.ID, FormatTime(now))
+		res, err := tx.ExecContext(ctx, `INSERT INTO deploys(service_id, number, kind, source_deploy_id, snapshot_json, status, actor_kind, actor_id, created_at, server_name)
+			VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM deploys WHERE service_id = ?), ?, ?, ?, 'queued', ?, ?, ?,
+			(SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?))`,
+			n.ServiceID, n.ServiceID, n.Kind, source, string(n.Snapshot), n.Actor.Kind, n.Actor.ID, FormatTime(now), n.ServiceID)
 		if err != nil {
 			return err
 		}

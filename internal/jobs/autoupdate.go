@@ -73,9 +73,10 @@ func EnqueueAutoUpdateDeployTx(ctx context.Context, s *Store, tx *sql.Tx, n NewA
 	if err := pruneFinished(ctx, tx, now); err != nil {
 		return out, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
-		VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM deploys WHERE service_id = ?), ?, ?, 'queued', 'system', 'system', ?)`,
-		n.ServiceID, n.ServiceID, KindAutoUpdateDeploy, string(n.Snapshot), FormatTime(now))
+	res, err := tx.ExecContext(ctx, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, server_name)
+		VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM deploys WHERE service_id = ?), ?, ?, 'queued', 'system', 'system', ?,
+		(SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?))`,
+		n.ServiceID, n.ServiceID, KindAutoUpdateDeploy, string(n.Snapshot), FormatTime(now), n.ServiceID)
 	if err != nil {
 		return out, err
 	}

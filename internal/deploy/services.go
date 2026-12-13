@@ -22,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -355,6 +356,7 @@ type ServiceCreateIn struct {
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
+	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server"`
 	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
@@ -369,6 +371,9 @@ type ServiceCreateIn struct {
 // Validate implements actions.Validator. It checks everything that does not
 // need the install's options or the database.
 func (in ServiceCreateIn) Validate() error {
+	if in.Server != "" && !servers.ValidName(in.Server) {
+		return errors.New("server: a server name is 1 to 64 letters, digits, '_', '.' or '-'")
+	}
 	if err := policy.ValidateName(in.Project); err != nil {
 		return fmt.Errorf("project: %w", err)
 	}
@@ -1192,12 +1197,51 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				return actions.Conflict("%v", err)
 			}
 			now := d.stamp()
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO projects(name, created_at) VALUES (?, ?)`, in.Project, now); err != nil {
+			// The server is part of the project choice (plan 0031 D8, R0031-4): a new project
+			// is created on the server named (NULL: this one); an existing project keeps the
+			// server it has, and naming another one is refused. The project is read back after
+			// the INSERT OR IGNORE, so two creates racing on one new name cannot split it.
+			var named any
+			canon := ""
+			if in.Server != "" {
+				var state string
+				err := tx.QueryRowContext(ctx, `SELECT name, state FROM servers WHERE name = ?`, in.Server).Scan(&canon, &state)
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					return actions.InvalidInput("server: no server named %q (see servers.list)", in.Server)
+				case err != nil:
+					return err
+				case state != servers.StateEnrolled:
+					return actions.Conflict("server %s is not enrolled (its state is %s)", canon, state)
+				}
+				named = canon
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.Project, now, named); err != nil {
 				return err
 			}
 			var pid int64
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, in.Project).Scan(&pid); err != nil {
+			var have sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT id, server_name FROM projects WHERE name = ?`, in.Project).Scan(&pid, &have); err != nil {
 				return err
+			}
+			if in.Server != "" && !strings.EqualFold(have.String, canon) {
+				where := "this server"
+				if have.Valid {
+					where = have.String
+				}
+				return actions.Conflict("project %s is on %s; choose %s or another project name", in.Project, where, where)
+			}
+			if have.Valid {
+				// A project on another server runs image services only, with no public port:
+				// the checks hold whether the server was named or came from the project.
+				switch {
+				case in.Git != nil:
+					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
+				case in.PublicPort != nil:
+					return actions.Conflict("public ports are not available on %s: its apps are served on their own domains", have.String)
+				case in.Domain != "":
+					return actions.Conflict("add the domain after the service exists (domains.add): a domain of an app on %s is served by that server", have.String)
+				}
 			}
 			var dup int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM services WHERE project_id = ? AND name = ?`, pid, in.Name).Scan(&dup); err != nil {

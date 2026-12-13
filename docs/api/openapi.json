@@ -9351,6 +9351,10 @@
               "null"
             ]
           },
+          "server": {
+            "description": "the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server",
+            "type": "string"
+          },
           "stop_grace_s": {
             "description": "0 to 300, default 10",
             "type": [

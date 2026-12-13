@@ -5755,6 +5755,8 @@ export interface components {
             project: string;
             /** @description needs a container port; exposes the app on this host port over plain HTTP */
             public_port?: number | null;
+            /** @description the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server */
+            server?: string;
             /** @description 0 to 300, default 10 */
             stop_grace_s?: number | null;
             /** @description blue_green (default) or stop_first */
