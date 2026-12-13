@@ -70,6 +70,9 @@ type Hub struct {
 	// reg and ca enable enrolled servers (WithRegistry); nil keeps Phase 1 behaviour.
 	reg Registry
 	ca  *pki.Manager
+	// signals receives the takeover signals (plan 0033 D4); nil sends none.
+	signals   func(Signal)
+	pingBound time.Duration
 
 	// hooks are called for enrolled sessions that passed the post-attach re-check (plan 0031
 	// D6 item 4); syncSem is the global cap on concurrent syncs (F8).
@@ -133,7 +136,7 @@ func WithMaxSessions(n int) Option { return func(h *Hub) { h.maxSessions = n } }
 func New(ctx context.Context, log *slog.Logger, opts ...Option) *Hub {
 	h := &Hub{
 		ctx: ctx, log: log, sessions: map[string]*Session{}, slots: map[string]int{},
-		maxSessions: DefaultMaxSessions, specFor: agent.SpecFor,
+		maxSessions: DefaultMaxSessions, specFor: agent.SpecFor, pingBound: defaultPingBound,
 
 		syncSem:   make(chan struct{}, MaxConcurrentSyncs),
 		fails:     limits.NewKeyed(AuthFailuresPerMinute, AuthFailureBurst, limits.MaxKeys, nil),
@@ -365,7 +368,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
 		// An enrolled server (plan 0028 D5): its name comes from the certificate, never
 		// from the request, and the registry must hold exactly this certificate.
-		ident, err := h.authCert(r.Context(), r.TLS.PeerCertificates)
+		ident, cr, err := h.authCert(r.Context(), r.TLS.PeerCertificates, ip)
 		switch {
 		case errors.Is(err, ErrRegistryUnavailable):
 			// Not the agent's fault: no count on the limiter, and not a refusal.
@@ -385,7 +388,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.refuse(w, ip, http.StatusUnauthorized, err.Error())
 			return
 		}
-		id, cred = ident.Name, credential{serial: ident.Serial, sha: ident.SHA256}
+		id, cred = ident.Name, cr
 	} else {
 		if h.reg == nil {
 			http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
@@ -450,8 +453,24 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 	old := h.sessions[key(id)]
 	h.sessions[key(id)] = s
 	h.mu.Unlock()
+	// A second live connection for one name (plan 0033 D4). The ping goes to the old session only
+	// when its address differs, and only now that h.mu is released: Get, List, Disconnect and every
+	// other attach go on meanwhile. An answer means two agents hold the name at once; no answer
+	// means the old connection was dead (a NAT rebinding, a reboot), which is information only.
+	concurrent := false
 	if old != nil {
-		h.log.Warn("agent session replaced by a new connection", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		_, renewable := h.reg.(RenewalRegistry)
+		if renewable && id != LocalID && cred.serial != "" && old.cred.serial != "" && old.remote != remote {
+			concurrent = pingAnswered(old, h.pingBound)
+		}
+		switch {
+		case concurrent:
+			h.log.Warn("two live connections for one server; the old one is closed", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		case old.remote != remote:
+			h.log.Info("agent session replaced by a new connection from a new address (the old one did not answer)", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		default:
+			h.log.Warn("agent session replaced by a new connection", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		}
 		old.ys.Close()
 	}
 	// The registry is read again now that the session is visible: a revoke (or a
@@ -474,7 +493,15 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 			ys.Close()
 		}
 	}
+	// A session that authenticated with the next certificate is promoted only now, after the
+	// re-check, and before `hello` starts: an agent that has received `hello` and only then moves
+	// its files knows the hub has already committed the same promotion (plan 0033 D3).
+	if passed && !h.promote(ctx, s) {
+		passed = false
+		ys.Close()
+	}
 	if passed {
+		h.noteConnect(ctx, s, old, concurrent)
 		h.log.Info("agent connected", "agent", id, "remote", remote, "enrolled", cred.serial != "")
 	}
 	// The session context ends when the connection closes (plan 0031 R0031-2, Y2): the

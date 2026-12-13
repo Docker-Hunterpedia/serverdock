@@ -260,6 +260,13 @@ func (f *flakyRegistry) Authenticate(ctx context.Context, name, serial, sha stri
 	return f.Registry.Authenticate(ctx, name, serial, sha)
 }
 
+func (f *flakyRegistry) AuthenticateCert(ctx context.Context, name, serial, sha string) (servers.CertAuth, error) {
+	if f.fail.Load() {
+		return servers.CertAuth{}, errors.New("database is locked")
+	}
+	return f.Registry.AuthenticateCert(ctx, name, serial, sha)
+}
+
 // A registry that cannot be read is not a revocation (systems and code review, round 2):
 // the op fails with ErrRegistryUnavailable and the session stays; a connection gets 503,
 // is not counted against its address, and is not told to re-enroll.

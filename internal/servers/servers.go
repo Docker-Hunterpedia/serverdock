@@ -275,8 +275,8 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 // (serial and fingerprint), and returns the stored spelling of the name. The current
 // certificate and an unexpired next one (plan 0033) are both accepted.
 func (r *Registry) Authenticate(ctx context.Context, name, serial, sha string) (string, bool, error) {
-	stored, kind, err := r.AuthenticateCert(ctx, name, serial, sha)
-	return stored, kind != CertNone, err
+	a, err := r.AuthenticateCert(ctx, name, serial, sha)
+	return a.Name, a.Kind != CertNone, err
 }
 
 // Known reports whether name (in any case) has a row in any state. The shared

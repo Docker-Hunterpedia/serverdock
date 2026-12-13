@@ -332,7 +332,7 @@ func (d Deps) row(_ context.Context, s Server) ServerOut {
 		EnrolledAt: s.EnrolledAt, EnrolledFrom: s.EnrolledFrom, CreatedAt: s.CreatedAt}
 	if d.Sessions != nil {
 		for _, l := range d.Sessions() {
-			if key(l.Name) == key(s.Name) && s.State == StateEnrolled && l.Serial != "" && l.Serial == s.CertSerial {
+			if key(l.Name) == key(s.Name) && s.State == StateEnrolled && s.OwnsSerial(l.Serial) {
 				o.Connected, o.ConnectedSince, o.AgentVersion, o.seq, o.synced = true, stamp(l.Since), l.AgentVersion, l.Seq, l.Synced
 			}
 		}

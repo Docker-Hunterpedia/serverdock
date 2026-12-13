@@ -55,7 +55,13 @@ type Registry interface {
 
 // credential is how a remote session authenticated: a certificate (serial and
 // fingerprint); zero for the local agent and in-process test sessions.
-type credential struct{ serial, sha string }
+type credential struct {
+	serial, sha string
+	// next: the session authenticated with an issued next certificate (plan 0033); current is the
+	// serial the registry held then, which the promotion compares against.
+	next    bool
+	current string
+}
 
 // key is the session and slot map key: names are one server in any case.
 func key(id string) string { return strings.ToLower(id) }
@@ -76,23 +82,40 @@ func (h *Hub) refuse(w http.ResponseWriter, ip string, code int, msg string) {
 	http.Error(w, msg, code)
 }
 
-func (h *Hub) authCert(ctx context.Context, chain []*x509.Certificate) (pki.AgentIdentity, error) {
+func (h *Hub) authCert(ctx context.Context, chain []*x509.Certificate, ip string) (pki.AgentIdentity, credential, error) {
 	if h.reg == nil || h.ca == nil {
-		return pki.AgentIdentity{}, errors.New("this hub does not accept server certificates")
+		return pki.AgentIdentity{}, credential{}, errors.New("this hub does not accept server certificates")
 	}
 	ident, err := h.ca.VerifyAgent(chain)
 	if err != nil {
-		return pki.AgentIdentity{}, err
+		return pki.AgentIdentity{}, credential{}, err
+	}
+	cr := credential{serial: ident.Serial, sha: ident.SHA256}
+	if rr, ok := h.reg.(RenewalRegistry); ok {
+		a, err := rr.AuthenticateCert(ctx, ident.Name, ident.Serial, ident.SHA256)
+		if err != nil {
+			return pki.AgentIdentity{}, credential{}, ErrRegistryUnavailable
+		}
+		if a.Kind == servers.CertNone {
+			// A replaced certificate presented long after its promotion points to a copied key.
+			if found, _ := rr.NoteOldCert(ctx, ident.Name, ident.Serial); found {
+				h.signal(Signal{Kind: SignalOldCert, Server: ident.Name, From: ip})
+			}
+			return pki.AgentIdentity{}, credential{}, errNotRegistered
+		}
+		ident.Name = a.Name
+		cr.next, cr.current = a.Kind == servers.CertNext, a.Current
+		return ident, cr, nil
 	}
 	stored, ok, err := h.reg.Authenticate(ctx, ident.Name, ident.Serial, ident.SHA256)
 	if err != nil {
-		return pki.AgentIdentity{}, ErrRegistryUnavailable
+		return pki.AgentIdentity{}, credential{}, ErrRegistryUnavailable
 	}
 	if !ok {
-		return pki.AgentIdentity{}, errNotRegistered
+		return pki.AgentIdentity{}, credential{}, errNotRegistered
 	}
 	ident.Name = stored
-	return ident, nil
+	return ident, cr, nil
 }
 
 // stillValid re-reads the registry for a remote session.
@@ -113,7 +136,11 @@ func (h *Hub) stillValid(ctx context.Context, s *Session) error {
 
 // Disconnect closes the session of name (any case), if there is one. It reports
 // whether one was closed. The local agent is never disconnected here.
-func (h *Hub) Disconnect(name string) bool {
+func (h *Hub) Disconnect(name string) bool { return h.DisconnectFor(name, "the registry") }
+
+// DisconnectFor is Disconnect with the reason for the log line ("renewed": a renewal replaced the
+// session; it is shown as disconnected, never as revoked).
+func (h *Hub) DisconnectFor(name, reason string) bool {
 	if reservedID(name) {
 		return false
 	}
@@ -121,7 +148,7 @@ func (h *Hub) Disconnect(name string) bool {
 	s, ok := h.sessions[key(name)]
 	h.mu.Unlock()
 	if ok {
-		h.log.Info("agent session closed by the registry", "agent", s.ID)
+		h.log.Info("agent session closed", "agent", s.ID, "reason", reason)
 		s.ys.Close()
 	}
 	return ok

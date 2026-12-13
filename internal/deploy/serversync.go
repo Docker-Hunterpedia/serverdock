@@ -285,7 +285,7 @@ func (ss *ServerSync) CheckNow(ctx context.Context, name string) (SyncStatus, er
 		return SyncStatus{}, err
 	}
 	s, ok := ss.cfg.Resolver.cfg.Hub.Get(row.Name)
-	if row.State != servers.StateEnrolled || !ok || s.Serial() == "" || s.Serial() != row.CertSerial {
+	if row.State != servers.StateEnrolled || !ok || !row.OwnsSerial(s.Serial()) {
 		return SyncStatus{}, serr(row.Name, ErrServerOffline)
 	}
 	if ss.cfg.Slot != nil {
@@ -478,7 +478,7 @@ func (ss *ServerSync) RunOfflineCheck(ctx context.Context, j jobs.Job) error {
 	if row.State != servers.StateEnrolled {
 		return nil
 	}
-	if s, ok := ss.cfg.Resolver.cfg.Hub.Get(row.Name); ok && s.Serial() == row.CertSerial {
+	if s, ok := ss.cfg.Resolver.cfg.Hub.Get(row.Name); ok && row.OwnsSerial(s.Serial()) {
 		return nil // it came back
 	}
 	// An agent that flapped: the row that fired was queued by an earlier disconnect. Within the

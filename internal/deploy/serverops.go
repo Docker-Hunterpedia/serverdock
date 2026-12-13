@@ -315,7 +315,7 @@ func (r *Resolver) session(ctx context.Context, srv Server) (servers.Server, *hu
 		return row, nil, serr(row.Name, ErrServerRevoked)
 	}
 	s, ok := r.cfg.Hub.Get(row.Name)
-	if !ok || s.Serial() == "" || s.Serial() != row.CertSerial {
+	if !ok || !row.OwnsSerial(s.Serial()) {
 		return row, nil, serr(row.Name, ErrServerOffline)
 	}
 	return row, s, nil

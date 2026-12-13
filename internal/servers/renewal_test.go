@@ -43,11 +43,11 @@ func TestNextSerialAuthenticatesUntilPromoted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNext {
-		t.Fatalf("next kind %d", k)
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertNext {
+		t.Fatalf("next kind %d", a.Kind)
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); k != CertCurrent {
-		t.Fatalf("current kind %d", k)
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); a.Kind != CertCurrent {
+		t.Fatalf("current kind %d", a.Kind)
 	}
 	if _, ok, _ := f.reg.Authenticate(ctx, "web-1", next.Serial, "sha256:00"); ok {
 		t.Fatal("next with a wrong fingerprint")
@@ -56,11 +56,11 @@ func TestNextSerialAuthenticatesUntilPromoted(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("promote: %v %v", ok, err)
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertCurrent {
-		t.Fatalf("after promotion the next is %d", k)
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertCurrent {
+		t.Fatalf("after promotion the next is %d", a.Kind)
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); k != CertNone {
-		t.Fatalf("the replaced certificate still authenticates (%d)", k)
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); a.Kind != CertNone {
+		t.Fatalf("the replaced certificate still authenticates (%d)", a.Kind)
 	}
 	row, _ := f.reg.Get(ctx, "web-1")
 	if row.ReplacedSerial != e.Cert.Serial || row.RenewedAt == "" || row.NextSerial != "" || row.CertSerial != next.Serial {
@@ -72,14 +72,14 @@ func TestUnusedNextExpiresAfter7Days(t *testing.T) {
 	f, e := enrolledFixture(t)
 	next, _ := f.reg.IssueNext(ctx, "web-1", csr(t), "system", "system")
 	f.clk.Add(NextLifetime - time.Minute)
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNext {
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertNext {
 		t.Fatal("next refused before 7 days")
 	}
 	f.clk.Add(2 * time.Minute)
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNone {
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertNone {
 		t.Fatal("next accepted after 7 days")
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); k != CertCurrent {
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256); a.Kind != CertCurrent {
 		t.Fatal("the current certificate stopped working")
 	}
 	names, err := f.reg.ExpireNext(ctx)
@@ -115,7 +115,7 @@ func TestRevokeAndReenrollClearNext(t *testing.T) {
 	if _, err := f.reg.Revoke(ctx, "web-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); k != CertNone {
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertNone {
 		t.Fatal("next works after revoke")
 	}
 	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", e.Cert.Serial, next.Serial); ok {
@@ -137,10 +137,10 @@ func TestRevokeAndReenrollClearNext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, k, _ := f2.reg.AuthenticateCert(ctx, "web-1", n2.Serial, n2.SHA256); k != CertNone {
+	if a, _ := f2.reg.AuthenticateCert(ctx, "web-1", n2.Serial, n2.SHA256); a.Kind != CertNone {
 		t.Fatal("next works after re-enroll")
 	}
-	if _, k, _ := f2.reg.AuthenticateCert(ctx, "web-1", e2.Cert.Serial, e2.Cert.SHA256); k != CertNone {
+	if a, _ := f2.reg.AuthenticateCert(ctx, "web-1", e2.Cert.Serial, e2.Cert.SHA256); a.Kind != CertNone {
 		t.Fatal("old certificate works after re-enroll")
 	}
 	row, _ = f2.reg.Get(ctx, "web-1")
@@ -163,10 +163,10 @@ func TestNewNextReplacesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", first.Serial, first.SHA256); k != CertNone {
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", first.Serial, first.SHA256); a.Kind != CertNone {
 		t.Fatal("the replaced next still works")
 	}
-	if _, k, _ := f.reg.AuthenticateCert(ctx, "web-1", second.Serial, second.SHA256); k != CertNext {
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", second.Serial, second.SHA256); a.Kind != CertNext {
 		t.Fatal("the new next does not work")
 	}
 	// The audit rows name the serial, never a key.

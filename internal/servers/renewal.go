@@ -45,28 +45,41 @@ const (
 	CertNext                    // an issued, unexpired next certificate
 )
 
+// CertAuth is what AuthenticateCert found.
+type CertAuth struct {
+	Name    string // the stored spelling
+	Kind    CertKind
+	Current string // the row's current serial (what a promotion compares against)
+}
+
 // AuthenticateCert is Authenticate that also says which certificate matched: the current one, or
 // an issued next one that is younger than NextLifetime (an expired next is refused).
-func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha string) (string, CertKind, error) {
+func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha string) (CertAuth, error) {
 	var stored, cur, curSHA string
 	var nextSerial, nextSHA, nextIssued sql.NullString
 	err := r.DB.R.QueryRowContext(ctx, `SELECT name, cert_serial, cert_sha256, next_serial, next_sha256, next_issued_at FROM servers WHERE name = ? AND state = 'enrolled'`,
 		name).Scan(&stored, &cur, &curSHA, &nextSerial, &nextSHA, &nextIssued)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", CertNone, nil
+		return CertAuth{}, nil
 	}
 	if err != nil {
-		return "", CertNone, err
+		return CertAuth{}, err
 	}
 	if cur == serial && curSHA == sha {
-		return stored, CertCurrent, nil
+		return CertAuth{Name: stored, Kind: CertCurrent, Current: cur}, nil
 	}
 	if nextSerial.Valid && nextSerial.String == serial && nextSHA.String == sha {
 		if t, perr := time.Parse(time.RFC3339, nextIssued.String); perr == nil && r.now().Before(t.Add(NextLifetime)) {
-			return stored, CertNext, nil
+			return CertAuth{Name: stored, Kind: CertNext, Current: cur}, nil
 		}
 	}
-	return "", CertNone, nil
+	return CertAuth{}, nil
+}
+
+// OwnsSerial reports whether serial is the server's current serial or its issued next one: the
+// session of either is the server's session (plan 0033 D3).
+func (s Server) OwnsSerial(serial string) bool {
+	return serial != "" && (serial == s.CertSerial || serial == s.NextSerial)
 }
 
 // NoteOldCert records that the replaced certificate of name was presented again, when that is a
