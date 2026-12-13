@@ -95,7 +95,10 @@ type Upgrader struct {
 	GOOS   string
 	GOARCH string
 	Keys   func() (*release.KeySet, error)
-	Hooks  Hooks
+	// RootKeys is the root-owned key directory (RootTrusts): the release's signing key must be in it
+	// and not retired, whoever embedded what.
+	RootKeys string
+	Hooks    Hooks
 	// SelfCheck runs the new program's self-check and returns the version it reports.
 	SelfCheck func(ctx context.Context, path string) (string, error)
 	// FreeBytes returns the free space of the directory.
@@ -138,6 +141,16 @@ func (u *Upgrader) Upgrade(ctx context.Context, req Request) (Result, error) {
 	u.running = true
 	u.mu.Unlock()
 	defer func() { u.mu.Lock(); u.running = false; u.mu.Unlock() }()
+	// And no other process (the op and a manual upgrade) at the same time.
+	unlock, err := u.Layout.lock()
+	if err != nil {
+		var ref *Refusal
+		if errors.As(err, &ref) {
+			return Result{}, err
+		}
+		return Result{}, refuse("the upgrade lock could not be taken: %v", err)
+	}
+	defer unlock()
 
 	// A trial that is running: the same version is already accepted; anything else waits.
 	if st, ok, err := ReadState(u.Layout); err == nil && ok && (st.Phase == PhaseTrial || st.Phase == PhaseHubTimeout) && (st.To == u.Version || st.From == u.Version) {
@@ -182,15 +195,19 @@ func (u *Upgrader) Upgrade(ctx context.Context, req Request) (Result, error) {
 		return Result{}, refuse("the release signature could not be read: %v", err)
 	}
 	var m *release.Manifest
+	var keyID string
 	var bf release.File
 	var found bool
 	if u.Edge {
-		m, _, err = release.Check(mb, sb, keys)
+		m, keyID, err = release.Check(mb, sb, keys)
 	} else {
-		m, _, err = release.CheckAgent(mb, sb, keys)
+		m, keyID, err = release.CheckAgent(mb, sb, keys)
 	}
 	if err != nil {
 		return Result{}, refuse("the release could not be verified, so nothing was installed: %v", err)
+	}
+	if err := RootTrusts(u.RootKeys, keyID); err != nil {
+		return Result{}, refuse("%v; nothing was installed", err)
 	}
 	if u.Edge {
 		bf, found = m.FindBinary(u.goos(), u.goarch())

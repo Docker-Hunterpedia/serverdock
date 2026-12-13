@@ -64,14 +64,17 @@ func (t *Trial) Hello() {
 	if t.over {
 		return
 	}
-	t.over = true
-	if t.tm != nil {
-		t.tm.Stop()
-	}
-	t.st.Phase, t.st.At, t.st.Reason = PhaseDone, stamp(t.h.now()), ""
-	if err := WriteState(t.l, t.st); err != nil {
+	done := t.st
+	done.Phase, done.At, done.Reason = PhaseDone, stamp(t.h.now()), ""
+	if err := WriteState(t.l, done); err != nil {
+		// Not over: the timer still runs and the next hello tries again.
 		t.log.Warn("upgrade: could not record that the upgrade is done", "err", err)
 		return
+	}
+	t.over = true
+	t.st = done
+	if t.tm != nil {
+		t.tm.Stop()
 	}
 	_ = os.Remove(t.l.Prev())
 	_ = os.Remove(t.l.Data + "/" + ProxyStatePrev)

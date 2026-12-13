@@ -16,31 +16,37 @@ import (
 
 // The phases of upgrade.json.
 const (
-	PhaseTrial        = "trial"                 // swapped; the new program has not yet spoken to the hub
-	PhaseDone         = "done"                  // hello succeeded on an enrolled session
-	PhaseHubTimeout   = "hub_timeout"           // five minutes without such a session
-	PhaseRolledBack   = "rolled_back"           // the guard put the old program back
-	PhaseKeptBelow    = "kept_below_floor_risk" // timed out, but the old version is below the security floor
-	StateFile         = "upgrade.json"
-	ProxyStateFile    = "proxy-state.json"
-	ProxyStatePrev    = "proxy-state.prev.json"
-	TrialWindow       = 5 * time.Minute
-	ExitHubTimeout    = 75 // the new program's exit when no hub session came in the trial
-	MaxAttempts       = 3  // failed starts before the guard rolls back, at the fourth start
+	PhaseTrial      = "trial"                 // swapped; the new program has not yet spoken to the hub
+	PhaseDone       = "done"                  // hello succeeded on an enrolled session
+	PhaseHubTimeout = "hub_timeout"           // five minutes without such a session
+	PhaseRolledBack = "rolled_back"           // the guard put the old program back
+	PhaseKeptBelow  = "kept_below_floor_risk" // timed out, but the old version is below the security floor
+	StateFile       = "upgrade.json"
+	ProxyStateFile  = "proxy-state.json"
+	ProxyStatePrev  = "proxy-state.prev.json"
+	TrialWindow     = 5 * time.Minute
+	ExitHubTimeout  = 75 // the new program's exit when no hub session came in the trial
+	MaxAttempts     = 3  // failed starts before the guard rolls back, at the fourth start
+	// CountWindow: a start counts as a failed attempt only when it comes within this long of the
+	// previous counted one. A healthy program that is restarted now and then never adds up to a rollback.
+	CountWindow       = 10 * time.Minute
 	maxStateFileBytes = 4 << 10
 )
 
 // State is DATA/upgrade.json. The guard acts only on a file whose From is its own version, and the
 // new program only on one whose To is its own.
 type State struct {
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Floor     string `json:"floor"` // the verified manifest's floor of the release being installed
-	Phase     string `json:"phase"`
-	Attempts  int    `json:"attempts"`
-	StartedAt string `json:"started_at"`
-	Reason    string `json:"reason,omitempty"`
-	At        string `json:"at,omitempty"` // when the phase last changed
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Floor    string `json:"floor"` // the verified manifest's floor of the release being installed
+	Phase    string `json:"phase"`
+	Attempts int    `json:"attempts"`
+	// LastAttemptAt is when the guard last counted a start; the count restarts from zero when the next
+	// start comes more than CountWindow later.
+	LastAttemptAt string `json:"last_attempt_at,omitempty"`
+	StartedAt     string `json:"started_at"`
+	Reason        string `json:"reason,omitempty"`
+	At            string `json:"at,omitempty"` // when the phase last changed
 }
 
 // Layout says where the files are. Binary is the program's path (in DATA/bin), Data the data

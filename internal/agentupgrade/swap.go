@@ -9,7 +9,7 @@ import (
 )
 
 // Hooks are test seams. Step is called after each of the swap's steps with its number (1 to 5);
-// a non-nil error stops the swap there, as a kill would.
+// a non-nil error stops the swap there, as a kill would (the rollback's steps are 11 and 12).
 type Hooks struct {
 	Step func(n int) error
 	Now  func() time.Time
@@ -51,25 +51,27 @@ func Swap(l Layout, from, to, floor string, h Hooks) error {
 	}
 	now := h.now()
 	if err := WriteState(l, State{From: from, To: to, Floor: floor, Phase: PhaseTrial, StartedAt: stamp(now), At: stamp(now)}); err != nil {
-		return fmt.Errorf("writing upgrade.json: %w", err)
+		return abortSwap(l, from, to, floor, h, fmt.Errorf("writing upgrade.json: %w", err))
 	}
 	if err := h.step(2); err != nil {
 		return err
 	}
+	// From here to the rename a real error (not a kill) undoes what was done: the old program keeps
+	// running, and a stale trial would otherwise refuse every later upgrade.
 	if err := makePrev(l, h); err != nil {
-		return fmt.Errorf("keeping the old program: %w", err)
+		return abortSwap(l, from, to, floor, h, fmt.Errorf("keeping the old program: %w", err))
 	}
 	if err := h.step(3); err != nil {
 		return err
 	}
 	if err := copyProxyState(l); err != nil {
-		return fmt.Errorf("keeping the proxy state: %w", err)
+		return abortSwap(l, from, to, floor, h, fmt.Errorf("keeping the proxy state: %w", err))
 	}
 	if err := h.step(4); err != nil {
 		return err
 	}
 	if err := os.Rename(l.New(), l.Binary); err != nil {
-		return fmt.Errorf("putting the new program in place: %w", err)
+		return abortSwap(l, from, to, floor, h, fmt.Errorf("putting the new program in place: %w", err))
 	}
 	if err := syncDir(parent(l.Binary)); err != nil {
 		return err

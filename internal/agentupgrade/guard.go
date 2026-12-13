@@ -1,9 +1,9 @@
 package agentupgrade
 
 import (
-	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
@@ -12,8 +12,8 @@ import (
 // exists. It acts only on an upgrade.json whose From is own, and it never fails the start (the
 // unit's ExecStartPre has a "-"): a guard that cannot decide leaves things as they are.
 //
-//   - phase trial or kept_below_floor_risk: it counts the start; at the fourth start (three failed
-//     attempts recorded) it rolls back;
+//   - phase trial or kept_below_floor_risk: it counts the start (only starts within CountWindow of the
+//     last counted one); at the fourth start (three failed attempts recorded) it rolls back;
 //   - phase hub_timeout: it rolls back when the verified floor is not above own's version, and
 //     otherwise keeps the new program and records kept_below_floor_risk (crashes still roll back).
 //
@@ -24,9 +24,7 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 	if err != nil || !ok || s.From != own {
 		return State{}, false, err
 	}
-	switch s.Phase {
-	case PhaseTrial, PhaseHubTimeout, PhaseKeptBelow:
-	default:
+	if !isLive(s.Phase) {
 		return s, false, nil
 	}
 	pst, perr := os.Stat(l.Prev())
@@ -36,8 +34,10 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 	}
 	if cerr == nil && os.SameFile(pst, cst) {
 		// The swap was cut off before the rename: the old program is still the program.
-		_ = os.Remove(l.Prev())
-		_ = os.Remove(l.New())
+		if err := restoreProxyState(l); err != nil {
+			return s, false, err
+		}
+		removeLeftovers(l)
 		s.Phase, s.Reason, s.At = PhaseRolledBack, "the swap did not finish; the old program was never replaced", stamp(h.now())
 		return s, true, WriteState(l, s)
 	}
@@ -47,9 +47,18 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 		if !below {
 			return rollback(l, s, "the hub did not answer within five minutes of the start", h)
 		}
-		s.Phase, s.At = PhaseKeptBelow, stamp(h.now())
+		// Kept: the count of failed starts begins again from here.
+		s.Phase, s.At, s.Attempts, s.LastAttemptAt = PhaseKeptBelow, stamp(h.now()), 0, ""
 		s.Reason = "no hub session within five minutes; kept, because the old version " + own + " is below the security floor " + s.Floor
 		return s, true, WriteState(l, s)
+	}
+	// Only starts that follow each other closely are failures of one program: a start long after the
+	// last counted one begins a new count.
+	now := h.now()
+	if s.Attempts > 0 {
+		if at, err := time.Parse(time.RFC3339, s.LastAttemptAt); err != nil || now.Sub(at) > CountWindow {
+			s.Attempts = 0
+		}
 	}
 	if s.Attempts >= MaxAttempts {
 		reason := fmt.Sprintf("the new program failed to start %d times", MaxAttempts)
@@ -59,6 +68,7 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 		return rollback(l, s, reason, h)
 	}
 	s.Attempts++
+	s.LastAttemptAt = stamp(now)
 	return s, false, WriteState(l, s)
 }
 
@@ -70,21 +80,23 @@ func floorAbove(floor, own string) bool {
 	return err == nil && c > 0
 }
 
-// rollback puts .prev back as the program, restores the proxy state the old program wrote and
-// records why. The rename comes first: with it done the old program is the one that starts.
+// rollback puts the old program back and records why. The proxy state of the old program comes
+// first and the rename of the program second, each repeatable: a kill between them leaves a state
+// that the next guard run (or the old program's own start, see Reconcile) finishes.
 func rollback(l Layout, s State, reason string, h Hooks) (State, bool, error) {
+	if err := restoreProxyState(l); err != nil {
+		return s, false, err
+	}
+	if err := h.step(StepRollbackProxyState); err != nil {
+		return s, false, err
+	}
 	if err := os.Rename(l.Prev(), l.Binary); err != nil {
 		return s, false, fmt.Errorf("putting the old program back: %w", err)
 	}
 	if err := syncDir(parent(l.Binary)); err != nil {
 		return s, true, err
 	}
-	prevState := l.Data + "/" + ProxyStatePrev
-	if _, err := os.Lstat(prevState); err == nil {
-		if err := os.Rename(prevState, l.Data+"/"+ProxyStateFile); err != nil {
-			return s, true, fmt.Errorf("restoring the proxy state: %w", err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := h.step(StepRollbackBinary); err != nil {
 		return s, true, err
 	}
 	s.Phase, s.Reason, s.At = PhaseRolledBack, reason, stamp(h.now())

@@ -51,8 +51,10 @@ func read(t *testing.T, p string) string {
 var errKill = errors.New("killed")
 
 // TestUpgradeSwapOrderKillPoints: a kill after each of the five steps leaves a program that is
-// whole (the old or the new one) and an upgrade.json that reads, and a start after it works.
+// whole (the old or the new one) and an upgrade.json that reads, and a start after it works. After
+// every kill point the old program's start settles the file, and the next Upgrade is accepted.
 func TestUpgradeSwapOrderKillPoints(t *testing.T) {
+	f := newRelease(t, "0.3.0", "0.0.0")
 	for kill := 1; kill <= 5; kill++ {
 		l := rig(t)
 		write(t, filepath.Join(l.Data, ProxyStateFile), `{"routes":1}`, 0o600)
@@ -80,23 +82,186 @@ func TestUpgradeSwapOrderKillPoints(t *testing.T) {
 		if err != nil || !ok || st.Phase != PhaseTrial || st.From != "0.1.0" || st.To != "0.2.0" || st.Attempts != 0 {
 			t.Errorf("kill %d: %+v %v", kill, st, err)
 		}
+		if swapped {
+			continue
+		}
 		// Before the rename, the old program restarts under the guard: it counts nothing, cleans up, and
 		// records that the swap never finished.
-		if !swapped {
-			if kill >= 3 {
-				if _, err := os.Stat(l.Prev()); err != nil {
-					t.Errorf("kill %d: .prev missing", kill)
-				}
+		if kill >= 3 {
+			if _, err := os.Stat(l.Prev()); err != nil {
+				t.Errorf("kill %d: .prev missing", kill)
 			}
 			s, acted, err := Guard(l, "0.1.0", Hooks{})
-			if kill >= 3 && (err != nil || !acted || s.Phase != PhaseRolledBack || s.Attempts != 0) {
+			if err != nil || !acted || s.Phase != PhaseRolledBack || s.Attempts != 0 {
 				t.Errorf("kill %d: guard %+v %v %v", kill, s, acted, err)
 			}
-			if read(t, l.Binary) != "OLD-PROGRAM" {
-				t.Errorf("kill %d: the program changed", kill)
-			}
+		}
+		if read(t, l.Binary) != "OLD-PROGRAM" {
+			t.Errorf("kill %d: the program changed", kill)
+		}
+		// The program starts: it settles a file the guard did not (a kill at step 2 leaves no .prev, so
+		// no guard run happens at all), and the next upgrade is accepted.
+		if _, _, err := Reconcile(l, "0.1.0", Hooks{}); err != nil {
+			t.Errorf("kill %d: reconcile %v", kill, err)
+		}
+		assertNextUpgradeAccepted(t, l, f, kill)
+	}
+}
+
+// assertNextUpgradeAccepted: after a cut-off upgrade nothing blocks the next one.
+func assertNextUpgradeAccepted(t *testing.T, l Layout, f relFixture, kill int) {
+	t.Helper()
+	os.Remove(l.New())
+	u := upgrader(l, f, DirSource{Dir: f.dir})
+	res, err := u.Upgrade(context.Background(), Request{Version: "0.3.0"})
+	if err != nil || !res.Accepted || res.To != "0.3.0" {
+		t.Errorf("kill %d: the next upgrade: %+v %v", kill, res, err)
+	}
+}
+
+// TestReconcileSettlesAStaleTrialAtStart: a trial whose From is this program's own version, found
+// at the program's start, is a swap that did not take. The proxy state of the old program comes
+// back, the leftovers go, and rolled_back is recorded.
+func TestReconcileSettlesAStaleTrialAtStart(t *testing.T) {
+	l := rig(t)
+	write(t, filepath.Join(l.Data, ProxyStateFile), "OLD-STATE", 0o600)
+	if err := Swap(l, "0.1.0", "0.2.0", "0.1.0", Hooks{Step: func(n int) error {
+		if n == 4 {
+			return errKill
+		}
+		return nil
+	}}); !errors.Is(err, errKill) {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(l.Data, ProxyStateFile), "SCRAMBLED", 0o600)
+	// Another version's start touches nothing.
+	if _, acted, err := Reconcile(l, "0.2.0", Hooks{}); acted || err != nil {
+		t.Fatalf("another version: %v %v", acted, err)
+	}
+	s, acted, err := Reconcile(l, "0.1.0", Hooks{})
+	if err != nil || !acted || s.Phase != PhaseRolledBack || !strings.Contains(s.Reason, "did not take") {
+		t.Fatalf("%+v %v %v", s, acted, err)
+	}
+	if got := read(t, filepath.Join(l.Data, ProxyStateFile)); got != "OLD-STATE" {
+		t.Errorf("proxy state %q", got)
+	}
+	for _, p := range []string{l.Prev(), l.New(), filepath.Join(l.Data, ProxyStatePrev)} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s was left", p)
 		}
 	}
+	if st, _, _ := ReadState(l); st.Phase != PhaseRolledBack {
+		t.Errorf("stored %+v", st)
+	}
+	// A second start does nothing more.
+	if _, acted, _ := Reconcile(l, "0.1.0", Hooks{}); acted {
+		t.Error("acted twice")
+	}
+}
+
+// TestStaleTrialWedgesNothingAfterAnyKill is the regression of the wedge itself: without the
+// reconcile, Upgrade refuses with "still on trial" for ever.
+func TestStaleTrialWedgesNothingAfterAnyKill(t *testing.T) {
+	f := newRelease(t, "0.3.0", "0.0.0")
+	l := rig(t)
+	if err := Swap(l, "0.1.0", "0.2.0", "", Hooks{Step: func(n int) error {
+		if n == 3 {
+			return errKill
+		}
+		return nil
+	}}); !errors.Is(err, errKill) {
+		t.Fatal(err)
+	}
+	os.Remove(l.New())
+	u := upgrader(l, f, DirSource{Dir: f.dir})
+	if _, err := u.Upgrade(context.Background(), Request{Version: "0.3.0"}); err == nil || !strings.Contains(err.Error(), "on trial") {
+		t.Fatalf("before the reconcile the stale trial refuses: %v", err)
+	}
+	if _, acted, err := Reconcile(l, "0.1.0", Hooks{}); !acted || err != nil {
+		t.Fatal(acted, err)
+	}
+	if res, err := u.Upgrade(context.Background(), Request{Version: "0.3.0"}); err != nil || !res.Accepted {
+		t.Fatalf("after the reconcile: %+v %v", res, err)
+	}
+}
+
+// TestRollbackKilledInsideIsFinishedByTheNextStart: a kill after the proxy state is back, or after
+// the old program is the program again, leaves a file the next start settles, and the next upgrade
+// is accepted.
+func TestRollbackKilledInsideIsFinishedByTheNextStart(t *testing.T) {
+	f := newRelease(t, "0.3.0", "0.0.0")
+	for _, kill := range []int{StepRollbackProxyState, StepRollbackBinary} {
+		l := rig(t)
+		write(t, filepath.Join(l.Data, ProxyStateFile), "OLD-STATE", 0o600)
+		if err := Swap(l, "0.1.0", "0.2.0", "0.1.0", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(l.Data, ProxyStateFile), "NEW-FORMAT-STATE", 0o600)
+		h := Hooks{Step: func(n int) error {
+			if n == kill {
+				return errKill
+			}
+			return nil
+		}}
+		for i := 0; i < MaxAttempts; i++ {
+			Guard(l, "0.1.0", h)
+		}
+		if _, _, err := Guard(l, "0.1.0", h); !errors.Is(err, errKill) {
+			t.Fatalf("kill %d: %v", kill, err)
+		}
+		if got := read(t, filepath.Join(l.Data, ProxyStateFile)); got != "OLD-STATE" {
+			t.Errorf("kill %d: the proxy state is %q: it must be restored before the program is renamed", kill, got)
+		}
+		if kill == StepRollbackProxyState && read(t, l.Binary) != "NEW-PROGRAM" {
+			t.Errorf("kill %d: the program was renamed before the proxy state", kill)
+		}
+		if kill == StepRollbackProxyState {
+			// The next guard run finishes the rollback.
+			if _, acted, err := Guard(l, "0.1.0", Hooks{}); !acted || err != nil {
+				t.Fatalf("kill %d: the next guard: %v %v", kill, acted, err)
+			}
+		}
+		if _, _, err := Reconcile(l, "0.1.0", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+		if read(t, l.Binary) != "OLD-PROGRAM" {
+			t.Errorf("kill %d: the program is %q", kill, read(t, l.Binary))
+		}
+		if st, _, _ := ReadState(l); st.Phase != PhaseRolledBack {
+			t.Errorf("kill %d: %+v", kill, st)
+		}
+		assertNextUpgradeAccepted(t, l, f, kill)
+	}
+}
+
+// TestSwapErrorBeforeTheRenameUndoesItself: a real error (not a kill) in the steps before the
+// rename removes what was made, records rolled_back, and the next upgrade is accepted.
+func TestSwapErrorBeforeTheRenameUndoesItself(t *testing.T) {
+	f := newRelease(t, "0.3.0", "0.0.0")
+	l := rig(t)
+	// A proxy state that cannot be read as a file makes step 4 fail for real.
+	if err := os.Mkdir(filepath.Join(l.Data, ProxyStateFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Swap(l, "0.1.0", "0.2.0", "", Hooks{}); err == nil || errors.Is(err, errKill) {
+		t.Fatalf("expected a real error, got %v", err)
+	}
+	if read(t, l.Binary) != "OLD-PROGRAM" {
+		t.Error("the program changed")
+	}
+	for _, p := range []string{l.Prev(), l.New(), filepath.Join(l.Data, ProxyStatePrev)} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s was left", p)
+		}
+	}
+	if st, ok, _ := ReadState(l); !ok || st.Phase != PhaseRolledBack || st.From != "0.1.0" {
+		t.Errorf("state %+v", st)
+	}
+	if st, err := os.Stat(filepath.Join(l.Data, ProxyStateFile)); err != nil || !st.IsDir() {
+		t.Errorf("the running program's proxy state was touched: %v", err)
+	}
+	os.Remove(filepath.Join(l.Data, ProxyStateFile))
+	assertNextUpgradeAccepted(t, l, f, 0)
 }
 
 func TestPrevIsALinkNeverARename(t *testing.T) {
@@ -318,9 +483,10 @@ func TestStateFileIsStrict(t *testing.T) {
 // --- Upgrade (the checks and the verified download) ---
 
 type relFixture struct {
-	dir  string
-	keys *release.KeySet
-	key  releasetest.Key
+	dir     string
+	rootDir string
+	keys    *release.KeySet
+	key     releasetest.Key
 }
 
 func newRelease(t *testing.T, version, floor string) relFixture {
@@ -340,11 +506,21 @@ func newRelease(t *testing.T, version, floor string) relFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return relFixture{dir: dir, keys: ks, key: k}
+	f := relFixture{dir: dir, keys: ks, key: k}
+	f.rootDir = rootKeyDir(t, f)
+	return f
+}
+
+// rootKeyDir writes the key set a root-owned install holds: the fixture's key, by id.
+func rootKeyDir(t *testing.T, f relFixture) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, f.keys.Keys[0].ID+".pem"), string(f.key.PublicPEM), 0o644)
+	return dir
 }
 
 func upgrader(l Layout, f relFixture, src Source) *Upgrader {
-	return &Upgrader{Layout: l, Version: "0.1.0", Floor: "0.0.0", GOOS: "linux", GOARCH: "amd64",
+	return &Upgrader{Layout: l, RootKeys: f.rootDir, Version: "0.1.0", Floor: "0.0.0", GOOS: "linux", GOARCH: "amd64",
 		Source: func(string) Source { return src }, Keys: func() (*release.KeySet, error) { return f.keys, nil },
 		SelfCheck: func(_ context.Context, p string) (string, error) {
 			b, _ := os.ReadFile(p)
@@ -471,5 +647,158 @@ func TestAgentUpgradeDownloadsOnlyFromRecordedBaseURL(t *testing.T) {
 	// Request has no field for an address at all.
 	if _, ok := any(Request{}).(interface{ URL() string }); ok {
 		t.Error("a request can carry an address")
+	}
+}
+
+// TestGuardCountsOnlyStartsCloseTogether (Q3): a program that is kept below the floor and is
+// restarted now and then (a reboot a week) never adds up to three failures; entering the kept
+// state starts the count from zero.
+func TestGuardCountsOnlyStartsCloseTogether(t *testing.T) {
+	l := swapped(t, "0.2.0")
+	s, _, _ := ReadState(l)
+	s.Phase, s.Attempts, s.LastAttemptAt = PhaseHubTimeout, 2, stamp(time.Now())
+	WriteState(l, s)
+	st, acted, err := Guard(l, "0.1.0", Hooks{})
+	if err != nil || !acted || st.Phase != PhaseKeptBelow || st.Attempts != 0 || st.LastAttemptAt != "" {
+		t.Fatalf("entering kept_below: %+v %v %v", st, acted, err)
+	}
+	clock := time.Now()
+	h := Hooks{Now: func() time.Time { return clock }}
+	for i := 0; i < 10; i++ {
+		clock = clock.Add(24 * time.Hour) // a start a day: ten of them, none a failure
+		if st, acted, err := Guard(l, "0.1.0", h); err != nil || acted || st.Attempts != 1 {
+			t.Fatalf("start %d: %+v %v %v", i, st, acted, err)
+		}
+	}
+	if read(t, l.Binary) != "NEW-PROGRAM" {
+		t.Fatal("rolled back a healthy program")
+	}
+	// Starts within seconds of each other are a crash loop: the fourth rolls back.
+	for i := 0; i < MaxAttempts-1; i++ {
+		clock = clock.Add(3 * time.Second)
+		if _, acted, _ := Guard(l, "0.1.0", h); acted {
+			t.Fatalf("rolled back at %d", i)
+		}
+	}
+	clock = clock.Add(3 * time.Second)
+	if st, acted, _ := Guard(l, "0.1.0", h); !acted || st.Phase != PhaseRolledBack {
+		t.Fatalf("a crash loop must roll back: %+v %v", st, acted)
+	}
+}
+
+// TestTrialHelloRetriesAfterAFailedWrite (Q9): a hello whose upgrade.json write failed does not end
+// the trial; the next hello records it.
+func TestTrialHelloRetriesAfterAFailedWrite(t *testing.T) {
+	l := swapped(t, "0.1.0")
+	tr := StartTrial(l, "0.2.0", quiet, Hooks{}, time.Hour, func() {})
+	defer tr.Stop()
+	// A directory in the way of the temporary file makes the write fail.
+	blocker := filepath.Join(l.Data, StateFile+".tmp")
+	if err := os.Mkdir(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blocker, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr.Hello()
+	if s, _, _ := ReadState(l); s.Phase != PhaseTrial {
+		t.Fatalf("phase %s after a failed write", s.Phase)
+	}
+	if _, err := os.Stat(l.Prev()); err != nil {
+		t.Error(".prev was removed although done was not recorded")
+	}
+	os.RemoveAll(blocker)
+	tr.Hello()
+	if s, _, _ := ReadState(l); s.Phase != PhaseDone {
+		t.Fatalf("the retry did not record done: %s", s.Phase)
+	}
+}
+
+// TestUpgradeLockIsHeldAcrossProcesses (Q8): a second Upgrader on the same data directory (the
+// manual command) is refused while the first holds the lock.
+func TestUpgradeLockIsHeldAcrossProcesses(t *testing.T) {
+	l := rig(t)
+	unlock, err := l.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newRelease(t, "0.2.0", "0.0.0")
+	os.Remove(l.New())
+	_, err = upgrader(l, f, DirSource{Dir: f.dir}).Upgrade(context.Background(), Request{Version: "0.2.0"})
+	var ref *Refusal
+	if !errors.As(err, &ref) || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("%v", err)
+	}
+	unlock()
+	if _, err := upgrader(l, f, DirSource{Dir: f.dir}).Upgrade(context.Background(), Request{Version: "0.2.0"}); err != nil {
+		t.Fatalf("after unlock: %v", err)
+	}
+}
+
+// --- the root-owned key set (P1) ---
+
+func TestAgentUpgradeRefusesRetiredKey(t *testing.T) {
+	f := newRelease(t, "0.2.0", "0.0.0")
+	id := f.keys.Keys[0].ID
+	l := rig(t)
+	os.Remove(l.New())
+	u := upgrader(l, f, DirSource{Dir: f.dir})
+	// The key is in the set: accepted by the check (the whole upgrade goes through).
+	if _, err := u.Upgrade(context.Background(), Request{Version: "0.2.0"}); err != nil {
+		t.Fatalf("a trusted key: %v", err)
+	}
+	for name, mut := range map[string]func(dir string){
+		"retired": func(dir string) { write(t, filepath.Join(dir, RetiredName), "  "+id+" \r\n", 0o644) },
+		"no file": func(dir string) { os.Remove(filepath.Join(dir, id+".pem")) },
+		"wrong file": func(dir string) {
+			write(t, filepath.Join(dir, id+".pem"), string(releasetest.NewKey(t).PublicPEM), 0o644)
+		},
+	} {
+		l := rig(t)
+		os.Remove(l.New())
+		u := upgrader(l, f, DirSource{Dir: f.dir})
+		u.RootKeys = t.TempDir()
+		write(t, filepath.Join(u.RootKeys, id+".pem"), string(f.key.PublicPEM), 0o644)
+		mut(u.RootKeys)
+		_, err := u.Upgrade(context.Background(), Request{Version: "0.2.0"})
+		var ref *Refusal
+		if !errors.As(err, &ref) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if read(t, l.Binary) != "OLD-PROGRAM" {
+			t.Errorf("%s: the program changed", name)
+		}
+	}
+	// No key directory at all fails closed.
+	l = rig(t)
+	os.Remove(l.New())
+	u = upgrader(l, f, DirSource{Dir: f.dir})
+	u.RootKeys = ""
+	if _, err := u.Upgrade(context.Background(), Request{Version: "0.2.0"}); err == nil {
+		t.Error("no root key set was accepted")
+	}
+}
+
+// TestAgentDowngradeDoesNotRetrustRetiredKey: a manual downgrade is signed by the old release's key.
+// With that key retired the downgrade is refused: the program's own embedded keys do not decide.
+func TestAgentDowngradeDoesNotRetrustRetiredKey(t *testing.T) {
+	f := newRelease(t, "0.1.0", "0.0.0")
+	l := rig(t)
+	os.Remove(l.New())
+	u := upgrader(l, f, DirSource{Dir: f.dir})
+	u.Version = "0.2.0"
+	// The embedded keys (u.Keys) still hold the key; the root set retires it.
+	write(t, filepath.Join(f.rootDir, RetiredName), f.keys.Keys[0].ID+"\n", 0o644)
+	_, err := u.Upgrade(context.Background(), Request{Version: "0.1.0", Downgrade: true})
+	if err == nil || !strings.Contains(err.Error(), "retired") {
+		t.Fatalf("a downgrade signed by a retired key: %v", err)
+	}
+	if read(t, l.Binary) != "OLD-PROGRAM" {
+		t.Error("the program changed")
+	}
+	// Without the retirement the same downgrade is accepted.
+	os.Remove(filepath.Join(f.rootDir, RetiredName))
+	if _, err := u.Upgrade(context.Background(), Request{Version: "0.1.0", Downgrade: true}); err != nil {
+		t.Fatalf("a downgrade by hand: %v", err)
 	}
 }
