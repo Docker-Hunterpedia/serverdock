@@ -1,9 +1,9 @@
 # Plan 0031 — M10b: remote operations (deploy and proxy on enrolled servers), the Servers page, and retiring the shared agent token
 
-**Status:** DRAFT, **Revision 2**.
+**Status:** APPROVED, **Revision 2** (round 3: reviewer, security, systems and footprint approved; round-3 notes applied in the text).
 - Review round 1 is resolved (Revision 1, committed at cb9c5b5).
 - Round 2: footprint, systems and security approved; the reviewer asked for changes. All round 2 items are taken; see the "Review round 2" table at the end.
-- Needs the reviewer's approval of Revision 2 before step 1.
+- Approved in review round 3; implementation may start at step 1.
 
 **Author:** planner (AI) · **Date:** 2026-12-13
 
@@ -268,7 +268,7 @@ Bundles are created when a server's session first passes its re-check, and dropp
 - **Hooks:** the hub gets `OnAttach` and `OnDetach` hooks, called only for sessions that passed the re-check. The "agent connected" log line moves after the re-check's success (it was logged at `hub.go:363` even after a failed re-check). A failed re-check logs only the refusal.
 - **Bounds:**
   - **The session context (R0031-2).** `s.hello(ctx)` gets the request context (`hub.go:370`), and that context does not end when the yamux session closes; `attachAs` itself waits on `ys.CloseChan()` (389–392).
-    - The sync therefore runs on a context that is **also cancelled when `ys.CloseChan()` closes** (`context.AfterFunc`-style, with no extra goroutine).
+    - The sync therefore runs on a context that is **also cancelled when `ys.CloseChan()` closes** with no extra goroutine (Y2, reviewer round 3): `attachAs` derives `sctx, cancel` before `drain.Go(func(){ s.hello(sctx) })`, and calls `cancel()` from the existing `AcceptStream` drain goroutine when it returns (`hub.go:373-378`) and again right after the `select` on `ys.CloseChan()` / `ctx.Done()` (389–392), always **before** `drain.Wait()` in the defer (379–382). `context.AfterFunc` cannot watch a channel, so it is not used. `TestSyncStopsWhenSessionCloses` includes a session that closes while its sync waits for a semaphore slot: the handler returns at once.
     - A replaced or dropped session's sync stops at once instead of running its remaining ops until each fails.
     - `TestSyncStopsWhenSessionCloses`.
   - **A global cap of 4 concurrent syncs (F8).** One buffered-channel semaphore in the hub, taken on the hello goroutine before the sync's first op, and released at its end.
@@ -641,3 +641,7 @@ Verdicts: footprint, systems and security approved; the reviewer asked for chang
 | R0031-2 | reviewer | The sync context must also end when the yamux session closes | D6 item 4 bounds: cancelled on `ys.CloseChan()` (verified: `hello` gets the request context at `hub.go:370`; `attachAs` waits on `CloseChan` at 389–392); `TestSyncStopsWhenSessionCloses` |
 | R0031-3 | reviewer | Fetch logs by the inspected 64-hex `Id` | D2 `logs` row (verified: `dockerapi.go:442` uses the caller's value after the inspect at 424); `TestLogsUseInspectedID` |
 | R0031-4 | reviewer | The server is chosen in New service's project field; the `INSERT OR IGNORE` path reads the existing project's server and answers 409 on a mismatch; re-creation may land elsewhere | D8 and D12 (verified `services.go:1195`; there is no project-create action, so the "New project form" wording is removed; `delete.go:397` deletes an empty project, which is why a re-created name may land on another server, now documented); `TestCreateIntoExistingProjectOtherServerIs409` |
+
+## Review round 3
+
+Reviewer, security and systems approved Revision 2; footprint approved in round 2. The non-blocking notes are applied in the text: Y1/Z0033-1 (ping after `h.mu.Unlock()`), Y2 (sync cancelled from the drain goroutine, no `context.AfterFunc`), Y3 ("upgrading" window 8 min), Z0032-1 (stage B token content check and `cd -P` removal), Z0033-2 (known gap stated).

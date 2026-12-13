@@ -47,7 +47,7 @@ The existing release manifest's parser refuses unknown file names, so new artifa
    - The enrolled op `agent_upgrade {version}` (capability `upgrade/1`) makes the agent fetch and verify the release from its recorded base URL with its embedded keys and floor. No downgrades.
    - On the hub it is `servers.upgrade_agent`: admin, **session-only** (the upgrade drops the session, and on an edge server its sites, for seconds).
      - It is refused with 409 while the per-server ops gate is busy.
-     - Afterwards the server reads as busy ("upgrading") until a new session has synced or 6 minutes pass.
+     - Afterwards the server reads as busy ("upgrading") until a new session has synced or 8 minutes pass.
    - **ADR 0018's order:**
      1. write `upgrade.json` before anything is swapped;
      2. create `.prev` with `link()` (never a rename of the running binary);

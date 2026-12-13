@@ -1,6 +1,6 @@
 # Plan 0033 — M10d: agent certificate renewal, master key re-key (internal CA deferred)
 
-**Status:** DRAFT, **Revision 2**.
+**Status:** APPROVED, **Revision 2** (round 3: reviewer, security, systems and footprint approved; round-3 notes applied in the text).
 - Review round 1 is resolved (Revision 1, committed at cb9c5b5).
 - Round 2: footprint and security approved; systems and the reviewer asked for changes. All round 2 items, including the optional S3, are taken; see the "Review round 2" table at the end. It builds on [plan 0031](0031-m10b-remote-operations.md) (M10b: enrolled ops, capabilities, the sync on the hello goroutine, the per-server ops gate) and [plan 0032](0032-m10c-slim-agent-and-ssh-install.md) (M10c: the slim agent, SSH re-install). It ships in the same PR at the maintainer's request.
 
@@ -136,7 +136,8 @@ Neither op carries a secret. Both are added to plan 0031's pinned `EnrolledOK` a
 A thief who copied an agent's key and certificate can connect as that server until the key is revoked. Renewal must not make this worse, and the hub raises what it can see.
 
 - **A confirmed concurrent session** (S1, R0033-2). Today `attachAs` closes an old session of the same name as soon as a new one arrives (`hub.go:338–344`). A dead connection is often still in the map: a NAT rebinding or a reboot, with yamux's keep-alive not yet expired. So "replaced from a different address" alone proves nothing.
-  - **When the old session's address differs from the new one,** `attachAs` first sends it a **yamux `Ping`** (hashicorp/yamux v0.1.2 `Session.Ping`). The wait is bounded at **5 s** by closing the old session when the bound passes, which ends the ping.
+  - **When the old session's address differs from the new one,** `attachAs` first sends it a **yamux `Ping`** (hashicorp/yamux v0.1.2 `Session.Ping`). The wait is bounded at **5 s** by closing the old session when the bound passes, which ends the ping. **The ping never runs under `h.mu`** (Z0033-1, Y1, reviewer round 3): `attachAs` reads `old` and stores the new session under the lock as today (`hub.go:325–340`), calls `h.mu.Unlock()`, and only then pings and closes `old` (before today's `old.ys.Close()` at 341–344). So `Hub.Get`, `List`, `Disconnect` and other attaches (including the local agent's `localCaller`, `cmd/serverdock/deploywiring.go:104-107`) never wait on a ping. `TestPingDoesNotHoldHubMutex`: while a ping to an old session that never answers is pending, `Hub.Get` for another name and `List()` return at once.
+  - **Known gap, stated plainly (Z0033-2):** a thief who copied the key **and** `DATA/instance` and connects only while the real server is offline causes only the address-change information line, and after 10 stable minutes a daily run could renew the certificate to it. It is caught afterwards by `old_cert_seen_at` when the real agent returns with the old certificate. The guide's answer is the same: revoke, then re-enroll.
   - **The ping is answered:** two live agents hold the name at once. The hub records `takeover_at`, and **once the new session has passed its re-check** raises Needs attention and the alert `server_session_takeover` (deduplicated hourly): "two connections for web1 were live at once, from 203.0.113.7 and 198.51.100.4. If you did not run a second copy of web1's agent, revoke it and re-enroll".
   - **No answer, or an error:** the old session was dead. This is **information only**: the server page's details show "reconnected from a new address at <time>", the log line stays at Info, and there is no alert and no pause.
   - Either way the old session is then closed, as today. Only an address change pays the ping's wait of up to 5 s; a same-address reconnect does not ping.
@@ -426,3 +427,7 @@ Verdicts: footprint and security approved; systems and the reviewer asked for ch
 | X0033-3 | security | `Recover`'s rollback deletes a byte-equal retired copy; check meta = id(`master.key`) first | D7: the ordered `Recover` table (rows 1–2 first); row 2 deletes `retired/<id>.key` only when byte-equal to `master.key`; `TestRecoverRollbackDeletesByteEqualRetiredCopy`, `TestRecoverChecksCurrentKeyFirst` |
 | R0033-1 | reviewer | The daily renewal uses a renewal-only entry (`server_info`, exclusive gate, exchange) with a per-server bound (60 s) and a total bound inside the housekeeping budget; record skipped servers | D1: `renewIfDue`; 60 s per server; inside `housekeeping.TaskTimeout` (10 minutes, verified at `housekeeping.go:240`); skipped servers in the summary and the `renewal` field; `TestDailyRenewalIsNotAFullSync`, `TestDailyRenewalPerServerAndTotalBounds` |
 | R0033-2 | reviewer | Same as S1; the expiry warnings name an active pause and its reason | D4 and D6 warnings; `TestExpiryWarningNamesActivePause` |
+
+## Review round 3
+
+Reviewer, security and systems approved Revision 2; footprint approved in round 2. The non-blocking notes are applied in the text: Y1/Z0033-1 (ping after `h.mu.Unlock()`), Y2 (sync cancelled from the drain goroutine, no `context.AfterFunc`), Y3 ("upgrading" window 8 min), Z0032-1 (stage B token content check and `cd -P` removal), Z0033-2 (known gap stated).

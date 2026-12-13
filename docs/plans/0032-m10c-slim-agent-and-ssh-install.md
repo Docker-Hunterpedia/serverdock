@@ -1,6 +1,6 @@
 # Plan 0032 — M10c: the slim agent, SSH-assisted one-time install, and agent upgrades
 
-**Status:** DRAFT, **Revision 2**.
+**Status:** APPROVED, **Revision 2** (round 3: reviewer, security, systems and footprint approved; round-3 notes applied in the text).
 - Review round 1 is resolved (Revision 1, committed at cb9c5b5).
 - Round 2: footprint and systems approved; security and the reviewer asked for changes. All round 2 items are taken; see the "Review round 2" table at the end. It builds on [plan 0031](0031-m10b-remote-operations.md) (M10b) and ships in the same PR at the maintainer's request. Steps start after plan 0031's steps are merged into the branch and this revision is approved.
 
@@ -129,8 +129,8 @@ rm -f "$T"
   1. **Check the directory:** `$1` matches the same pattern; it is a real directory and not a symlink (`[ -d "$1" ] && [ ! -L "$1" ]`); and it is owned by the SSH user, `stat -c %u "$1"` = `${SUDO_UID:-0}`. Its mode is exactly 700 (`stat -c %a`). (`stat -c` is GNU coreutils; the supported targets are Debian and Ubuntu.)
   2. **Check each file:** `token` and `install.sh` are regular files and not symlinks (`[ -f … ] && [ ! -L … ]`).
   3. Make a root-owned 0700 `r=$(mktemp -d /tmp/serverdock-root.XXXXXXXXXX)` and `trap` its removal on every exit.
-  4. **Copy by content:** `cat < "$1/token" > "$r/token"` and the same for `install.sh`. They are opened as regular files already checked, inside a 0700 directory no other user can change.
-  5. **Remove only the two named files and the directory:** `rm -f "$1/token" "$1/install.sh" && rmdir "$1"`. **Never `rm -rf`.**
+  4. **Copy by content:** `cat < "$1/token" > "$r/token"` and the same for `install.sh`. They are opened as regular files already checked, inside a 0700 directory no other user can change. The copied token must match `^sde_[A-Za-z0-9_-]{43}$` (`grep -Eqx`) before it is used (Z0032-1: a symlink swapped in after step 2 cannot hand over another file's content).
+  5. **Remove only the two named files and the directory:** `cd -P -- "$1" && [ "$(pwd -P)" = "$1" ] && rm -f token install.sh && cd / && rmdir "$1"` (Z0032-1: a directory swapped for a symlink after step 1 is caught). **Never `rm -rf`.** `TestStageBChecksHashInRootOwnedDir` adds both swaps (token → symlink after step 2; `$1` → symlink before step 5).
   6. `printf '%s  %s\n' <SHA256> "$r/install.sh" | sha256sum -c --quiet`.
   7. Run `sh "$r/install.sh" --agent …`, every value validated and single-quoted, with `--enroll-token-file "$r/token" --cleanup "$r"`.
 
@@ -199,10 +199,10 @@ rm -f "$T"
 - **mutate, admin scope, SessionOnly** (the outage choice below), audited.
 - The summary and the dialog say: "Upgrades the agent on web1 to <hub version>. Its session drops for a few seconds; **on an edge server its sites are unreachable for those seconds**".
 - The hub sends only its own version, and refuses with 409 while plan 0031's **ops-in-use gate** is busy ("a deploy is running on web1"). It takes the gate exclusively for the call.
-- **The server stays "upgrading" after the call (R0032-2).** When the agent accepts, the hub marks the server's bundle `upgrading_until = now + 6 min` (in memory). Until a **new** session of that server has finished its sync, or that time passes:
+- **The server stays "upgrading" after the call (R0032-2).** When the agent accepts, the hub marks the server's bundle `upgrading_until = now + 8 min` (in memory; Y3: 3 × (`TimeoutStartSec` 120 s + `RestartSec` 2 s) + 2 min for the slowest rollback and its sync). Until a **new** session of that server has finished its sync, or that time passes:
   - plan 0031's resolver `For` fails **`ErrServerBusy`** ("web1 is upgrading its agent; retried");
   - no job starts an op against the old or the restarting agent, and none sees a misleading "offline".
-  - After 6 minutes without a synced session the mark is dropped, and the normal states (Offline, the trial's `last_upgrade`) apply.
+  - After 8 minutes without a synced session the mark is dropped, and the normal states (Offline, the trial's `last_upgrade`) apply.
   - A hub restart drops the mark: honest, since the hub no longer knows.
   - `TestServerBusyUntilNewSessionSyncedOrSixMinutes`.
 
@@ -361,4 +361,8 @@ Verdicts: footprint and systems approved; security and the reviewer asked for ch
 | X0032-1 | security (medium) | Stage B: fixed `mktemp` template and an exact client regex; a real directory owned by `SUDO_UID`, mode 0700; refuse symlinks when copying; remove the two named files and `rmdir`, never `rm -rf`; an `&&` chain; tests | D3 stages A and B and failure handling; step 5's tests. `SUDO_UID` falls back to 0 when the SSH user is root and `sudo` is skipped |
 | X0032-2 | security | `RestartSec=2` and explicit `StartLimitBurst`/`StartLimitIntervalSec`, so the guard rolls back before `start-limit-hit` | D3 unit lines (`RestartSec=2`, `StartLimitIntervalSec=60`, `StartLimitBurst=6`, with the arithmetic). D5 now says the rollback happens at the fourth start. `TestGuardRollbackBeforeStartLimit` |
 | R0032-1 | reviewer | Wrap stage A in `sh -c '<CONST>'` | Both stages, and the clean-up command, are `sh -c '<CONST>'`; `TestRemoteConstantsHaveNoSingleQuote`, `TestStagesRunUnderNonPosixLoginShell` |
-| R0032-2 | reviewer | The server stays "upgrading" (`For` → `ErrServerBusy`) until a new session has synced or 6 minutes pass | D5 hub side: `upgrading_until` in the bundle; `TestServerBusyUntilNewSessionSyncedOrSixMinutes` |
+| R0032-2 | reviewer | The server stays "upgrading" (`For` → `ErrServerBusy`) until a new session has synced or 8 minutes pass (6 in round 2; raised by Y3) | D5 hub side: `upgrading_until` in the bundle; `TestServerBusyUntilNewSessionSyncedOrEightMinutes` |
+
+## Review round 3
+
+Reviewer, security and systems approved Revision 2; footprint approved in round 2. The non-blocking notes are applied in the text: Y1/Z0033-1 (ping after `h.mu.Unlock()`), Y2 (sync cancelled from the drain goroutine, no `context.AfterFunc`), Y3 ("upgrading" window 8 min), Z0032-1 (stage B token content check and `cd -P` removal), Z0033-2 (known gap stated).
