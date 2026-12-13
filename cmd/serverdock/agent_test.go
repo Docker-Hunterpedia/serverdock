@@ -233,7 +233,7 @@ func TestProxyStateSavedAndAppliedBeforeDial(t *testing.T) {
 		t.Fatal(err)
 	}
 	httpAddr, httpsAddr := freeLocalAddr(t), freeLocalAddr(t)
-	var logs bytes.Buffer
+	var logs lockedBuf // the agent writes while the test reads
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {

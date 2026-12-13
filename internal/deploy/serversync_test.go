@@ -340,6 +340,13 @@ func (g *syncRig) start(t *testing.T, name string) *hub.Session {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the session did not sync")
 	}
+	// Synced closes inside the attach sync, just before it releases the session's sync mark:
+	// wait for that too, so a "Check now" right after is not refused as already running.
+	for deadline := time.Now().Add(10 * time.Second); s.Syncing(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the attach sync did not end")
+		}
+	}
 	return s
 }
 
