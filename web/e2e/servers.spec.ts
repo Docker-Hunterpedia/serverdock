@@ -25,7 +25,7 @@ test.describe('Settings > Servers', () => {
 		const add = page.getByRole('button', { name: 'Add server…' });
 		await expect(add).toHaveAttribute('aria-disabled', 'true');
 		await expect(add).toHaveAccessibleDescription(/does not accept other servers/);
-		await add.click();
+		await add.click({ force: true }); // aria-disabled: Playwright would wait for it to be enabled
 		await expect(page.getByRole('status').filter({ hasText: 'Remote servers are turned off' })).toBeVisible();
 		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Servers, off');

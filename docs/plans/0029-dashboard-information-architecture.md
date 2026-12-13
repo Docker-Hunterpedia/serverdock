@@ -67,8 +67,8 @@ colour alone). In the rail it stacks as three icon-only segments with the words 
 
 ## Budget
 
-JS total 323,084 B gzip against the 350,000 B hard budget (unchanged); the per-track allowance gains `dashboardIa` +1,200 B
-(measured +1,184 B over the previous allowance) in `web/scripts/size-limits.mjs`, the file `npm run build` and CI check.
+JS total 323,084 B gzip against the 350,000 B hard budget (unchanged); the per-track allowance gains `dashboardIa` +1,600 B
+(measured +1,184 B at first, about 1,600 B with the rail tooltip and compact figures) in `web/scripts/size-limits.mjs`, the file `npm run build` and CI check.
 CSS stays inside its 20 KB allowance. The maintainer said raising it is acceptable.
 
 ## Tests

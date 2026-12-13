@@ -48,6 +48,7 @@ test.describe('theme switch', () => {
 		await page.reload();
 		expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual(['dark']);
 		expect(await token(page, '--bg')).toBe(DARK_BG);
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // the page has rendered after the reload
 		await expectNoAxeViolations(page, 'Overview, Dark on a light system');
 
 		await openMenuIfPhone(page);

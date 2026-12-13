@@ -103,8 +103,8 @@ export const JS_TRACKS = {
 	settingsCerts: 23_700,
 	// Plan 0029 (dashboard information architecture): the grouped sidebar with its icon rail and drawer Close button, the
 	// Light/Dark/System segmented control with three icons, the passkey step of Getting started: 1,184 B over the allowance
-	// on the build, rounded up to 1,200 B (100 B steps). The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
-	dashboardIa: 1_200,
+	// on the build, rounded up to 1,200 B (100 B steps); the rail tooltip, compact status and desktop-only compact theme added about 400 B (1,600 B in all). The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
+	dashboardIa: 1_600,
 	// Plan 0028 (M10a): the Settings > Servers page (list, add with the one-time command, re-enroll, revoke) and its card
 	// on the Settings home: 4.8 KB over the allowance on the build, rounded up to 4,900 B. A lazily loaded route, not first
 	// load. The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
