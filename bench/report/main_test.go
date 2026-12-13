@@ -104,8 +104,8 @@ func TestScenarioGates(t *testing.T) {
 	if s := scenario(4, run(106)); s.Gates[0].Pass {
 		t.Errorf("53 MB should fail scenario 4: %+v", s.Gates)
 	}
-	// Scenarios 1 and 3 are report only (ADR 0008): over target, the run still passes.
-	r := Report{Scenarios: []ScenarioResult{scenario(1, run(70)), scenario(3, run(45))}, Gates: binaryGates(10 * mb)}
+	// Scenario 1 is report only (ADR 0008): over target, the run still passes.
+	r := Report{Scenarios: []ScenarioResult{scenario(1, run(70))}, Gates: binaryGates(10 * mb)}
 	r.evaluate()
 	if !r.Pass {
 		t.Error("report-only scenarios must not fail the run")
@@ -117,6 +117,32 @@ func TestScenarioGates(t *testing.T) {
 	}
 	if !strings.Contains(markdown(r), "report only") {
 		t.Error("markdown should flag report-only")
+	}
+}
+
+// Scenario 3 is the slim worker agent (plan 0032 D2): a 20 MB target (a warning), a 25 MB hard
+// fail, and idle CPU under 0.3 %.
+func TestSlimAgentScenarioThreeIsGated(t *testing.T) {
+	run := func(rss, cpu float64) []RunStats { return []RunStats{{VmRSSMedian: rss * mb, IdleCPUPercent: cpu}} }
+	pass := func(rss, cpu float64) (bool, string) {
+		r := Report{Scenarios: []ScenarioResult{scenario(3, run(rss, cpu))}, Gates: binaryGates(10 * mb)}
+		r.evaluate()
+		return r.Pass, markdown(r)
+	}
+	if ok, md := pass(13, 0.05); !ok || strings.Contains(md, "above tripwire") {
+		t.Errorf("13 MB must pass quietly: %v\n%s", ok, md)
+	}
+	if ok, md := pass(22, 0.05); !ok || !strings.Contains(md, "above tripwire") {
+		t.Errorf("22 MB is over the target but under the hard fail: must pass with a warning: %v\n%s", ok, md)
+	}
+	if ok, _ := pass(25.5, 0.05); ok {
+		t.Error("25.5 MB is over the 25 MB hard fail: must fail")
+	}
+	if ok, _ := pass(13, 0.4); ok {
+		t.Error("0.4 % idle CPU is over 0.3 %: must fail")
+	}
+	if hardRSS[3] != 25 || tripwireRSS[3] != 20 {
+		t.Errorf("S3 budget changed: hard %v tripwire %v", hardRSS[3], tripwireRSS[3])
 	}
 }
 

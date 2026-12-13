@@ -11,8 +11,8 @@
 #   2  GATE  server --proxy=true (control plane + in-process local agent + Caddy), single node: ceiling 200 MB, tripwire 80 MB (ADR 0011).
 #      From M2 step 3 the burst goes over HTTPS on :443 (curl -k, self-signed panel leaf), so its
 #      TLS handshakes are part of the measurement: not like-for-like with earlier S2 numbers.
-#   3  (report only until the Phase 2 slim agent) remote `agent` connected to a scenario-2 server
-#      through its proxy (measured: the agent)
+#   3  GATE  the slim worker agent (serverdock-agent run, no Caddy; plan 0032), enrolled and connected to a
+#      scenario-2 server (measured: the agent): target 20 MB, hard fail 25 MB, idle CPU < 0.3 %
 #   4  GATE  enrolled remote `agent --proxy` (its own embedded Caddy in edge mode), remote node: ceiling 100 MB, tripwire 50 MB (ADR 0011)
 #   Gates: docs/decisions/0008-footprint-gates.md
 #   5  GATE (tripwire)  "S2 with one exposed service" (plan 0004 step 15): the live-watcher S2 server plus ONE app
@@ -234,6 +234,9 @@ start_server_stack() { # -> sets SRV_HTTP (host:port of the server's HTTPS panel
 # volume with that token. The agent is then started with the identity and no shared token. A restarted
 # container gets a new random published port, so SRV_HTTP is read again.
 enroll_bench_agent() {
+  # Scenario 3 enrolls with the slim agent itself (its own `enroll`), the others with the full binary.
+  enroll_ep=""; enroll_cmd="agent enroll"
+  if [ "${id:-}" = 3 ]; then enroll_ep="--entrypoint /serverdock-agent"; enroll_cmd="enroll"; fi
   docker stop sdbench-srv >/dev/null
   out=$(docker run --rm --label sdbench=1 -v "$SRV_VOL":/data "$IMAGE" \
     servers add bench --server wss://sdbench-srv:7443/agent/connect --data /data) || { log "servers add failed"; return 1; }
@@ -241,8 +244,9 @@ enroll_bench_agent() {
   docker start sdbench-srv >/dev/null
   SRV_HTTP=$(docker port sdbench-srv 443/tcp | head -n1)
   wait_ready "https://$SRV_HTTP/healthz"
-  docker run --rm --label sdbench=1 --network "$NET" -v "$AGENT_VOL":/data -e SD_ENROLL_TOKEN="$ENROLL_TOKEN" "$IMAGE" \
-    agent enroll --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data >/dev/null || { log "agent enroll failed"; return 1; }
+  # shellcheck disable=SC2086 # enroll_ep is deliberately split into words
+  docker run --rm --label sdbench=1 --network "$NET" -v "$AGENT_VOL":/data -e SD_ENROLL_TOKEN="$ENROLL_TOKEN" $enroll_ep "$IMAGE" \
+    $enroll_cmd --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data >/dev/null || { log "agent enroll failed"; return 1; }
   ENROLL_TOKEN=""
 }
 
@@ -392,12 +396,15 @@ for id in $SCENARIOS; do
       3|4)
         start_server_stack
         extra=""; base="https://$SRV_HTTP"
+        # S4 is the full binary's edge agent; S3 is the slim worker agent (plan 0032 D1, D2).
+        agent_ep=""; agent_cmd="agent"
+        if [ "$id" = 3 ]; then agent_ep="--entrypoint /serverdock-agent"; agent_cmd="run"; fi
         if [ "$id" = 4 ]; then extra="--proxy --http-listen :8080 --https-listen :8443"; fi
         # shellcheck disable=SC2086
         docker run -d --label sdbench=1 --name "$TARGET" --network "$NET" --memory 1g --cpus 1 \
           --group-add "$(socket_gid)" -v /var/run/docker.sock:/var/run/docker.sock \
-          -v "$AGENT_VOL":/data $( [ "$id" = 4 ] && echo "-p 127.0.0.1::8080" ) "$IMAGE" \
-          agent --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data $extra >/dev/null
+          -v "$AGENT_VOL":/data $( [ "$id" = 4 ] && echo "-p 127.0.0.1::8080" ) $agent_ep "$IMAGE" \
+          $agent_cmd --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data $extra >/dev/null
         if [ "$id" = 4 ]; then
           # The edge answers every name it does not serve with 421, so readiness is "any HTTP answer".
           base="http://$(docker port "$TARGET" 8080/tcp | head -n1)"

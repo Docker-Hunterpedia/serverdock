@@ -15,9 +15,16 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 go build -tags spa -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/serverdock ./cmd/serverdock \
  && /out/serverdock version | grep -q ' ui=spa$' \
  && mkdir -p /out/data /out/debug && chmod 700 /out/debug
+# The slim worker agent (plan 0032, scenario 3): same release flags, and its version must be the
+# server's, so the bench never measures a stale build.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/serverdock-agent ./cmd/serverdock-agent \
+ && test "$(/out/serverdock-agent version)" = "serverdock-agent ${VERSION}" \
+ && test "$(/out/serverdock version | head -n1 | cut -d' ' -f2)" = "${VERSION}"
 
 FROM gcr.io/distroless/static:nonroot@sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931
 COPY --from=build /out/serverdock /serverdock
+COPY --from=build /out/serverdock-agent /serverdock-agent
 # Writable data dir for the nonroot user (distroless has no usable HOME).
 # ServerDock refuses to start unless DATA is 0700 and owned by the running uid. The image's data path
 # is /data, so `admin reset` in a container names it: admin reset --data /data --yes (docs/security.md).
