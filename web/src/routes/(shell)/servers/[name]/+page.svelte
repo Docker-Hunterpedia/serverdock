@@ -14,7 +14,7 @@
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
 	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
-	import { agentShape, canUpgrade, CERT_WARN_DAYS, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
+	import { agentShape, canUpgrade, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute, daysUntil } from '../../../../lib/time';
 
@@ -145,6 +145,26 @@
 		}
 	}
 
+	/** Renew now: the hub refuses with a reason (409) when it cannot; the reason is shown as it is. */
+	async function renew() {
+		if (!s || busy) return;
+		const n = s.name;
+		busy = true;
+		alert = null;
+		status = `Renewing the certificate of ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<{ name: string; renewed: boolean }>('servers.renew', { name: n }));
+			await load(false, true);
+			status = out.renewed ? `The certificate of ${out.name} was renewed. It reconnects with the new certificate within seconds.` : `The certificate of ${out.name} was not renewed. Use Refresh to see why.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			await fail(err, `The certificate of ${n} was not renewed. Use Refresh to see its status.`);
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function revoke() {
 		if (!s) return;
 		const n = s.name;
@@ -206,6 +226,7 @@
 			{#if s && !local}
 				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
 				{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
+				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (s.cert_days_left ?? (s.cert_not_after ? daysUntil(s.cert_not_after) : -1)) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
 				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
@@ -254,7 +275,7 @@
 					<dt>Certificate</dt>
 					<dd>
 						{#if s.cert_not_after}
-							expires {absolute(s.cert_not_after)}{#if daysUntil(s.cert_not_after) <= CERT_WARN_DAYS}<strong class="sl">{daysUntil(s.cert_not_after) < 0 ? 'Expired' : `In ${daysUntil(s.cert_not_after)} days`}: re-enroll it</strong>{/if}
+											expires {absolute(s.cert_not_after)}{#if s.renewed_at}<span class="sl">renewed {absolute(s.renewed_at)}</span>{/if}{#if certNote(s)}{@const note = certNote(s)}<strong class="sl" data-testid="cert-note">{note?.text}</strong>{/if}{#if s.address_changed_at}<span class="sl">It last connected from a new address on {absolute(s.address_changed_at)}.</span>{/if}
 						{:else}None{/if}
 					</dd>
 					<dt>Enrolled</dt>

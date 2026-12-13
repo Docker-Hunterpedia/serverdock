@@ -117,7 +117,7 @@
 					{#if s.kind === 'local'}Not applicable
 					{:else if s.cert_not_after}
 						{absolute(s.cert_not_after)}
-						{#if daysUntil(s.cert_not_after) <= CERT_WARN_DAYS}<strong class="sub2">{daysUntil(s.cert_not_after) < 0 ? 'Expired' : `Expires in ${daysUntil(s.cert_not_after)} days`}: re-enroll it</strong>{/if}
+						{#if daysUntil(s.cert_not_after) <= CERT_WARN_DAYS}<strong class="sub2">{daysUntil(s.cert_not_after) < 0 ? 'Expired' : `Expires in ${daysUntil(s.cert_not_after)} days`}{daysUntil(s.cert_not_after) < 0 ? ': re-enroll it' : ''}</strong>{/if}
 					{:else}None{/if}
 				{:else if s.kind === 'local'}Now
 				{:else if s.last_seen_at}{absolute(s.last_seen_at)}

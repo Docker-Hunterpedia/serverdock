@@ -193,7 +193,7 @@ test.describe('Servers', () => {
 		await expect(status).toContainText('27.3.1');
 		await expect(status).toContainText('Unknown: not read from it yet'); // free disk
 		await expect(status).toContainText('Unknown: measured at each check while it is connected'); // clock
-		await expect(status).toContainText('re-enroll it'); // the certificate ends in 10 days
+		await expect(status.getByTestId('cert-note')).toContainText('renews when the server is connected'); // the certificate ends in 10 days; it is offline
 		await expect(status).toContainText('10.233.4.0/24');
 		await expect(page.getByTestId('server-attention')).toContainText('web-2 is not connected: last seen 2026-12-13 10:05 UTC');
 		await expect(page.getByTestId('server-attention')).toContainText('use Check now');
@@ -427,6 +427,39 @@ test.describe('Servers', () => {
 		await expect(msg).toBeVisible();
 		await expect(msg).not.toContainText('accepted');
 		await expectNoAxeViolations(page, 'Server, upgrade outcome unknown');
+	});
+
+	test('Renew certificate: a paused renewal says why, and a refusal is shown as the hub worded it', async ({ page, server, admin }) => {
+		const days = 20;
+		const exp = new Date(Date.now() + days * 86400e3).toISOString();
+		await mockAction(page, 'servers.get', detail({ caps: ['deploy/1', 'identity/1'], cert_not_after: exp, cert_days_left: days, renewed_at: '2026-11-01T10:00:00Z', address_changed_at: '2026-12-10T08:00:00Z', renewal: { state: 'paused', reason: 'two live connections used the same certificate', until: later } }));
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await mockActionError(page, 'servers.renew', 409, 'conflict', 'renewal of web-2 is paused until 2026-12-14 10:00 UTC: two live connections used the same certificate');
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		const note = page.getByTestId('cert-note');
+		await expect(note).toContainText('Renewal is paused');
+		await expect(note).toContainText('two live connections used the same certificate');
+		await expect(page.getByTestId('server-status')).toContainText('renewed 2026-11-01 10:00 UTC');
+		await expect(page.getByTestId('server-status')).toContainText('connected from a new address');
+		await page.getByRole('button', { name: 'Renew certificate of web-2' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'renewal of web-2 is paused' })).toBeVisible();
+		await expectNoAxeViolations(page, 'Server, renewal paused');
+	});
+
+	test('Renew certificate: success is only said after the action answered, and an expired certificate offers only re-enroll', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.get', detail({ caps: ['deploy/1', 'identity/1'], cert_not_after: soon, cert_days_left: 10 }));
+		await mockAction(page, 'services.list', { services: remoteServices });
+		await mockAction(page, 'servers.renew', { name: 'web-2', renewed: true });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		await page.getByRole('button', { name: 'Renew certificate of web-2' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'The certificate of web-2 was renewed' })).toBeVisible();
+		await page.unroute('**/api/v1/actions/servers.get');
+		await mockAction(page, 'servers.get', detail({ caps: ['deploy/1', 'identity/1'], cert_not_after: '2020-01-01T00:00:00Z', cert_days_left: -5 }));
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByTestId('cert-note')).toContainText('Re-enroll it with a new token');
+		await expect(page.getByRole('button', { name: /Renew certificate/ })).toHaveCount(0);
 	});
 
 	test('SSH install command: without the address of this server the hint says what to replace', async ({ page, server, admin }) => {

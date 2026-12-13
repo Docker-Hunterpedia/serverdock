@@ -130,7 +130,10 @@ export const JS_TRACKS = {
 	// Upgrade agent with its confirmation, the "upgrading" status and its refusal text, worker or edge and the last upgrade on a
 	// server's page. The plan expected +1,200 B; the build measures +1.7 KB total (342.7 -> 344.4 KB), 1,400 B over the track
 	// after rounding. Nothing was cut. The 350 KB hard ceiling holds (5.6 KB left).
-	remoteServers: 11_900
+	// Plan 0033 step 5: certificate renewal state (expiry note, paused/failed/skipped reasons, address change) and Renew
+	// certificate on a server's page: 344.4 -> 345.5 KB, measured +1.1 KB, 100 B over the track after rounding. The 350 KB
+	// ceiling holds (4.5 KB left).
+	remoteServers: 12_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

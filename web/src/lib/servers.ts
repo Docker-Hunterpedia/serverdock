@@ -3,6 +3,7 @@
 import { runAction } from './api';
 import type { components } from './api-types';
 import type { Mark } from './mark';
+import { daysUntil } from './time';
 
 type Schemas = components['schemas'];
 export type ServerRow = Schemas['ServersListOutput']['servers'][number];
@@ -125,6 +126,20 @@ function absoluteText(iso: string): string {
 
 /** Days until a certificate expires; flagged at 30 days or less. */
 export const CERT_WARN_DAYS = 30;
+
+/** What the certificate line says besides its date: renewal state in words, never a promise (plan 0033 D6). */
+export function certNote(s: { cert_not_after?: string; cert_days_left?: number | null; connected?: boolean; renewal?: { state: string; reason?: string; until?: string } | null }): { text: string; warn: boolean } | null {
+	const days = s.cert_days_left ?? (s.cert_not_after ? daysUntil(s.cert_not_after) : null);
+	if (days === null) return null;
+	if (days < 0) return { text: 'Expired: it can no longer connect. Re-enroll it with a new token.', warn: true };
+	const r = s.renewal;
+	if (r?.state === 'pending') return { text: 'A new certificate was issued and is installed when the server reconnects.', warn: false };
+	if (r?.state === 'paused') return { text: `Renewal is paused${r.until ? ` until ${absoluteText(r.until)}` : ''}: ${r.reason ?? 'a takeover signal was seen'}.`, warn: true };
+	if (r?.state === 'failed') return { text: `The last renewal failed: ${r.reason ?? 'no reason was given'}. It is tried again at the next daily check.`, warn: true };
+	if (r?.state === 'skipped') return { text: `Not renewed today: ${r.reason ?? 'the server was busy'}. It is tried again.`, warn: days <= CERT_WARN_DAYS };
+	if (days <= CERT_WARN_DAYS) return { text: s.connected ? 'It renews at the next daily check.' : 'It renews when the server is connected. If it expires first, re-enroll it.', warn: true };
+	return null;
+}
 
 /** The SSH install command (run on a Linux machine that has serverdock): the token goes through a 0600 file, never the command line. */
 export function sshCommand(a: { token: string; server_url: string; ca_fingerprint: string }, edge: boolean): string {
