@@ -321,6 +321,10 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	st := &SyncStatus{Seq: s.Seq, At: ss.cfg.Now()}
 	if prev, ok := ss.Status(s.ID); ok {
 		st.ReadAt = prev.ReadAt
+		if prev.Seq == s.Seq {
+			// Same session: what it already learnt stays true until this attempt reads it again.
+			st.TooOld, st.Changed = prev.TooOld, prev.Changed
+		}
 	}
 	err = ss.sync(ctx, s, lease, st)
 	st.Synced = err == nil
@@ -350,6 +354,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	case err != nil:
 		return fmt.Errorf("asking the server for its facts: %w", err)
 	}
+	st.TooOld = false
 	st.OffsetMS = info.NowMS - (t0.UnixMilli()+t1.UnixMilli())/2
 	st.ErrMS = t1.Sub(t0).Milliseconds() / 2
 	st.Saved, st.SaveWhy = info.ProxyState.Saved, info.ProxyState.Reason
