@@ -17,8 +17,11 @@ import (
 // Static checks of the shell scripts (plan 0009 step 7): they run without Docker.
 
 const (
-	installShMaxLines = 400
-	installShMaxBytes = 20 << 10
+	// 500 lines and 28 KiB: the hub installer was 400 and 20 KiB; agent mode (plan 0032: the slim
+	// agent manifest check, its download and the hand-over) adds about 120 lines. The stamped script is
+	// embedded in the serverdock binary (about +8 KB gzip, inside the plan's +20 KB).
+	installShMaxLines = 500
+	installShMaxBytes = 28 << 10
 
 	// dockerKeySHA256 pins build/docker.asc: Docker's public apt signing key, fetched from
 	// https://download.docker.com/linux/debian/gpg (the ubuntu/gpg file is byte for byte the same).
@@ -60,7 +63,7 @@ func TestScriptsArePOSIXAndWithinSize(t *testing.T) {
 			}
 		}
 	}
-	// Sizes: install.sh at most 400 lines and 20 KiB (stamped, with two real-size keys); the wrapper 80 lines.
+	// Sizes: install.sh at most 500 lines and 28 KiB (stamped, with two real-size keys); the wrapper 80 lines.
 	for _, n := range []string{"install.sh", "stamped"} {
 		if l := strings.Count(scripts[n], "\n"); l > installShMaxLines {
 			t.Errorf("%s has %d lines, the limit is %d", n, l, installShMaxLines)

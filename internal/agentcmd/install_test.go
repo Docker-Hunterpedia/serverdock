@@ -1,0 +1,547 @@
+package agentcmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+)
+
+const testFP = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const testToken = "sde_Zq7-Xw2_Lm9KpR4tVb8NcY1HdJ5sFg3AeUo6iTxWz0Q"
+
+type fakeHost struct {
+	*Host
+	mu        sync.Mutex
+	cmds      [][]string
+	chowns    map[string][2]int
+	enrollEnv [][]string // argv of enroll runs
+	out       bytes.Buffer
+	connectOn int // the journalctl call (1-based) that shows the connected line; 0 never
+	jcalls    int
+	users     map[string][2]int
+	dockerErr error
+	ports     map[int]string
+	active    bool
+	enrollErr error
+	clock     time.Time
+	enrolled  bool
+}
+
+func newFake(t *testing.T) *fakeHost {
+	t.Helper()
+	root := t.TempDir()
+	self := filepath.Join(t.TempDir(), "program")
+	if err := os.WriteFile(self, []byte("the verified program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeHost{chowns: map[string][2]int{}, users: map[string][2]int{}, connectOn: 1, clock: time.Unix(1_800_000_000, 0)}
+	f.Host = &Host{
+		Root: root, Euid: 0, Self: self, Out: &f.out,
+		Exec: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.cmds = append(f.cmds, append([]string{name}, args...))
+			switch name {
+			case "useradd":
+				f.users[InstallUser] = [2]int{990, 990}
+			case "journalctl":
+				f.jcalls++
+				if f.connectOn > 0 && f.jcalls >= f.connectOn {
+					return []byte("level=INFO msg=\"connected to hub\" server=web1\n"), nil
+				}
+				return []byte("starting\n"), nil
+			case "systemctl":
+				if len(args) > 0 && args[0] == "is-active" && !f.active {
+					return nil, errors.New("inactive")
+				}
+			}
+			return nil, nil
+		},
+		LookupUser: func(name string) (int, int, error) {
+			if u, ok := f.users[name]; ok {
+				return u[0], u[1], nil
+			}
+			return 0, 0, os.ErrNotExist
+		},
+		DockerSocketGroup: func(string) (int, error) { return 998, nil },
+		Chown: func(p string, uid, gid int) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.chowns[strings.TrimPrefix(p, root)] = [2]int{uid, gid}
+			return nil
+		},
+		EnrollAs: func(_ context.Context, uid, gid int, bin string, args []string) ([]byte, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.enrollEnv = append(f.enrollEnv, append([]string{bin}, args...))
+			if f.enrollErr != nil {
+				return []byte("enroll refused: bad token"), f.enrollErr
+			}
+			dir := filepath.Join(root, DataDir, agent.IdentityDir)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return nil, err
+			}
+			f.enrolled = true
+			return nil, os.WriteFile(filepath.Join(dir, "agent.crt"), []byte("cert"), 0o600)
+		},
+		DockerOK:   func(context.Context) error { return f.dockerErr },
+		PortHolder: func(p int) string { return f.ports[p] },
+		Now:        func() time.Time { return f.clock },
+		Sleep:      func(d time.Duration) { f.clock = f.clock.Add(d) },
+	}
+	return f
+}
+
+func (f *fakeHost) tokenFile(t *testing.T) (path string) {
+	t.Helper()
+	dir := filepath.Join(f.Root, "tmp", "serverdock-root.AbCdEfGh12")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "token"), []byte(testToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "install.sh"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return "/tmp/serverdock-root.AbCdEfGh12/token"
+}
+
+func (f *fakeHost) opts(t *testing.T, edge bool) InstallOptions {
+	t.Helper()
+	return InstallOptions{Server: "wss://hub.example:7443/agent/connect", CAFingerprint: testFP, TokenFile: f.tokenFile(t),
+		CleanupDir: "/tmp/serverdock-root.AbCdEfGh12", Proxy: edge}
+}
+
+func (f *fakeHost) read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.Root, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func (f *fakeHost) has(p string) bool {
+	_, err := os.Lstat(filepath.Join(f.Root, p))
+	return err == nil
+}
+
+func (f *fakeHost) ran(name string, first string) bool {
+	for _, c := range f.cmds {
+		if c[0] == name && len(c) > 1 && c[1] == first {
+			return true
+		}
+	}
+	return false
+}
+
+func TestInstallFreshWorker(t *testing.T) {
+	f := newFake(t)
+	o := f.opts(t, false)
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o); code != 0 {
+		t.Fatalf("exit %d\n%s", code, f.out.String())
+	}
+	out := f.out.String()
+	if !strings.Contains(out, "connected: serverdock-agent is installed as a worker") {
+		t.Errorf("the success line: %s", out)
+	}
+	for _, p := range []string{BinDir + "/serverdock-agent", EnvFile, UnitFile} {
+		if !f.has(p) {
+			t.Errorf("%s is missing", p)
+		}
+	}
+	if got := f.read(t, BinDir+"/serverdock-agent"); got != "the verified program" {
+		t.Errorf("binary %q", got)
+	}
+	env := f.read(t, EnvFile)
+	wantFlags := "--server wss://hub.example:7443/agent/connect --ca-fingerprint " + testFP
+	if flags, base := ParseEnv(env); flags != wantFlags || base != "https://github.com/Docker-Hunterpedia/serverdock/releases" {
+		t.Errorf("agent.env: %q", env)
+	}
+	if st, _ := os.Stat(filepath.Join(f.Root, EnvFile)); st.Mode().Perm() != 0o600 {
+		t.Errorf("agent.env mode %v", st.Mode())
+	}
+	if st, _ := os.Stat(filepath.Join(f.Root, DataDir)); st.Mode().Perm() != 0o700 {
+		t.Errorf("data mode %v", st.Mode())
+	}
+	owned := func(prefix string, want [2]int) bool {
+		for p, o := range f.chowns {
+			if strings.HasPrefix(p, prefix) && o == want {
+				return true
+			}
+		}
+		return false
+	}
+	// The binary is written under a temp name and renamed, owned by the agent user; agent.env and the unit are root's.
+	if f.chowns[DataDir] != [2]int{990, 990} || f.chowns[BinDir] != [2]int{990, 990} || !owned(BinDir+"/.serverdock-agent.tmp", [2]int{990, 990}) ||
+		!owned(EtcDir+"/.agent.env.tmp", [2]int{0, 0}) || !owned("/etc/systemd/system/.serverdock-agent.service.tmp", [2]int{0, 0}) {
+		t.Errorf("owners: %v", f.chowns)
+	}
+	if !f.ran("useradd", "--system") || !f.ran("systemctl", "daemon-reload") || !f.ran("systemctl", "enable") || !f.ran("systemctl", "restart") {
+		t.Errorf("commands: %v", f.cmds)
+	}
+	// Enrolled as the agent user, with the token only in a file the agent owns; both files are gone.
+	if len(f.enrollEnv) != 1 || f.enrollEnv[0][0] != BinDir+"/serverdock-agent" || f.enrollEnv[0][1] != "enroll" {
+		t.Errorf("enroll: %v", f.enrollEnv)
+	}
+	if f.has(DataDir+"/.enroll-token") || f.has("/tmp/serverdock-root.AbCdEfGh12/token") || f.has("/tmp/serverdock-root.AbCdEfGh12/install.sh") || f.has("/tmp/serverdock-root.AbCdEfGh12") {
+		t.Error("a token file or the staging directory is left")
+	}
+	unit := f.read(t, UnitFile)
+	if !strings.Contains(unit, "ExecStart="+BinDir+"/serverdock-agent run --data "+DataDir+" $SERVERDOCK_AGENT_FLAGS") ||
+		!strings.Contains(unit, "SupplementaryGroups=998") || !strings.Contains(unit, "CapabilityBoundingSet=\n") || strings.Contains(unit, "AmbientCapabilities") {
+		t.Errorf("worker unit:\n%s", unit)
+	}
+}
+
+func TestInstallFreshEdge(t *testing.T) {
+	f := newFake(t)
+	if code := RunInstall(context.Background(), f.Host, Shape{Edge: true}, f.opts(t, true)); code != 0 {
+		t.Fatalf("exit %d\n%s", code, f.out.String())
+	}
+	if !f.has(BinDir + "/serverdock") {
+		t.Error("no serverdock binary")
+	}
+	flags, _ := ParseEnv(f.read(t, EnvFile))
+	if !strings.HasSuffix(flags, " --proxy") {
+		t.Errorf("flags %q", flags)
+	}
+	unit := f.read(t, UnitFile)
+	for _, want := range []string{"ExecStart=" + BinDir + "/serverdock agent --data", "AmbientCapabilities=CAP_NET_BIND_SERVICE", "MemoryHigh=128M", "MemoryMax=192M",
+		"ExecStartPre=-" + BinDir + "/serverdock.prev agent upgrade-guard"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("edge unit lacks %q", want)
+		}
+	}
+	if f.enrollEnv[0][1] != "agent" || f.enrollEnv[0][2] != "enroll" {
+		t.Errorf("edge enrolls through `serverdock agent enroll`: %v", f.enrollEnv)
+	}
+}
+
+// TestAgentUnitLines pins the lines plan 0032 D3 names, including the restart and start-limit
+// numbers the upgrade guard's arithmetic depends on (X0032-2).
+func TestAgentUnitLines(t *testing.T) {
+	worker, edge := UnitText(Shape{}, 998), UnitText(Shape{Edge: true}, 998)
+	common := []string{
+		"Type=notify", "User=serverdock-agent", "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=/var/lib/serverdock-agent",
+		"NoExecPaths=/", "ExecPaths=/var/lib/serverdock-agent/bin/", "PrivateTmp=yes", "ProtectHome=yes",
+		"RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK", "Environment=GODEBUG=disablethp=1", "TimeoutStartSec=120",
+		"Restart=always", "RestartSec=2", "RestartPreventExitStatus=78", "StartLimitIntervalSec=60", "StartLimitBurst=6",
+		"EnvironmentFile=/etc/serverdock-agent/agent.env", "SupplementaryGroups=998", "WantedBy=multi-user.target",
+	}
+	for _, u := range []string{worker, edge} {
+		for _, l := range common {
+			if !hasLine(u, l) {
+				t.Errorf("missing line %q", l)
+			}
+		}
+	}
+	for _, l := range []string{"MemoryHigh=48M", "MemoryMax=96M", "CapabilityBoundingSet=", "ExecStartPre=-/var/lib/serverdock-agent/bin/serverdock-agent.prev upgrade-guard"} {
+		if !hasLine(worker, l) {
+			t.Errorf("worker lacks %q", l)
+		}
+	}
+	if strings.Contains(worker, "AmbientCapabilities") || strings.Contains(worker, "CAP_NET_BIND_SERVICE") {
+		t.Error("a worker may not bind low ports")
+	}
+	for _, l := range []string{"MemoryHigh=128M", "MemoryMax=192M", "AmbientCapabilities=CAP_NET_BIND_SERVICE"} {
+		if !hasLine(edge, l) {
+			t.Errorf("edge lacks %q", l)
+		}
+	}
+	// The start-limit arithmetic: 4 starts of RestartSec=2 fit well inside the 60 s window, and
+	// the burst (6) is above the 4 starts a crash loop needs before the guard rolls back.
+	if !(2*4 < 60 && 6 > 4) {
+		t.Fatal("arithmetic")
+	}
+	// The StartLimit lines belong to [Unit], not [Service].
+	unitSec := worker[strings.Index(worker, "[Unit]"):strings.Index(worker, "[Service]")]
+	if !strings.Contains(unitSec, "StartLimitIntervalSec=60") || !strings.Contains(unitSec, "StartLimitBurst=6") {
+		t.Error("the start limits must be in [Unit]")
+	}
+	if !strings.HasPrefix(worker, UnitHeader+"\n") {
+		t.Error("header")
+	}
+}
+
+func hasLine(text, line string) bool {
+	for _, l := range strings.Split(text, "\n") {
+		if l == line {
+			return true
+		}
+	}
+	return false
+}
+
+func TestInstallRerunKeepsIdentityAndBaseURL(t *testing.T) {
+	f := newFake(t)
+	o := f.opts(t, false)
+	o.BaseURL = "https://mirror.example/releases"
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o); code != 0 {
+		t.Fatalf("first: %d %s", code, f.out.String())
+	}
+	if _, base := ParseEnv(f.read(t, EnvFile)); base != "https://mirror.example/releases" {
+		t.Fatalf("base %q", base)
+	}
+	// Mark some identity-side state that must survive.
+	if err := os.WriteFile(filepath.Join(f.Root, DataDir, "instance"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.cmds, f.enrollEnv, f.jcalls = nil, nil, 0
+	// A re-run with no token and no base URL: identity, instance and the recorded base URL stay.
+	again := InstallOptions{Server: o.Server, CAFingerprint: testFP}
+	if code := RunInstall(context.Background(), f.Host, Shape{}, again); code != 0 {
+		t.Fatalf("re-run: %d %s", code, f.out.String())
+	}
+	if len(f.enrollEnv) != 0 {
+		t.Error("a re-run enrolled again")
+	}
+	if _, base := ParseEnv(f.read(t, EnvFile)); base != "https://mirror.example/releases" {
+		t.Errorf("the recorded base URL was lost: %q", base)
+	}
+	if f.read(t, DataDir+"/instance") != "keep" || !f.has(DataDir+"/identity/agent.crt") {
+		t.Error("identity or instance changed")
+	}
+	if f.ran("useradd", "--system") {
+		t.Error("the user was created twice")
+	}
+	// A token without --force is not used (the identity stays), and is still deleted.
+	o3 := f.opts(t, false)
+	f.enrollEnv = nil
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o3); code != 0 || len(f.enrollEnv) != 0 {
+		t.Fatalf("token without force: %d %v", code, f.enrollEnv)
+	}
+	if f.has(o3.TokenFile) {
+		t.Error("the unused token file was left")
+	}
+	// With --force it enrolls again.
+	o4 := f.opts(t, false)
+	o4.Force = true
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o4); code != 0 || len(f.enrollEnv) != 1 || f.enrollEnv[0][len(f.enrollEnv[0])-1] != "--force" {
+		t.Fatalf("force: %d %v", code, f.enrollEnv)
+	}
+	// A new base URL given again wins.
+	o5 := InstallOptions{Server: o.Server, CAFingerprint: testFP, BaseURL: "https://other.example/r"}
+	RunInstall(context.Background(), f.Host, Shape{}, o5)
+	if _, base := ParseEnv(f.read(t, EnvFile)); base != "https://other.example/r" {
+		t.Errorf("base %q", base)
+	}
+}
+
+func TestInstallTokenDeletedOnFailureAndRefusals(t *testing.T) {
+	f := newFake(t)
+	f.enrollErr = errors.New("exit status 1")
+	o := f.opts(t, false)
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o); code == 0 {
+		t.Fatal("a failed enrollment passed")
+	}
+	if f.has(DataDir+"/.enroll-token") || f.has(o.TokenFile) || f.has(o.CleanupDir) {
+		t.Error("the token or the staging directory survived a failed enrollment")
+	}
+	out := f.out.String()
+	if !strings.Contains(out, "The token may still be unused") || strings.Contains(out, "connected") {
+		t.Errorf("honest failure output: %s", out)
+	}
+	if f.ran("systemctl", "restart") || f.ran("systemctl", "enable") {
+		t.Error("the unit was started after a failed enrollment")
+	}
+
+	// A bad token file content.
+	g := newFake(t)
+	o = g.opts(t, false)
+	if err := os.WriteFile(filepath.Join(g.Root, o.TokenFile), []byte("not-a-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := RunInstall(context.Background(), g.Host, Shape{}, o); code != 2 || len(g.enrollEnv) != 0 {
+		t.Errorf("bad token: %d", code)
+	}
+	if g.has(o.TokenFile) {
+		t.Error("a bad token file was left")
+	}
+
+	// No identity and no token.
+	h := newFake(t)
+	if code := RunInstall(context.Background(), h.Host, Shape{}, InstallOptions{Server: "wss://hub.example:7443/agent/connect", CAFingerprint: testFP}); code != 2 {
+		t.Errorf("no token: %d", code)
+	}
+	if h.has(UnitFile) {
+		t.Error("a unit was written for an install that cannot enroll")
+	}
+}
+
+func TestInstallNotConnectedIsSaidHonestly(t *testing.T) {
+	f := newFake(t)
+	f.connectOn = 0
+	code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false))
+	out := f.out.String()
+	if code == 0 || strings.Contains(out, "connected:") || !strings.Contains(out, "started but not connected yet (see: journalctl -u serverdock-agent)") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if f.jcalls < 20 {
+		t.Errorf("waited for only %d polls", f.jcalls)
+	}
+}
+
+func TestInstallPortsTakenWithProxyAndDockerMissing(t *testing.T) {
+	f := newFake(t)
+	f.ports = map[int]string{443: "the program nginx"}
+	o := f.opts(t, true)
+	code := RunInstall(context.Background(), f.Host, Shape{Edge: true}, o)
+	if code == 0 || !strings.Contains(f.out.String(), "port 443 is already in use by the program nginx") {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	if f.has(UnitFile) || f.has(DataDir) || len(f.enrollEnv) != 0 {
+		t.Error("something was written before the port check")
+	}
+	// Our own running unit holding the ports is a re-run, not a conflict.
+	f2 := newFake(t)
+	f2.ports = map[int]string{80: "the program serverdock", 443: "the program serverdock"}
+	f2.active = true
+	if code := RunInstall(context.Background(), f2.Host, Shape{Edge: true}, f2.opts(t, true)); code != 0 {
+		t.Errorf("re-run with our own unit active: %d %s", code, f2.out.String())
+	}
+	// A worker never checks the ports.
+	f3 := newFake(t)
+	f3.ports = map[int]string{80: "x", 443: "y"}
+	if code := RunInstall(context.Background(), f3.Host, Shape{}, f3.opts(t, false)); code != 0 {
+		t.Errorf("worker: %d", code)
+	}
+	// Docker missing: exit 10, and --check says the same without writing anything.
+	f4 := newFake(t)
+	f4.dockerErr = fmt.Errorf("%w (found 24.0.1)", ErrNoDocker)
+	o4 := f4.opts(t, false)
+	o4.Check = true
+	if code := RunInstall(context.Background(), f4.Host, Shape{}, o4); code != ExitDockerMissing {
+		t.Errorf("docker: %d", code)
+	}
+	if f4.has(DataDir) || f4.has(UnitFile) {
+		t.Error("--check wrote something")
+	}
+	f5 := newFake(t)
+	f5.dockerErr = errors.New("permission denied")
+	if code := RunInstall(context.Background(), f5.Host, Shape{}, f5.opts(t, false)); code != 1 {
+		t.Errorf("docker error: %d", code)
+	}
+}
+
+// TestInstallerNeverEchoesToken: the token is in no output, no command line, no environment of
+// any command, no unit, no agent.env and no file that remains (plan 0032 security notes).
+func TestInstallerNeverEchoesToken(t *testing.T) {
+	f := newFake(t)
+	f.enrollErr = errors.New("exit status 1")
+	o := f.opts(t, false)
+	RunInstall(context.Background(), f.Host, Shape{}, o)
+	g := newFake(t)
+	RunInstall(context.Background(), g.Host, Shape{}, g.opts(t, false))
+	for _, h := range []*fakeHost{f, g} {
+		if strings.Contains(h.out.String(), testToken) {
+			t.Error("the token is in the output")
+		}
+		for _, c := range h.cmds {
+			if strings.Contains(strings.Join(c, " "), testToken) {
+				t.Errorf("the token is in a command: %v", c)
+			}
+		}
+		for _, c := range h.enrollEnv {
+			if strings.Contains(strings.Join(c, " "), testToken) {
+				t.Errorf("the token is on the enroll command line: %v", c)
+			}
+		}
+		_ = filepath.Walk(h.Root, func(p string, info os.FileInfo, err error) error {
+			if err == nil && info.Mode().IsRegular() {
+				if b, _ := os.ReadFile(p); strings.Contains(string(b), testToken) {
+					t.Errorf("the token is in %s", p)
+				}
+			}
+			return nil
+		})
+	}
+	// No shell: no command is sh -c.
+	for _, c := range g.cmds {
+		if c[0] == "sh" || c[0] == "bash" {
+			t.Errorf("a shell was used: %v", c)
+		}
+	}
+}
+
+func TestInstallValidation(t *testing.T) {
+	good := InstallOptions{Server: "wss://hub.example:7443/agent/connect", CAFingerprint: testFP}
+	if err := good.Validate(Shape{}); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]func(o *InstallOptions){
+		"cleartext":      func(o *InstallOptions) { o.Server = "ws://hub.example/agent/connect" },
+		"space in url":   func(o *InstallOptions) { o.Server = "wss://hub.example:7443/agent/connect x" },
+		"percent":        func(o *InstallOptions) { o.Server = "wss://hub.example:7443/agent/connect%20" },
+		"fingerprint":    func(o *InstallOptions) { o.CAFingerprint = "sha256:xyz" },
+		"token path":     func(o *InstallOptions) { o.TokenFile = "tmp/rel; rm -rf /" },
+		"cleanup path":   func(o *InstallOptions) { o.CleanupDir = "/tmp/other" },
+		"cleanup dotdot": func(o *InstallOptions) { o.CleanupDir = "/tmp/serverdock-root.../x" },
+		"group":          func(o *InstallOptions) { o.DockerGroup = "a b" },
+		"base http":      func(o *InstallOptions) { o.BaseURL = "http://mirror.example/r" },
+		"base quote":     func(o *InstallOptions) { o.BaseURL = "https://mirror.example/r'x" },
+		"shape":          func(o *InstallOptions) { o.Proxy = true },
+	}
+	for name, mut := range bad {
+		o := good
+		mut(&o)
+		if err := o.Validate(Shape{}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestInstallRefusesWithoutRoot(t *testing.T) {
+	f := newFake(t)
+	f.Euid = 1000
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code == 0 || f.has(UnitFile) {
+		t.Fatalf("%d", code)
+	}
+}
+
+func TestFullBinaryInstallNeedsProxy(t *testing.T) {
+	var errb bytes.Buffer
+	a := Agent{Prog: "serverdock agent", Version: "9", StartEdge: func(Config, *slog.Logger) (*Edge, func(), error) { return nil, nil, nil }}
+	if code := a.Main([]string{"install", "--server", "wss://hub.example:7443/agent/connect", "--ca-fingerprint", testFP}, &errb); code != 2 || !strings.Contains(errb.String(), "add --proxy") {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	errb.Reset()
+	if code := slim().Main([]string{"install", "--proxy"}, &errb); code != 2 {
+		t.Errorf("the worker agent has no --proxy: %d", code)
+	}
+}
+
+func TestInstallRemovesTheStageOnlyWhenItIsInstallShsDirectory(t *testing.T) {
+	f := newFake(t)
+	stage := "/var/lib/.serverdock-install.Ab12Cd"
+	if err := os.MkdirAll(filepath.Join(f.Root, stage), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(f.Root, stage, "serverdock-agent"), []byte("x"), 0o700)
+	o := f.opts(t, false)
+	o.Stage = stage
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	if f.has(stage) {
+		t.Error("the stage was left")
+	}
+	// Anything else is refused up front, before a thing is touched.
+	for _, bad := range []string{"/var/lib/serverdock", "/var/lib/.serverdock-install.", "/var/lib/.serverdock-install.Ab12Cd/..", "/tmp/.serverdock-install.Ab12Cd", "/var/lib/.serverdock-install.Ab12Cd/x"} {
+		o := InstallOptions{Server: "wss://hub.example:7443/agent/connect", CAFingerprint: testFP, Stage: bad}
+		if err := o.Validate(Shape{}); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

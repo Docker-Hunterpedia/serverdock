@@ -122,6 +122,9 @@ func (a Agent) Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "enroll" {
 		return a.enrollMain(args[1:], stderr)
 	}
+	if len(args) > 0 && args[0] == "install" {
+		return a.Install(args[1:], stderr)
+	}
 	if len(args) > 0 && args[0] == "run" {
 		args = args[1:]
 	}

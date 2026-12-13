@@ -1,0 +1,490 @@
+package agentcmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+)
+
+// The agent installer (plan 0032 D3, step 4): `serverdock-agent install` for a worker and
+// `serverdock agent install --proxy` for an edge server. It runs as root, handed over to by
+// install.sh --agent after that script has verified this binary against the signed manifest.
+// It makes the user and the directories, places this binary and the manifest pair, writes
+// agent.env and the unit, enrolls with the one-time token, starts the unit and waits for the
+// agent's "connected to hub" line. It takes no secret on a command line and deletes the token
+// whatever the result. It uses no shell: every external command is an argument list.
+
+// Exit codes of `install --check` (the same number the hub's installer uses for Docker).
+const (
+	ExitDockerMissing = 10
+)
+
+// InstallOptions is the parsed command line of `install`.
+type InstallOptions struct {
+	Server        string
+	CAFingerprint string
+	TokenFile     string // the one-time token, 0600 and owned by root (install.sh's root-owned copy); optional on a re-run
+	BaseURL       string // where the agent fetches signed releases; kept from the last install when empty
+	CleanupDir    string // install.sh's root-owned staging directory: its token and installer are removed, then the directory
+	Stage         string // install.sh's /var/lib/.serverdock-install.XXXXXX download directory (holds this binary): removed at the end
+	DockerGroup   string // the Docker socket's group by name; default: the socket's own group
+	Manifest      string // the verified manifest and signature of this binary's release, kept for the agent's own upgrades
+	Sig           string
+	Proxy         bool
+	Force         bool
+	Check         bool
+}
+
+// Host is everything the installer asks of the machine. The real one is NewHost; a test supplies
+// a root directory, recorded commands and a fake clock.
+type Host struct {
+	Root string // prefix of every path (empty on a real host)
+	Euid int
+	// Self is the file to install: this binary.
+	Self string
+	// Exec runs a program with an argument list (never a shell) and returns its output.
+	Exec func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// LookupUser returns the uid and gid of a user, or an error that satisfies errors.Is(os.ErrNotExist).
+	LookupUser func(name string) (uid, gid int, err error)
+	// DockerSocketGroup returns the gid of the Docker socket (the --docker-group name wins).
+	DockerSocketGroup func(group string) (int, error)
+	// Chown changes the owner of a path (no-op in tests that run unprivileged).
+	Chown func(path string, uid, gid int) error
+	// EnrollAs runs bin with args as the agent user.
+	EnrollAs func(ctx context.Context, uid, gid int, bin string, args []string) ([]byte, error)
+	// DockerOK reports whether Docker answers and is at least version 25 (missing: ErrNoDocker).
+	DockerOK func(ctx context.Context) error
+	// PortHolder returns "" when the TCP port is free, else a description of what holds it.
+	PortHolder func(port int) string
+	Now        func() time.Time
+	Sleep      func(time.Duration)
+	Out        io.Writer
+}
+
+// ErrNoDocker means Docker is missing or older than 25 (install.sh offers --install-docker).
+var ErrNoDocker = errors.New("Docker is missing or older than 25")
+
+var (
+	stageRE   = regexp.MustCompile(`^/var/lib/\.serverdock-install\.[A-Za-z0-9]{6}$`)
+	cleanupRE = regexp.MustCompile(`^/tmp/serverdock-root\.[A-Za-z0-9]{10}$`)
+	groupRE   = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+	tokenFile = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,200}$`)
+	fpRE      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+func (h *Host) path(p string) string { return filepath.Join(h.Root, p) }
+func (h *Host) say(f string, a ...any) {
+	if h.Out != nil {
+		fmt.Fprintf(h.Out, f+"\n", a...)
+	}
+}
+
+// Validate checks every value before anything is written. The messages never echo a secret.
+func (o *InstallOptions) Validate(shape Shape) error {
+	if err := (&agent.ClientConfig{URL: o.Server, CAFingerprint: o.CAFingerprint}).Validate(); err != nil {
+		return fmt.Errorf("--server: %w", err)
+	}
+	if strings.ContainsAny(o.Server, " \t\r\n\"'\\$%") {
+		return errors.New("--server holds a character that cannot go in the unit's environment file")
+	}
+	if o.CAFingerprint != "" && !fpRE.MatchString(o.CAFingerprint) {
+		return errors.New("--ca-fingerprint must be sha256: and 64 lower-case hex digits")
+	}
+	if o.TokenFile != "" && !tokenFile.MatchString(o.TokenFile) {
+		return errors.New("--enroll-token-file must be an absolute path of plain characters")
+	}
+	if o.CleanupDir != "" && !cleanupRE.MatchString(o.CleanupDir) {
+		return errors.New("--cleanup must be install.sh's /tmp/serverdock-root.XXXXXXXXXX directory")
+	}
+	if o.Stage != "" && !stageRE.MatchString(o.Stage) {
+		return errors.New("--stage must be install.sh's /var/lib/.serverdock-install.XXXXXX directory")
+	}
+	if o.DockerGroup != "" && !groupRE.MatchString(o.DockerGroup) {
+		return errors.New("--docker-group takes a group name")
+	}
+	if o.BaseURL != "" {
+		if _, err := release.ValidateBaseURL(o.BaseURL, ""); err != nil {
+			return errors.New("--release-base-url: " + strings.TrimPrefix(err.Error(), "--base-url "))
+		}
+		if strings.ContainsAny(o.BaseURL, " \t\r\n\"'\\$%") {
+			return errors.New("--release-base-url holds a character that cannot go in the unit's environment file")
+		}
+	}
+	if o.Proxy != shape.Edge {
+		return errors.New("internal: shape and --proxy disagree")
+	}
+	return nil
+}
+
+// RunInstall installs or repairs the agent. It returns an exit code and prints what it saw:
+// "connected" only after the agent's own log line, never before.
+func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (code int) {
+	if err := o.Validate(shape); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 2
+	}
+	if h.Euid != 0 {
+		h.say("serverdock-agent install: this must run as root (install.sh --agent runs it)")
+		return 1
+	}
+	// A check only looks: it keeps the token and the staging directory for the install that follows.
+	if o.Check {
+		return h.check(ctx, shape)
+	}
+	// Whatever happens next, the token and the staging directory go.
+	orig := o
+	defer h.cleanup(orig)
+	if rc := h.check(ctx, shape); rc != 0 {
+		return rc
+	}
+	have, err := h.fileExists(DataDir + "/" + agent.IdentityDir)
+	if err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	haveIdentity := have && agent.HasIdentity(h.path(DataDir))
+	if !haveIdentity && o.TokenFile == "" {
+		h.say("serverdock-agent install: this server has no identity yet and no --enroll-token-file was given")
+		return 2
+	}
+	if haveIdentity && o.TokenFile != "" && !o.Force {
+		h.say("serverdock-agent install: this server is already enrolled; the token is not used (add --force to enroll it again). Repairing the install.")
+		o.TokenFile = ""
+	}
+
+	// The user, its Docker group and the directories.
+	uid, gid, err := h.ensureUser(ctx)
+	if err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	dgid, err := h.DockerSocketGroup(o.DockerGroup)
+	if err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	if err := h.dirs(uid, gid); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+
+	// The base URL: given, else the one recorded at the last install, else the official releases.
+	oldBase := ""
+	if b, err := os.ReadFile(h.path(EnvFile)); err == nil {
+		_, oldBase = ParseEnv(string(b))
+	}
+	base := o.BaseURL
+	if base == "" {
+		base = oldBase
+	}
+	if base == "" {
+		base = release.DefaultBaseURL
+	}
+	base, err = release.ValidateBaseURL(base, release.DefaultBaseURL)
+	if err != nil {
+		h.say("serverdock-agent install: the recorded release address is not valid: %v", err)
+		return 1
+	}
+
+	// The binary and its manifest pair, owned by the agent user (it upgrades itself).
+	if err := h.placeBinary(shape, uid, gid, o); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	flags := "--server " + o.Server + " --ca-fingerprint " + o.CAFingerprint
+	if shape.Edge {
+		flags += " --proxy"
+	}
+	if err := h.writeFile(EtcDir, 0o755, EnvFile, EnvText(flags, base), 0o600, 0, 0); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	if err := h.writeFile(filepath.Dir(UnitFile), 0o755, UnitFile, UnitText(shape, dgid), 0o644, 0, 0); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	if _, err := h.Exec(ctx, "systemctl", "daemon-reload"); err != nil {
+		h.say("serverdock-agent install: systemctl daemon-reload failed: %v", err)
+		return 1
+	}
+
+	// Enroll as the agent user, with the token in a file only that user can read.
+	if o.TokenFile != "" {
+		if rc := h.enroll(ctx, shape, uid, gid, o); rc != 0 {
+			return rc
+		}
+	}
+
+	// Start (or restart: a re-run replaced the binary) and wait for the agent's own word.
+	started := h.Now()
+	for _, a := range [][]string{{"enable", UnitName}, {"restart", UnitName}} {
+		if _, err := h.Exec(ctx, "systemctl", a...); err != nil {
+			h.say("serverdock-agent install: systemctl %s failed: %v", a[0], err)
+			return 1
+		}
+	}
+	if h.waitConnected(ctx, started) {
+		h.say("connected: %s is installed as a %s and the agent connected to the hub.", UnitName, shapeWord(shape))
+		return 0
+	}
+	h.say("started but not connected yet (see: journalctl -u %s). The agent keeps trying; the install itself is in place.", UnitName)
+	return 3
+}
+
+func shapeWord(s Shape) string {
+	if s.Edge {
+		return "edge server (with the proxy)"
+	}
+	return "worker"
+}
+
+// check is the pre-flight: Docker usable, and with --proxy ports 80 and 443 free (unless our own
+// unit holds them, as on a re-run).
+func (h *Host) check(ctx context.Context, shape Shape) int {
+	if h.DockerOK != nil {
+		if err := h.DockerOK(ctx); err != nil {
+			if errors.Is(err, ErrNoDocker) {
+				h.say("serverdock-agent install: %v", err)
+				return ExitDockerMissing
+			}
+			h.say("serverdock-agent install: Docker is installed but does not answer: %v", err)
+			return 1
+		}
+	}
+	if shape.Edge && h.PortHolder != nil && !h.unitActive(ctx) {
+		for _, p := range []int{80, 443} {
+			if who := h.PortHolder(p); who != "" {
+				h.say("serverdock-agent install: port %d is already in use by %s; an edge server needs 80 and 443 for its sites. Stop that program or install without --proxy.", p, who)
+				return 1
+			}
+		}
+	}
+	return 0
+}
+
+func (h *Host) unitActive(ctx context.Context) bool {
+	_, err := h.Exec(ctx, "systemctl", "is-active", "--quiet", UnitName)
+	return err == nil
+}
+
+func (h *Host) fileExists(p string) (bool, error) {
+	_, err := os.Lstat(h.path(p))
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
+// ensureUser makes the system user (no shell, no home files of its own beyond DataDir) when it
+// is missing, and returns its ids.
+func (h *Host) ensureUser(ctx context.Context) (uid, gid int, err error) {
+	uid, gid, err = h.LookupUser(InstallUser)
+	if err == nil {
+		return uid, gid, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return 0, 0, fmt.Errorf("looking up %s: %w", InstallUser, err)
+	}
+	if _, err := h.Exec(ctx, "useradd", "--system", "--user-group", "--no-create-home", "--home-dir", DataDir,
+		"--shell", "/usr/sbin/nologin", InstallUser); err != nil {
+		return 0, 0, fmt.Errorf("creating the %s user failed: %w", InstallUser, err)
+	}
+	h.say("Created the system user %s.", InstallUser)
+	uid, gid, err = h.LookupUser(InstallUser)
+	if err != nil {
+		return 0, 0, fmt.Errorf("the %s user is not there after creating it: %w", InstallUser, err)
+	}
+	return uid, gid, nil
+}
+
+func (h *Host) dirs(uid, gid int) error {
+	for _, d := range []struct {
+		p    string
+		mode os.FileMode
+	}{{DataDir, 0o700}, {BinDir, 0o755}} {
+		if err := os.MkdirAll(h.path(d.p), d.mode); err != nil {
+			return err
+		}
+		if err := os.Chmod(h.path(d.p), d.mode); err != nil {
+			return err
+		}
+		if err := h.Chown(h.path(d.p), uid, gid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeFile writes a file atomically (a temp file, fsync, rename) with the mode and owner given.
+func (h *Host) writeFile(dir string, dmode os.FileMode, p, content string, mode os.FileMode, uid, gid int) error {
+	if err := os.MkdirAll(h.path(dir), dmode); err != nil {
+		return err
+	}
+	return h.writeBytes(p, []byte(content), mode, uid, gid)
+}
+
+func (h *Host) writeBytes(p string, content []byte, mode os.FileMode, uid, gid int) error {
+	full := h.path(p)
+	if st, err := os.Lstat(full); err == nil && !st.Mode().IsRegular() {
+		return fmt.Errorf("%s exists and is not a regular file", p)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(full), "."+filepath.Base(full)+".tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(content); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := h.Chown(name, uid, gid); err != nil {
+		return err
+	}
+	return os.Rename(name, full)
+}
+
+// placeBinary copies this binary into bin/ (a temp name, then a rename over the old one, so a
+// running agent keeps its file) together with the verified manifest pair.
+func (h *Host) placeBinary(shape Shape, uid, gid int, o InstallOptions) error {
+	b, err := os.ReadFile(h.Self)
+	if err != nil {
+		return fmt.Errorf("reading this program: %w", err)
+	}
+	if err := h.writeBytes(BinDir+"/"+shape.BinaryName(), b, 0o755, uid, gid); err != nil {
+		return err
+	}
+	for _, f := range []struct{ src, name string }{{o.Manifest, ""}, {o.Sig, ""}} {
+		if f.src == "" {
+			continue
+		}
+		data, err := os.ReadFile(f.src)
+		if err != nil {
+			return fmt.Errorf("reading the release manifest: %w", err)
+		}
+		if len(data) > release.MaxManifestSize {
+			return errors.New("the release manifest is larger than allowed")
+		}
+		if err := h.writeBytes(BinDir+"/"+filepath.Base(f.src), data, 0o644, uid, gid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// enroll puts the token where only the agent user can read it, runs `enroll` as that user, and
+// deletes the file again whatever the result. The token is never an argument or an environment
+// variable, and the command's output (which holds none) is shown only on failure.
+func (h *Host) enroll(ctx context.Context, shape Shape, uid, gid int, o InstallOptions) int {
+	tok, err := os.ReadFile(h.path(o.TokenFile))
+	if err != nil {
+		h.say("serverdock-agent install: reading the token file: %v", errors.Unwrap(err))
+		return 1
+	}
+	tok = bytes.TrimSpace(tok)
+	if !ValidEnroll(string(tok)) {
+		h.say("serverdock-agent install: the token file does not hold an enrollment token")
+		return 2
+	}
+	tmp := DataDir + "/.enroll-token"
+	if err := h.writeBytes(tmp, append(tok, '\n'), 0o600, uid, gid); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	defer os.Remove(h.path(tmp))
+	var args []string
+	if shape.Edge {
+		args = append(args, "agent")
+	}
+	args = append(args, "enroll", "--server", o.Server, "--ca-fingerprint", o.CAFingerprint, "--data", DataDir, "--enroll-token-file", tmp)
+	if o.Force {
+		args = append(args, "--force")
+	}
+	out, err := h.EnrollAs(ctx, uid, gid, BinDir+"/"+shape.BinaryName(), args)
+	if err != nil {
+		h.say("serverdock-agent install: enrolling failed: %v", err)
+		if len(out) > 0 {
+			h.say("%s", strings.TrimSpace(string(out)))
+		}
+		h.say("The token may still be unused. Nothing is running yet; fix the cause and run the install again with a token.")
+		return 1
+	}
+	h.say("Enrolled this server.")
+	return 0
+}
+
+// ValidEnroll is the token shape check for the installer (no import of the control plane).
+func ValidEnroll(s string) bool { return ValidEnrollToken(s) == nil }
+
+// waitConnected polls the unit's journal for the agent's "connected to hub" line for up to 60 s.
+func (h *Host) waitConnected(ctx context.Context, since time.Time) bool {
+	deadline := h.Now().Add(60 * time.Second)
+	for {
+		out, err := h.Exec(ctx, "journalctl", "--no-pager", "-o", "cat", "-u", UnitName, "--since", fmt.Sprintf("@%d", since.Unix()))
+		if err == nil && bytes.Contains(out, []byte(agent.LogConnected)) {
+			return true
+		}
+		if h.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		h.Sleep(2 * time.Second)
+	}
+}
+
+// cleanup removes the original token file and install.sh's staging directory (its two named
+// files, then the directory itself: never a recursive delete).
+func (h *Host) cleanup(o InstallOptions) {
+	if o.TokenFile != "" && tokenFile.MatchString(o.TokenFile) {
+		_ = os.Remove(h.path(o.TokenFile))
+	}
+	if o.Stage != "" && stageRE.MatchString(o.Stage) {
+		// A real directory made by root (install.sh's mktemp, mode 0700): never a link, never another user's.
+		d := h.path(o.Stage)
+		if st, err := os.Lstat(d); err == nil && st.IsDir() && st.Mode().Perm() == 0o700 && h.ownedByRoot(st) {
+			_ = os.RemoveAll(d)
+		}
+	}
+	if o.CleanupDir != "" && cleanupRE.MatchString(o.CleanupDir) {
+		d := h.path(o.CleanupDir)
+		_ = os.Remove(filepath.Join(d, "token"))
+		_ = os.Remove(filepath.Join(d, "install.sh"))
+		_ = os.Remove(d)
+	}
+}
+
+// ownedByRoot reports whether the file is root's (a test host runs as another user and passes
+// its own uid instead).
+func (h *Host) ownedByRoot(st os.FileInfo) bool {
+	if h.Root != "" {
+		return true // a test root: not a real host
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); ok {
+		return sys.Uid == 0
+	}
+	return false
+}

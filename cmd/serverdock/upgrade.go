@@ -25,7 +25,7 @@ import (
 
 // defaultReleasesURL is GitHub's releases URL. A --base-url has the same meaning as in
 // install.sh: it points at the same ".../releases" place, and the paths below are added.
-const defaultReleasesURL = "https://github.com/Docker-Hunterpedia/serverdock/releases"
+const defaultReleasesURL = release.DefaultBaseURL
 
 const (
 	manifestFileName = "serverdock-release.txt"

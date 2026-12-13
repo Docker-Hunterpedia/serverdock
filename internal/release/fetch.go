@@ -20,6 +20,10 @@ import (
 // to http, every read capped, and the hash computed while the bytes are written. It knows
 // nothing of the command code that calls it.
 
+// DefaultBaseURL is GitHub's releases URL. A base URL has the same meaning as install.sh's
+// --base-url: the paths of a release are added to it.
+const DefaultBaseURL = "https://github.com/Docker-Hunterpedia/serverdock/releases"
+
 const (
 	// LimitFetchSmall bounds the manifest and signature downloads; LimitFetchBinary the binary.
 	LimitFetchSmall  = 60 * time.Second
