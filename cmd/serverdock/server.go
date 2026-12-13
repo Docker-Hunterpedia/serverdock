@@ -697,7 +697,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The app side talks to the local agent over its hub session. Routes is the
 	// only code that sends proxy_apply; Booter runs network_ensure and then Sync
 	// once the panel is up (below), and lazily again from the actions.
-	opsClient := agentops.NewClient(localCaller{h: h})
+	// The ops resolver (plan 0031 D6): this server's ops are its in-process session, as before;
+	// an enrolled server's are bound to one session and wait for its sync.
+	resolver := deploy.NewResolver(deploy.ResolverConfig{Hub: h, Servers: serverReg})
+	opsClient := agentops.NewClient(resolver.LocalCaller())
 	routes := deploy.NewRoutes(st, opsClient, log)
 	// The job scheduler (plan 0004 step 8a): built here, wired to the registry's
 	// session revoke below (so a revoked session's queued jobs end cancelled) and

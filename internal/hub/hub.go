@@ -80,11 +80,34 @@ type Hub struct {
 	reg Registry
 	ca  *pki.Manager
 
+	// hooks are called for enrolled sessions that passed the post-attach re-check (plan 0031
+	// D6 item 4); syncSem is the global cap on concurrent syncs (F8).
+	hooks   Hooks
+	syncSem chan struct{}
+
 	mu       sync.Mutex
 	seq      uint64
 	sessions map[string]*Session
 	slots    map[string]int // remote session slots in use, per agent id
 }
+
+// MaxConcurrentSyncs is the global cap on syncs running at once (plan 0031 footprint note
+// F8): each holds a few MB transiently, so a reconnect burst of many servers syncs in waves.
+const MaxConcurrentSyncs = 4
+
+// Hooks are called for an enrolled session that passed the post-attach registry re-check;
+// a session the re-check closed gets neither.
+type Hooks struct {
+	// OnAttach runs on the session's existing hello goroutine, right after `hello`. ctx
+	// ends when the session closes (it is also bounded by the hub's lifetime), and a
+	// slot of the global sync cap is held while it runs. It must return when ctx ends.
+	OnAttach func(ctx context.Context, s *Session)
+	// OnDetach runs once when the session has ended, after OnAttach has returned.
+	OnDetach func(s *Session)
+}
+
+// WithHooks sets the session hooks (the deploy package's server sync).
+func WithHooks(hk Hooks) Option { return func(h *Hub) { h.hooks = hk } }
 
 func streamCap(id string) int {
 	if id == LocalID {
@@ -118,6 +141,7 @@ func New(ctx context.Context, token string, log *slog.Logger, opts ...Option) *H
 		ctx: ctx, log: log, sessions: map[string]*Session{}, slots: map[string]int{},
 		maxSessions: DefaultMaxSessions, specFor: agent.SpecFor,
 
+		syncSem:   make(chan struct{}, MaxConcurrentSyncs),
 		fails:     limits.NewKeyed(AuthFailuresPerMinute, AuthFailureBurst, limits.MaxKeys, nil),
 		failLogs:  limits.NewKeyed(1, 1, limits.MaxKeys, nil),
 		protoLogs: limits.NewKeyed(1, 1, limits.MaxKeys, nil),
@@ -162,6 +186,89 @@ type Session struct {
 	// and the local agent); recheck, when set, asks the registry again before every op.
 	cred    credential
 	recheck func(context.Context) error
+
+	// The sync's state (plan 0031 D6): synced is closed when the session's sync has
+	// finished; syncing stops a second concurrent sync; facts is what the sync learned.
+	synced     chan struct{}
+	syncedOnce sync.Once
+	syncing    atomic.Bool
+	factsMu    sync.Mutex
+	facts      Facts
+}
+
+// Facts is what a session's sync learned about its agent: whether `server_info` answered
+// (an agent older than M10b does not), the instance id and capabilities it reported, and
+// whether the instance differs from the one the registry recorded.
+type Facts struct {
+	HasInfo         bool
+	Instance        string
+	Caps            []string
+	InstanceChanged bool
+}
+
+// HasCap reports whether the agent listed capability c.
+func (f Facts) HasCap(c string) bool {
+	for _, x := range f.Caps {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+// Facts returns what the sync learned (the zero value before it did).
+func (s *Session) Facts() Facts {
+	s.factsMu.Lock()
+	defer s.factsMu.Unlock()
+	f := s.facts
+	f.Caps = append([]string(nil), f.Caps...)
+	return f
+}
+
+// SetFacts records what the sync learned.
+func (s *Session) SetFacts(f Facts) {
+	f.Caps = append([]string(nil), f.Caps...)
+	s.factsMu.Lock()
+	s.facts = f
+	s.factsMu.Unlock()
+}
+
+// Synced is closed when this session's sync has finished. A session replaced by a new
+// connection has its own channel, so a wait is bound to one Seq.
+func (s *Session) Synced() <-chan struct{} { return s.synced }
+
+// MarkSynced closes Synced (once).
+func (s *Session) MarkSynced() { s.syncedOnce.Do(func() { close(s.synced) }) }
+
+// BeginSync claims the session's one sync slot; false when a sync is running already.
+func (s *Session) BeginSync() bool { return s.syncing.CompareAndSwap(false, true) }
+
+// EndSync releases it.
+func (s *Session) EndSync() { s.syncing.Store(false) }
+
+// Closed is closed when the session's connection has ended.
+func (s *Session) Closed() <-chan struct{} { return s.ys.CloseChan() }
+
+// Serial is the certificate serial the session authenticated with ("" for the shared
+// token and the local agent).
+func (s *Session) Serial() string { return s.cred.serial }
+
+// Replaced reports whether s is no longer the hub's current session for its name.
+func (h *Hub) Replaced(s *Session) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sessions[key(s.ID)] != s
+}
+
+// SyncSlot takes one slot of the global sync cap, or returns when ctx ends. The release
+// function must be called once.
+func (h *Hub) SyncSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case h.syncSem <- struct{}{}:
+		return func() { <-h.syncSem }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
 }
 
 // Info describes a session for the debug listing.
@@ -325,7 +432,7 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 	h.mu.Lock()
 	h.seq++
 	s := &Session{ID: id, Seq: h.seq, Since: time.Now(), ys: ys, sem: make(chan struct{}, streamCap(id)), remote: remote, specFor: h.specFor,
-		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{}), cred: cred}
+		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{}), synced: make(chan struct{}), cred: cred}
 	if id != LocalID && h.reg != nil {
 		s.recheck = func(ctx context.Context) error { return h.stillValid(ctx, s) }
 	}
@@ -345,6 +452,7 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 	// The registry is read again now that the session is visible: a revoke (or a
 	// servers add for a token session's name) that ran between the check in ServeHTTP
 	// and here found nothing to disconnect, so it is caught here instead.
+	passed := true
 	if s.recheck != nil {
 		rctx, cancel := context.WithTimeout(ctx, recheckTimeout)
 		err := s.recheck(rctx)
@@ -352,6 +460,7 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 		if err != nil {
 			// Closed either way (a session must not outlive a check it could not pass);
 			// the log says which it was.
+			passed = false
 			msg := "agent session refused after connect"
 			if errors.Is(err, ErrRegistryUnavailable) {
 				msg = "agent session closed after connect: the server registry could not be read"
@@ -360,14 +469,27 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 			ys.Close()
 		}
 	}
-	h.log.Info("agent connected", "agent", id, "remote", remote, "enrolled", cred.serial != "")
+	if passed {
+		h.log.Info("agent connected", "agent", id, "remote", remote, "enrolled", cred.serial != "")
+	}
+	// The session context ends when the connection closes (plan 0031 R0031-2, Y2): the
+	// request context does not, so it is cancelled from the AcceptStream goroutine below
+	// and right after the select at the end. No context.AfterFunc and no extra goroutine.
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hooked := passed && id != LocalID && cred.serial != ""
 	// Agents never open streams to the hub, so the first one is a protocol
 	// violation: end the session (and log once). Merely closing the stream is
 	// not enough: yamux keeps an accepted-then-closed stream and its buffered
 	// data until the close timeout, which an agent could use to pin memory.
 	var drain sync.WaitGroup
 	if id != LocalID {
-		drain.Go(func() { s.hello(ctx) })
+		drain.Go(func() {
+			s.hello(sctx)
+			if hooked && h.hooks.OnAttach != nil && sctx.Err() == nil {
+				h.runAttach(sctx, s)
+			}
+		})
 	}
 
 	drain.Go(func() {
@@ -375,22 +497,41 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 			h.log.Warn("agent opened a stream; ending its session (protocol violation)", "agent", id, "remote", remote)
 			ys.Close()
 		}
+		cancel() // the session is over: stop anything running on sctx
 	})
 	defer func() {
 		ys.Close()
+		cancel()
 		drain.Wait()
 		h.mu.Lock()
 		if h.sessions[key(id)] == s {
 			delete(h.sessions, key(id))
 		}
 		h.mu.Unlock()
-		h.log.Info("agent disconnected", "agent", id)
+		if hooked && h.hooks.OnDetach != nil {
+			h.hooks.OnDetach(s)
+		}
+		if passed {
+			h.log.Info("agent disconnected", "agent", id)
+		}
 	}()
 	select {
 	case <-ys.CloseChan():
 	case <-ctx.Done():
 	}
+	cancel() // before drain.Wait() in the defer
 	return nil
+}
+
+// runAttach runs OnAttach under a slot of the global sync cap. The wait for a slot ends
+// with the session context, so a session that closes while it waits returns at once.
+func (h *Hub) runAttach(ctx context.Context, s *Session) {
+	release, err := h.SyncSlot(ctx)
+	if err != nil {
+		return
+	}
+	defer release()
+	h.hooks.OnAttach(ctx, s)
 }
 
 // Get returns the current session for id.

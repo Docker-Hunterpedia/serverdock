@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -93,31 +92,7 @@ func recordAppSubnet(ctx context.Context, st *store.Store, docker *dockerapi.Cli
 	return an, nil
 }
 
-// localCaller runs the local agent's ops over its hub session. The session is
-// registered a moment after the server starts, so a call that finds none waits a
-// short, bounded time (500 ms, in 10 ms steps, only while there is no session)
-// before it fails; nothing polls otherwise.
-type localCaller struct{ h *hub.Hub }
-
 var errLocalAgentDown = deploy.ErrAgentDown
-
-func (l localCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
-	for i := 0; ; i++ {
-		if s, ok := l.h.Get(hub.LocalID); ok {
-			return s.Call(ctx, op, args, onLine)
-		}
-		if i >= 50 {
-			return nil, errLocalAgentDown
-		}
-		t := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return nil, ctx.Err()
-		case <-t.C:
-		}
-	}
-}
 
 // localLogs opens a container's log without following it, through the local
 // agent's hub session (the agent's `logs` op with follow:false).
