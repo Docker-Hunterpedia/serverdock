@@ -1,10 +1,13 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
@@ -113,15 +116,19 @@ func TestScriptAgentWorkerVerifiesThenHandsOver(t *testing.T) {
 			t.Errorf("requests: %v", srv.requests())
 		}
 		// The check ran first, then the install, both with root and the same arguments; the token is a
-		// path, never a value, and the manifest pair goes along for the agent's own upgrades.
+		// path, never a value.
 		if strings.Count(log, "AGENTARGV install ") != 2 || !strings.Contains(log, " --check") {
 			t.Errorf("want a check and an install:\n%s", log)
 		}
 		for _, want := range []string{"--server wss://hub.example:7443/agent/connect", "--ca-fingerprint " + agentFP, "--enroll-token-file /tmp/serverdock-root.AbCdEfGh12/token",
-			"--cleanup /tmp/serverdock-root.AbCdEfGh12", "--manifest /var/lib/.serverdock-install.", "serverdock-agent-release.txt", "EUID 0"} {
+			"--cleanup /tmp/serverdock-root.AbCdEfGh12", "EUID 0"} {
 			if !strings.Contains(log, want) {
 				t.Errorf("the hand-over lacks %q:\n%s", want, log)
 			}
+		}
+		// No manifest pair is stored for the agent: its upgrades check the root-owned key set (Q10, P1).
+		if strings.Contains(log, "--manifest") || strings.Contains(log, "--sig ") {
+			t.Errorf("the manifest pair is handed over although nothing uses it:\n%s", log)
 		}
 		// The step names --base-url, so the verified installer is told to record it for the agent's upgrades.
 		if !strings.Contains(log, "--release-base-url "+srv.base()) {
@@ -217,5 +224,83 @@ func TestScriptAgentRefusesServerInstallOptions(t *testing.T) {
 		if err == nil || !strings.Contains(out, "options of the server install, not of --agent") {
 			t.Errorf("%v: %v\n%s", opt, err, out)
 		}
+	}
+}
+
+// stageTokenFunc returns the text of install.sh's stage_token function.
+func stageTokenFunc(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../build/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	i := strings.Index(src, "\nstage_token() {")
+	if i < 0 {
+		t.Fatal("install.sh has no stage_token")
+	}
+	j := strings.Index(src[i+1:], "\n}\n")
+	return src[i+1 : i+1+j+3]
+}
+
+// runStageToken runs stage_token as this user with STAGE and A_TOKEN set; it prints "A_TOKEN|T_ORIG".
+func runStageToken(t *testing.T, stage, token string) (string, error) {
+	t.Helper()
+	script := "die() { printf 'install.sh: %s\\n' \"$*\" >&2; exit 1; }\n" + stageTokenFunc(t) + "\nSTAGE=$1; A_TOKEN=$2; stage_token && printf '%s|%s\\n' \"$A_TOKEN\" \"$T_ORIG\"\n"
+	cmd := exec.Command("sh", "-c", script, "sh", stage, token)
+	cmd.Env = []string{}
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// TestScriptAgentCopiesTheTokenIntoTheRootStage (W4): an on-host install passes a token file that
+// its author owns. The installer (root) reads only a root-owned file, so install.sh hands it a copy
+// that root made in the staging directory; a token owned by another user must work, one that is not
+// a token must not.
+func TestScriptAgentCopiesTheTokenIntoTheRootStage(t *testing.T) {
+	const tok = "sde_Zq7-Xw2_Lm9KpR4tVb8NcY1HdJ5sFg3AeUo6iTxWz0Q"
+	stage, dir := t.TempDir(), t.TempDir()
+	orig := filepath.Join(dir, "token")
+	if err := os.WriteFile(orig, []byte(tok+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(orig, 12345, 12345); err != nil { // another user's file
+			t.Fatal(err)
+		}
+		if _, err := agentcmd.ReadTokenFile("--enroll-token-file", orig, 0, agentcmd.ValidEnrollToken); err == nil {
+			t.Fatal("the installer's reader accepted a token owned by another user: the premise is wrong")
+		}
+	}
+	out, err := runStageToken(t, stage, orig)
+	if err != nil || out != filepath.Join(stage, "token")+"|"+orig {
+		t.Fatalf("%v %q", err, out)
+	}
+	got, err := agentcmd.ReadTokenFile("--enroll-token-file", filepath.Join(stage, "token"), os.Geteuid(), agentcmd.ValidEnrollToken)
+	if err != nil || got != tok {
+		t.Errorf("the installer cannot read the copy: %v", err)
+	}
+	// Refusals: not a token, a link, too large. None leaves a copy that could be taken for one.
+	bad := filepath.Join(dir, "notes")
+	os.WriteFile(bad, []byte("my notes\n"), 0o600)
+	link := filepath.Join(dir, "link")
+	os.Symlink(orig, link)
+	big := filepath.Join(dir, "big")
+	os.WriteFile(big, []byte(strings.Repeat("a", 2000)), 0o600)
+	for _, p := range []string{bad, link, big, filepath.Join(dir, "missing")} {
+		if out, err := runStageToken(t, t.TempDir(), p); err == nil {
+			t.Errorf("%s was accepted: %s", p, out)
+		}
+	}
+	// The wiring: the copy is made before the arguments are built, the original goes just before exec.
+	b, _ := os.ReadFile("../../build/install.sh")
+	src := string(b)
+	a := strings.Index(src, "\nagent_main() {")
+	agentMain := src[a : a+strings.Index(src[a:], "\n}\n")]
+	iStage := strings.Index(src, `[ -z "$A_TOKEN" ] || stage_token`)
+	iArg := strings.Index(src, `--enroll-token-file "$A_TOKEN"`)
+	iRm := strings.Index(src, `rm -f -- "$T_ORIG"`)
+	if iStage < 0 || iStage > iArg || iRm < iArg || !strings.Contains(src, "rm -f -- \"$T_ORIG\"\n\texec \"$BIN\"") || strings.Contains(agentMain, "--manifest") {
+		t.Error("stage_token is not wired before the arguments, or the manifest pair is still handed over")
 	}
 }

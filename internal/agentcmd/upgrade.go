@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -23,12 +24,19 @@ import (
 // ExitHubTimeout is the exit status of a new program whose trial found no hub (plan 0032 D5).
 const ExitHubTimeout = agentupgrade.ExitHubTimeout
 
+// executablePath and trialWindow are the seams of the tests: where this program is, and how long
+// the trial waits for the hub.
+var (
+	executablePath = os.Executable
+	trialWindow    = agentupgrade.TrialWindow
+)
+
 var errHubTimeout = errors.New("no hub session within the upgrade trial")
 
 // upgradeLayout is where this running program lives. It is the program's own path: the agent
 // installed by serverdock has it in DATA/bin, and a development run does not (no upgrade then).
 func upgradeLayout(data string) (agentupgrade.Layout, error) {
-	exe, err := os.Executable()
+	exe, err := executablePath()
 	if err != nil {
 		return agentupgrade.Layout{}, err
 	}
@@ -44,12 +52,16 @@ func (a Agent) newUpgrader(l agentupgrade.Layout) (*agentupgrade.Upgrader, error
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", EnvBaseURL, err)
 	}
+	return a.upgraderFor(l, base), nil
+}
+
+func (a Agent) upgraderFor(l agentupgrade.Layout, base string) *agentupgrade.Upgrader {
 	f := release.Fetcher{UserAgent: "serverdock-agent-upgrade"}
 	return &agentupgrade.Upgrader{
-		Layout: l, Version: a.Version, Floor: a.Floor, Edge: a.StartEdge != nil,
+		Layout: l, Version: a.Version, Floor: a.Floor, Edge: a.StartEdge != nil, RootKeys: KeysDir,
 		Source: func(v string) agentupgrade.Source { return agentupgrade.HTTPSource{Base: base, Version: v, Fetcher: f} },
 		Keys:   release.ProductionKeys, FreeBytes: agentupgrade.FreeBytes,
-	}, nil
+	}
 }
 
 // upgradeAdapter is agentops.Upgrader over an agentupgrade.Upgrader.
@@ -87,12 +99,19 @@ func (a Agent) startUpgrade(data string, log *slog.Logger, cancel context.Cancel
 		log.Debug("agent upgrade is off", "reason", err)
 		return nil, nil
 	}
+	// Before anything else (the proxy state is restored after this): an upgrade.json that says this
+	// very version is on trial is a swap that did not take, and would refuse every later upgrade.
+	if st, acted, err := agentupgrade.Reconcile(l, a.Version, agentupgrade.Hooks{}); err != nil {
+		log.Warn("upgrade: could not settle the last upgrade", "err", err)
+	} else if acted {
+		log.Warn("upgrade: the last upgrade did not take; the old program is running", "to", st.To, "reason", st.Reason)
+	}
 	u, err := a.newUpgrader(l)
 	if err != nil {
 		log.Warn("agent upgrade is off", "err", err)
 		return nil, nil
 	}
-	trial := agentupgrade.StartTrial(l, a.Version, log, agentupgrade.Hooks{}, agentupgrade.TrialWindow, func() {
+	trial := agentupgrade.StartTrial(l, a.Version, log, agentupgrade.Hooks{}, trialWindow, func() {
 		timedOut.Store(true)
 		cancel()
 	})
@@ -119,6 +138,7 @@ func (a Agent) upgradeMain(args []string, stdout, stderr io.Writer) int {
 	from := fs.String("from", "", "read the signed release files from this directory instead of the release server")
 	down := fs.String("downgrade-to", "", "go back to this older release (by hand only; the hub never does this)")
 	data := fs.String("data", DataDirDefault, "the agent's data directory")
+	baseURL := fs.String("base-url", "", "where to fetch the signed release files (https); needed by hand, because the address recorded at install is in the service's environment, which this command does not see")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -139,13 +159,35 @@ func (a Agent) upgradeMain(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s upgrade: %v\n", a.Prog, err)
 		return 1
 	}
-	u, err := a.newUpgrader(l)
-	if err != nil {
+	// By hand, as the user that owns the program (it replaces its own file): not root, not anyone else.
+	if err := ownsBinDir(l, os.Geteuid(), a.StartEdge != nil); err != nil {
 		fmt.Fprintf(stderr, "%s upgrade: %v\n", a.Prog, err)
 		return 1
 	}
-	if *from != "" {
+	var u *agentupgrade.Upgrader
+	switch {
+	case *from != "":
+		u = a.upgraderFor(l, release.DefaultBaseURL)
 		u.Source = func(string) agentupgrade.Source { return agentupgrade.DirSource{Dir: *from} }
+		fmt.Fprintf(stdout, "Reading the signed release files from %s\n", *from)
+	default:
+		// The recorded address is in agent.env (root's, read by systemd): not here. Take it from
+		// --base-url, or from the environment when the caller put it there; never guess the official one.
+		raw := *baseURL
+		if raw == "" {
+			raw = os.Getenv(EnvBaseURL)
+		}
+		if raw == "" {
+			fmt.Fprintf(stderr, "%s upgrade: the release address is not known here (the address recorded at install is in %s, which only root can read). Give it with --base-url; the official one is %s. Nothing was changed.\n", a.Prog, EnvFile, release.DefaultBaseURL)
+			return 2
+		}
+		base, err := release.ValidateBaseURL(raw, release.DefaultBaseURL)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s upgrade: the release address: %v\n", a.Prog, err)
+			return 2
+		}
+		u = a.upgraderFor(l, base)
+		fmt.Fprintf(stdout, "Fetching the signed release from %s\n", base)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -168,7 +210,7 @@ func (a Agent) guardMain(args []string, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return 0
 	}
-	exe, err := os.Executable()
+	exe, err := executablePath()
 	if err != nil {
 		return 0
 	}
@@ -186,3 +228,35 @@ func (a Agent) guardMain(args []string, stderr io.Writer) int {
 
 // DataDirDefault is the data directory of an installed agent, the default of the two commands.
 const DataDirDefault = DataDir
+
+// ownsBinDir refuses a manual upgrade run by anyone but the user that owns the program's directory:
+// it replaces the program's file and keeps its old one, which only that user may do, and a root
+// run would leave files that user then cannot replace.
+func ownsBinDir(l agentupgrade.Layout, euid int, edge bool) error {
+	dir := filepath.Dir(l.Binary)
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() {
+		return fmt.Errorf("%s is not a directory: %v", dir, err)
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || int(sys.Uid) != euid {
+		cmd := l.Binary
+		if edge {
+			cmd += " agent"
+		}
+		return fmt.Errorf("run this as the agent user, which owns %s: sudo -u %s %s upgrade", dir, InstallUser, cmd)
+	}
+	return nil
+}
+
+// exitCode is the process's exit status for the error Run returned: a restart cannot fix an
+// unusable identity (78), a trial that found no hub exits 75 so the guard decides (plan 0032 D5).
+func exitCode(err error) int {
+	switch {
+	case errors.Is(err, errIdentityUnusable):
+		return ExitConfig
+	case errors.Is(err, errHubTimeout):
+		return ExitHubTimeout
+	}
+	return 1
+}

@@ -3,6 +3,9 @@ package agentcmd
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
@@ -40,8 +44,6 @@ type InstallOptions struct {
 	CleanupDir    string // install.sh's root-owned staging directory: its token and installer are removed, then the directory
 	Stage         string // install.sh's /var/lib/.serverdock-install.XXXXXX download directory (holds this binary): removed at the end
 	DockerGroup   string // the Docker socket's group by name; default: the socket's own group
-	Manifest      string // the verified manifest and signature of this binary's release, kept for the agent's own upgrades
-	Sig           string
 	Proxy         bool
 	Force         bool
 	Check         bool
@@ -62,15 +64,21 @@ type Host struct {
 	DockerSocketGroup func(group string) (int, error)
 	// Chown changes the owner of a path (no-op in tests that run unprivileged).
 	Chown func(path string, uid, gid int) error
+	// Fchown changes the owner of an open file (nil: Chown by its name).
+	Fchown func(f *os.File, uid, gid int) error
 	// EnrollAs runs bin with args as the agent user.
 	EnrollAs func(ctx context.Context, uid, gid int, bin string, args []string) ([]byte, error)
 	// DockerOK reports whether Docker answers and is at least version 25 (missing: ErrNoDocker).
 	DockerOK func(ctx context.Context) error
 	// PortHolder returns "" when the TCP port is free, else a description of what holds it.
 	PortHolder func(port int) string
-	Now        func() time.Time
-	Sleep      func(time.Duration)
-	Out        io.Writer
+	// PortIsOurs reports whether the holder of the port runs in this agent's own unit (its cgroup).
+	PortIsOurs func(port int) bool
+	// Keys are the release keys this binary trusts; ensureKeys writes them to KeysDir.
+	Keys  func() (*release.KeySet, error)
+	Now   func() time.Time
+	Sleep func(time.Duration)
+	Out   io.Writer
 }
 
 // ErrNoDocker means Docker is missing or older than 25 (install.sh offers --install-docker).
@@ -198,8 +206,18 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 		return 1
 	}
 
-	// The binary and its manifest pair, owned by the agent user (it upgrades itself).
-	if err := h.placeBinary(shape, uid, gid, o); err != nil {
+	// The binary, owned by the agent user (it upgrades itself), and what an upgrade that was on
+	// trial or cut off left behind: a re-run starts from a clean slate (plan 0032 D5, Q2).
+	if err := h.placeBinary(shape, uid, gid); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	if err := h.settleUpgrade(shape); err != nil {
+		h.say("serverdock-agent install: %v", err)
+		return 1
+	}
+	// The key set the agent's own upgrades are checked against: root's, never the agent user's.
+	if err := h.ensureKeys(); err != nil {
 		h.say("serverdock-agent install: %v", err)
 		return 1
 	}
@@ -229,6 +247,9 @@ func RunInstall(ctx context.Context, h *Host, shape Shape, o InstallOptions) (co
 
 	// Start (or restart: a re-run replaced the binary) and wait for the agent's own word.
 	started := h.Now()
+	// A unit that hit its start limit (an upgrade that failed to start, and then the old program too)
+	// refuses a start until it is reset; a restart by hand or by this run must not be refused.
+	_, _ = h.Exec(ctx, "systemctl", "reset-failed", UnitName)
 	for _, a := range [][]string{{"enable", UnitName}, {"restart", UnitName}} {
 		if _, err := h.Exec(ctx, "systemctl", a...); err != nil {
 			h.say("serverdock-agent install: systemctl %s failed: %v", a[0], err)
@@ -265,7 +286,8 @@ func (h *Host) check(ctx context.Context, shape Shape) int {
 	}
 	if shape.Edge && h.PortHolder != nil && !(h.unitActive(ctx) && h.unitIsEdge()) {
 		for _, p := range []int{80, 443} {
-			if who := h.PortHolder(p); who != "" {
+			// A holder inside our own unit (it may be restarting, so "active" is not a safe test) is ours.
+			if who := h.PortHolder(p); who != "" && !(h.PortIsOurs != nil && h.PortIsOurs(p)) {
 				h.say("serverdock-agent install: port %d is already in use by %s; an edge server needs 80 and 443 for its sites. Stop that program or install without --proxy.", p, who)
 				return 1
 			}
@@ -349,6 +371,13 @@ func (h *Host) writeFile(dir string, dmode os.FileMode, p, content string, mode 
 	return h.writeBytes(p, []byte(content), mode, uid, gid)
 }
 
+func (h *Host) fchown(f *os.File, uid, gid int) error {
+	if h.Fchown != nil {
+		return h.Fchown(f, uid, gid)
+	}
+	return h.Chown(f.Name(), uid, gid)
+}
+
 func (h *Host) writeBytes(p string, content []byte, mode os.FileMode, uid, gid int) error {
 	full := h.path(p)
 	if st, err := os.Lstat(full); err == nil && !st.Mode().IsRegular() {
@@ -372,8 +401,9 @@ func (h *Host) writeBytes(p string, content []byte, mode os.FileMode, uid, gid i
 		tmp.Close()
 		return err
 	}
-	// Owner before the name appears: the file is never visible under its final name as root's.
-	if err := h.Chown(name, uid, gid); err != nil {
+	// Owner before the name appears, on the open file (not by path: the name sits in a directory the
+	// agent user owns): the file is never visible under its final name as root's.
+	if err := h.fchown(tmp, uid, gid); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -384,29 +414,14 @@ func (h *Host) writeBytes(p string, content []byte, mode os.FileMode, uid, gid i
 }
 
 // placeBinary copies this binary into bin/ (a temp name, then a rename over the old one, so a
-// running agent keeps its file) together with the verified manifest pair.
-func (h *Host) placeBinary(shape Shape, uid, gid int, o InstallOptions) error {
+// running agent keeps its file).
+func (h *Host) placeBinary(shape Shape, uid, gid int) error {
 	b, err := os.ReadFile(h.Self)
 	if err != nil {
 		return fmt.Errorf("reading this program: %w", err)
 	}
 	if err := h.writeBytes(BinDir+"/"+shape.BinaryName(), b, 0o755, uid, gid); err != nil {
 		return err
-	}
-	for _, f := range []struct{ src, name string }{{o.Manifest, ""}, {o.Sig, ""}} {
-		if f.src == "" {
-			continue
-		}
-		data, err := os.ReadFile(f.src)
-		if err != nil {
-			return fmt.Errorf("reading the release manifest: %w", err)
-		}
-		if len(data) > release.MaxManifestSize {
-			return errors.New("the release manifest is larger than allowed")
-		}
-		if err := h.writeBytes(BinDir+"/"+filepath.Base(f.src), data, 0o644, uid, gid); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -501,4 +516,96 @@ func (h *Host) ownedByRoot(st os.FileInfo) bool {
 		return sys.Uid == 0
 	}
 	return false
+}
+
+// settleUpgrade removes what an agent upgrade leaves behind, before the install starts the program
+// it has just placed: the kept old program and the new one under both names, the binary of the
+// other shape (a worker made an edge server or the reverse), the proxy-state copy, and an
+// upgrade.json that still says trial (or cannot be read). Nothing of it describes this install.
+func (h *Host) settleUpgrade(shape Shape) error {
+	other := Shape{Edge: !shape.Edge}.BinaryName()
+	for _, name := range []string{shape.BinaryName(), other} {
+		base := h.path(BinDir + "/" + name)
+		leftovers := []string{base + ".prev", base + ".prev.tmp", base + ".new"}
+		if name == other {
+			leftovers = append(leftovers, base)
+		}
+		for _, p := range leftovers {
+			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("removing %s: %w", p, err)
+			}
+		}
+	}
+	for _, f := range []string{agentupgrade.ProxyStatePrev, agentupgrade.ProxyStatePrev + ".tmp", agentupgrade.StateFile + ".tmp"} {
+		if err := os.Remove(h.path(DataDir + "/" + f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	l := agentupgrade.Layout{Binary: h.path(BinDir + "/" + shape.BinaryName()), Data: h.path(DataDir)}
+	st, ok, err := agentupgrade.ReadState(l)
+	if err == nil && (!ok || !agentupgrade.IsLive(st.Phase)) {
+		return nil // nothing there, or an upgrade that ended: its record stays
+	}
+	if err := os.Remove(h.path(DataDir + "/" + agentupgrade.StateFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// ensureKeys writes this binary's release keys to KeysDir (root's, 0755, files 0644), the set the
+// agent's own upgrades check a signing key against. A key id on keys/retired is never added and its
+// file is removed: a re-run by an older binary that still embeds a retired key does not bring it back.
+func (h *Host) ensureKeys() error {
+	if err := os.MkdirAll(h.path(KeysDir), 0o755); err != nil {
+		return err
+	}
+	if st, err := os.Lstat(h.path(KeysDir)); err != nil || !st.IsDir() {
+		return fmt.Errorf("%s is not a real directory", KeysDir)
+	}
+	retired, err := agentupgrade.ReadRetired(h.path(KeysDir + "/" + agentupgrade.RetiredName))
+	if err != nil {
+		return fmt.Errorf("the list of retired release keys could not be read: %w", err)
+	}
+	for id := range retired {
+		if !agentupgrade.ValidKeyID(id) {
+			continue
+		}
+		if err := os.Remove(h.path(KeysDir + "/" + id + ".pem")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if h.Keys == nil {
+		return nil
+	}
+	ks, err := h.Keys()
+	if err != nil || !ks.Usable() {
+		h.say("Note: this program has no usable release keys, so the agent cannot upgrade itself.")
+		return nil
+	}
+	for _, k := range ks.Keys {
+		if retired[k.ID] {
+			h.say("Note: release key %s is retired and is not added.", k.ID)
+			continue
+		}
+		b, err := keyPEM(k.Pub)
+		if err != nil {
+			return err
+		}
+		path := KeysDir + "/" + k.ID + ".pem"
+		if old, rerr := os.ReadFile(h.path(path)); rerr == nil && string(old) == string(b) {
+			continue
+		}
+		if err := h.writeBytes(path, b, 0o644, 0, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func keyPEM(pub *ecdsa.PublicKey) ([]byte, error) {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), nil
 }

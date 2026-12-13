@@ -175,13 +175,7 @@ func (a Agent) startProcess(cfg Config, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	if err := a.Run(ctx, cfg, log); err != nil {
 		log.Error("agent stopped", "err", err)
-		if errors.Is(err, errIdentityUnusable) {
-			return ExitConfig // restarting cannot help: enroll again
-		}
-		if errors.Is(err, errHubTimeout) {
-			return ExitHubTimeout // the guard decides (plan 0032 D5)
-		}
-		return 1
+		return exitCode(err) // 78: enroll again; 75: the guard decides (plan 0032 D5)
 	}
 	return 0
 }

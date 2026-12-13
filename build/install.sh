@@ -348,6 +348,15 @@ download_agent_and_verify() {
 	RELVER=$ver
 }
 
+# stage_token: a root-made COPY of the token in the root-owned 0700 stage is what the installer reads (it takes a
+# token file only when root owns it with mode 0600; one made by hand belongs to its author). The original goes
+# at the hand-over (T_ORIG), once the copy has the shape of a token.
+stage_token() {
+	[ -f "$A_TOKEN" ] && [ ! -L "$A_TOKEN" ] && [ "$(wc -c <"$A_TOKEN")" -le 1024 ] || die "--enroll-token-file must be a regular file of at most 1024 bytes"
+	(umask 077 && cat <"$A_TOKEN" >"$STAGE/token") && grep -Eqx 'sde_[A-Za-z0-9_-]{43}' "$STAGE/token" || die "--enroll-token-file does not hold an enrollment token"
+	T_ORIG=$A_TOKEN; A_TOKEN=$STAGE/token
+}
+
 # agent_main: install the agent of a server this hub manages (plan 0032 D3). Only downloads and verifies, then
 # hands over to the verified binary's own installer, which does everything else.
 agent_main() {
@@ -358,6 +367,8 @@ agent_main() {
 	USABLE=no
 	check_host
 	make_stage
+	T_ORIG=
+	[ -z "$A_TOKEN" ] || stage_token
 	set -- --server "$A_SERVER" --ca-fingerprint "$A_FP" --stage "$STAGE"
 	[ "$BASE_GIVEN" -eq 0 ] || set -- "$@" --release-base-url "$BASE"
 	[ -z "$A_TOKEN" ] || set -- "$@" --enroll-token-file "$A_TOKEN"
@@ -375,7 +386,6 @@ agent_main() {
 		BIN=$STAGE/serverdock-agent
 		set -- install "$@"
 	fi
-	set -- "$@" --manifest "$STAGE/$MF" --sig "$STAGE/$MF.sig"
 	# Docker: the verified installer checks; exit 10 means missing or older than 25. Docker is installed only with
 	# --install-docker (the one opt-in), never unasked, and never over Docker packages that are already there.
 	rc=0
@@ -400,6 +410,7 @@ agent_main() {
 	fi
 	[ "$rc" -eq 0 ] || die "the pre-flight checks refused ($rc). Nothing was installed."
 	say "Installing the ServerDock agent $RELVER ..."
+	[ -z "$T_ORIG" ] || rm -f -- "$T_ORIG"
 	exec "$BIN" "$@" </dev/null
 }
 

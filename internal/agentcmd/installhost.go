@@ -11,12 +11,15 @@ import (
 	"os/exec"
 	"os/signal"
 	"os/user"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 const hostPATH = "PATH=/usr/sbin:/usr/bin:/sbin:/bin"
@@ -52,6 +55,7 @@ func NewHost(out io.Writer) (*Host, error) {
 		},
 		DockerSocketGroup: dockerSocketGroup,
 		Chown:             os.Lchown,
+		Fchown:            func(f *os.File, uid, gid int) error { return f.Chown(uid, gid) },
 		EnrollAs: func(ctx context.Context, uid, gid int, bin string, args []string) ([]byte, error) {
 			cmd := exec.CommandContext(ctx, bin, args...)
 			cmd.Env = []string{hostPATH, "LC_ALL=C"} // no SD_ENROLL_TOKEN and nothing else from this process
@@ -61,6 +65,8 @@ func NewHost(out io.Writer) (*Host, error) {
 		},
 		DockerOK:   dockerOK,
 		PortHolder: portHolder,
+		PortIsOurs: portIsOurs,
+		Keys:       release.ProductionKeys,
 		Now:        time.Now,
 		Sleep:      time.Sleep,
 		Out:        out,
@@ -139,6 +145,33 @@ func portHolder(port int) string {
 	return "another program"
 }
 
+// portIsOurs reports whether a process holding the TCP port runs in this agent's own systemd unit,
+// by its cgroup: an edge agent that is restarting still holds 80 and 443 for a moment, and its
+// re-run must not take it for a stranger.
+func portIsOurs(port int) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ss", "-Hltnp", fmt.Sprintf("sport = :%d", port))
+	cmd.Env = []string{hostPATH}
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	pids := pidsRe().FindAllStringSubmatch(string(out), -1)
+	if len(pids) == 0 {
+		return false
+	}
+	for _, m := range pids {
+		b, err := os.ReadFile("/proc/" + m[1] + "/cgroup")
+		if err != nil || !strings.Contains(string(b), "/"+UnitName+".service") {
+			return false
+		}
+	}
+	return true
+}
+
+var pidsRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`pid=([0-9]{1,8})`) })
+
 // Install is the `install` subcommand of the agent command.
 func (a Agent) Install(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet(a.Prog+" install", flag.ContinueOnError)
@@ -151,8 +184,6 @@ func (a Agent) Install(args []string, stderr io.Writer) int {
 	fs.StringVar(&o.CleanupDir, "cleanup", "", "install.sh's staging directory, removed afterwards")
 	fs.StringVar(&o.Stage, "stage", "", "install.sh's download directory, removed afterwards")
 	fs.StringVar(&o.DockerGroup, "docker-group", "", "the group that may use the Docker socket (default: the socket's own group)")
-	fs.StringVar(&o.Manifest, "manifest", "", "the verified release manifest to keep for the agent's own upgrades")
-	fs.StringVar(&o.Sig, "sig", "", "its signature")
 	fs.BoolVar(&o.Force, "force", false, "enroll again even if this server already has an identity")
 	fs.BoolVar(&o.Check, "check", false, "only check this host (exit 10 when Docker is missing or older than 25)")
 	if a.StartEdge != nil {

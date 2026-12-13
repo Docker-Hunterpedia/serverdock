@@ -24,7 +24,7 @@ func Guard(l Layout, own string, h Hooks) (State, bool, error) {
 	if err != nil || !ok || s.From != own {
 		return State{}, false, err
 	}
-	if !isLive(s.Phase) {
+	if !IsLive(s.Phase) {
 		return s, false, nil
 	}
 	pst, perr := os.Stat(l.Prev())

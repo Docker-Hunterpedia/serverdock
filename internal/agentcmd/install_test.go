@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release/releasetest"
 )
 
 const testFP = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -35,6 +38,9 @@ type fakeHost struct {
 	enrollErr error
 	clock     time.Time
 	enrolled  bool
+	ours      map[int]bool // the ports whose holder runs in our own unit
+	keys      *release.KeySet
+	keyPEM    []byte
 }
 
 func newFake(t *testing.T) *fakeHost {
@@ -45,6 +51,12 @@ func newFake(t *testing.T) *fakeHost {
 		t.Fatal(err)
 	}
 	f := &fakeHost{chowns: map[string][2]int{}, users: map[string][2]int{}, connectOn: 1, clock: time.Unix(1_800_000_000, 0)}
+	k := releasetest.NewKey(t)
+	ks, err := release.NewKeySet(k.PublicPEM, []byte(release.PlaceholderMarker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.keys, f.keyPEM = ks, k.PublicPEM
 	f.Host = &Host{
 		Root: root, Euid: 0, Self: self, Out: &f.out,
 		Exec: func(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -96,6 +108,8 @@ func newFake(t *testing.T) *fakeHost {
 		},
 		DockerOK:   func(context.Context) error { return f.dockerErr },
 		PortHolder: func(p int) string { return f.ports[p] },
+		PortIsOurs: func(p int) bool { return f.ours[p] },
+		Keys:       func() (*release.KeySet, error) { return f.keys, nil },
 		Now:        func() time.Time { return f.clock },
 		Sleep:      func(d time.Duration) { f.clock = f.clock.Add(d) },
 	}
@@ -601,5 +615,135 @@ func TestInstallRefusesALinkedBinDir(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(elsewhere); len(ents) != 0 {
 		t.Error("files were written through the link")
+	}
+}
+
+// P1: the installer writes the root-owned key set the agent's upgrades check, and a retired id is
+// never put back, whichever binary (one that still embeds the retired key, a downgrade) runs it.
+func TestInstallWritesRootKeySetAndNeverReaddsRetiredKey(t *testing.T) {
+	f := newFake(t)
+	id := f.keys.Keys[0].ID
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	if got := f.read(t, KeysDir+"/"+id+".pem"); got != string(f.keyPEM) {
+		t.Errorf("key file %q", got)
+	}
+	if st, _ := os.Stat(filepath.Join(f.Root, KeysDir, id+".pem")); st.Mode().Perm() != 0o644 {
+		t.Errorf("mode %v", st.Mode())
+	}
+	if err := agentupgrade.RootTrusts(filepath.Join(f.Root, KeysDir), id); err != nil {
+		t.Errorf("the written set is not trusted by the upgrade check: %v", err)
+	}
+	// The key is retired by hand; a re-run by a binary that still embeds it removes the file and says so.
+	if err := os.WriteFile(filepath.Join(f.Root, KeysDir, "retired"), []byte(" "+id+"\t\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.out.Reset()
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	if f.has(KeysDir + "/" + id + ".pem") {
+		t.Error("a retired key's file was kept or put back")
+	}
+	if !strings.Contains(f.out.String(), "retired and is not added") {
+		t.Errorf("the output does not say so: %s", f.out.String())
+	}
+	if err := agentupgrade.RootTrusts(filepath.Join(f.Root, KeysDir), id); err == nil {
+		t.Error("a retired key is trusted")
+	}
+}
+
+// Q2: a re-run during or after a cut-off upgrade removes the leftovers of both names and the other
+// shape's program, and settles upgrade.json; a finished upgrade's record stays.
+func TestInstallRerunSettlesALeftoverUpgrade(t *testing.T) {
+	f := newFake(t)
+	put := func(p, c string) {
+		full := filepath.Join(f.Root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"serverdock-agent.prev", "serverdock-agent.new", "serverdock-agent.prev.tmp", "serverdock", "serverdock.prev", "serverdock.new"} {
+		put(BinDir+"/"+p, "x")
+	}
+	put(DataDir+"/"+agentupgrade.ProxyStatePrev, "{}")
+	put(DataDir+"/"+agentupgrade.StateFile, `{"from":"0.1.0","to":"0.2.0","floor":"","phase":"trial","attempts":1,"started_at":"2026-01-01T00:00:00Z"}`)
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	for _, p := range []string{"serverdock-agent.prev", "serverdock-agent.new", "serverdock-agent.prev.tmp", "serverdock", "serverdock.prev", "serverdock.new"} {
+		if f.has(BinDir + "/" + p) {
+			t.Errorf("%s was left", p)
+		}
+	}
+	if !f.has(BinDir + "/serverdock-agent") {
+		t.Error("the program is gone")
+	}
+	if f.has(DataDir+"/"+agentupgrade.ProxyStatePrev) || f.has(DataDir+"/"+agentupgrade.StateFile) {
+		t.Error("the proxy-state copy or the trial record was left")
+	}
+	// A finished upgrade's record is history, not a leftover.
+	g := newFake(t)
+	os.MkdirAll(filepath.Join(g.Root, DataDir), 0o700)
+	os.WriteFile(filepath.Join(g.Root, DataDir, agentupgrade.StateFile), []byte(`{"from":"0.1.0","to":"0.2.0","floor":"","phase":"done","attempts":0,"started_at":"2026-01-01T00:00:00Z"}`), 0o600)
+	if code := RunInstall(context.Background(), g.Host, Shape{}, g.opts(t, false)); code != 0 {
+		t.Fatalf("%d %s", code, g.out.String())
+	}
+	if !g.has(DataDir + "/" + agentupgrade.StateFile) {
+		t.Error("a finished upgrade's record was removed")
+	}
+}
+
+// Q6: the unit's failed state (start limit hit) is reset before the start.
+func TestInstallResetsAFailedUnitBeforeTheStart(t *testing.T) {
+	f := newFake(t)
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatal(f.out.String())
+	}
+	reset, restart := -1, -1
+	for i, c := range f.cmds {
+		if c[0] == "systemctl" && len(c) > 1 {
+			switch c[1] {
+			case "reset-failed":
+				reset = i
+			case "restart":
+				restart = i
+			}
+		}
+	}
+	if reset < 0 || restart < 0 || reset > restart {
+		t.Errorf("reset-failed at %d, restart at %d: %v", reset, restart, f.cmds)
+	}
+}
+
+// Q7: a holder of port 80 or 443 that runs in our own unit is ours, even when the unit is not
+// "active" at this instant (it is restarting).
+func TestInstallPortHeldByOurOwnUnitIsNotAConflict(t *testing.T) {
+	f := newFake(t)
+	f.ports = map[int]string{80: "the program serverdock", 443: "the program serverdock"}
+	f.ours = map[int]bool{80: true, 443: true}
+	if code := RunInstall(context.Background(), f.Host, Shape{Edge: true}, f.opts(t, true)); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	g := newFake(t)
+	g.ports = map[int]string{80: "the program serverdock", 443: "the program nginx"}
+	g.ours = map[int]bool{80: true}
+	if code := RunInstall(context.Background(), g.Host, Shape{Edge: true}, g.opts(t, true)); code == 0 || !strings.Contains(g.out.String(), "port 443") {
+		t.Fatalf("a stranger on 443 was ignored: %d %s", code, g.out.String())
+	}
+}
+
+// P4: the owner is set on the open file, so the real host has an Fchown.
+func TestRealHostChownsTheOpenFile(t *testing.T) {
+	h, err := NewHost(&bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Fchown == nil || h.Keys == nil || h.PortIsOurs == nil {
+		t.Error("the real host lacks Fchown, Keys or PortIsOurs")
 	}
 }

@@ -40,7 +40,8 @@ func restoreProxyState(l Layout) error {
 	return syncDir(l.Data)
 }
 
-func isLive(phase string) bool {
+// IsLive reports whether a phase is one an upgrade is still in (trial, hub_timeout, kept_below_floor_risk).
+func IsLive(phase string) bool {
 	return phase == PhaseTrial || phase == PhaseHubTimeout || phase == PhaseKeptBelow
 }
 
@@ -52,7 +53,7 @@ func isLive(phase string) bool {
 // (plan 0032 D5). It returns true when it changed anything.
 func Reconcile(l Layout, own string, h Hooks) (State, bool, error) {
 	s, ok, err := ReadState(l)
-	if err != nil || !ok || s.From != own || !isLive(s.Phase) {
+	if err != nil || !ok || s.From != own || !IsLive(s.Phase) {
 		return State{}, false, err
 	}
 	if err := restoreProxyState(l); err != nil {
