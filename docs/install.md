@@ -60,6 +60,17 @@ Open `https://SERVER-IP/setup` (a self-signed certificate: compare its fingerpri
 
 To reach the panel at a name, point a DNS A (and, if you use IPv6, AAAA) record at the server and set the name in Settings > Panel address. Allow 80 and 443 in the firewall. Behind Cloudflare, use DNS only (grey cloud) until the certificate is issued, or upload a Cloudflare Origin CA certificate. Until passkeys arrive (M4b), prefer reaching the panel over an SSH tunnel (`ssh -L 8443:127.0.0.1:443 you@SERVER`) or allow 443 only from your own addresses.
 
+## Install the agent on another server
+
+This page is about the hub. To add a **remote server**, use `serverdock servers install` (over SSH) from the hub host or any Linux machine that has the `serverdock` binary, or run the same `install.sh` with `--agent` on the remote server itself. Both run the one verified installer: it checks the signed release with `openssl` exactly as above, then hands over to the verified program, which makes the system user `serverdock-agent`, `/var/lib/serverdock-agent` (0700) with its `bin/`, `/etc/serverdock-agent/agent.env` (root's; it records where the agent fetches signed releases from, which the hub can never change), the hardened systemd unit `serverdock-agent.service`, enrolls the server, starts it and waits for the agent's "connected to hub" line.
+
+- **Worker (default):** the slim `serverdock-agent` binary (about 9.7 MB, 3.9 MB gzipped), verified against its own signed manifest `serverdock-agent-release.txt`. No domains.
+- **Edge (`--proxy`):** the full `serverdock` binary as `serverdock agent --proxy`, for a server that serves its own domains on ports 80 and 443.
+- Options of `--agent`: `--server URL --ca-fingerprint FP --enroll-token-file FILE [--proxy] [--force] [--install-docker] [--base-url URL] [--version V]`. The options of the hub install (`--reinstall`, `--downgrade-to`, `--skip-check`, `--allow-below-floor`, `--yes`) are refused with `--agent`.
+- A re-run keeps the identity and the recorded release address and repairs the unit. Uninstall of an agent is by hand: `systemctl disable --now serverdock-agent`, remove the unit, `/etc/serverdock-agent` and `/var/lib/serverdock-agent`, and `userdel serverdock-agent`.
+
+The guide [Add a server](guides/add-a-server.md) has the whole flow, including upgrades.
+
 ## Server checks
 
 The Overview shows three server checks; `sudo serverdock doctor` shows the same and more.

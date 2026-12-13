@@ -22,7 +22,28 @@ The panel shows the token and the command to run **once**. Copy it before you cl
 
 Prefer the console? With ServerDock **stopped**, `serverdock servers add NAME --server wss://hub.example.com:7443/agent/connect` prints the same thing. (The running server holds the database, so `add` and `revoke` from the console need it stopped; `serverdock servers list` works at any time.)
 
-## 3. Enroll the new server
+## 3. Install the agent: over SSH, or by hand
+
+The panel offers both. **Over SSH is the first choice**: one command installs and enrolls the agent as a service, including the user, the directories and the systemd unit.
+
+### Over SSH (one time)
+
+Run it on a **Linux machine that has the `serverdock` binary** (the hub host works), with your own SSH access to the new server. ServerDock never sees your SSH login: it only prints a command that uses your OpenSSH client.
+
+```sh
+serverdock servers install --ssh admin@203.0.113.7 --host-key SHA256:… \
+  --server 'wss://hub.example.com:7443/agent/connect' --ca-fingerprint 'sha256:…' \
+  --enroll-token-file "$T"
+```
+
+- **Host key:** the key of the new server is always checked. Give `--host-key` (the fingerprint from your provider's console, or `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine) and the command compares it before it sends anything. Without `--host-key` the host must already be in your `known_hosts`. Through a jump host, use `known_hosts` (a pinned `--host-key` cannot be checked there, and the command says so).
+- **Two SSH connections:** the first uploads the installer and the token (it may ask for your SSH password); the second runs it as root with `sudo` (it may ask for your sudo password, on your terminal). The token is never on a command line on either machine.
+- **Worker or edge:** the default is a **worker**: it runs apps and has no domains. Add `--proxy` for an **edge server** that serves its own domains from its own proxy on ports 80 and 443 (the full `serverdock` binary runs as `serverdock agent --proxy`). A worker uses about 13 MB of memory; an edge server about as much as the hub's proxy.
+- **Docker:** it must be installed (version 25 or newer). `--install-docker` installs it from Docker's apt repository on Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04; ServerDock never replaces Docker packages that are already there.
+- The command prints what it saw. It says "connected" only after the agent's own log line says the agent reached the hub. If it could not tell, it says so and the server shows **Waiting for enrollment** until the token is used.
+- It needs a release build (it carries the keys that verify the installer). A development build refuses.
+
+### By hand
 
 On the new server, with the `serverdock` binary installed, run the command you copied. It looks like this:
 
@@ -44,6 +65,17 @@ serverdock agent --server 'wss://hub.example.com:7443/agent/connect' --ca-finger
 ```
 
 Settings › Servers shows it as **Connected**.
+
+## Upgrade the agent
+
+**Upgrade the hub first, then the agents.** An older agent keeps working for what it can do.
+
+- **From the panel:** a server's page shows **Upgrade agent** when the agent can upgrade itself and is older than the hub. The hub sends only its own version; the agent fetches the signed release itself, from the address recorded at install, checks the signature, floor and hash, runs a self-check, then swaps its program and restarts. **Its connection drops for a few seconds; on an edge server its sites are unreachable for those seconds.** It is refused while a deploy runs on that server.
+- **On trial:** the new program must reach the hub within five minutes. If it cannot start three times, or finds no hub, the old program is put back, and the page says so under **Needs attention** with the reason. A hub that cannot be reached because it is down also counts: stop the hub during an upgrade and the agent rolls back (unless the old version is below the security floor, in which case it stays and says so).
+- **By hand, on the server,** as the agent user: `serverdock-agent upgrade` (an edge server: `serverdock agent upgrade`), then `sudo systemctl restart serverdock-agent`. `--version V` picks a release; `--downgrade-to V` goes back (by hand only: the hub never downgrades).
+- **No route out (air-gapped):** put `serverdock-agent-release.txt`, `serverdock-agent-release.txt.sig` and `serverdock-agent-linux-amd64` (or `-arm64`) from the release in a directory and run `serverdock-agent upgrade --from DIR`. They are verified exactly like downloaded ones. An edge server uses `serverdock-release.txt`, its `.sig` and `serverdock-linux-ARCH`.
+- **Manual rollback** (an upgrade hung after it said ready, which the five-minute timer should catch): `sudo systemctl stop serverdock-agent`, `sudo -u serverdock-agent mv /var/lib/serverdock-agent/bin/serverdock-agent.prev /var/lib/serverdock-agent/bin/serverdock-agent` (`serverdock` for an edge server), `sudo systemctl start serverdock-agent`.
+- An agent from before this version has no self-upgrade: run `serverdock servers install` again for it, or replace its program by hand.
 
 ## Revoke or replace
 

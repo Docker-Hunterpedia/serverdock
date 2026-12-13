@@ -11,3 +11,5 @@
 4. The budget table in [architecture.md](../architecture.md#footprint-budget) and the gates in `bench/report` follow this ADR.
 
 **Consequences.** The gates protect what users run, and the two totals don't change. Per-component numbers are tracked but don't block merges until the slim agent exists. If the CI or 1 GB VPS run shows scenario 2 or 4 over budget, this ADR doesn't help, and ADR 0004 (embedded Caddy) is revisited as planned.
+
+**Addendum (plan 0032, M10c).** The slim agent (`cmd/serverdock-agent`) exists: about 9.65 MB raw and 3.92 MB gzip, with no Caddy, SQLite or SPA. Scenario 3 can now be gated at 20 MB as point 3 says. The CI bench for S3 is not yet run and is owed (see the plan's open items).

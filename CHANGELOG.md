@@ -16,6 +16,13 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Binary:** 22,891,627 B gzip (`-tags spa -trimpath -ldflags "-s -w"`, `gzip -9`), from a **local build**; it must be **confirmed with the release container build** against the 23,000,000 B ceiling ([ADR 0029](docs/decisions/0029-raise-binary-ceiling-23mb.md)) before tagging. Panel JS grows by 10,467 B (total 342.7 KB of 350 KB; approved).
 - **Required before release, not run:** the integration tests and the benches S2, S4 (median of at least 3), S4d and S12 need Docker and were not run. A remote agent's live heap must also be checked against its 20 MiB soft limit (`GOMEMLIMIT` without `--proxy`): the GC can thrash if the heap approaches it.
 
+### Slim agent, SSH install and agent upgrade (M10c, plan 0032)
+- **Slim agent:** `serverdock-agent` (no Caddy, SQLite or SPA), 9,650,439 B raw and 3,916,380 B gzip from a local build. An edge server runs the full binary as `serverdock agent --proxy`. A separate signed agent manifest is published with each release.
+- **Install:** `install.sh --agent`, and `serverdock servers install <name> <user@host>` (system `ssh`, no key stored; `--host-key` pins a key). The panel's Add server dialog prints the right command.
+- **Upgrade:** Servers › server › Upgrade agent (admin, fresh 2FA). The hub sends only its own version; the agent verifies the signed manifest, swaps its binary and rolls back if it does not come back. The server is unreachable for a short time, and an edge server's sites with it.
+- **Binary:** main binary 23,035,233 B gzip from a local build (ceiling 23,500,000 B, ADR 0034); the release container build also embeds `install.sh` and must confirm it. Panel JS 344.4 KB of 350 KB (+1.7 KB).
+- **Not run:** the `install.sh --agent` container tests, the systemd guard test, real-sshd tests, the S3 bench and any real-host check. Screenshots are refreshed from the CI artifact.
+
 ### Server updates from the panel (plan 0030, ADR 0028)
 - **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.
 - Root does the work in three static systemd units behind dormant path units (no idle cost). `sudo serverdock upgrade` installs the new units; opt out with `--no-host-updates` or `sudo serverdock host-updates disable`. Uninstall removes the units and keeps `/var/lib/serverdock-host/updates/`.

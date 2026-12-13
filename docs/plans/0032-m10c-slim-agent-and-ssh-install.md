@@ -367,3 +367,19 @@ Verdicts: footprint and systems approved; security and the reviewer asked for ch
 ## Review round 3
 
 Reviewer, security and systems approved Revision 2; footprint approved in round 2. The non-blocking notes are applied in the text: Y1/Z0033-1 (ping after `h.mu.Unlock()`), Y2 (sync cancelled from the drain goroutine, no `context.AfterFunc`), Y3 ("upgrading" window 8 min), Z0032-1 (stage B token content check and `cd -P` removal), Z0033-2 (known gap stated).
+
+## Implementation notes (implementer)
+
+Deviations from this plan:
+- D1: `internal/backup/stream` (standard library only) stays in the slim agent; the backup hook is not done.
+- Tests: the sshd container tests and the fish/csh login-shell test are deferred (their skip stubs were deleted). The test is named `TestServerBusyUntilNewSessionSyncedOrEightMinutes`.
+- `install.sh` limits raised to 500 lines / 28 KiB. `AddOut.server_url` added for the panel. The `remoteServers` JS track was raised to 11,900 B (measured +1.7 KB).
+
+Open items and owners:
+- CI release-check legs (worker and edge, amd64 and arm64) and the preflight agent legs: owner CI/release maintainer.
+- S3 CI bench (Docker needed): owner footprint.
+- `install.sh --agent` container tests (written, not run): owner tester, needs Docker.
+- `TestGuardRollbackBeforeStartLimit` (needs systemd; not written): owner tester.
+- Real-host check of install and upgrade: owner maintainer.
+- Screenshots refresh from the CI artifact: owner maintainer.
+
