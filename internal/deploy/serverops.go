@@ -447,8 +447,8 @@ func (r *Resolver) now() time.Time {
 }
 
 // UpgradeWindow is how long a server stays "upgrading" after its agent accepted the upgrade
-// (plan 0032 D5, Y3): three start attempts of TimeoutStartSec 120 s and RestartSec 2 s, and two
-// minutes for the slowest rollback and its sync.
+// (plan 0032 D5, Y3): about 8 minutes: three start attempts of TimeoutStartSec 120 s and RestartSec
+// 2 s, and two minutes for the slowest rollback and its sync.
 const UpgradeWindow = 8 * time.Minute
 
 // MarkUpgrading records that the agent of name, on session seq, accepted an upgrade. Until a NEW

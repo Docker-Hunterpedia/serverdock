@@ -372,14 +372,29 @@ Reviewer, security and systems approved Revision 2; footprint approved in round 
 
 Deviations from this plan:
 - D1: `internal/backup/stream` (standard library only) stays in the slim agent; the backup hook is not done.
-- Tests: the sshd container tests and the fish/csh login-shell test are deferred (their skip stubs were deleted). The test is named `TestServerBusyUntilNewSessionSyncedOrEightMinutes`.
+- Tests: the sshd container tests and the fish/csh login-shell test are deferred (their skip stubs were deleted); they are release blockers (below). The test is named `TestServerBusyUntilNewSessionSyncedOrEightMinutes`.
 - `install.sh` limits raised to 500 lines / 28 KiB. `AddOut.server_url` added for the panel. The `remoteServers` JS track was raised to 11,900 B (measured +1.7 KB).
+- **Swap step 6 (W6).** The plan says "wait for every other in-flight handler, then exit". As built, the restart cancels the process context; the session close then cancels every in-flight handler and waits for them (`handlers.Wait`, `internal/agent/session.go`): cancelled, then waited. `TestUpgradeWaitsForHandlers` was not written; the plan's test list drops it.
+- **Fix pass after review (Q, P, W, A items).**
+  - The program reconciles `upgrade.json` when it starts (`agentupgrade.Reconcile`): a live phase whose `from` is its own version is a swap that did not take; it restores `proxy-state.prev.json`, removes the leftovers and writes `rolled_back`. This replaces the inode test as the cure for a stale trial; the guard keeps its inode test for the run before the swap's rename.
+  - The guard's rollback restores the proxy state, then renames the program (both repeatable). A swap that fails for real before the rename undoes itself and writes `rolled_back` (no new phase was added).
+  - The guard counts only starts within 10 minutes of the last counted one; `kept_below_floor_risk` starts from zero.
+  - The install re-run removes `.prev`, `.new` and `.prev.tmp` of both names, the other shape's program, `proxy-state.prev.json` and an `upgrade.json` that still says trial (a finished upgrade's record stays), and runs `systemctl reset-failed` before the start. If the old program also fails to start, the unit can still reach `start-limit-hit`: the guide says to run `systemctl reset-failed` and look at the journal.
+  - The agent's own upgrade requires the release's signing key to have a file in `/etc/serverdock-agent/keys/` (written by the installer, root's) and not be on `keys/retired`, for the op and for an upgrade or downgrade by hand. The stored manifest pair in `bin/` was dropped (nothing read it).
+  - `servers.upgrade_agent` marks the server upgrading before the op, under the gate; only a definite answer clears it; the call is bounded by the op's own timeout and not by the caller's context; a request that went out and got no answer returns `accepted: false` with a note.
+  - By hand, the upgrade must run as the owner of `bin/` and needs `--base-url` (the recorded address is in root's `agent.env`); the guide gives the full `sudo -u serverdock-agent` command.
+  - `install.sh --agent` copies the token into its root-owned stage before the installer reads it (an on-host install's token belongs to its author) and removes the original at the hand-over.
 
-Open items and owners:
-- CI release-check legs (worker and edge, amd64 and arm64) and the preflight agent legs: owner CI/release maintainer.
-- S3 CI bench (Docker needed): owner footprint.
-- `install.sh --agent` container tests (written, not run): owner tester, needs Docker.
-- `TestGuardRollbackBeforeStartLimit` (needs systemd; not written): owner tester.
-- Real-host check of install and upgrade: owner maintainer.
-- Screenshots refresh from the CI artifact: owner maintainer.
+Release blockers for M10c: nothing is tagged until each is done and its result is written here.
+
+| Blocker | State | Owner |
+|---|---|---|
+| `TestGuardRollbackBeforeStartLimit` (privileged systemd container, `SERVERDOCK_CONTAINER_TESTS=1`) | written, **not run** (no Docker or systemd where it was written) | tester |
+| release-check upgrade legs: worker and edge, amd64 and arm64, upgrade from the previous release to this one and the guard rollback | not written | CI/release maintainer |
+| the preflight agent legs (CI) | not written | CI/release maintainer |
+| the `install.sh --agent` container tests (worker, edge, tampered manifest, Docker only with `--install-docker`) | written, **not run** | tester (Docker needed) |
+| sshd container tests (`serverdock servers install` against a real `sshd`) and the fish/csh login-shell test | not written | tester |
+| real-host check of install and upgrade | not done | maintainer |
+| S3 CI bench (Docker needed) | not run | footprint |
+| screenshots refreshed from the CI artifact (`web/src` changed) | not done | maintainer |
 

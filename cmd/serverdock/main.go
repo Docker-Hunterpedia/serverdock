@@ -3,10 +3,10 @@ package main
 
 import (
 	"fmt"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"io"
 	"os"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
