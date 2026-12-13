@@ -26,12 +26,16 @@ import (
 // data-directory lock): with the server running, the panel's Settings › Servers
 // page does the same. Exit codes: 0 done, 1 refused or failed, 2 usage.
 func serversMain(args []string, stdout, stderr io.Writer) int {
-	const use = "usage: serverdock servers list [--data DIR] | add NAME [--expires 1h] [--reenroll] [--server URL] [--data DIR] | revoke NAME [--data DIR]"
+	const use = "usage: serverdock servers list [--data DIR] | add NAME [--expires 1h] [--reenroll] [--server URL] [--data DIR] | revoke NAME [--data DIR] | install --ssh USER@HOST --server URL --ca-fingerprint FP --enroll-token-file FILE [--host-key SHA256:...] [--proxy]"
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, use)
 		return 2
 	}
 	cmd := args[0]
+	if cmd == "install" {
+		// Over SSH from this machine, with the admin's own OpenSSH: no data directory, no database.
+		return serversInstallMain(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("servers "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	data := fs.String("data", "/var/lib/serverdock", "data directory")
