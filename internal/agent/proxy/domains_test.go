@@ -109,6 +109,10 @@ func TestGeneratorInvariants(t *testing.T) {
 		"with ports":  withApps(serverCfg(sampleTLS)),
 		"test only":   serverCfg(TLSPart{Domains: []Domain{{Host: "t.example.com", Test: true}}}),
 		"custom acme": serverCfg(TLSPart{Domains: sampleTLS.Domains, ACME: ACME{Directory: "https://ca.example.net/dir", Email: "a@example.net"}}),
+		// The edge mode of a remote server (plan 0031 D1) keeps every invariant.
+		"edge none":     edgeCfg(TLSPart{}),
+		"edge domains":  edgeCfg(sampleTLS),
+		"edge internal": edgeCfg(TLSPart{Domains: sampleTLS.Domains, ACME: ACME{Issuer: IssuerInternal}}),
 	}
 	for name, c := range shapes {
 		b, err := BuildConfig(c)

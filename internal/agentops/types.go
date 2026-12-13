@@ -362,6 +362,10 @@ type ApplyResult struct {
 	// loads the apply made.
 	ConfigError string `json:"config_error,omitempty"`
 	Loads       int    `json:"loads,omitempty"`
+	// Saved and SaveReason (remote servers only, plan 0031 D7) say whether the applied
+	// state was written to DATA/proxy-state.json, and why not. Nil: no state file is kept.
+	Saved      *bool  `json:"saved,omitempty"`
+	SaveReason string `json:"save_reason,omitempty"`
 }
 
 // VolumeArgs is the volume_ensure and volume_remove request. Name is the Docker

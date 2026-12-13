@@ -79,6 +79,9 @@ type Deps struct {
 	// ProxyState reports whether the last applied route list was saved to
 	// DATA/proxy-state.json and why not (server_info). Nil means "saved".
 	ProxyState func() (saved bool, reason string)
+	// ProxyStore, if set, saves the state of each successful proxy_apply (plan 0031 D7) and
+	// puts saved and save_reason in the result. ProxyState defaults to its Status.
+	ProxyStore *ProxyStateStore
 	// PulledFile is where a remote agent keeps the ids of the images it pulled (mode 0600, the
 	// last 256). Empty: they are kept in memory only.
 	PulledFile string
@@ -152,6 +155,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
+	}
+	if d.ProxyStore != nil && d.ProxyState == nil {
+		d.ProxyState = d.ProxyStore.Status
 	}
 	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	if d.Remote {

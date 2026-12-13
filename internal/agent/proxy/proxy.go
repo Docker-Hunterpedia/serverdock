@@ -45,6 +45,11 @@ type Config struct {
 	// Listen address into a redirect-only HTTP server. The remote agent's proxy
 	// never sets it, so its config stays byte-identical.
 	Panel *Panel
+	// Edge, if set, makes this the edge proxy of an enrolled remote server (plan 0031 D1):
+	// :Listen answers ACME HTTP-01 and the redirect for the route list's app domains, and
+	// Edge.HTTPSListen serves them. There is no panel, no control-plane upstream, no public
+	// port route and no uploaded certificate; Panel, Apps and Upstream must stay empty.
+	Edge *Edge
 	// Apps are the exposed apps' routes, all in one Caddy server with one listen
 	// entry per public port (server mode only: they need Panel). Only the set of
 	// ports reaches the config; what each port answers is the Applier's table
@@ -66,6 +71,23 @@ type Config struct {
 	// and not Caddy's default public policy (plan 0006 Revision 8, review fix 8). A
 	// process that never had a name keeps the M2 shape byte for byte.
 	KeepAutomation bool
+}
+
+// Edge is the edge-mode part of a Config.
+type Edge struct {
+	// HTTPSListen is the HTTPS listen address, for example ":443".
+	HTTPSListen string
+}
+
+// httpsListen is the HTTPS listen address of the config, "" when it has none.
+func (c Config) httpsListen() string {
+	switch {
+	case c.Edge != nil:
+		return c.Edge.HTTPSListen
+	case c.Panel != nil:
+		return c.Panel.Listen
+	}
+	return ""
 }
 
 // MaxApps bounds Apps (the service cap of plan 0004).
@@ -140,6 +162,9 @@ func (c Config) validate() error {
 	} else if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
 		return fmt.Errorf("proxy: Listen %q: bad port", c.Listen)
 	}
+	if c.Edge != nil {
+		return c.validateEdge()
+	}
 	if c.Panel != nil {
 		if _, port, err := net.SplitHostPort(c.Panel.Listen); err != nil {
 			return fmt.Errorf("proxy: Panel.Listen %q: %w", c.Panel.Listen, err)
@@ -171,6 +196,29 @@ func (c Config) validate() error {
 	return nil
 }
 
+// validateEdge is validate for the edge mode: two distinct listen addresses and nothing of
+// the server mode.
+func (c Config) validateEdge() error {
+	if _, port, err := net.SplitHostPort(c.Edge.HTTPSListen); err != nil {
+		return fmt.Errorf("proxy: HTTPS listen %q: %w", c.Edge.HTTPSListen, err)
+	} else if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("proxy: HTTPS listen %q: bad port", c.Edge.HTTPSListen)
+	}
+	switch {
+	case c.Edge.HTTPSListen == c.Listen:
+		return fmt.Errorf("proxy: the HTTP and HTTPS listen addresses are the same (%q)", c.Listen)
+	case c.Panel != nil:
+		return fmt.Errorf("proxy: the edge proxy has no panel")
+	case len(c.Apps) > 0:
+		return fmt.Errorf("proxy: the edge proxy takes no public-port routes")
+	case c.Upstream != "":
+		return fmt.Errorf("proxy: the edge proxy has no control-plane upstream")
+	case len(c.TLS.Uploaded) > 0 || c.TLS.PanelDomain != "":
+		return fmt.Errorf("proxy: the edge proxy takes no uploaded certificate and no panel domain")
+	}
+	return c.validateTLS()
+}
+
 // validateTLS checks what BuildConfig itself needs of the domain part, structure
 // only (no file is touched): it needs the panel and the ACME settings carry no
 // placeholder. The CA root file check (the one load-time failure the step 1 spike
@@ -179,8 +227,8 @@ func (c Config) validateTLS() error {
 	if c.TLS.Empty() && c.TLS.ACME == (ACME{}) {
 		return nil
 	}
-	if c.Panel == nil {
-		return fmt.Errorf("proxy: domains need the panel (server mode)")
+	if c.Panel == nil && c.Edge == nil {
+		return fmt.Errorf("proxy: domains need the panel (server mode) or the edge mode")
 	}
 	if err := ValidateACME(c.TLS.ACME); err != nil {
 		return fmt.Errorf("proxy: %w", err)
@@ -308,7 +356,13 @@ func BuildConfig(c Config) ([]byte, error) {
 		"logging": m{"logs": m{"default": logDefault}},
 		"apps":    m{"http": httpApp},
 	}
-	if c.Panel == nil {
+	if c.Edge != nil {
+		c.edgeServers(httpApp, limits)
+		cfg["apps"].(m)["tls"] = c.tlsApp()
+		if c.TLS.ACME.Issuer == IssuerInternal {
+			cfg["apps"].(m)["pki"] = m{"certificate_authorities": m{"local": m{"install_trust": false}}}
+		}
+	} else if c.Panel == nil {
 		httpApp["servers"] = m{"main": limits(m{
 			"listen": []string{c.Listen},
 			"routes": []m{{"handle": []m{reverseProxy(c.Upstream, nil)}}},
@@ -362,6 +416,33 @@ func BuildConfig(c Config) ([]byte, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// edgeServers is the two servers of the edge mode (plan 0031 D1). :80 is answered by
+// serverdock_http in its edge form (ACME HTTP-01 is answered by Caddy before the handler;
+// no probe path, no panel hosts). :443 sends every request to the host table (the
+// serverdock_app handler in host mode) and one reverse_proxy. There is no fallback or
+// default SNI and no panel leaf: a handshake for a name with no certificate fails.
+func (c Config) edgeServers(httpApp m, limits func(m) m) {
+	registerDomainModules()
+	registerAppHandler()
+	httpH := m{"handler": httpHandlerName, "edge": true}
+	if p := (Panel{Listen: c.Edge.HTTPSListen}).redirectPort(); p != "" {
+		httpH["https_port"] = p
+	}
+	app := reverseProxy(upstreamDial, m{"transport": m{"protocol": "http", "network_proxy": m{"from": "none"}}})
+	httpApp["servers"] = m{
+		"main": limits(m{
+			"listen": []string{c.Listen},
+			"routes": []m{{"handle": []m{httpH}}},
+		}),
+		"https": limits(m{
+			"listen":                  []string{c.Edge.HTTPSListen},
+			"routes":                  []m{{"handle": []m{{"handler": appHandlerName, "mode": modeHost}, app}}},
+			"protocols":               []string{"h1", "h2"},
+			"tls_connection_policies": []m{{"protocol_min": "tls1.2"}},
+		}),
+	}
 }
 
 // loadAttempts counts calls of Load. It exists only so tests can count load

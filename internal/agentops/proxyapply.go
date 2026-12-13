@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -182,7 +183,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		if err := policy.StaticAddr(subnet, "", "", netip.MustParseAddr(host)); err != nil {
 			return opErr(agent.CodePolicy, "%s: the upstream is not a host address of the app network's static range", what)
 		}
-		if h.Remote {
+		if h.Remote && !isStartup(ctx) {
 			// A remote agent proxies only to its own running containers (its own list,
 			// read once per apply), never to an address the hub merely says is one.
 			if own == nil {
@@ -246,7 +247,14 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if failed == nil {
 		failed = []int{}
 	}
-	return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
+	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
+	if h.ProxyStore != nil && !isStartup(ctx) && res.ConfigError == "" {
+		// The result is the truth: what runs now is what is saved. A failed write does not
+		// fail the apply; the result says so.
+		saved, why := h.ProxyStore.Save(a)
+		out.Saved, out.SaveReason = &saved, why
+	}
+	return out, nil
 }
 
 // recordedSubnet is the recorded app subnet, or CodeNotFound while none is
@@ -266,10 +274,32 @@ func (h *handlers) recordedSubnet(ctx context.Context) (string, error) {
 	return s, nil
 }
 
+// acmeDirectoryHosts is the allowlist of ACME directories a remote server may use (plan 0031
+// security follow-up C3): Let's Encrypt production and staging, and ZeroSSL. The hub names
+// the directory but this agent decides, so a compromised hub cannot point the agent's ACME
+// client at an address inside the server's own network. The plan allowed a registry-style
+// address check instead; a fixed list is the simpler of the two. No other directory is
+// accepted.
+var acmeDirectoryHosts = map[string]bool{
+	"acme-v02.api.letsencrypt.org":         true,
+	"acme-staging-v02.api.letsencrypt.org": true,
+	"acme.zerossl.com":                     true,
+}
+
+// checkACMEDirectory accepts an https URL with no user, port, query or fragment whose host
+// is on the allowlist.
+func checkACMEDirectory(dir string) error {
+	u, err := url.Parse(dir)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.Fragment != "" || !acmeDirectoryHosts[u.Hostname()] {
+		return opErr(agent.CodePolicy, "a remote server accepts only the ACME directories of Let's Encrypt (production and staging) and ZeroSSL")
+	}
+	return nil
+}
+
 // checkRemoteApply is the remote-only rule set of proxy_apply (plan 0031 D2): a remote
 // proxy serves app domains only. No public-port routes, no panel, no uploaded certificates,
-// and an ACME setting that names only a directory (https) and an e-mail: no CA root file
-// and no other issuer.
+// and an ACME setting that names only a directory on the allowlist and an e-mail: no CA root
+// file and no other issuer.
 func checkRemoteApply(a ApplyArgs) error {
 	switch {
 	case len(a.Routes) > 0:
@@ -283,8 +313,8 @@ func checkRemoteApply(a ApplyArgs) error {
 		if a.ACME.CARootFile != "" || a.ACME.Issuer != "" {
 			return opErr(agent.CodePolicy, "a remote server takes only an ACME directory and an e-mail")
 		}
-		if a.ACME.Directory != "" && !strings.HasPrefix(a.ACME.Directory, "https://") {
-			return opErr(agent.CodePolicy, "the ACME directory must be an https:// URL")
+		if a.ACME.Directory != "" {
+			return checkACMEDirectory(a.ACME.Directory)
 		}
 	}
 	return nil

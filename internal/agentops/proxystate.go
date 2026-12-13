@@ -1,0 +1,192 @@
+package agentops
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+)
+
+// DATA/proxy-state.json (plan 0031 D7): the last route list an edge proxy applied, so a
+// remote server that reboots while the hub is down serves its apps again. The result is
+// the truth: it is written after each successful proxy_apply, and a failed write does not
+// fail the apply (the result says saved:false and why). The file holds no secret, because
+// uploaded certificates are refused on a remote server.
+
+// ProxyStateFile is the file name inside the data directory.
+const ProxyStateFile = "proxy-state.json"
+
+// ProxyStateVersion is the only version this binary reads. A later version adds fields
+// behind a higher number, which an older binary refuses whole.
+const ProxyStateVersion = 1
+
+// maxProxyStateBytes bounds the file, written and read.
+const maxProxyStateBytes = 1 << 20
+
+type proxyStateFile struct {
+	V         int             `json:"v"`
+	AppliedAt string          `json:"applied_at"`
+	Args      json.RawMessage `json:"args"`
+}
+
+// ProxyStateStore keeps the saved state of one data directory and whether the last write
+// worked (server_info's proxy_state). The zero value is not usable: use NewProxyStateStore.
+type ProxyStateStore struct {
+	path string
+	now  func() time.Time
+
+	mu     sync.Mutex
+	saved  bool
+	reason string
+}
+
+// NewProxyStateStore returns a store for DATA/proxy-state.json under dataDir.
+func NewProxyStateStore(dataDir string) *ProxyStateStore {
+	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, saved: true}
+}
+
+// Status is "saved" and the reason when not: what server_info reports.
+func (s *ProxyStateStore) Status() (bool, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saved, s.reason
+}
+
+// Save writes the state of a successful apply and records the outcome. It never returns an
+// error: the caller puts the pair in the result.
+func (s *ProxyStateStore) Save(a ApplyArgs) (saved bool, reason string) {
+	err := s.write(a)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved, s.reason = err == nil, ""
+	if err != nil {
+		s.reason = "the saved routes could not be written: " + errText(err)
+	}
+	return s.saved, s.reason
+}
+
+// errText is a short, path-free text of a file error.
+func errText(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		err = le.Err
+	}
+	return agent.CleanText(err.Error(), 96)
+}
+
+func (s *ProxyStateStore) write(a ApplyArgs) error {
+	a.RetryFailed = false
+	args, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(proxyStateFile{V: ProxyStateVersion, AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
+	if err != nil {
+		return err
+	}
+	if len(b) > maxProxyStateBytes {
+		return errors.New("the state is too large")
+	}
+	tmp := s.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, s.path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if d, derr := os.Open(filepath.Dir(s.path)); derr == nil { // best effort: make the rename durable
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+// load reads the saved state. found is false when there is no file. An unknown version, a
+// file that does not parse or one that is too large is an error: the agent then starts with
+// no routes. Fields this version does not know are ignored (only version 1 fields apply).
+func (s *ProxyStateStore) load() (a ApplyArgs, found bool, err error) {
+	f, err := os.OpenFile(s.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return a, false, nil
+	}
+	if err != nil {
+		return a, true, fmt.Errorf("the saved routes could not be read: %s", errText(err))
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxProxyStateBytes+1))
+	if err != nil || len(b) > maxProxyStateBytes {
+		return a, true, errors.New("the saved routes could not be read or are too large")
+	}
+	var env proxyStateFile
+	if err := json.Unmarshal(b, &env); err != nil {
+		return a, true, errors.New("the saved routes do not parse")
+	}
+	if env.V != ProxyStateVersion {
+		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads version %d", env.V, ProxyStateVersion)
+	}
+	if err := json.Unmarshal(env.Args, &a); err != nil {
+		return a, true, errors.New("the saved routes do not parse")
+	}
+	return a, true, nil
+}
+
+type startupKey struct{}
+
+// startupCtx marks an in-process apply of the agent's own saved state. Only code in this
+// process can set it; a request from the hub never carries it.
+func startupCtx(ctx context.Context) context.Context {
+	return context.WithValue(ctx, startupKey{}, true)
+}
+
+func isStartup(ctx context.Context) bool { v, _ := ctx.Value(startupKey{}).(bool); return v }
+
+// RestoreProxyState applies the saved state through the proxy_apply handler, before the
+// agent dials. It runs every check of a proxy_apply except one: the upstream must be a
+// running container of this agent, because at boot Docker may not have started the
+// containers yet, and the file is the agent's own record of an apply that passed that
+// check. A state it cannot read or that fails a check is logged and the proxy starts with no
+// routes. It reports whether routes were applied.
+func RestoreProxyState(ctx context.Context, store *ProxyStateStore, apply agent.Handler, log *slog.Logger) bool {
+	a, found, err := store.load()
+	if !found && err == nil {
+		return false
+	}
+	if err == nil {
+		var raw []byte
+		if raw, err = json.Marshal(a); err == nil {
+			cctx, cancel := context.WithTimeout(startupCtx(ctx), 30*time.Second)
+			defer cancel()
+			_, err = apply(cctx, raw, nil)
+		}
+	}
+	if err != nil {
+		log.Warn("the saved proxy routes were not applied; the proxy starts with no routes", "reason", agent.CleanText(err.Error(), 200))
+		return false
+	}
+	log.Info("applied the saved proxy routes")
+	return true
+}

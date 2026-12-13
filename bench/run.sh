@@ -13,7 +13,7 @@
 #      TLS handshakes are part of the measurement: not like-for-like with earlier S2 numbers.
 #   3  (report only until the Phase 2 slim agent) remote `agent` connected to a scenario-2 server
 #      through its proxy (measured: the agent)
-#   4  GATE  remote `agent` plus its own embedded Caddy (--proxy-listen), remote node: ceiling 100 MB, tripwire 50 MB (ADR 0011)
+#   4  GATE  enrolled remote `agent --proxy` (its own embedded Caddy in edge mode), remote node: ceiling 100 MB, tripwire 50 MB (ADR 0011)
 #   Gates: docs/decisions/0008-footprint-gates.md
 #   5  GATE (tripwire)  "S2 with one exposed service" (plan 0004 step 15): the live-watcher S2 server plus ONE app
 #      container of the test image behind a public port (created and deployed through the API, serving 2xx before
@@ -279,6 +279,15 @@ wait_ready() { # url
   log "service never became ready: $1"; return 1
 }
 
+wait_http_answer() { # url: any HTTP status counts as ready
+  i=0
+  while [ "$i" -lt 60 ]; do
+    [ "$(curl -sS -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" != 000 ] && return 0
+    i=$((i + 1)); sleep 0.5
+  done
+  log "service never became ready: $1"; return 1
+}
+
 # curl through the control socket, as our Caddy would reach it: from the helper container on
 # the shared volume, with the single X-Forwarded-For value the control plane requires.
 cp_curl() { # curl args...
@@ -385,15 +394,16 @@ for id in $SCENARIOS; do
       3|4)
         start_server_stack
         extra=""; base="https://$SRV_HTTP"
-        if [ "$id" = 4 ]; then extra="--proxy-listen :8080 --proxy-upstream sdbench-srv:80"; fi
+        if [ "$id" = 4 ]; then extra="--proxy --http-listen :8080 --https-listen :8443"; fi
         # shellcheck disable=SC2086
         docker run -d --label sdbench=1 --name "$TARGET" --network "$NET" --memory 1g --cpus 1 \
           --group-add "$(socket_gid)" -v /var/run/docker.sock:/var/run/docker.sock \
           -v "$AGENT_VOL":/data $( [ "$id" = 4 ] && echo "-p 127.0.0.1::8080" ) "$IMAGE" \
           agent --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data $extra >/dev/null
         if [ "$id" = 4 ]; then
+          # The edge answers every name it does not serve with 421, so readiness is "any HTTP answer".
           base="http://$(docker port "$TARGET" 8080/tcp | head -n1)"
-          wait_ready "$base/healthz"
+          wait_http_answer "$base/"
         fi
         wait_agent ;;
       5|6|7|8|9)
@@ -429,9 +439,9 @@ for id in $SCENARIOS; do
       clean_host_docker
       r=$((r + 1)); continue
     fi
-    # S4's burst goes through the agent's own Caddy to the server's :80, which now only
-    # redirects: the agent's proxy does the same work, so 200 or 308 both count.
-    if [ "$id" = 4 ]; then burst "$base" "200|308"; else burst "$base"; fi
+    # S4's burst goes to the enrolled agent's own edge proxy on :8080. It serves no domain in the
+    # bench, so every request is answered 421 by the edge itself (plan 0031 D1).
+    if [ "$id" = 4 ]; then burst "$base" "421"; else burst "$base"; fi
     case "$id" in 3|4) log_stream ;; esac
     log "idle window ${IDLE}s (sampling every ${INTERVAL}s)"
     bench/measure.sh "$TARGET" "$IDLE" "$INTERVAL" "$WORK/s$id-r$r.tsv"

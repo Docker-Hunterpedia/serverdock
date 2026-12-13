@@ -182,6 +182,11 @@ func (a *Applier) BootError() error {
 // domain, because the leaf holds only localhost and IP addresses.
 func (a *Applier) rememberPanelLeaf() {
 	if a.base.Panel == nil {
+		// The edge mode has no panel leaf: the manager must answer a handshake for an
+		// unknown name with an error, never with a leaf an earlier config in this process
+		// stored.
+		panelLeaf.Store(nil)
+		panelLeafDER.Store(nil)
 		return
 	}
 	// The manager answers a listed name that has no upload with the panel leaf.

@@ -332,6 +332,18 @@ func TestRemoteProxyApplyRefusesPanelUploadsCARootIssuerPorts(t *testing.T) {
 		"issuer":      {ACME: &ACMESpec{Issuer: "internal"}},
 		"http dir":    {ACME: &ACMESpec{Directory: "http://ca.example.com/dir"}},
 		"file scheme": {ACME: &ACMESpec{Directory: "file:///etc/passwd"}},
+		// Security C3: only Let's Encrypt and ZeroSSL directories; never an address of the
+		// server's own network, whatever the name resolves to.
+		"other host":  {ACME: &ACMESpec{Directory: "https://acme.example.com/dir"}},
+		"loopback":    {ACME: &ACMESpec{Directory: "https://127.0.0.1/dir"}},
+		"metadata":    {ACME: &ACMESpec{Directory: "https://169.254.169.254/latest"}},
+		"private":     {ACME: &ACMESpec{Directory: "https://10.0.0.5:14000/dir"}},
+		"port":        {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org:8443/directory"}},
+		"userinfo":    {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org@10.0.0.5/directory"}},
+		"suffix host": {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org.evil.example/directory"}},
+		"prefix host": {ACME: &ACMESpec{Directory: "https://evil-acme.zerossl.com/v2/DV90"}},
+		"query":       {ACME: &ACMESpec{Directory: "https://acme.zerossl.com/v2/DV90?x=1"}},
+		"not a url":   {ACME: &ACMESpec{Directory: "https://acme-v02.api.letsencrypt.org/dir%zz"}},
 	}
 	for name, a := range cases {
 		if _, err := r.rawCall(agent.OpProxyApply, a); opCode(err) != agent.CodePolicy {
@@ -341,9 +353,16 @@ func TestRemoteProxyApplyRefusesPanelUploadsCARootIssuerPorts(t *testing.T) {
 	if len(ap.want) != 0 {
 		t.Error("a refused apply reached the proxy")
 	}
-	ok := ApplyArgs{ACME: &ACMESpec{Directory: "https://acme.example.com/dir", Email: "ops@example.com"}}
-	if _, err := r.rawCall(agent.OpProxyApply, ok); err != nil {
-		t.Errorf("directory and e-mail: %v", err)
+	for _, dir := range []string{
+		"https://acme-v02.api.letsencrypt.org/directory",
+		"https://acme-staging-v02.api.letsencrypt.org/directory",
+		"https://acme.zerossl.com/v2/DV90",
+		"",
+	} {
+		ok := ApplyArgs{ACME: &ACMESpec{Directory: dir, Email: "ops@example.com"}}
+		if _, err := r.rawCall(agent.OpProxyApply, ok); err != nil {
+			t.Errorf("directory %q and e-mail: %v", dir, err)
+		}
 	}
 	// Local mode is unchanged: routes and a panel are still accepted there.
 	l := newRig(t, func(d *Deps) { d.Proxy = &fakeDesired{} })

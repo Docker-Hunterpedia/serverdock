@@ -5,11 +5,19 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest"
 )
 
 func TestParseAgentFlags(t *testing.T) {
@@ -27,7 +35,10 @@ func TestParseAgentFlags(t *testing.T) {
 		{},
 		{"--server", "http://x/", "--id", "a"},
 		{"--server", "ws://127.0.0.1/agent/connect"},
-		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--proxy-listen", ":80"},
+		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--http-listen", ":8080"},                                   // listen flags need --proxy
+		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--proxy", "--http-listen", ":80", "--https-listen", ":80"}, // same address
+		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--proxy", "--https-listen", "nowhere"},
+		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "--proxy-listen", ":80"}, // the preview flag is gone
 		{"--server", "ws://127.0.0.1/agent/connect", "--id", "a", "extra"},
 		{"--server", "ws://hub.example/agent/connect", "--id", "a"},                           // cleartext to a remote host
 		{"--server", "wss://hub.example/agent/connect", "--id", "a"},                          // no fingerprint
@@ -92,7 +103,7 @@ func TestRunAgentStopsOnCancelAndNeverLogsToken(t *testing.T) {
 func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	docker := dockerapi.New("/nonexistent")
 	defer docker.Close()
-	d := remoteDeps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler))
+	d := remoteDeps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler), nil)
 	if !d.Remote {
 		t.Error("Remote is off")
 	}
@@ -108,11 +119,143 @@ func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	if d.CheckCreate == nil {
 		t.Error("no create policy")
 	}
-	ops, err := remoteOps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler))
+	ops, err := remoteOps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ops) == 0 {
 		t.Error("no handlers")
+	}
+}
+
+func TestParseAgentProxyFlags(t *testing.T) {
+	var buf bytes.Buffer
+	base := []string{"--server", "ws://127.0.0.1/agent/connect", "--id", "a"}
+	c, err := parseAgentFlags(base, &buf)
+	if err != nil || c.Proxy {
+		t.Fatalf("default: %+v %v", c, err)
+	}
+	c, err = parseAgentFlags(append(base, "--proxy"), &buf)
+	if err != nil || !c.Proxy || c.HTTPListen != ":80" || c.HTTPSListen != ":443" {
+		t.Fatalf("--proxy: %+v %v", c, err)
+	}
+	c, err = parseAgentFlags(append(base, "--proxy", "--http-listen", "127.0.0.1:8080", "--https-listen", ":8443"), &buf)
+	if err != nil || c.HTTPListen != "127.0.0.1:8080" || c.HTTPSListen != ":8443" {
+		t.Fatalf("listen flags: %+v %v", c, err)
+	}
+	// The token path never runs an edge proxy.
+	t.Setenv("SD_AGENT_TOKEN", "")
+	var errb bytes.Buffer
+	if code := agentMain(append(base, "--proxy"), &errb); code != 2 || !strings.Contains(errb.String(), "enrolled") {
+		t.Errorf("--proxy without an identity: %d %q", code, errb.String())
+	}
+}
+
+// The footprint split of plan 0031 D7: 20 MiB without --proxy, 80 MiB with it.
+func TestAgentMemLimitByMode(t *testing.T) {
+	if agentMemLimitFor(false) != 20<<20 || agentMemLimitFor(true) != 80<<20 {
+		t.Errorf("limits %d %d", agentMemLimitFor(false), agentMemLimitFor(true))
+	}
+}
+
+func TestRemoteDepsWireTheProxyOnlyWithProxy(t *testing.T) {
+	docker := dockerapi.New("/nonexistent")
+	defer docker.Close()
+	inst := "0123456789abcdef0123456789abcdef"
+	d := remoteDeps(docker, inst, t.TempDir(), slog.New(slog.DiscardHandler), nil)
+	if d.Proxy != nil || d.ProxyFacts.On || d.ProxyStore != nil {
+		t.Error("the proxy is wired without --proxy")
+	}
+	if d.AppSubnet == nil {
+		t.Error("no own app subnet reader")
+	}
+	edge := &edgeProxy{Applier: proxy.NewApplier(proxy.Config{DataDir: t.TempDir(), Listen: ":80", Edge: &proxy.Edge{HTTPSListen: ":443"}}),
+		HTTP: ":80", HTTPS: ":443", Store: agentops.NewProxyStateStore(t.TempDir())}
+	d = remoteDeps(docker, inst, t.TempDir(), slog.New(slog.DiscardHandler), edge)
+	if d.Proxy == nil || !d.ProxyFacts.On || d.ProxyFacts.HTTP != ":80" || d.ProxyStore == nil || !d.Remote {
+		t.Errorf("edge wiring: %+v", d)
+	}
+	if d.S3Dial != nil || d.BindCheck != nil || d.AllowLoopbackRegistry {
+		t.Error("--proxy widened the wiring")
+	}
+	if _, err := agentops.Handlers(d); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func freeLocalAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+// TestProxyStateSavedAndAppliedBeforeDial: an enrolled agent started with --proxy serves its
+// saved route list while the hub is unreachable, because the list is applied before the first
+// dial (plan 0031 D7).
+func TestProxyStateSavedAndAppliedBeforeDial(t *testing.T) {
+	// A real enrolled identity (the agent reloads its certificate before each dial); the hub
+	// it enrolled with is then unreachable.
+	env := hubtest.New(t)
+	add, err := env.Reg.Add(context.Background(), "web1", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	if _, err := agent.Enroll(context.Background(), agent.EnrollConfig{URL: env.URL, CAFingerprint: env.FP, Token: add.Token, Data: data, Euid: os.Geteuid()}); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := `{"v":1,"applied_at":"2026-12-13T10:00:00Z","args":{"domains":[{"host":"off.example.com","page":"not_running","paused":true}]}}`
+	if err := os.WriteFile(filepath.Join(data, agentops.ProxyStateFile), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	httpAddr, httpsAddr := freeLocalAddr(t), freeLocalAddr(t)
+	var logs bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- runAgent(ctx, agentConfig{
+			Server: "wss://127.0.0.1:1/agent/connect", CAFingerprint: env.FP, ID: "web1", Cert: cert,
+			DockerSocket: "/nonexistent", Data: data, Proxy: true, HTTPListen: httpAddr, HTTPSListen: httpsAddr,
+		}, slog.New(slog.NewTextHandler(&logs, nil)))
+	}()
+	status := func(host string) int {
+		for i := 0; i < 50; i++ {
+			req, _ := http.NewRequest("GET", "http://"+httpAddr+"/", nil)
+			req.Host = host
+			resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+			if err == nil {
+				resp.Body.Close()
+				return resp.StatusCode
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return 0
+	}
+	// The saved domain is known (503 "being set up": no certificate yet); any other name is 421.
+	if got := status("off.example.com"); got != 503 {
+		t.Errorf("a saved domain answers %d, want 503 (logs: %s)", got, logs.String())
+	}
+	if got := status("other.example.com"); got != 421 {
+		t.Errorf("an unknown name answers %d, want 421", got)
+	}
+	if !strings.Contains(logs.String(), "applied the saved proxy routes") {
+		t.Errorf("logs: %s", logs.String())
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("runAgent did not stop")
 	}
 }
