@@ -91,7 +91,22 @@ Limits: one server only, and no browser terminal yet. Details: the [v0.1.0 relea
 
 Phase 2, multi-server and builds (planned, not built): remote servers through an outbound agent, a web terminal, templates, PR previews, GitLab, Gitea and Bitbucket, Cloudflare Tunnel and DNS integration, AI write actions that run as a dry run you approve in the panel, ShieldDock app protection, volume backups with restore tests, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
 
-![Roadmap phases](docs/diagrams/roadmap-phases.svg)
+```mermaid
+flowchart LR
+    P0["<b>Phase 0</b><br/>Foundations<br/>✓ done"]
+    P1["<b>Phase 1</b><br/>Solo on one server<br/>v0.1.0 released"]
+    P2["<b>Phase 2</b><br/>Multi-server and builds<br/>next"]
+    P3["<b>Phase 3</b><br/>Light built-in AI"]
+    P4["<b>Phase 4</b><br/>Teams"]
+    P5["<b>Phase 5</b><br/>Company scale"]
+    P0 --> P1 --> P2 --> P3 --> P4 --> P5
+    classDef done fill:#1f6f3f,stroke:#3fb950,color:#ffffff
+    classDef now fill:#7a5a00,stroke:#d29922,color:#ffffff
+    classDef later fill:#30363d,stroke:#8b949e,color:#ffffff
+    class P0,P1 done
+    class P2 now
+    class P3,P4,P5 later
+```
 
 Order and exit checks: [docs/roadmap.md](docs/roadmap.md).
 
