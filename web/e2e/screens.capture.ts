@@ -178,6 +178,13 @@ const ACCESS = {
 	your_address: '203.0.113.7'
 } satisfies Schemas['AccessGetOutput'];
 // The same card after updates were installed: Restart needed is in the Warning state.
+// The Overview's first-run guidance reads the passkey list; the demo already has one (nothing to nag about).
+const PASSKEYS = { passkeys: [{ id: 'demo-passkey' }], available: true, panel_domain: 'panel.example.test' };
+// ShieldDock's restart row links to Server (Linux) updates; a demo state with nothing pending.
+const HOST_UPDATES = {
+	state: 'on', hostname: 'demo-server', boot_id: 'demo-boot', uptime_s: 691_200, checked: true, last_check_at: '2026-12-01T09:30:00Z',
+	pending: 0, security: 0, docker: false, automatic: 'on', restart_needed: 'on', dpkg_interrupted: false
+};
 const SHIELD_RESTART = {
 	...SHIELD,
 	checks: SHIELD.checks.map((c) =>
@@ -732,6 +739,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'databases.list', DATABASES);
 			await mockAction(page, 'system.panel_cert', PANEL_CERT);
 			await mockAction(page, 'overview.setup', SETUP);
+			await mockAction(page, 'auth.passkeys_list', PASSKEYS);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/`);
 			await expect(page.getByRole('heading', { name: 'Server usage', level: 2 })).toBeAttached();
@@ -754,6 +762,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'system.exposure', EXPOSURE);
 			await mockAction(page, 'shield.status', SHIELD_RESTART);
 			await mockAction(page, 'access.get', ACCESS);
+			await mockAction(page, 'host.updates_status', HOST_UPDATES);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/shield`);
 			const row = page.locator('li[data-shield-check="restart-needed"]');
