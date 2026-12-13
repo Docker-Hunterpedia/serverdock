@@ -28,7 +28,7 @@ const (
 
 // Extract decrypts the archive read from r with the passphrase into dest (created
 // 0700, must not exist) and returns its facts. Only the facts, serverdock.db,
-// keys/<name> and pki/<path> are accepted, as regular files (0600) and directories
+// keys/<name>, keys/retired/<name> and pki/<path> are accepted, as regular files (0600) and directories
 // (0700); links, absolute paths and ".." are refused. maxTotal bounds the bytes
 // written. The whole archive is read once first: every chunk must authenticate, the
 // stream must end with its final chunk, and the tag must match the MAC key derived
@@ -143,7 +143,7 @@ func allowedEntry(h *tar.Header) (string, int64, error) {
 	switch h.Typeflag {
 	case tar.TypeReg:
 	case tar.TypeDir:
-		if clean == "keys" || clean == "pki" || strings.HasPrefix(clean, "pki/") {
+		if clean == "keys" || clean == "keys/retired" || clean == "pki" || strings.HasPrefix(clean, "pki/") {
 			return clean, 0, nil
 		}
 		return bad()
@@ -156,6 +156,9 @@ func allowedEntry(h *tar.Header) (string, int64, error) {
 	case clean == dbName:
 		return clean, 0, nil
 	case strings.HasPrefix(clean, "keys/") && !strings.Contains(strings.TrimPrefix(clean, "keys/"), "/"):
+		return clean, maxSmallFile, nil
+	case strings.HasPrefix(clean, "keys/retired/") && !strings.Contains(strings.TrimPrefix(clean, "keys/retired/"), "/"):
+		// The retired master keys (plan 0033 D7): a restored database or an old S3 backup may need them.
 		return clean, maxSmallFile, nil
 	case strings.HasPrefix(clean, "pki/") && len(clean) > len("pki/"):
 		return clean, maxSmallFile, nil

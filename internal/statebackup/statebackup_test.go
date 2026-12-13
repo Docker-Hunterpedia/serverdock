@@ -456,3 +456,38 @@ func TestArchiveForgedWithThePublicKeyIsRefused(t *testing.T) {
 		t.Fatalf("no tag: %v", err)
 	}
 }
+
+// A state archive carries keys/retired/ and a restore brings it back (plan 0033 D7): an old S3
+// backup or a database from before a re-key cannot be opened without the retired key.
+func TestStateArchiveCarriesRetiredKeys(t *testing.T) {
+	dir, st := liveData(t)
+	ret := filepath.Join(dir, "keys", "retired")
+	if err := os.MkdirAll(ret, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ret, "0a0b0c0d.key"), []byte("RETIRED"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k := testKey(t)
+	c, err := create(t, dir, st, k, time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := t.TempDir()
+	unlock, err := store.Lock(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Restore(context.Background(), RestoreConfig{Data: fresh, Archive: filepath.Join(dir, StateDir, c.Name), Passphrase: pass, KnownSchema: store.KnownSchema(), FreeSpace: noLimit})
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(fresh, "keys", "retired", "0a0b0c0d.key"))
+	if err != nil || string(b) != "RETIRED" {
+		t.Fatalf("the retired key was not restored: %q %v", b, err)
+	}
+	if fi, _ := os.Stat(filepath.Join(fresh, "keys", "retired")); fi == nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("retired/ mode %v", fi)
+	}
+}

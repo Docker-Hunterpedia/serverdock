@@ -1,0 +1,141 @@
+package secretbox
+
+import (
+	"errors"
+	"strings"
+	"sync"
+)
+
+// ErrUnregisteredClass is returned by Seal for an AAD whose class (the part before its first "/")
+// is not in the registry below. A sealed value that is not registered would be missed by a master
+// key re-key (plan 0033 D8), so a new seal site fails its own tests until its class is listed.
+var ErrUnregisteredClass = errors.New("secretbox: the AAD class is not registered (add its column to secretbox.AppColumns)")
+
+// Column names a database column that holds secretbox ciphertext, and says how its AAD is built
+// so that a re-key can open and re-seal every value under the same AAD.
+type Column struct {
+	Table, Column string
+	// Class is the first segment of the AAD ("users" in "users/7/totp_seed").
+	Class string
+	// Key lists SQL expressions (evaluated in the column's row, read as text) that give the AAD's
+	// row parts, in order. AAD builds the AAD from them.
+	Key []string
+	AAD func(key []string) string
+	// Where limits the rows (a key/value table such as meta); empty: every row.
+	Where string
+	// Base64 marks a value stored as base64 text instead of a BLOB.
+	Base64 bool
+	// Guard names a BEFORE UPDATE trigger that forbids changing the row. A re-key drops it for its
+	// transaction and creates it again from its stored definition.
+	Guard string
+}
+
+func joinAAD(parts ...string) func(k []string) string {
+	return func(k []string) string {
+		var b strings.Builder
+		for i, p := range parts {
+			b.WriteString(p)
+			if i < len(k) {
+				b.WriteString(k[i])
+			}
+		}
+		return b.String()
+	}
+}
+
+// AdminColumns lists the ciphertext columns of the admin's sign-in data. `admin
+// reset` clears them.
+func AdminColumns() []Column {
+	return []Column{
+		{Table: "users", Column: "totp_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_seed")},
+		{Table: "users", Column: "totp_pending_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_pending_seed")},
+		{Table: "setup_state", Column: "pending_seed", Class: "setup_state", Key: []string{"id"}, AAD: joinAAD("setup_state/", "/pending_seed")},
+	}
+}
+
+// AppColumns lists the ciphertext columns of app data (environment variables,
+// registry credentials and the private keys of stored certificates). `admin reset`
+// never touches them unless the operator passes --forget-app-secrets and the master
+// key is lost. Every column here counts for the start and `admin reset` refusal.
+func AppColumns() []Column {
+	gh := func(what string) func([]string) string { return joinAAD("github_app/", "/"+what) }
+	return []Column{
+		{Table: "service_env_versions", Column: "ciphertext", Class: "service_env_versions", Key: []string{"service_id", "version"},
+			AAD: func(k []string) string { return "service_env_versions/" + k[0] + "/v" + k[1] }, Guard: "service_env_versions_immutable"},
+		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret")},
+		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
+		// release drops it, so the start check and `admin reset` see both.
+		{Table: "certificates", Column: "key_ciphertext", Class: "certificates", Key: []string{"id"}, AAD: joinAAD("certificates/", "/key")},
+		{Table: "domain_certificates", Column: "key_ciphertext", Class: "domain_certificates",
+			Key: []string{"(SELECT name FROM domains WHERE domains.id = domain_certificates.domain_id)"}, AAD: joinAAD("domain_certificates/", "/key")},
+		// M5 (plan 0007): git tokens, webhook secrets and the GitHub App's keys.
+		{Table: "git_credentials", Column: "token", Class: "git_credentials", Key: []string{"id"}, AAD: joinAAD("git_credentials/", "/token")},
+		{Table: "webhooks", Column: "secret", Class: "webhooks", Key: []string{"public_id"}, AAD: joinAAD("webhooks/", "/secret")},
+		{Table: "github_app", Column: "private_key", Class: "github_app", Key: []string{"app_id"}, AAD: gh("private_key")},
+		{Table: "github_app", Column: "webhook_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("webhook_secret")},
+		{Table: "github_app", Column: "client_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("client_secret")},
+		{Table: "backup_target", Column: "secret", Class: "backup_target", AAD: func([]string) string { return "backup_target/secret" }},
+		{Table: "notify_channels", Column: "secret", Class: "notify_channels", Key: []string{"name"}, AAD: joinAAD("notify_channels/", "")}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
+	}
+}
+
+// Columns lists every column that holds ciphertext as a BLOB. Later milestones add theirs
+// here, so the "missing key but encrypted data exists" check covers them.
+func Columns() []Column { return append(AdminColumns(), AppColumns()...) }
+
+// SealedValues is every database value sealed with the master key: Columns() and the state
+// archives' authentication key in meta (base64 text), which is not part of the start check.
+func SealedValues() []Column {
+	return append(Columns(), Column{Table: "meta", Column: "value", Class: "meta", Where: "key = 'state_backup_mac'", Base64: true,
+		AAD: func([]string) string { return "meta/state_backup_mac" }})
+}
+
+// notInDatabase are AAD classes whose sealed values are not in the database, so a re-key does not
+// touch them: the S3 backups' wrapped data keys carry the key id of the key that sealed them, and
+// a restore opens them with a retired key (plan 0033 D8).
+var notInDatabase = []string{"backups"}
+
+var (
+	extraMu sync.RWMutex
+	extra   = map[string]bool{}
+)
+
+// Register adds a class for tests and for sealed values a package keeps outside the database. A
+// class is the first segment of an AAD.
+func Register(class string) {
+	extraMu.Lock()
+	extra[class] = true
+	extraMu.Unlock()
+}
+
+// NotInDatabase reports whether class is sealed with the master key but stored outside the database.
+func NotInDatabase(class string) bool {
+	for _, c := range notInDatabase {
+		if c == class {
+			return true
+		}
+	}
+	return false
+}
+
+func aadClass(aad string) string {
+	if i := strings.IndexByte(aad, '/'); i >= 0 {
+		return aad[:i]
+	}
+	return aad
+}
+
+func classRegistered(aad string) bool {
+	c := aadClass(aad)
+	if NotInDatabase(c) {
+		return true
+	}
+	for _, col := range SealedValues() {
+		if col.Class == c {
+			return true
+		}
+	}
+	extraMu.RLock()
+	defer extraMu.RUnlock()
+	return extra[c]
+}

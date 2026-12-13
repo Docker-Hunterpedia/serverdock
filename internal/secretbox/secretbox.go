@@ -76,6 +76,9 @@ func New(key []byte) (*Box, error) {
 
 // Seal encrypts plaintext for the place named by aad.
 func (b *Box) Seal(aad string, plaintext []byte) ([]byte, error) {
+	if !classRegistered(aad) {
+		return nil, fmt.Errorf("%w: %q", ErrUnregisteredClass, aadClass(aad))
+	}
 	out := make([]byte, headerLen, headerLen+len(plaintext)+tagLen)
 	out[0] = version
 	copy(out[1:], b.keyID[:])
@@ -362,46 +365,6 @@ func CheckKey(ctx context.Context, dataDir string, meta Meta) (KeyState, error) 
 	}
 	return KeyOK, nil
 }
-
-// Column names a database column that holds secretbox ciphertext.
-type Column struct{ Table, Column string }
-
-// AdminColumns lists the ciphertext columns of the admin's sign-in data. `admin
-// reset` clears them.
-func AdminColumns() []Column {
-	return []Column{
-		{"users", "totp_seed"},
-		{"users", "totp_pending_seed"},
-		{"setup_state", "pending_seed"},
-	}
-}
-
-// AppColumns lists the ciphertext columns of app data (environment variables,
-// registry credentials and the private keys of stored certificates). `admin reset`
-// never touches them unless the operator passes --forget-app-secrets and the master
-// key is lost. Every column here counts for the start and `admin reset` refusal.
-func AppColumns() []Column {
-	return []Column{
-		{"service_env_versions", "ciphertext"},
-		{"registries", "secret"},
-		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
-		// release drops it, so the start check and `admin reset` see both.
-		{"certificates", "key_ciphertext"},
-		{"domain_certificates", "key_ciphertext"},
-		// M5 (plan 0007): git tokens, webhook secrets and the GitHub App's keys.
-		{"git_credentials", "token"},
-		{"webhooks", "secret"},
-		{"github_app", "private_key"},
-		{"github_app", "webhook_secret"},
-		{"github_app", "client_secret"},
-		{"backup_target", "secret"},
-		{"notify_channels", "secret"}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
-	}
-}
-
-// Columns lists every column that holds ciphertext. Later milestones add theirs
-// here, so the "missing key but encrypted data exists" check covers them.
-func Columns() []Column { return append(AdminColumns(), AppColumns()...) }
 
 // CiphertextsExist reports whether any column in cols holds a non-NULL value.
 // A table that does not exist yet (the schema has not reached it) counts as empty.
