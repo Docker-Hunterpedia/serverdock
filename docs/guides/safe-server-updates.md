@@ -4,7 +4,13 @@ ServerDock runs your apps on a server you own. That server needs updates too. Th
 
 ## 1. What ServerDock does and does not do
 
-ServerDock never runs `apt`, restarts Docker or reboots the server. You do, when it suits you. ServerDock tells you:
+ServerDock can run the updates for you: **Settings › Updates › Server (Linux) updates** checks, installs and restarts the server from the panel. It needs a fresh two-factor code each time, and the server's name typed to confirm an install or a restart. Nothing runs until you ask.
+
+- **Panel path (first choice).** Click **Check now**, read the list (**Show the packages**), then **Install updates…**. If a restart is needed, **Restart server…**. The panel shows the live output. After a restart it reconnects by itself and never says "done" until the server answers.
+- **SSH path.** Use sections 2 to 5 below. This is also the way when the panel path is turned off (`sudo serverdock host-updates disable`), not set up (run `sudo serverdock upgrade`) or not available (containers, and distributions other than Debian and Ubuntu).
+- **If the server does not come back** after a restart, use your provider's console.
+
+ServerDock also tells you:
 
 - what is pending (**System updates** on ShieldDock and the Overview);
 - when a restart is needed (**Restart needed**);

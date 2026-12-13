@@ -130,7 +130,15 @@ On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock server
 
 ## Uninstall
 
-`sudo serverdock uninstall` removes the service, the wrapper and `/etc/serverdock`; it keeps `/var/lib/serverdock` (your data) unless you add `--purge`. `--dry-run` shows what it would do.
+`sudo serverdock uninstall` removes the service, the wrapper and `/etc/serverdock`; it keeps `/var/lib/serverdock` (your data) unless you add `--purge`. `--dry-run` shows what it would do. For server updates from the panel (plan 0030, ADR 0028) it also:
+
+1. stops and disables the three `.path` units;
+2. removes the six `serverdock-host-update-*` unit files;
+3. removes `/etc/serverdock/host-updates.off`;
+4. removes `/var/lib/serverdock/host-requests/` (with `DATA`, when `DATA` is removed);
+5. keeps `/var/lib/serverdock-host/updates/`, which is outside what `uninstall` deletes (ADR 0019). The uninstall output lists it, with the command to remove it.
+
+Server updates from the panel are on by default on Debian and Ubuntu. Turn them off with `sudo serverdock host-updates disable` (or `--no-host-updates` on `install` and `upgrade`) and on again with `sudo serverdock host-updates enable`.
 
 ## Support bundle
 

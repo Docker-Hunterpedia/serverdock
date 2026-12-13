@@ -162,7 +162,8 @@ These are features competitors have that the first draft missed. They were found
 | Container image vulnerability scanning (opt-in, on the builder) | P3 | Coolify v4.7 |
 | Custom proxy config snippets (advanced escape hatch) | P3 | Coolify |
 | Project export/import between ServerDock instances | P3 | Dokploy, Coolify |
-| Server hardening checks: pending security updates, SSH password login, open ports, firewall status | **P1** | 1Panel, Coolify (OS patching). Moved to P1 by QSEC-1 and built as ShieldDock's host checks ([plan 0015](plans/0015-abuse-and-host-protection.md) P1-1) |
+| Server hardening checks: pending security updates, SSH password login, open ports, firewall status | **P1** | 1Panel, Coolify (OS patching). Moved to P1 by QSEC-1 and built as ShieldDock's host checks ([plan 0015](plans/0015-abuse-and-host-protection.md) P1-1); installing and restarting are run from the panel (next row) |
+| Server (Linux) updates from the panel: check, install (`apt-get upgrade`) and restart from Settings › Updates, with a live log; root runs three fixed operations behind dormant path units | **P1** | Plan 0030, [ADR 0028](decisions/0028-host-updates-from-the-panel.md); opt out with `--no-host-updates` |
 | Scriptable procedures / multi-step actions (built on the action registry) | P5 | Komodo |
 | Same app on several servers with load balancing | P5 | Coolify, Dokploy (Swarm) |
 | "Deploy to ServerDock" shareable links / buttons | P5 | Openship |

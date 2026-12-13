@@ -4,6 +4,12 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Server updates from the panel (plan 0030, ADR 0028)
+- **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.
+- Root does the work in three static systemd units behind dormant path units (no idle cost). `sudo serverdock upgrade` installs the new units; opt out with `--no-host-updates` or `sudo serverdock host-updates disable`. Uninstall removes the units and keeps `/var/lib/serverdock-host/updates/`.
+- New actions `host.updates_status`, `host.updates_packages`, `host.updates_log`, `host.updates_check`, `host.updates_upgrade` and `host.reboot` (session only except the status read); new alert kind "Server update"; `serverdock status` shows the state.
+- This supersedes plan 0023's "ServerDock never runs `apt` or reboots" for upgrade and reboot ([ADR 0028](docs/decisions/0028-host-updates-from-the-panel.md) amends ADR 0019 decision 3).
+
 ### Servers: enrollment and a per-server identity (Phase 2, M10a; plan 0028, ADR 0027)
 - **Add a server** under Settings › Servers: ServerDock makes a one-time enrollment token (1 hour by default, 5 minutes to 24 hours) and shows, once, the command to run on the new server. Only the token's hash is stored; it needs a fresh two-factor check and is audited without the token.
 - `serverdock agent enroll --server … --ca-fingerprint … --enroll-token-file FILE` makes a key on the new server (it never leaves it), gets a one-year client certificate for that one name, and `serverdock agent` then connects with it (`--id` is optional). A failed `--force` keeps the identity that works.

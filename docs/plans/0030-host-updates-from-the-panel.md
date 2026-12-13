@@ -1,6 +1,6 @@
 # Plan 0030 — Server (Linux) updates from the panel: check, install and restart from Settings › Updates
 
-**Status:** Revision 2. Review round 1 resolved (reviewer and security: changes required, all taken). The reviewer approved Revision 1. Review round 2 (security, five fixes) and the reviewer's three non-blocking fixes are resolved; see the tables at the end. Ships in the same PR as M10a (branch `claude/gracious-euler-svaajc`).
+**Status:** APPROVED, Revision 2 (implemented). Review round 1 resolved (reviewer and security: changes required, all taken). The reviewer approved Revision 1. Review round 2 (security, five fixes) and the reviewer's three non-blocking fixes are resolved; see the tables at the end. Ships in the same PR as M10a (branch `claude/gracious-euler-svaajc`).
 
 **Author:** planner (AI) · **Date:** 2026-12-13
 

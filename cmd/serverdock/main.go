@@ -75,5 +75,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|access|servers|state|install|upgrade|update|uninstall|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|access|servers|state|install|upgrade|update|uninstall|host-updates|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }

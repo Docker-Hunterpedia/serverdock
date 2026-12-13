@@ -35,10 +35,11 @@ Pending updates, from Ubuntu's update-notifier file, and whether unattended upgr
 - **Warning:** security updates are pending and automatic updates are off.
 - **Unknown:** there is no notifier file (Debian, for example). Check with `apt list --upgradable`.
 - How to install them without surprises: [Safely update the server](guides/safe-server-updates.md).
+- **Where to install them:** when server updates from the panel are on, the row says "Install them in Settings › Updates." Check, install and restart run there (plan 0030, ADR 0028). Otherwise install them over SSH as the guide says.
 
 ### restart-needed
 
-Whether installed updates need a restart of the server to finish. ServerDock never restarts the server; you do, when it suits you. It reads two signals, from files only and without root:
+Whether installed updates need a restart of the server to finish. The server restarts only when you ask: from Settings › Updates (**Restart server…**, when server updates from the panel are on; plan 0030) or with `sudo reboot`. It reads two signals, from files only and without root:
 
 - **The restart flag**, `/run/reboot-required` (and the package list in `/run/reboot-required.pkgs`). It counts only as a "yes". On Ubuntu its absence means "no". On Debian it means nothing, because stock Debian writes the flag only when `unattended-upgrades` is installed.
 - **The kernel:** the running kernel (`/proc/sys/kernel/osrelease`) against the newest `/boot/vmlinuz-*` of the same flavour. A newer one installed means a restart is needed.
@@ -65,6 +66,18 @@ Whether ufw or firewalld is active. This needs root, so it comes from the last `
 - **OK, with no firewall:** only the expected ports listen.
 
 Other nftables or iptables rules are not judged.
+
+## Server updates from the panel (plan 0030, ADR 0028)
+
+Settings › Updates › **Server (Linux) updates** checks, installs and restarts from the panel on Debian and Ubuntu hosts. It is the one place where the panel asks root to do something, and only these three fixed operations: `check` (refresh the package lists and simulate an upgrade), `upgrade` (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and `reboot`. The panel sends no argument.
+
+How it works: the service creates an empty request file; a dormant systemd path unit sees it and starts a static root service that runs `serverdock host-update run <kind>` through the root wrapper; root writes `status.json` and `log.txt`, and the panel only reads them. The units, all written by `install` and `upgrade` (unless you opted out):
+
+- `serverdock-host-update-check.path` and `.service`
+- `serverdock-host-update-upgrade.path` and `.service`
+- `serverdock-host-update-reboot.path` and `.service`
+
+They add no idle work: a path unit is an inotify watch held by systemd. Turn the feature off with `sudo serverdock host-updates disable` (or `--no-host-updates`). The panel then says "Turned off". It never claims success before the root run has ended, and after a restart it says only that the server restarted.
 
 ## Panel IP allowlist
 

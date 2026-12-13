@@ -26,6 +26,7 @@
 3. **Host changes happen only through root CLI commands, run through the wrapper.**
    - **Root never reads the database.** Service state that root needs (app ports, the never-block list) comes from a child process run as the `serverdock` uid with no capabilities. The child prints capped, strict JSON. Root shows the parsed struct to the admin, applies only that struct, and strips terminal escape characters from anything it prints.
    - **The panel never triggers root.** It prints the full, validated command with its flags, for example `sudo serverdock firewall apply --allow 8443/tcp`.
+   - **Amended by [ADR 0028](0028-host-updates-from-the-panel.md) for argument-free, fixed operations that cannot lock the admin out (server updates and reboot).**
 4. **Every remote-dangerous change has a confirm-or-revert deadman.**
    - It applies to the firewall, sshd, and any add-on that bans.
    - The confirmed state is kept as files under a root-owned `/var/lib/serverdock-host/`. A new change goes live, but those files are updated only when the admin confirms.
