@@ -667,7 +667,7 @@ jobs:
           fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
+        run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/deploy/... ./internal/build/...
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints

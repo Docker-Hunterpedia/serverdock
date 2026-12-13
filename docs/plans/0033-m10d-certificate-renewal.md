@@ -265,7 +265,7 @@ It reads `meta.secretbox_key_id` (the **existing** `secretbox.KeyIDMetaKey`; no 
 
 **Retired keys:**
 - Deleting one is **deleting the file** `DATA/keys/retired/<id>.key`; there is no `--drop-retired` command.
-- `doctor` lists each retired key, its retirement time (from the audit row) and how many recorded S3 backups were made before it. Those backups cannot be restored without the file.
+- `doctor` lists each retired key and the time its file was kept (the file's time). Those backups cannot be restored without the file. *(Amended after review: the count of S3 backups made before each key is dropped; listing S3 from `doctor` is out of scope.)*
 - Retired keys are in `datadir.SecretPaths`; `doctor --bundle` excludes them; the state backup and archives include `retired/`.
 
 **After a hub restore** (review item 11): the restore guide, `state restore`'s output and `doctor` say "servers whose certificates were renewed after this backup was made must be re-enrolled". They name ADR 0018's update rollback snapshot as one way this happens.
@@ -432,3 +432,21 @@ Verdicts: footprint and security approved; systems and the reviewer asked for ch
 ## Review round 3
 
 Reviewer, security and systems approved Revision 2; footprint approved in round 2. The non-blocking notes are applied in the text: Y1/Z0033-1 (ping after `h.mu.Unlock()`), Y2 (sync cancelled from the drain goroutine, no `context.AfterFunc`), Y3 ("upgrading" window 8 min), Z0032-1 (stage B token content check and `cd -P` removal), Z0033-2 (known gap stated).
+
+## Amendments after review (2026-12-13, fix pass on commits 302f5a2..01fe4dc)
+
+The five reviews of the implementation asked for changes. What changed in the plan:
+
+- **`renewInSync` is removed.** Renewal has three triggers, not four: the daily run, the end of a remote job (one retry of a renewal the daily run skipped; it never restarts the 24 hour window of that skip), and "Renew now". It is no longer the last step of a sync. A refusal never replaces a recorded failure with a weaker "skipped" reason.
+- **`state restore --reseal` and its prompt are dropped.** `state restore` prints the `admin rekey-master --resume` instruction when the restored database names a retired key (row 5), and says that servers renewed after the archive was made must be re-enrolled on every path. It copies the master key it replaces, and the replaced directory's retired keys, into `DATA/keys/retired/`, so S3 backups made with them still open.
+- **`next_base_serial` (migration 0020, amended in place; it is unreleased).** A next certificate is issued over the current serial the renewing session holds. `IssueNext` takes that serial and, inside its transaction, requires `cert_serial` to equal it, the row to be enrolled and renewal not to be paused. `AuthenticateCert` accepts a next only while `cert_serial` still equals its base, and `PromoteCAS` requires the same. The column is all-or-none with the other `next_*` columns.
+- **Durability.** The promotion and the issue commit with `synchronous=FULL` (`Store.WriteTxDurable`), before the agent is told or the session is released.
+- **The session is closed after an issue**, whatever the install answered (by session, not by name). A timeout or a broken connection says the agent "may not have taken" the certificate; only an answer from the agent says it "did not take" it.
+- **`NewCSR` never deletes a complete `.next` pair**: it refuses the request while one exists.
+- **Seal registry per column.** `Seal` accepts an AAD only when a registered column has its class and shape; `meta` only `state_backup_mac`. `TestEveryExistingSealSiteRegisters` runs in each seal site's package. `TestOldS3BackupRestoresAfterRekey` (`-tags integration`, `internal/backup`, run by the CI integration job) is a release blocker.
+- **Re-key audit and recovery.** The outcome row carries `{old_key_id, new_key_id, rows}` with actor `system/console`. A failure after the commit says the database is re-sealed and that `keys/master.key.next` holds the new key. A hook sits between COMMIT and the checkpoint. `Recover` still finishes a committed re-key when `master.key` is unreadable, removes half-written key copies, and a transient I/O error on it is not exit 78.
+- **D7 `doctor`**: see the amended line in D7 above (no S3 count).
+
+## Known limits
+
+- With a hub database that cannot be written, an agent that holds a `.next` pair and dials with it stays offline: the promotion cannot be recorded, so the session is closed before `hello`. This is by design (a promotion is never assumed); it ends when the database is writable again, or the agent falls back after a refusal of the next certificate.
