@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"regexp"
@@ -35,8 +34,6 @@ const (
 	ActionRecorded = "host.update_recorded"
 
 	bootIDPath = "/proc/sys/kernel/random/boot_id"
-	// FallbackHostname is the confirmation word when the host's name is not a plain name.
-	FallbackHostname = "this-server"
 )
 
 // The fixed texts a job fails with (plan 0030 D8). None of them holds package-manager output.
@@ -50,6 +47,8 @@ const (
 	TextRestarted     = "The server restarted"
 	TextRestartedMid  = "ServerDock restarted during the run. The server's update went on by itself; its result shows in Settings › Updates."
 	TextInterrupted   = "Interrupted: the server stopped during the run."
+	TextJobTimeout    = "The server update ran past its time limit, and ServerDock stopped following it."
+	TextDpkgInterr    = "The install was cut short and dpkg was interrupted."
 	TextDpkgHint      = " Run `sudo dpkg --configure -a`."
 	TextAlreadyAwait  = "A request for this operation is already waiting."
 	TextAlreadyActive = "A server update is already running."
@@ -57,6 +56,7 @@ const (
 	TextPaused        = "ServerDock is paused (an update or a restore is under way)."
 	TextDeadman       = "A ShieldDock change is waiting for confirmation."
 	TextOtherJobs     = "Another job is running. A restart would cut it short."
+	TextNoName        = "The server name is unknown, so an install or a restart cannot be confirmed."
 	TextNotOn         = "Server updates from the panel are not on for this server."
 )
 
@@ -66,12 +66,13 @@ var bootIDRe = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 })
 
-// SafeHostname keeps the host's name when it is a plain name and says "this-server" otherwise.
+// SafeHostname keeps the host's name when it is a plain name and returns "" otherwise. An
+// unknown name is never replaced by a guess: install and restart are refused without it.
 func SafeHostname(h string) string {
 	if hostnameRe().MatchString(h) {
 		return h
 	}
-	return FallbackHostname
+	return ""
 }
 
 // Queue is what the service needs from the job store and the scheduler.
@@ -102,8 +103,8 @@ type Deps struct {
 	SelfUpdating func(ctx context.Context) bool
 	// BootID is the scheduler's boot id, for the "other jobs running" question.
 	BootID func() string
-	// Stopping is closed when the server shuts down.
-	Stopping func() <-chan struct{}
+	// RunnerAlive says a root runner holds its lock (RunnerAlive(checks.RunAlivePath)). Nil: the panel cannot tell and assumes it is alive.
+	RunnerAlive func() bool
 	// Act runs the system-only host.update_recorded (the SystemInvoker).
 	Act ActionRunner
 	// Alert raises the loud alert of a failed update (nil: none).
@@ -120,6 +121,7 @@ type Deps struct {
 type JobInfo interface {
 	HostUpdateActive(ctx context.Context) (bool, error)
 	OtherRunning(ctx context.Context, bootID string, except int64) ([]jobs.RunningJob, error)
+	LatestHostUpdate(ctx context.Context) (jobs.HostJob, bool, error)
 }
 
 // ActionRunner is the SystemInvoker's Invoke.
@@ -205,8 +207,28 @@ func Interrupted(r *checks.UpdateRun, bootID string) bool {
 	return r != nil && !r.Terminal() && bootID != "" && r.BootID != bootID
 }
 
+// gone says the run is not going on any more although it never ended: it belongs to an
+// earlier boot, or it is "running" and no root runner holds its lock (it was killed).
+func (d *Deps) gone(r *checks.UpdateRun) bool {
+	if r == nil {
+		return false
+	}
+	if Interrupted(r, d.CurrentBootID()) {
+		return true
+	}
+	return r.State == checks.RunRunning && d.RunnerAlive != nil && !d.RunnerAlive()
+}
+
+// interruptedText is the fixed text of a run that was stopped under itself, with the dpkg hint when it applies.
+func (d *Deps) interruptedText() string {
+	if d.DpkgInterrupted() {
+		return TextInterrupted + TextDpkgHint
+	}
+	return TextInterrupted
+}
+
 // reasonText is the fixed text of a failed run's reason.
-func reasonText(kind, reason string) string {
+func (d *Deps) reasonText(reason string) string {
 	switch reason {
 	case checks.ReasonChanged:
 		return TextChanged
@@ -214,8 +236,21 @@ func reasonText(kind, reason string) string {
 		return TextTimeout
 	case checks.ReasonRebootFailed:
 		return TextRebootFailed
+	case checks.ReasonStopped:
+		return d.interruptedText()
+	case checks.ReasonDpkgInterrupted:
+		return TextDpkgInterr + TextDpkgHint
 	}
 	return TextAptFailed
+}
+
+// alertReason: the run started and ended badly (not "changed", not a refusal).
+func alertReason(reason string) bool {
+	switch reason {
+	case checks.ReasonAptFailed, checks.ReasonTimeout, checks.ReasonStopped, checks.ReasonDpkgInterrupted:
+		return true
+	}
+	return false
 }
 
 // refusalText is the fixed text of a refusal root recorded.
@@ -249,5 +284,3 @@ func refusalText(reason string) string {
 
 // fsErr turns a missing file into the empty-state answer the callers want.
 func isNotExist(err error) bool { return errors.Is(err, fs.ErrNotExist) }
-
-var _ = fmt.Sprintf

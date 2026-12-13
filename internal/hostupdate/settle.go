@@ -2,6 +2,7 @@ package hostupdate
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +50,7 @@ func (d *Deps) SettleInterrupted(ctx context.Context, s Settler, bootID string) 
 		if err != nil {
 			p = Payload{Kind: checks.UpdateCheck}
 		}
-		state, text, seq, alert := d.settleOne(p, err != nil)
+		state, text, seq, alert, follow := d.settleOne(p, err != nil)
 		ok, serr := s.SettleRunning(ctx, row.ID, state, text)
 		if serr != nil || !ok {
 			continue
@@ -63,39 +64,43 @@ func (d *Deps) SettleInterrupted(ctx context.Context, s Settler, bootID string) 
 		if alert && d.Alert != nil {
 			d.Alert(row.ID)
 		}
+		if follow && d.Queue != nil {
+			// ServerDock restarted but the root run goes on: a follow-only job takes it to its end.
+			raw, _ := json.Marshal(Payload{Kind: p.Kind, SeqBefore: seq - 1, BootID: d.CurrentBootID(), RequestedBy: "system", FollowSeq: seq})
+			if _, _, qerr := d.Queue.EnqueueHostUpdate(ctx, raw); qerr != nil {
+				d.log().Warn("a server update could not be followed after the restart", "err", qerr.Error())
+			}
+		}
 	}
 	return n
 }
 
-// settleOne decides one job: its terminal state, the fixed text, the run's seq and whether the
-// alert is raised.
-func (d *Deps) settleOne(p Payload, bad bool) (state, text string, seq int64, alert bool) {
+// settleOne decides one job: its terminal state, the fixed text, the run's seq, whether the
+// alert is raised and whether a follow-only job takes over (the root run is still going).
+func (d *Deps) settleOne(p Payload, bad bool) (state, text string, seq int64, alert, follow bool) {
 	if bad {
-		return "failed", "The server update job could not be read.", 0, false
+		return "failed", "The server update job could not be read.", 0, false, false
 	}
 	cur := d.CurrentBootID()
 	if p.Kind == checks.UpdateReboot {
 		if cur != "" && p.BootID != "" && cur != p.BootID {
-			return "succeeded", TextRestarted, 0, false
+			return "succeeded", TextRestarted, 0, false, false
 		}
-		return "failed", TextNoRestart, 0, true
+		return "failed", TextNoRestart, 0, true, false
 	}
 	h, err := d.Status()
 	if err != nil || h.Run == nil || h.Run.Seq <= p.SeqBefore || h.Run.Kind != p.Kind {
-		return "failed", "The server did not start the update.", 0, p.Kind == checks.UpdateUpgrade
+		return "failed", "The server did not start the update.", 0, false, false
 	}
 	r := h.Run
 	switch {
 	case r.State == checks.RunSucceeded:
-		return "succeeded", "", r.Seq, false
+		return "succeeded", "", r.Seq, false, false
 	case r.State == checks.RunFailed:
-		return "failed", reasonText(r.Kind, r.Reason), r.Seq, p.Kind == checks.UpdateUpgrade
-	case Interrupted(r, cur):
-		t := TextInterrupted
-		if d.DpkgInterrupted() {
-			t += TextDpkgHint
-		}
-		return "failed", t, r.Seq, p.Kind == checks.UpdateUpgrade
+		f := d.runFailure(r)
+		return "failed", f.text, r.Seq, f.alert, false
+	case d.gone(r):
+		return "failed", d.interruptedText(), r.Seq, p.Kind == checks.UpdateUpgrade, false
 	}
-	return "failed", TextRestartedMid, r.Seq, false
+	return "failed", TextRestartedMid, r.Seq, false, true
 }

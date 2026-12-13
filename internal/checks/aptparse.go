@@ -223,6 +223,12 @@ func isSchemeByte(c byte) bool {
 // redactURLRest redacts what follows "scheme://": userinfo (everything up to the last "@"),
 // query values and long tokens in the path.
 func redactURLRest(rest string) string {
+	// Userinfo first, up to the last "@" of the whole token: a "#" or "?" inside a password
+	// ("https://user:p#ss@host/x") must not end the userinfo early and leave half of it visible.
+	user := ""
+	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+		user, rest = "***@", rest[i+1:]
+	}
 	frag := ""
 	if i := strings.IndexByte(rest, '#'); i >= 0 {
 		rest, frag = rest[:i], "#***"
@@ -231,10 +237,6 @@ func redactURLRest(rest string) string {
 	hasQuery := false
 	if i := strings.IndexByte(rest, '?'); i >= 0 {
 		rest, query, hasQuery = rest[:i], rest[i+1:], true
-	}
-	user := ""
-	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
-		user, rest = "***@", rest[i+1:]
 	}
 	// rest is host and path: the host never holds a token, but a path does.
 	host, path := rest, ""

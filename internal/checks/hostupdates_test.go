@@ -272,6 +272,8 @@ func TestSanitizeAptLine(t *testing.T) {
 		{"bad utf8", "a\xffb", "a�b"},
 		{"bidi", "a‮b⁦c", "abc"},
 		{"zero width", "a\u200Bb\ufeffc", "abc"},
+		{"hash inside a password", "https://user:p#ss@host/x", "https://***@host/x"},
+		{"question mark inside a password", "https://user:pa?ss@host/x", "https://***@host/x"},
 		{"userinfo", "Get:1 https://user:pass@example.com/ubuntu noble", "Get:1 https://***@example.com/ubuntu noble"},
 		{"query", "Get:1 https://example.com/a?token=abc&x=1 noble", "Get:1 https://example.com/a?token=***&x=*** noble"},
 		{"bare query", "https://example.com/a?SECRETVALUE", "https://example.com/a?***"},
@@ -297,7 +299,7 @@ func TestSanitizeAptLine(t *testing.T) {
 }
 
 func FuzzSanitizeAptLine(f *testing.F) {
-	for _, s := range []string{"https://u:p@h/aaaaaaaaaaaaaaaaaaaaaaaa?x=y", "\x1b[", "\x1b]", "a\rb", "\xff\xfe", "http://", "://"} {
+	for _, s := range []string{"https://u:p@h/aaaaaaaaaaaaaaaaaaaaaaaa?x=y", "https://user:p#ss@host/x", "https://user:pa?ss@host/x", "\x1b[", "\x1b]", "a\rb", "\xff\xfe", "http://", "://"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

@@ -3,7 +3,11 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 )
 
 // execFlock starts a child that holds an fcntl write lock on path until it is killed. A
@@ -38,4 +42,24 @@ func TestHelperHoldLock(t *testing.T) {
 	_ = rel
 	os.Stdout.Write([]byte("x"))
 	select {}
+}
+
+// B4: while a runner works, the world-readable alive file holds a lock the service can ask about; afterwards it does not.
+func TestRunnerHoldsTheAliveLock(t *testing.T) {
+	r := newHostRig(t)
+	path := filepath.Join(r.root, checks.RunAlivePath)
+	probe := hostupdate.RunnerAlive(path)
+	var during, seen bool
+	r.prog.during = func(argv []string) { during, seen = probe(), true }
+	r.request("check")
+	r.run("check")
+	if !seen || !during {
+		t.Errorf("the lock was not held during the run (seen %v, alive %v)", seen, during)
+	}
+	if probe() {
+		t.Error("the lock outlived the run")
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o644 {
+		t.Errorf("alive file: %v %v", st, err)
+	}
 }

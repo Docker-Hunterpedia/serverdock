@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
@@ -54,7 +53,7 @@ func TestHostUnitsText(t *testing.T) {
 		}
 		for _, want := range []string{
 			"ExecStart=/usr/local/bin/serverdock host-update run " + k + "\n", "WorkingDirectory=/\n", "PrivateTmp=yes\n",
-			"StartLimitIntervalSec=10min\n", "StartLimitBurst=5\n", "Type=oneshot\n", "TimeoutStartSec=" + hostUnitTimeouts[k] + "\n",
+			"StartLimitIntervalSec=0\n", "Type=oneshot\n", "TimeoutStartSec=" + hostUnitTimeouts[k] + "\n",
 		} {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s service unit lacks %q", k, want)
@@ -261,18 +260,13 @@ func TestHostUpdatesEnableDisable(t *testing.T) {
 		t.Errorf("run lock held: %d %q", code, h.out.String())
 	}
 	unlock()
-	// A held status lock makes it wait, then give up without changing anything.
-	old := hostStatusLockWait
-	hostStatusLockWait = 200 * time.Millisecond
-	defer func() { hostStatusLockWait = old }()
+	// L4: a held status lock does not matter: enable and disable never write the status.
 	rel, err := lockFile(h.p(instStatusLock), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	before := h.snapshot()
-	if code := runHostUpdatesCmd(context.Background(), h.env, "disable"); code != 1 || time.Since(start) < 150*time.Millisecond || h.snapshot() != before {
-		t.Errorf("status lock held: %d after %v", code, time.Since(start))
+	if code := runHostUpdatesCmd(context.Background(), h.env, "disable"); code != 0 {
+		t.Errorf("status lock held: %d", code)
 	}
 	rel()
 	// The run lock is also what install takes: a host run holding it refuses install with the same words.
@@ -340,4 +334,34 @@ func TestUninstallHostUnits(t *testing.T) {
 		t.Errorf("the output does not list the units and the kept directory:\n%s", out)
 	}
 	_ = filepath.Join
+}
+
+// L5 and M1: a unit file that is not ours stops "enable" with an error that names it, and the
+// services never trip the unit start limit.
+func TestHostUpdatesEnableRefusesAForeignUnit(t *testing.T) {
+	h := newHost(t)
+	h.debian()
+	if code, out := h.run(h.release("0.1.0", "0.1.0")); code != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	foreign := checks.UnitPath(checks.UpdateCheck, "path")
+	os.WriteFile(h.p(foreign), []byte("[Unit]\nDescription=mine\n"), 0o644)
+	h.out.Reset()
+	before := len(h.hostUnitCalls())
+	if code := runHostUpdatesCmd(context.Background(), h.env, "enable"); code != 1 || !strings.Contains(h.out.String(), foreign) || strings.Contains(h.out.String(), "panel are turned on") {
+		t.Errorf("enable with a foreign unit: %d %q", code, h.out.String())
+	}
+	for _, c := range h.hostUnitCalls()[before:] {
+		if strings.HasPrefix(c, "systemctl enable") {
+			t.Errorf("enabled anyway: %s", c)
+		}
+	}
+	for _, k := range checks.UpdateKinds {
+		if got := hostServiceUnitText(k); !strings.Contains(got, "StartLimitIntervalSec=0\n") || strings.Contains(got, "StartLimitBurst") {
+			t.Errorf("%s service: %q", k, got)
+		}
+		if got := hostPathUnitText(k); !strings.Contains(got, "TriggerLimitBurst=5") {
+			t.Errorf("%s path lost its trigger limit", k)
+		}
+	}
 }

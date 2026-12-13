@@ -22,7 +22,6 @@ const (
 	pickUpAfter     = 30 * time.Second
 	startWithin     = 60 * time.Second
 	rebootWithin    = 10 * time.Minute
-	refusalSlack    = 2 * time.Second
 	recordTimeout   = 30 * time.Second
 	maxPayloadBytes = 1024
 )
@@ -33,6 +32,9 @@ type Payload struct {
 	SeqBefore   int64  `json:"seq_before"`
 	BootID      string `json:"boot_id"`
 	RequestedBy string `json:"requested_by"`
+	// FollowSeq > 0 makes a follow-only job (ServerDock restarted mid-run): it writes no
+	// request, it follows run FollowSeq to its end and records the outcome.
+	FollowSeq int64 `json:"follow_seq,omitempty"`
 }
 
 func decodePayload(b []byte) (Payload, error) {
@@ -89,9 +91,18 @@ func (d *Deps) Refuse(ctx context.Context, kind string, jobID int64) string {
 	return ""
 }
 
-type failure struct{ text string }
+// failure is a fixed text a job ends with; alert says the loud alert is raised for it.
+type failure struct {
+	text  string
+	alert bool
+}
 
 func (f failure) Error() string { return f.text }
+
+// runFailure is the failure of a run that started and ended failed.
+func (d *Deps) runFailure(r *checks.UpdateRun) failure {
+	return failure{text: d.reasonText(r.Reason), alert: r.Kind == checks.UpdateUpgrade && alertReason(r.Reason)}
+}
 
 // RunJob is the scheduler's run function for a host_update job.
 func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
@@ -99,19 +110,27 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	if err != nil {
 		return err
 	}
+	if p.FollowSeq > 0 {
+		h, serr := d.Status()
+		if serr != nil || h.Run == nil || h.Run.Seq != p.FollowSeq || h.Run.Kind != p.Kind {
+			return d.end(ctx, j, p, 0, failure{text: "The status of the server update is not readable any more."})
+		}
+		return d.end(ctx, j, p, p.FollowSeq, d.follow(ctx, p, h.Run))
+	}
 	if text := d.Refuse(ctx, p.Kind, j.ID); text != "" {
-		return d.end(ctx, j, p, 0, failure{text})
+		return d.end(ctx, j, p, 0, failure{text: text})
 	}
 	req := d.requests() + "/" + p.Kind
 	reqAt := d.now()
-	if err := writeRequest(req); err != nil {
+	ctime, err := writeRequest(req)
+	if err != nil {
 		text := "The request could not be written."
 		if errors.Is(err, os.ErrExist) {
 			text = TextAlreadyAwait
 		}
-		return d.end(ctx, j, p, 0, failure{text})
+		return d.end(ctx, j, p, 0, failure{text: text})
 	}
-	run, perr := d.pickUp(ctx, p, req, reqAt)
+	run, perr := d.pickUp(ctx, p, req, reqAt, ctime)
 	if perr != nil {
 		return d.end(ctx, j, p, 0, perr)
 	}
@@ -121,24 +140,25 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 
 // writeRequest creates the empty request file: O_EXCL and O_NOFOLLOW, 0600. Nothing is
 // written into it; root only asks whether it exists.
-func writeRequest(path string) error {
+func writeRequest(path string) (time.Time, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	return f.Close()
+	ctime := fileCTime(f) // the file is not touched again: root records the same change time
+	return ctime, f.Close()
 }
 
 // pickUp waits for root to start the run (Seq > seq_before and the same kind) or to refuse it.
-func (d *Deps) pickUp(ctx context.Context, p Payload, req string, reqAt time.Time) (*checks.UpdateRun, error) {
+func (d *Deps) pickUp(ctx context.Context, p Payload, req string, reqAt time.Time, ctime time.Time) (*checks.UpdateRun, error) {
 	consumed := false
 	for {
 		if h, err := d.Status(); err == nil {
 			if r := h.Run; r != nil && r.Seq > p.SeqBefore && r.Kind == p.Kind {
 				return r, nil
 			}
-			if f := h.LastRefusal; f != nil && f.Kind == p.Kind && f.Seq == p.SeqBefore && !f.At.Before(reqAt.Add(-refusalSlack)) {
-				return nil, failure{refusalText(f.Reason)}
+			if f := h.LastRefusal; f != nil && f.Kind == p.Kind && f.Seq == p.SeqBefore && !ctime.IsZero() && f.CTime.Equal(ctime) {
+				return nil, failure{text: refusalText(f.Reason)}
 			}
 		}
 		elapsed := d.now().Sub(reqAt)
@@ -146,15 +166,15 @@ func (d *Deps) pickUp(ctx context.Context, p Payload, req string, reqAt time.Tim
 			switch err := os.Remove(req); {
 			case err == nil:
 				// Nobody took the request: fail honestly.
-				return nil, failure{fmt.Sprintf("The server did not pick up the request. Check `sudo systemctl status serverdock-host-update-%[1]s.path`; if it failed, run `sudo systemctl reset-failed serverdock-host-update-%[1]s.path`.", p.Kind)}
+				return nil, failure{text: fmt.Sprintf("The server did not pick up the request. Check `sudo systemctl status serverdock-host-update-%[1]s.path`; if it failed, run `sudo systemctl reset-failed serverdock-host-update-%[1]s.path`.", p.Kind)}
 			case errors.Is(err, os.ErrNotExist):
 				consumed = true // root has taken it: keep following
 			default:
-				return nil, failure{"The request could not be withdrawn."}
+				return nil, failure{text: "The request could not be withdrawn."}
 			}
 		}
 		if consumed && elapsed >= startWithin {
-			return nil, failure{fmt.Sprintf("The server took the request but did not start within 60 s; see `journalctl -u serverdock-host-update-%s`", p.Kind)}
+			return nil, failure{text: fmt.Sprintf("The server took the request but did not start within 60 s; see `journalctl -u serverdock-host-update-%s`", p.Kind)}
 		}
 		if err := d.sleep(ctx, pollEvery); err != nil {
 			return nil, err
@@ -170,23 +190,25 @@ func (d *Deps) follow(ctx context.Context, p Payload, first *checks.UpdateRun) e
 		if h, err := d.Status(); err == nil && h.Run != nil && h.Run.Seq == first.Seq {
 			r = h.Run
 		}
+		if r.State == checks.RunRunning && d.gone(r) {
+			// Asked after the status was read: the run may just have ended. Look once more.
+			if h, err := d.Status(); err == nil && h.Run != nil && h.Run.Seq == first.Seq && h.Run.State != checks.RunRunning {
+				r = h.Run
+			}
+		}
 		switch {
 		case r.State == checks.RunSucceeded:
 			return nil
 		case r.State == checks.RunFailed:
-			return failure{reasonText(r.Kind, r.Reason)}
-		case Interrupted(r, d.CurrentBootID()) && r.State != checks.RunRebooting:
-			t := TextInterrupted
-			if d.DpkgInterrupted() {
-				t += TextDpkgHint
-			}
-			return failure{t}
+			return d.runFailure(r)
+		case r.State != checks.RunRebooting && d.gone(r):
+			return failure{text: d.interruptedText(), alert: r.Kind == checks.UpdateUpgrade}
 		case r.State == checks.RunRebooting:
 			if rebootSince.IsZero() {
 				rebootSince = d.now()
 			}
 			if d.now().Sub(rebootSince) >= rebootWithin {
-				return failure{TextNoRestart10}
+				return failure{text: TextNoRestart10, alert: true}
 			}
 		}
 		if err := d.sleep(ctx, pollEvery); err != nil {
@@ -195,16 +217,23 @@ func (d *Deps) follow(ctx context.Context, p Payload, first *checks.UpdateRun) e
 	}
 }
 
-// end records the outcome (the audit row and, for an upgrade, the alert) and returns err
-// unchanged. A cancelled context (a shutdown) records nothing: the boot pass settles the job.
+// end records the outcome (the audit row and, for a run that started and ended badly, the
+// alert) and returns err unchanged. A shutdown records nothing: the boot pass settles the job.
+// Any other end of the context (the scheduler's time limit) is a failure of the job.
 func (d *Deps) end(ctx context.Context, j jobs.Job, p Payload, seq int64, err error) error {
-	if ctx.Err() != nil && err != nil && !errors.As(err, new(failure)) {
-		return err
+	if err != nil && ctx.Err() != nil {
+		if errors.Is(context.Cause(ctx), jobs.ErrShutdown) {
+			return err
+		}
+		if !errors.As(err, new(failure)) {
+			err = failure{text: TextJobTimeout, alert: p.Kind == checks.UpdateUpgrade}
+		}
 	}
 	state := "succeeded"
 	if err != nil {
 		state = "failed"
-		if p.Kind == checks.UpdateUpgrade && d.Alert != nil {
+		var f failure
+		if errors.As(err, &f) && f.alert && d.Alert != nil {
 			d.Alert(j.ID)
 		}
 	}

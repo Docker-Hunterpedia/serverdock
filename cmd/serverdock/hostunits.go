@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 )
@@ -15,9 +15,6 @@ import (
 // path units, each watching for the existence of one file in the service's request
 // directory, and the three oneshot services they start. Every file starts with unitHeader,
 // and a unit file without it belongs to the admin and is never replaced or removed.
-
-// hostStatusLockWait bounds how long enable and disable wait for the status lock.
-var hostStatusLockWait = 10 * time.Second
 
 // hostUnitTimeouts are the services' TimeoutStartSec. Killing dpkg halfway is worse than waiting.
 var hostUnitTimeouts = map[string]string{checks.UpdateCheck: "20min", checks.UpdateUpgrade: "2h", checks.UpdateReboot: "2min"}
@@ -47,8 +44,7 @@ func hostServiceUnitText(kind string) string {
 [Unit]
 Description=ServerDock: server update (` + kind + `)
 After=network-online.target
-StartLimitIntervalSec=10min
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
@@ -117,20 +113,7 @@ func (e *installEnv) writeHostUnitFiles() error {
 // ensureHostRequestsDir creates /var/lib/serverdock/host-requests owned by the service user (0700).
 func (e *installEnv) ensureHostRequestsDir(u userInfo) error {
 	p := e.p(checks.HostRequestsDir)
-	k, _, _ := lstatKind(p)
-	switch k {
-	case "":
-		if err := os.Mkdir(p, 0o700); err != nil {
-			return err
-		}
-	case "dir":
-	default:
-		return fmt.Errorf("%s is not a directory", checks.HostRequestsDir)
-	}
-	if err := os.Lchown(p, u.UID, u.GID); err != nil {
-		return err
-	}
-	return os.Chmod(p, 0o700)
+	return secureDir(filepath.Dir(p), filepath.Base(p), u.UID, u.GID)
 }
 
 func (e *installEnv) writeHostMarker() error {
@@ -195,9 +178,16 @@ func (e *installEnv) hostUnitsOff(ctx context.Context) error {
 // hostUnitsEnable enables and starts the three .path units and clears a tripped trigger
 // limit. It is called after a daemon-reload.
 func (e *installEnv) hostUnitsEnable(ctx context.Context) error {
+	// A unit file that is not ours is an error that names it: nothing is enabled and nothing
+	// says "turned on". A missing file means the units were never set up here.
+	for abs := range hostUnitFiles() {
+		if exists, ours := e.ourUnitFile(abs); exists && !ours {
+			return fmt.Errorf("%s is not written by ServerDock, so server updates from the panel were not turned on. Move it away, then run: sudo serverdock host-updates enable", abs)
+		}
+	}
 	for _, k := range checks.UpdateKinds {
-		if _, ours := e.ourUnitFile(checks.UnitPath(k, "path")); !ours {
-			return nil // not set up (a foreign or missing unit file): nothing to enable
+		if exists, _ := e.ourUnitFile(checks.UnitPath(k, "path")); !exists {
+			return nil // not set up: nothing to enable
 		}
 	}
 	for _, a := range [][]string{{"enable", "--now"}, {"reset-failed"}} {
@@ -230,7 +220,7 @@ func (e *installEnv) hostUnitsStart(ctx context.Context) {
 // ---- serverdock host-updates enable | disable ----
 
 // runHostUpdatesCmd is `serverdock host-updates enable|disable` (D6). Both take the run lock
-// (instLock) and the status lock, so neither can overlap a run.
+// (instLock), so neither can overlap a run. They do not take the status lock: they never write it.
 func runHostUpdatesCmd(ctx context.Context, e *installEnv, action string) int {
 	if e.EUID != e.RootUID {
 		e.say("serverdock host-updates %s: it must run as root (sudo). Nothing was changed.", action)
@@ -246,12 +236,6 @@ func runHostUpdatesCmd(ctx context.Context, e *installEnv, action string) int {
 		return ref.Exit
 	}
 	defer unlock()
-	unlockStatus, err := lockFile(e.p(instStatusLock), hostStatusLockWait)
-	if err != nil {
-		e.say("serverdock host-updates %s: the status lock of a server update is held; try again in a moment. Nothing was changed.", action)
-		return 1
-	}
-	defer unlockStatus()
 	ctx = context.WithoutCancel(ctx)
 
 	switch action {

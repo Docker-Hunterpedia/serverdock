@@ -6974,6 +6974,30 @@
             "description": "the word to type to confirm an install or a restart",
             "type": "string"
           },
+          "job": {
+            "additionalProperties": false,
+            "properties": {
+              "error": {
+                "description": "the fixed text a failed job ended with",
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "state": {
+                "description": "queued, running, succeeded, failed or another end state",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "last_check_at": {
             "description": "RFC 3339",
             "type": "string"
@@ -7006,6 +7030,10 @@
               "object",
               "null"
             ]
+          },
+          "list_sha256": {
+            "description": "the last check's list; an install must send it back",
+            "type": "string"
           },
           "more": {
             "description": "updates not listed by host.updates_packages",
@@ -7118,7 +7146,15 @@
       },
       "HostUpdatesUpgradeInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "list_sha256": {
+            "description": "list_sha256 of host.updates_status, the list the admin reviewed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_sha256"
+        ],
         "type": "object"
       },
       "HostUpdatesUpgradeOutput": {

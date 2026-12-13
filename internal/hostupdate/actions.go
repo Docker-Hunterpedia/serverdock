@@ -37,6 +37,13 @@ type NotifierOut struct {
 	Security int `json:"security"`
 }
 
+// JobOut is the newest server update job: the card follows it, and its text is fixed (never apt output).
+type JobOut struct {
+	ID    int64  `json:"id"`
+	State string `json:"state" doc:"queued, running, succeeded, failed or another end state"`
+	Error string `json:"error,omitempty" doc:"the fixed text a failed job ended with"`
+}
+
 // StatusOut is the output of host.updates_status.
 type StatusOut struct {
 	State           string       `json:"state" doc:"on, off, not_set_up or unavailable"`
@@ -53,6 +60,8 @@ type StatusOut struct {
 	RestartNeeded   string       `json:"restart_needed" doc:"on, off or unknown"`
 	DpkgInterrupted bool         `json:"dpkg_interrupted" doc:"dpkg was interrupted: run sudo dpkg --configure -a"`
 	Busy            string       `json:"busy,omitempty" doc:"the fixed text of the reason a new request would be refused now"`
+	ListSHA256      string       `json:"list_sha256,omitempty" doc:"the last check's list; an install must send it back"`
+	Job             *JobOut      `json:"job,omitempty"`
 	Run             *RunOut      `json:"run,omitempty"`
 	LastRefusal     *RefusalOut  `json:"last_refusal,omitempty"`
 	Notifier        *NotifierOut `json:"notifier,omitempty" doc:"the update notifier's counts, when no check exists"`
@@ -85,6 +94,19 @@ type EnqueueOut struct {
 // None is the input of the read actions and of check.
 type None = actions.None
 
+// UpgradeIn is the input of the install: the list the admin looked at. The server refuses when the last check no longer has it.
+type UpgradeIn struct {
+	ListSHA256 string `json:"list_sha256" doc:"list_sha256 of host.updates_status, the list the admin reviewed"`
+}
+
+// Validate implements actions.Validator.
+func (in UpgradeIn) Validate() error {
+	if len(in.ListSHA256) != 64 {
+		return errors.New("list_sha256 must be the list's SHA-256 from host.updates_status")
+	}
+	return nil
+}
+
 // ConfirmedIn is the input of upgrade and reboot (the typed hostname goes in the request's confirm field).
 type ConfirmedIn struct{}
 
@@ -115,19 +137,25 @@ func (d *Deps) status(ctx context.Context) (StatusOut, error) {
 	if c := h.LastCheck; c != nil {
 		out.Checked, out.LastCheckAt = true, iso(c.At)
 		out.Pending, out.Security, out.Docker, out.More = c.Pending, c.Security, c.Docker, c.More
+		out.ListSHA256 = c.ListSHA256
 	} else if u.Known {
 		out.Notifier = &NotifierOut{Pending: u.Pending, Security: u.Security}
 	}
 	if r := h.Run; r != nil {
 		ro := &RunOut{Seq: r.Seq, Kind: r.Kind, State: r.State, Reason: r.Reason, StartedAt: iso(r.StartedAt), FinishedAt: iso(r.FinishedAt),
-			Interrupted: Interrupted(r, out.BootID), RestartNeeded: string(r.RestartNeeded)}
+			Interrupted: d.gone(r), RestartNeeded: string(r.RestartNeeded)}
 		if r.State == checks.RunFailed {
-			ro.Message = reasonText(r.Kind, r.Reason)
+			ro.Message = d.reasonText(r.Reason)
 		}
 		out.Run = ro
 	}
 	if f := h.LastRefusal; f != nil {
 		out.LastRefusal = &RefusalOut{Kind: f.Kind, Reason: f.Reason, Message: refusalText(f.Reason), At: iso(f.At)}
+	}
+	if d.Jobs != nil {
+		if j, ok, err := d.Jobs.LatestHostUpdate(ctx); err == nil && ok {
+			out.Job = &JobOut{ID: j.ID, State: j.State, Error: j.Error}
+		}
 	}
 	if out.State == checks.HostUpdatesOn {
 		out.Busy = d.Refuse(ctx, checks.UpdateCheck, 0)
@@ -135,9 +163,12 @@ func (d *Deps) status(ctx context.Context) (StatusOut, error) {
 	return out, nil
 }
 
-func (d *Deps) enqueue(ctx context.Context, c actions.Call, kind string) (EnqueueOut, error) {
+func (d *Deps) enqueue(ctx context.Context, c actions.Call, kind, listSHA string) (EnqueueOut, error) {
 	if d.Queue == nil {
 		return EnqueueOut{}, actions.Unavailable("server updates are not available on this server")
+	}
+	if kind != checks.UpdateCheck && d.Hostname == "" {
+		return EnqueueOut{}, actions.Conflict("%s", TextNoName)
 	}
 	if text := d.Refuse(ctx, kind, 0); text != "" {
 		return EnqueueOut{}, actions.Conflict("%s", text)
@@ -145,6 +176,9 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, kind string) (Enqueu
 	h, err := d.Status()
 	if err != nil {
 		return EnqueueOut{}, actions.Conflict("The status file of server updates is not what root writes, so its answers cannot be trusted. Run `sudo serverdock upgrade` on the server.")
+	}
+	if kind == checks.UpdateUpgrade && (h.LastCheck == nil || h.LastCheck.ListSHA256 != listSHA) {
+		return EnqueueOut{}, actions.Conflict("The list of updates changed since you looked at it. Check again, review the list and install again.")
 	}
 	raw, _ := json.Marshal(Payload{Kind: kind, SeqBefore: h.Seq, BootID: d.CurrentBootID(), RequestedBy: c.Actor.ID()})
 	id, inserted, err := d.Queue.EnqueueHostUpdate(ctx, raw)
@@ -184,7 +218,7 @@ func Register(r *actions.Registry, d *Deps) {
 			out := LogOut{}
 			if h, err := d.Status(); err == nil && h.Run != nil {
 				out.Seq = h.Run.Seq
-				out.Running = !h.Run.Terminal() && !Interrupted(h.Run, d.CurrentBootID())
+				out.Running = !h.Run.Terminal() && !d.gone(h.Run)
 			}
 			l, err := checks.ReadHostUpdatesLogAs(d.FS, d.dir(), d.UID, d.GID)
 			if err != nil {
@@ -199,21 +233,21 @@ func Register(r *actions.Registry, d *Deps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(actions.None) string { return d.Hostname },
 		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (EnqueueOut, error) {
-			return d.enqueue(ctx, c, checks.UpdateCheck)
+			return d.enqueue(ctx, c, checks.UpdateCheck, "")
 		},
 	})
-	actions.Register(r, actions.Def[ConfirmedIn, EnqueueOut]{
+	actions.Register(r, actions.Def[UpgradeIn, EnqueueOut]{
 		Name: ActionUpgrade, Summary: "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs fresh two-factor sign-in and the server's name as the confirmation.",
-		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
-		Execute: func(ctx context.Context, c actions.Call, _ ConfirmedIn) (EnqueueOut, error) {
-			return d.enqueue(ctx, c, checks.UpdateUpgrade)
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(UpgradeIn) string { return d.Hostname },
+		Execute: func(ctx context.Context, c actions.Call, in UpgradeIn) (EnqueueOut, error) {
+			return d.enqueue(ctx, c, checks.UpdateUpgrade, in.ListSHA256)
 		},
 	})
 	actions.Register(r, actions.Def[ConfirmedIn, EnqueueOut]{
 		Name: ActionReboot, Summary: "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. Needs fresh two-factor sign-in and the server's name as the confirmation.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		Execute: func(ctx context.Context, c actions.Call, _ ConfirmedIn) (EnqueueOut, error) {
-			return d.enqueue(ctx, c, checks.UpdateReboot)
+			return d.enqueue(ctx, c, checks.UpdateReboot, "")
 		},
 	})
 	actions.Register(r, actions.Def[RecordedIn, RecordedOut]{
@@ -226,5 +260,3 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 }
-
-var _ = errors.New

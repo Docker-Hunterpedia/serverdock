@@ -44,6 +44,8 @@ const (
 	LogCutLine = "… output cut at 1 MiB …"
 	// RefreshLimit is the least time between two `apt-get update` runs, whatever the kind.
 	RefreshLimit = 5 * time.Minute
+	// RunAlivePath holds an OFD write lock for as long as a runner is alive (world-readable; the service probes it with F_OFD_GETLK).
+	RunAlivePath = "/run/serverdock-host-update-run.alive"
 )
 
 // The three operations.
@@ -87,6 +89,7 @@ const (
 	ReasonChanged         = "changed"
 	ReasonAptFailed       = "apt_failed"
 	ReasonTimeout         = "timeout"
+	ReasonStopped         = "stopped" // the runner got SIGTERM before the unit's time limit
 	ReasonRebootFailed    = "reboot_failed"
 )
 
@@ -97,7 +100,7 @@ var refusalReasons = map[string]bool{
 }
 
 var runReasons = map[string]bool{
-	ReasonChanged: true, ReasonAptFailed: true, ReasonTimeout: true, ReasonRebootFailed: true,
+	ReasonChanged: true, ReasonAptFailed: true, ReasonTimeout: true, ReasonRebootFailed: true, ReasonStopped: true, ReasonDpkgInterrupted: true,
 }
 
 // HostUpdates is status.json (at most 64 KiB, format 1).
@@ -109,6 +112,8 @@ type HostUpdates struct {
 	LastCheck   *CheckResult `json:"last_check,omitempty"`
 	LastRefresh time.Time    `json:"last_refresh,omitzero"` // when the last apt-get update started
 	Reboots     []time.Time  `json:"reboots,omitempty"`     // the last 3 panel reboots
+	// LastUpgradeFailed is when the latest upgrade that started ended badly (not `changed`). A reboot waits for a later successful check.
+	LastUpgradeFailed time.Time `json:"last_upgrade_failed,omitzero"`
 }
 
 // UpdateRun is the latest run that started.
@@ -131,6 +136,8 @@ type Refusal struct {
 	Reason string    `json:"reason"`
 	At     time.Time `json:"at"`
 	Seq    int64     `json:"seq"` // the current seq, not incremented
+	// CTime is the change time of the request file root consumed (zero when there was none to read). The service matches its own file's ctime.
+	CTime time.Time `json:"ctime,omitzero"`
 }
 
 var hostUpdatePatterns = sync.OnceValue(func() *regexp.Regexp {

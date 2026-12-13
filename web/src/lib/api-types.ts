@@ -4976,6 +4976,13 @@ export interface components {
             dpkg_interrupted: boolean;
             /** @description the word to type to confirm an install or a restart */
             hostname: string;
+            job?: {
+                /** @description the fixed text a failed job ended with */
+                error?: string;
+                id: number;
+                /** @description queued, running, succeeded, failed or another end state */
+                state: string;
+            } | null;
             /** @description RFC 3339 */
             last_check_at?: string;
             last_refusal?: {
@@ -4986,6 +4993,8 @@ export interface components {
                 /** @description a fixed code: unsupported, deadman, stale, dpkg_interrupted, too_soon, low_disk, low_boot, too_many, upgrade_failed, dpkg_busy, bad_request or busy */
                 reason: string;
             } | null;
+            /** @description the last check's list; an install must send it back */
+            list_sha256?: string;
             /** @description updates not listed by host.updates_packages */
             more?: number;
             /** @description the update notifier's counts, when no check exists */
@@ -5021,7 +5030,10 @@ export interface components {
             /** @description seconds since boot, 0 when unknown */
             uptime_s: number;
         };
-        HostUpdatesUpgradeInput: Record<string, never>;
+        HostUpdatesUpgradeInput: {
+            /** @description list_sha256 of host.updates_status, the list the admin reviewed */
+            list_sha256: string;
+        };
         HostUpdatesUpgradeOutput: {
             job: number;
             /** @description check, upgrade or reboot */

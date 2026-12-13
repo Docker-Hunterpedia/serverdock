@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -69,4 +70,51 @@ func consumeRequest(dataDir, kind string, ownerUID uint32) (reqResult, time.Time
 		_ = unix.Unlinkat(rfd, kind, 0)
 	}
 	return reqBad, time.Time{}, nil
+}
+
+// secureDir makes parent/name a directory owned by uid:gid with mode 0700, through
+// descriptors only. The service user owns parent (DATA), so name can be swapped for a link at
+// any moment: parent is opened without following a link, name is created with mkdirat and
+// opened with O_NOFOLLOW|O_DIRECTORY, and the owner and mode are set on that descriptor,
+// never on a path.
+func secureDir(parent, name string, uid, gid int) error {
+	pfd, err := unix.Open(parent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(pfd)
+	if err := unix.Mkdirat(pfd, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+		return err
+	}
+	fd, err := unix.Openat(pfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return errors.New(name + " is not a directory (a link or another file is in its place)")
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return errors.New(name + " is not a directory")
+	}
+	if err := unix.Fchown(fd, uid, gid); err != nil {
+		return err
+	}
+	return unix.Fchmod(fd, 0o700)
+}
+
+// holdAlive takes an OFD write lock on path (world-readable, created 0644) and returns the
+// function that drops it. The service only asks F_OFD_GETLK, never taking a lock, so no local
+// user can block a run with it. Best effort: a failure means the panel cannot tell that a
+// runner is alive, and it then assumes it is.
+func holdAlive(path string) func() {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	_ = f.Chmod(0o644)
+	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}
+	if err := unix.FcntlFlock(f.Fd(), unix.F_OFD_SETLK, &lk); err != nil {
+		f.Close()
+		return func() {}
+	}
+	return func() { f.Close() }
 }

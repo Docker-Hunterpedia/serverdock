@@ -415,6 +415,7 @@ func TestRunGuards(t *testing.T) {
 				h.Seq = 1
 				h.Run = &checks.UpdateRun{Seq: 1, Kind: checks.UpdateUpgrade, State: checks.RunFailed, Reason: checks.ReasonAptFailed, BootID: rigBoot,
 					StartedAt: r.now.Add(-time.Hour), FinishedAt: r.now.Add(-50 * time.Minute)}
+				h.LastUpgradeFailed = r.now.Add(-50 * time.Minute)
 			})
 		}},
 		{"dpkg busy", "reboot", "dpkg_busy", func(r *hostRig) {
@@ -691,20 +692,71 @@ func TestRunLogCutKeepsTail(t *testing.T) {
 	}
 }
 
-func TestRunSigtermWritesTimeout(t *testing.T) {
+// S3: a restart after a failed upgrade waits for a later successful check.
+func TestRebootAfterAFailedUpgrade(t *testing.T) {
 	r := newHostRig(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	r.env.NotifyCtx = func(p context.Context) (context.Context, context.CancelFunc) { return ctx, func() {} }
-	r.prog.during = func(argv []string) { cancel() } // the unit's SIGTERM, during apt
-	r.prog.exit["apt-get -o DPkg::Lock::Timeout=300 update"] = -1
-	r.request("check")
-	runHostUpdate(context.Background(), r.env, "check")
-	h := r.status()
-	if h.Run.State != checks.RunFailed || h.Run.Reason != checks.ReasonTimeout {
-		t.Errorf("run: %+v", h.Run)
+	r.seed(func(h *checks.HostUpdates) { h.LastUpgradeFailed = r.now.Add(-time.Hour) })
+	r.request("reboot")
+	r.run("reboot")
+	if _, reason := r.refusal(); reason != checks.ReasonUpgradeFailed {
+		t.Fatalf("reason %q", reason)
 	}
-	// While rebooting a signal leaves the state alone: the shutdown is the reboot.
 	r = newHostRig(t)
+	same := checks.ParseAptSimulate(simList+"\n", r.now.Add(-10*time.Minute))
+	r.seed(func(h *checks.HostUpdates) { h.LastUpgradeFailed = r.now.Add(-time.Hour); h.LastCheck = &same })
+	r.request("reboot")
+	r.run("reboot")
+	if h := r.status(); h.Run == nil || h.Run.State != checks.RunRebooting {
+		t.Errorf("a later check lifts it: %+v", h.Run)
+	}
+	// A failed upgrade writes the key; a "changed" one does not.
+	r = newHostRig(t)
+	same = checks.ParseAptSimulate(simList+"\n", r.now)
+	r.seed(func(h *checks.HostUpdates) { h.LastCheck = &same })
+	r.prog.exit["apt-get -y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade"] = 100
+	r.request("upgrade")
+	r.run("upgrade")
+	if h := r.status(); h.Run.State != checks.RunFailed || h.LastUpgradeFailed.IsZero() {
+		t.Errorf("failed upgrade: %+v %v", h.Run, h.LastUpgradeFailed)
+	}
+}
+
+// M2: SIGTERM well before the unit's limit is `stopped`; at the limit it is `timeout`.
+func TestRunSigtermWritesStoppedOrTimeout(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		elapsed time.Duration
+		want    string
+	}{{"early", time.Minute, checks.ReasonStopped}, {"at the limit", 20*time.Minute - 10*time.Second, checks.ReasonTimeout}} {
+		r := newHostRig(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		r.env.NotifyCtx = func(p context.Context) (context.Context, context.CancelFunc) { return ctx, func() {} }
+		r.prog.during = func(argv []string) { r.now = r.now.Add(c.elapsed); cancel() }
+		r.prog.exit["apt-get -o DPkg::Lock::Timeout=300 update"] = -1
+		r.request("check")
+		runHostUpdate(context.Background(), r.env, "check")
+		if h := r.status(); h.Run.State != checks.RunFailed || h.Run.Reason != c.want {
+			t.Errorf("%s: %+v", c.name, h.Run)
+		}
+	}
+}
+
+// L2 and L3: a refusal carries the request's change time, and a refusal that cannot be recorded is said in the output.
+func TestRefusalCarriesTheRequestCTime(t *testing.T) {
+	r := newHostRig(t)
+	r.write("/usr/bin/apt-get", "")
+	os.Remove(filepath.Join(r.root, "/usr/bin/apt-get"))
+	r.request("check")
+	r.run("check")
+	h := r.status()
+	if h.LastRefusal == nil || h.LastRefusal.CTime.IsZero() {
+		t.Fatalf("%+v", h.LastRefusal)
+	}
+}
+
+func TestRunSigtermWhileRebootingLeavesTheState(t *testing.T) {
+	// While rebooting a signal leaves the state alone: the shutdown is the reboot.
+	r := newHostRig(t)
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	r.env.NotifyCtx = func(p context.Context) (context.Context, context.CancelFunc) { return ctx2, func() {} }
 	r.prog.during = func(argv []string) { cancel2() }
@@ -764,7 +816,7 @@ func TestRunReboot(t *testing.T) {
 	}
 	r.request("upgrade")
 	r.run("upgrade")
-	if h := r.status(); h.Run.State != checks.RunFailed || h.Run.Reason != checks.ReasonAptFailed {
+	if h := r.status(); h.Run.State != checks.RunFailed || h.Run.Reason != checks.ReasonDpkgInterrupted {
 		t.Errorf("run: %+v", h.Run)
 	}
 	r.request("check")

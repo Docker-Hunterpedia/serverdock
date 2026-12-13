@@ -33,6 +33,8 @@ const (
 	hostRebootAfter = 600 * time.Second
 	hostRebootDay   = 24 * time.Hour
 	hostMaxReboots  = 3
+	// hostLimitSlack: a SIGTERM this close to the unit's time limit counts as the limit.
+	hostLimitSlack = 60 * time.Second
 )
 
 // hostProgEnv is exactly the environment every program gets.
@@ -163,13 +165,14 @@ func (e *hostUpdateEnv) update(f func(h *checks.HostUpdates)) error {
 }
 
 // refuse records a refusal (never touching Run) and returns the exit code.
-func (e *hostUpdateEnv) refuse(kind, reason string) int {
+func (e *hostUpdateEnv) refuse(kind, reason string, ctime time.Time) int {
 	e.say("serverdock host-update %s: refused (%s).", kind, reason)
 	err := e.update(func(h *checks.HostUpdates) {
-		h.LastRefusal = &checks.Refusal{Kind: kind, Reason: reason, At: e.now().UTC(), Seq: h.Seq}
+		h.LastRefusal = &checks.Refusal{Kind: kind, Reason: reason, At: e.now().UTC(), Seq: h.Seq, CTime: ctime.UTC()}
 	})
 	if err != nil {
-		e.say("serverdock host-update: the status could not be written: %v", err)
+		// The reason goes to the journal with the failure: the panel will not see it.
+		e.say("serverdock host-update %s: refused (%s), and the status could not be written: %v", kind, reason, err)
 		return 1
 	}
 	return 0
@@ -253,9 +256,12 @@ func (e *hostUpdateEnv) guard(kind string, h *checks.HostUpdates, ctime time.Tim
 		if n >= hostMaxReboots {
 			return checks.ReasonTooMany
 		}
-		if r := h.Run; r != nil && r.Kind == checks.UpdateUpgrade && r.Reason != checks.ReasonChanged &&
-			(r.State == checks.RunFailed || r.State == checks.RunRunning || r.State == checks.RunRebooting) &&
-			!(h.LastCheck != nil && h.LastCheck.At.After(r.FinishedAt) && !r.FinishedAt.IsZero()) {
+		// An upgrade that failed, or was cut short, blocks a restart until a later check succeeded.
+		failedAt := h.LastUpgradeFailed
+		if r := h.Run; r != nil && r.Kind == checks.UpdateUpgrade && r.State == checks.RunRunning && r.StartedAt.After(failedAt) {
+			failedAt = r.StartedAt
+		}
+		if !failedAt.IsZero() && !(h.LastCheck != nil && h.LastCheck.At.After(failedAt)) {
 			return checks.ReasonUpgradeFailed
 		}
 	}
@@ -277,17 +283,18 @@ func runHostUpdate(ctx context.Context, e *hostUpdateEnv, kind string) int {
 	case reqMissing:
 		return 0
 	case reqBad:
-		return e.refuse(kind, checks.ReasonBadRequest)
+		return e.refuse(kind, checks.ReasonBadRequest, ctime)
 	}
 	unlock, err := lockFile(e.p(instLock), 0)
 	if err != nil {
 		if errors.Is(err, errLockHeld) {
-			return e.refuse(kind, checks.ReasonBusy)
+			return e.refuse(kind, checks.ReasonBusy, ctime)
 		}
 		e.say("serverdock host-update: the run lock could not be taken: %v", err)
 		return 1
 	}
 	defer unlock()
+	defer holdAlive(e.p(checks.RunAlivePath))() // the service asks whether a runner is alive (it never takes the run lock)
 
 	now := e.now().UTC()
 	h, err := e.load()
@@ -296,7 +303,7 @@ func runHostUpdate(ctx context.Context, e *hostUpdateEnv, kind string) int {
 		return 1
 	}
 	if reason := e.guard(kind, h, ctime, now); reason != "" {
-		return e.refuse(kind, reason)
+		return e.refuse(kind, reason, ctime)
 	}
 	var releaseDpkg func()
 	if kind == checks.UpdateReboot {
@@ -304,7 +311,7 @@ func runHostUpdate(ctx context.Context, e *hostUpdateEnv, kind string) int {
 		// start installing in between (F5).
 		rel, derr := lockDpkg(e.p("/var/lib/dpkg/lock-frontend"))
 		if derr != nil {
-			return e.refuse(kind, checks.ReasonDpkgBusy)
+			return e.refuse(kind, checks.ReasonDpkgBusy, ctime)
 		}
 		releaseDpkg = rel
 		defer releaseDpkg()
@@ -369,7 +376,7 @@ func (e *hostUpdateEnv) run(parent context.Context, kind string, now time.Time) 
 	// failed ends the run: a signal means the unit timed out or was stopped.
 	failed := func(exit int, reason string) int {
 		if ctx.Err() != nil {
-			reason = checks.ReasonTimeout
+			reason = e.stopReason(kind, now)
 		}
 		_ = lg.Finish()
 		return e.end(seq, checks.RunFailed, reason, exit, lg.Cut, nil, nil)
@@ -417,7 +424,11 @@ func (e *hostUpdateEnv) run(parent context.Context, kind string, now time.Time) 
 		}
 		exit, err = prog(nil, argvAptUpgrade)
 		if err != nil || exit != 0 || e.dpkgInterrupted() {
-			return failed(exit, checks.ReasonAptFailed)
+			reason := checks.ReasonAptFailed
+			if e.dpkgInterrupted() {
+				reason = checks.ReasonDpkgInterrupted
+			}
+			return failed(exit, reason)
 		}
 		after, _, serr := simulate(false)
 		if serr != nil {
@@ -441,6 +452,11 @@ func (e *hostUpdateEnv) run(parent context.Context, kind string, now time.Time) 
 			return 1
 		}
 		exit, err := prog(nil, argvReboot)
+		if ctx.Err() != nil {
+			// The shutdown reached the runner: the state stays "rebooting" and the new boot settles it.
+			_ = lg.Finish()
+			return 0
+		}
 		if err != nil || exit != 0 {
 			_ = lg.Finish()
 			return e.end(seq, checks.RunFailed, checks.ReasonRebootFailed, exit, lg.Cut, nil, nil)
@@ -458,13 +474,16 @@ func (e *hostUpdateEnv) run(parent context.Context, kind string, now time.Time) 
 func (e *hostUpdateEnv) end(seq int64, state, reason string, exit int, cut bool, check *checks.CheckResult, restart *checks.Tri) int {
 	err := e.update(func(h *checks.HostUpdates) {
 		r := h.Run
-		if r == nil || r.Seq != seq || r.State == checks.RunRebooting && reason == checks.ReasonTimeout {
+		if r == nil || r.Seq != seq {
 			return
 		}
 		r.State, r.Reason, r.ExitCode, r.LogCut = state, reason, exit, cut
 		r.FinishedAt = e.now().UTC()
 		if restart != nil {
 			r.RestartNeeded = *restart
+		}
+		if r.Kind == checks.UpdateUpgrade && state == checks.RunFailed && reason != checks.ReasonChanged {
+			h.LastUpgradeFailed = r.FinishedAt
 		}
 		switch {
 		case check != nil:
@@ -506,6 +525,8 @@ func (execHostProg) RunProg(ctx context.Context, argv, env []string, line func(r
 	cmd := exec.CommandContext(ctx, path, argv[1:]...)
 	cmd.Env, cmd.Dir = env, "/"
 	cmd.Stdout, cmd.Stderr = pw, pw
+	// A stop asks the program to end (SIGTERM) and kills it only after WaitDelay.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	if err := cmd.Start(); err != nil {
 		pr.Close()
@@ -561,4 +582,22 @@ func hostUpdateMain(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return runHostUpdate(context.Background(), e, args[1])
+}
+
+// hostRunLimit is the unit's TimeoutStartSec for a kind, as a duration.
+func hostRunLimit(kind string) time.Duration {
+	d, err := time.ParseDuration(strings.NewReplacer("min", "m").Replace(hostUnitTimeouts[kind]))
+	if err != nil {
+		return 0
+	}
+	return d
+}
+
+// stopReason says why a signal ended the run: systemd sends SIGTERM at the unit's time
+// limit (a real overrun is `timeout`); a signal well before it is a stop (`stopped`).
+func (e *hostUpdateEnv) stopReason(kind string, started time.Time) string {
+	if limit := hostRunLimit(kind); limit > 0 && e.now().Sub(started) >= limit-hostLimitSlack {
+		return checks.ReasonTimeout
+	}
+	return checks.ReasonStopped
 }

@@ -16,6 +16,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
+const listSHA = "0000000000000000000000000000000000000000000000000000000000000000"
+
 const (
 	bootA = "11111111-2222-3333-4444-555555555555"
 	bootB = "99999999-2222-3333-4444-555555555555"
@@ -42,6 +44,9 @@ type fakeJobs struct {
 	others []jobs.RunningJob
 }
 
+func (f *fakeJobs) LatestHostUpdate(context.Context) (jobs.HostJob, bool, error) {
+	return jobs.HostJob{}, false, nil
+}
 func (f *fakeJobs) HostUpdateActive(context.Context) (bool, error) { return f.active, nil }
 func (f *fakeJobs) OtherRunning(context.Context, string, int64) ([]jobs.RunningJob, error) {
 	return f.others, nil
@@ -159,11 +164,14 @@ func (r *rig) rootStarts(kind string, seq int64, state, reason string) {
 func TestHostUpdateJobFollowsRootRun(t *testing.T) {
 	for _, c := range []struct {
 		name, state, reason, want string
+		alert                     bool
 	}{
-		{"succeeded", checks.RunSucceeded, "", ""},
-		{"apt failed", checks.RunFailed, checks.ReasonAptFailed, TextAptFailed},
-		{"timeout", checks.RunFailed, checks.ReasonTimeout, TextTimeout},
-		{"changed", checks.RunFailed, checks.ReasonChanged, TextChanged},
+		{"succeeded", checks.RunSucceeded, "", "", false},
+		{"apt failed", checks.RunFailed, checks.ReasonAptFailed, TextAptFailed, true},
+		{"timeout", checks.RunFailed, checks.ReasonTimeout, TextTimeout, true},
+		{"stopped", checks.RunFailed, checks.ReasonStopped, TextInterrupted, true},
+		{"dpkg interrupted", checks.RunFailed, checks.ReasonDpkgInterrupted, TextDpkgInterr + TextDpkgHint, true},
+		{"changed", checks.RunFailed, checks.ReasonChanged, TextChanged, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
@@ -186,11 +194,12 @@ func TestHostUpdateJobFollowsRootRun(t *testing.T) {
 			if len(r.act.calls) != 1 || !strings.HasPrefix(r.act.calls[0], ActionRecorded+" ") {
 				t.Errorf("recorded: %v", r.act.calls)
 			}
-			if c.want != "" && len(r.alerts) != 1 {
+			// B2: only a run that started and ended badly raises the alert; "changed" and a success do not.
+			if c.alert && len(r.alerts) != 1 {
 				t.Errorf("an upgrade that failed raises one alert: %v", r.alerts)
 			}
-			if c.want == "" && len(r.alerts) != 0 {
-				t.Error("a success raised an alert")
+			if !c.alert && len(r.alerts) != 0 {
+				t.Errorf("no alert was expected: %v", r.alerts)
 			}
 		})
 	}
@@ -264,9 +273,12 @@ func TestPickUp(t *testing.T) {
 		r.setStatus(func(h *checks.HostUpdates) { h.Seq = 3 })
 		r.onSleep = func(n int) {
 			if n == 1 {
+				f, _ := os.Open(filepath.Join(r.d.Requests, "check"))
+				ctime := fileCTime(f)
+				f.Close()
 				os.Remove(filepath.Join(r.d.Requests, "check"))
 				r.setStatus(func(h *checks.HostUpdates) {
-					h.LastRefusal = &checks.Refusal{Kind: "check", Reason: checks.ReasonTooSoon, At: r.clock, Seq: 3}
+					h.LastRefusal = &checks.Refusal{Kind: "check", Reason: checks.ReasonTooSoon, At: r.clock, Seq: 3, CTime: ctime}
 				})
 			}
 		}
@@ -472,7 +484,7 @@ func TestHostActionsRefusals(t *testing.T) {
 			if got := r.d.Refuse(ctx, kind, 0); got != want {
 				t.Errorf("refusal %q, want %q", got, want)
 			}
-			_, err := r.d.enqueue(ctx, actions.Call{}, kind)
+			_, err := r.d.enqueue(ctx, actions.Call{}, kind, listSHA)
 			if want == "" && err != nil || want != "" && (err == nil || !errors.Is(err, actions.ErrConflict)) {
 				t.Errorf("enqueue: %v", err)
 			}
@@ -497,7 +509,7 @@ func TestHostActionsRefusals(t *testing.T) {
 	// The queue's own refusal (a row queued or running) is a conflict too.
 	r := newRig(t)
 	r.q.insert = false
-	if _, err := r.d.enqueue(ctx, actions.Call{}, "check"); !errors.Is(err, actions.ErrConflict) {
+	if _, err := r.d.enqueue(ctx, actions.Call{}, "check", ""); !errors.Is(err, actions.ErrConflict) {
 		t.Errorf("a refused insert: %v", err)
 	}
 	// Again at the job's start: the job checks the same things.
@@ -542,7 +554,7 @@ func TestRequestIsAnEmptyFile(t *testing.T) {
 	if size != 0 {
 		t.Errorf("request size %d", size)
 	}
-	if _, err := r.d.enqueue(context.Background(), actions.Call{}, "check"); err != nil {
+	if _, err := r.d.enqueue(context.Background(), actions.Call{}, "check", ""); err != nil {
 		t.Fatal(err)
 	}
 	var p Payload

@@ -305,6 +305,8 @@ func actionPath(name string) string { return "/api/v1/actions/" + name }
 // validInput is a body every registered action accepts (strict decoding rejects extras).
 func validInput(name string) string {
 	switch name {
+	case "host.updates_upgrade":
+		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
 		return `{"key":"getting_started"}`
 	case "auth.password_change":

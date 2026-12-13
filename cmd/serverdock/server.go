@@ -913,7 +913,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// settle pass for jobs an earlier process left running. Nothing here starts a goroutine or a timer.
 	hostName, _ := os.Hostname()
 	hostUpd = &hostupdate.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Hostname: hostupdate.SafeHostname(hostName),
-		Queue: sched, Jobs: jobStore, Paused: sched.Paused, SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Stopping: sched.Stopping,
+		Queue: sched, Jobs: jobStore, Paused: sched.Paused, SelfUpdating: maint.selfUpdating, BootID: sched.BootID, RunnerAlive: hostupdate.RunnerAlive(checks.RunAlivePath),
 		Act: inv, Alert: alertEngine.HostUpdateFailed, Log: log, InContainer: checks.RunningInContainer(checks.OSFS{})}
 	hostupdate.Register(reg, hostUpd)
 	hostUpd.CleanLeftovers()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // EnqueueHostUpdate queues a host_update job (plan 0030 D8) in one write transaction. It
@@ -78,4 +79,24 @@ func (s *Store) RunningHostUpdates(ctx context.Context, bootID string) ([]Runnin
 type RunningPayload struct {
 	ID      int64
 	Payload []byte
+}
+
+// HostJob is the newest host_update row: its id, state and the fixed text it ended with.
+type HostJob struct {
+	ID    int64
+	State string
+	Error string
+}
+
+// LatestHostUpdate returns the newest host_update job (plan 0030 B3: the card follows the job,
+// whose texts are fixed, and uses the status file only for details).
+func (s *Store) LatestHostUpdate(ctx context.Context) (HostJob, bool, error) {
+	var j HostJob
+	var e sql.NullString
+	err := s.st.R.QueryRowContext(ctx, `SELECT id, state, error FROM jobs WHERE kind = ? ORDER BY id DESC LIMIT 1`, KindHostUpdate).Scan(&j.ID, &j.State, &e)
+	if errors.Is(err, sql.ErrNoRows) {
+		return HostJob{}, false, nil
+	}
+	j.Error = e.String
+	return j, err == nil, err
 }
