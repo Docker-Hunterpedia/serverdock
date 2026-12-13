@@ -20,44 +20,51 @@ const maxTokenFile = 1024
 // an error. Its length is: hub.ValidateToken says how many characters a too-short
 // token has. The caller exits 78 on any error.
 func readAgentTokenFile(path string, euid int) (string, error) {
+	return readTokenFile("--agent-token-file", path, euid, hub.ValidateToken)
+}
+
+// readTokenFile is readAgentTokenFile for any one-line secret file named by flag:
+// the same rules (regular file, no symlink, owned by euid, mode 0600 or tighter),
+// then validate. The secret is never in an error.
+func readTokenFile(flag, path string, euid int, validate func(string) error) (string, error) {
 	if path == "" {
-		return "", errors.New("--agent-token-file is empty")
+		return "", errors.New(flag + " is empty")
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
-			return "", fmt.Errorf("--agent-token-file %s is a symbolic link; give the real path", path)
+			return "", fmt.Errorf("%s %s is a symbolic link; give the real path", flag, path)
 		}
 		var pe *fs.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
-		return "", fmt.Errorf("--agent-token-file %s: %w", path, err)
+		return "", fmt.Errorf("%s %s: %w", flag, path, err)
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return "", fmt.Errorf("--agent-token-file %s: %w", path, err)
+		return "", fmt.Errorf("%s %s: %w", flag, path, err)
 	}
 	if !st.Mode().IsRegular() {
-		return "", fmt.Errorf("--agent-token-file %s is not a regular file", path)
+		return "", fmt.Errorf("%s %s is not a regular file", flag, path)
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok && int(sys.Uid) != euid {
-		return "", fmt.Errorf("--agent-token-file %s is owned by uid %d, not the user ServerDock runs as (uid %d)", path, sys.Uid, euid)
+		return "", fmt.Errorf("%s %s is owned by uid %d, not the user ServerDock runs as (uid %d)", flag, path, sys.Uid, euid)
 	}
 	if st.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("--agent-token-file %s is accessible to group or others (mode %04o); fix it with: chmod 600 %s", path, st.Mode().Perm(), path)
+		return "", fmt.Errorf("%s %s is accessible to group or others (mode %04o); fix it with: chmod 600 %s", flag, path, st.Mode().Perm(), path)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
 	if err != nil {
-		return "", fmt.Errorf("--agent-token-file %s: %w", path, err)
+		return "", fmt.Errorf("%s %s: %w", flag, path, err)
 	}
 	if len(b) > maxTokenFile {
-		return "", fmt.Errorf("--agent-token-file %s is larger than %d bytes: it should hold only the token", path, maxTokenFile)
+		return "", fmt.Errorf("%s %s is larger than %d bytes: it should hold only the token", flag, path, maxTokenFile)
 	}
 	tok := trimToken(b)
-	if err := hub.ValidateToken(tok); err != nil {
-		return "", fmt.Errorf("--agent-token-file %s: %w", path, err)
+	if err := validate(tok); err != nil {
+		return "", fmt.Errorf("%s %s: %w", flag, path, err)
 	}
 	return tok, nil
 }

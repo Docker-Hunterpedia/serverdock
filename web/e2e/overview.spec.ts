@@ -701,8 +701,8 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await signIn(page, server, admin);
 		await open(page, server);
 		const card = page.getByTestId('getting-started');
-		await expect(card.getByRole('heading', { name: 'Getting started: 2 of 5 done' })).toBeVisible();
-		await expect(card.locator('li')).toHaveCount(5);
+		await expect(card.getByRole('heading', { name: 'Getting started: 2 of 6 done' })).toBeVisible();
+		await expect(card.locator('li')).toHaveCount(6);
 		await expect(card.locator('li').nth(0)).toContainText('Done');
 		await expect(card.locator('li').nth(0)).toContainText('shop/api is running.');
 		await expect(card.locator('li').nth(1)).toContainText('To do');
@@ -716,9 +716,27 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await expectNoAxeViolations(page, 'getting started');
 	});
 
+	test('secure sign-in follows the domain, is done only with a saved passkey, and is left out when the list cannot be read', async ({ page, server, admin }) => {
+		await healthy(page);
+		await mockAction(page, 'overview.setup', SETUP([true, true, true, true, true]));
+		await mockAction(page, 'auth.passkeys_list', { passkeys: [], available: true, panel_domain: 'panel.example.com' });
+		await signIn(page, server, admin);
+		await open(page, server);
+		const card = page.getByTestId('getting-started');
+		await expect(card.getByRole('heading', { name: 'Getting started: 5 of 6 done' })).toBeVisible();
+		await expect(card.locator('li').nth(2)).toContainText('Secure sign-in with a passkey');
+		await expect(card.locator('li').nth(2)).toContainText('To do');
+		await expect(card.getByRole('link', { name: 'Add a passkey' })).toHaveAttribute('href', '/settings/security/passkeys');
+		await page.unroute('**/api/v1/actions/auth.passkeys_list');
+		await page.route('**/api/v1/actions/auth.passkeys_list', (r) => r.abort());
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(page.getByTestId('getting-started')).toHaveCount(0); // five of five, nothing guessed about the sixth
+	});
+
 	test('all done, or hidden by the server: no card', async ({ page, server, admin }) => {
 		await healthy(page);
 		await mockAction(page, 'overview.setup', SETUP([true, true, true, true, true]));
+		await mockAction(page, 'auth.passkeys_list', { passkeys: [{ id: 'p1' }], available: true, panel_domain: 'panel.example.com' });
 		await signIn(page, server, admin);
 		await open(page, server);
 		await expect(page.getByTestId('getting-started')).toHaveCount(0);

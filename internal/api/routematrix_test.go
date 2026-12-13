@@ -809,8 +809,9 @@ func TestNoMuxRegistrationOutsideTheRouteTable(t *testing.T) {
 	}
 	// routes.go builds the muxes from the table (two Handle calls in loops).
 	check(".", map[string]int{"routes.go": 2})
-	// cmd/serverdock: only the agent listener's GET /agent/connect.
-	check("../../cmd/serverdock", map[string]int{"server.go": 1})
+	// cmd/serverdock: only the agent listener's GET /agent/connect and POST /agent/enroll
+	// (plan 0028), on its own TLS listener, never the panel's.
+	check("../../cmd/serverdock", map[string]int{"server.go": 2})
 }
 
 func TestCSPHashesMatchTheEmbeddedIndex(t *testing.T) {

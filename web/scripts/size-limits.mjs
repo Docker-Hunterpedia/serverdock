@@ -100,7 +100,11 @@ export const JS_TRACKS = {
 	// parent commit (297,647 B -> 321,342 B), rounded up to 23,700 B (100 B steps). The plan approved about +15 KB, so this is
 	// 8.7 KB over; the maintainer approved the 23.7 KB on 2026-12-12 (the 350 KB ceiling still holds). CSS: +2,847 B
 	// (23,333 B -> 26,180 B), inside the 20 KB allowance.
-	settingsCerts: 23_700
+	settingsCerts: 23_700,
+	// Plan 0029 (dashboard information architecture): the grouped sidebar with its icon rail and drawer Close button, the
+	// Light/Dark/System segmented control with three icons, the passkey step of Getting started: 1,184 B over the allowance
+	// on the build, rounded up to 1,200 B (100 B steps). The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
+	dashboardIa: 1_200
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

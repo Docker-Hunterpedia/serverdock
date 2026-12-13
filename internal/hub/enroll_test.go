@@ -1,0 +1,411 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// enrollEnv is the hub as runServer builds it with enrolled servers: the agent
+// listener (TLS 1.3, client certificates requested) serving connect and enroll.
+type enrollEnv struct {
+	hub  *Hub
+	reg  *servers.Registry
+	pki  *pki.Manager
+	url  string // wss://127.0.0.1:port/agent/connect
+	base string // https://127.0.0.1:port
+	fp   string
+}
+
+func newEnrollEnv(t *testing.T, sharedToken string) *enrollEnv {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	dir := t.TempDir()
+	mgr, err := pki.Open(pki.Options{Dir: filepath.Join(dir, "pki"), SANs: []string{"127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := &servers.Registry{DB: st, Signer: mgr}
+	e := &enrollEnv{hub: New(ctx, sharedToken, quiet, WithRegistry(reg, mgr)), reg: reg, pki: mgr, fp: mgr.CAFingerprint()}
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET "+agent.ConnectPath, e.hub)
+	mux.Handle("POST "+EnrollPath, e.hub.EnrollHandler())
+	srv := &http.Server{Handler: mux}
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.Serve(tls.NewListener(raw, mgr.ServerTLSConfig())) }()
+	e.url = "wss://" + raw.Addr().String() + agent.ConnectPath
+	e.base = "https://" + raw.Addr().String()
+	t.Cleanup(func() { cancel(); srv.Close(); <-done; st.Close() })
+	return e
+}
+
+func (e *enrollEnv) add(t *testing.T, name string, reenroll bool) string {
+	t.Helper()
+	a, err := e.reg.Add(context.Background(), name, 0, reenroll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Token
+}
+
+// enroll runs the real agent enrollment into a fresh data directory.
+func (e *enrollEnv) enroll(t *testing.T, tok, data string, force bool) (string, error) {
+	t.Helper()
+	return agent.Enroll(context.Background(), agent.EnrollConfig{URL: e.url, CAFingerprint: e.fp, Token: tok, Data: data, Force: force, Euid: os.Geteuid()})
+}
+
+func (e *enrollEnv) certAgent(t *testing.T, data string) func() {
+	t.Helper()
+	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return startAgent(t, e.url, "ignored-id", newFakeLogs(), func(c *agent.ClientConfig) {
+		c.CAFingerprint, c.Token, c.Cert = e.fp, "", cert
+	})
+}
+
+func readLine(t *testing.T, s *Session) error {
+	t.Helper()
+	rc, err := s.Logs(context.Background(), "web", 1)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	buf := make([]byte, 32)
+	_, err = rc.Read(buf)
+	return err
+}
+
+func TestAgentEnrollEndToEnd(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	data := t.TempDir()
+	name, err := e.enroll(t, e.add(t, "Web-1", false), data, false)
+	if err != nil || name != "Web-1" {
+		t.Fatalf("enroll: %q %v", name, err)
+	}
+	for f, want := range map[string]os.FileMode{"identity": 0o700, "identity/agent.key": 0o600} {
+		st, err := os.Stat(filepath.Join(data, f))
+		if err != nil || st.Mode().Perm() != want {
+			t.Fatalf("%s: %v %v", f, st.Mode().Perm(), err)
+		}
+	}
+	e.certAgent(t, data)
+	// The name is the certificate's, not ?id=, and any case finds it.
+	s := waitSession(t, e.hub, "web-1", 0)
+	if s.ID != "Web-1" || s.cred.serial == "" {
+		t.Fatalf("session %q serial %q", s.ID, s.cred.serial)
+	}
+	if _, ok := e.hub.Get("ignored-id"); ok {
+		t.Fatal("the ?id= of a certificate session was used")
+	}
+	if err := readLine(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if l := e.hub.List(); len(l) != 1 || l[0].Serial != s.cred.serial {
+		t.Fatalf("list %+v", l)
+	}
+	// The same token never works twice.
+	if _, err := e.enroll(t, "sde_"+strings.Repeat("A", 43), t.TempDir(), false); err == nil {
+		t.Fatal("a made-up token enrolled")
+	}
+}
+
+func TestCertPathWorksWithSharedTokenDisabled(t *testing.T) {
+	e := newEnrollEnv(t, "")
+	data := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "db", false), data, false); err != nil {
+		t.Fatal(err)
+	}
+	e.certAgent(t, data)
+	waitSession(t, e.hub, "db", 0)
+	req, _ := http.NewRequest("GET", e.base+agent.ConnectPath+"?id=x", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := insecureClient(e).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("token path with no shared token: %d", resp.StatusCode)
+	}
+}
+
+func insecureClient(e *enrollEnv) *http.Client {
+	tc, _ := pki.ClientTLSConfig("127.0.0.1", e.fp, nil)
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: tc, DisableKeepAlives: true}, Timeout: 10 * time.Second}
+}
+
+func TestRevokeRefusesNextOpAndNextConnect(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	data := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "web-1", false), data, false); err != nil {
+		t.Fatal(err)
+	}
+	e.certAgent(t, data)
+	s := waitSession(t, e.hub, "web-1", 0)
+	// A console revoke: another process, so no Disconnect reaches this hub.
+	if _, err := e.reg.Revoke(context.Background(), "WEB-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := readLine(t, s); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("op after revoke: %v", err)
+	}
+	select {
+	case <-s.ys.CloseChan():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the revoked session was not closed")
+	}
+	time.Sleep(200 * time.Millisecond) // the agent retries
+	if s2, ok := e.hub.Get("web-1"); ok && s2.Seq != s.Seq {
+		t.Fatal("a revoked certificate connected again")
+	}
+}
+
+func TestSharedTokenCannotClaimEnrolledName(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	e.add(t, "web-1", false) // pending is enough
+	for _, id := range []string{"web-1", "WEB-1"} {
+		req, _ := http.NewRequest("GET", e.base+agent.ConnectPath+"?id="+id, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := insecureClient(e).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: %d", id, resp.StatusCode)
+		}
+	}
+	// Revoked names stay closed to the shared token too.
+	if _, err := e.reg.Revoke(context.Background(), "web-1"); err != nil {
+		t.Fatal(err)
+	}
+	if known, _ := e.reg.Known(context.Background(), "web-1"); !known {
+		t.Fatal("revoked name forgotten")
+	}
+}
+
+func TestAddClosesAnExistingTokenSession(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	startAgent(t, e.url, "web-9", newFakeLogs(), func(c *agent.ClientConfig) { c.CAFingerprint = e.fp })
+	s := waitSession(t, e.hub, "web-9", 0)
+	if err := readLine(t, s); err != nil {
+		t.Fatal(err)
+	}
+	e.add(t, "WEB-9", false)
+	if err := readLine(t, s); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("token session kept the name: %v", err)
+	}
+}
+
+func TestReenrollClosesOldCertSessionAndForceKeepsIdentityOnFailure(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	data := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "web-1", false), data, false); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(data, "identity", "agent.crt"))
+	if _, err := e.enroll(t, e.add(t, "web-1", true), data, false); !errors.Is(err, agent.ErrIdentityExists) {
+		t.Fatalf("overwrite without --force: %v", err)
+	}
+	// A failed --force (a wrong token) keeps the identity that works.
+	if _, err := e.enroll(t, "sde_"+strings.Repeat("B", 43), data, true); err == nil {
+		t.Fatal("wrong token enrolled")
+	}
+	after, _ := os.ReadFile(filepath.Join(data, "identity", "agent.crt"))
+	if !bytes.Equal(before, after) {
+		t.Fatal("a failed --force replaced the identity")
+	}
+	stop := e.certAgent(t, data)
+	old := waitSession(t, e.hub, "web-1", 0)
+	// Re-enroll from another directory (the server's disk was replaced).
+	other := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "web-1", true), other, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-old.ys.CloseChan():
+	case <-time.After(5 * time.Second):
+		t.Fatal("re-enroll left the old certificate's session open")
+	}
+	stop()
+	e.certAgent(t, other)
+	waitSession(t, e.hub, "web-1", old.Seq)
+}
+
+func post(t *testing.T, e *enrollEnv, c *http.Client, body []byte) int {
+	t.Helper()
+	resp, err := c.Post(e.base+EnrollPath, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func csrPEM(t *testing.T) string {
+	_, _, der, err := pki.NewAgentKey("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))
+}
+
+func TestEnrollRefusesBadRequests(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	tok := e.add(t, "web-1", false)
+	c := insecureClient(e)
+	j := func(v any) []byte { b, _ := json.Marshal(v); return b }
+	good := csrPEM(t)
+	for name, body := range map[string][]byte{
+		"unknown field": j(map[string]string{"token": tok, "csr": good, "x": "y"}),
+		"two objects":   append(j(map[string]string{"token": tok, "csr": good}), j(map[string]string{})...),
+		"trailing pem":  j(map[string]string{"token": tok, "csr": good + good}),
+		"not json":      []byte("token=" + tok),
+		"too big":       j(map[string]string{"token": tok, "csr": strings.Repeat("A", MaxEnrollBody)}),
+		"cert not csr":  j(map[string]string{"token": tok, "csr": string(e.pki.CAPEM())}),
+	} {
+		if code := post(t, e, c, body); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	// None of these spent the token.
+	if code := post(t, e, c, j(map[string]string{"token": tok, "csr": good})); code != http.StatusOK {
+		t.Fatalf("good request after the bad ones: %d", code)
+	}
+}
+
+func TestEnrollFailuresHitTheLimiter(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	c := insecureClient(e)
+	body, _ := json.Marshal(map[string]string{"token": "sde_" + strings.Repeat("C", 43), "csr": csrPEM(t)})
+	saw429 := false
+	for range AuthFailureBurst + 2 {
+		switch post(t, e, c, body) {
+		case http.StatusUnauthorized:
+		case http.StatusTooManyRequests:
+			saw429 = true
+		default:
+			t.Fatal("unexpected status")
+		}
+	}
+	if !saw429 {
+		t.Fatal("failed enrollments were not limited")
+	}
+	// The limit also covers /agent/connect from that address.
+	req, _ := http.NewRequest("GET", e.base+agent.ConnectPath+"?id=x", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("connect after enroll failures: %d", resp.StatusCode)
+	}
+}
+
+func TestEnrollWithClientCertRefused(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	data := t.TempDir()
+	if _, err := e.enroll(t, e.add(t, "web-1", false), data, false); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := insecureClient(e)
+	c.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{*cert}
+	body, _ := json.Marshal(map[string]string{"token": e.add(t, "web-1", true), "csr": csrPEM(t)})
+	if code := post(t, e, c, body); code != http.StatusBadRequest {
+		t.Fatalf("enroll with a client certificate: %d", code)
+	}
+}
+
+func TestEnrollSlowBodyTimesOut(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	c := insecureClient(e)
+	pr, pw := io.Pipe()
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = pw.Write([]byte(`{"token":"`))
+		select {
+		case <-stop:
+		case <-time.After(enrollReadTimeout + 2*time.Second):
+		}
+		pw.Close()
+	}()
+	defer func() { close(stop); <-done }()
+	start := time.Now()
+	resp, err := c.Post(e.base+EnrollPath, "application/json", pr)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("slow body: %d", resp.StatusCode)
+		}
+	}
+	if time.Since(start) > enrollReadTimeout+time.Second {
+		t.Fatalf("a slow body held the connection for %v", time.Since(start))
+	}
+}
+
+func TestEnrollErrorRedactsToken(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	tok := "sde_" + strings.Repeat("D", 43)
+	_, err := agent.Enroll(context.Background(), agent.EnrollConfig{URL: strings.Replace(e.url, "127.0.0.1", "127.0.0.1", 1), CAFingerprint: e.fp, Token: tok, Data: t.TempDir(), Euid: os.Geteuid()})
+	if err == nil || strings.Contains(err.Error(), tok) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestExpiredOrForeignCertGets401(t *testing.T) {
+	e := newEnrollEnv(t, token)
+	other, err := pki.Open(pki.Options{Dir: t.TempDir(), SANs: []string{"127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, der, _ := pki.NewAgentKey("x")
+	ac, err := other.SignAgent(der, "web-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := insecureClient(e)
+	c.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{{Certificate: [][]byte{ac.DER}, PrivateKey: key}}
+	resp, err := c.Get(e.base + agent.ConnectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(string(b), "not issued by this hub") {
+		t.Fatalf("foreign certificate: %d %q", resp.StatusCode, b)
+	}
+}

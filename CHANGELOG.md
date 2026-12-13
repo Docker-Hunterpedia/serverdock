@@ -4,6 +4,18 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Servers: enrollment and a per-server identity (Phase 2, M10a; plan 0028, ADR 0027)
+- **Add a server** under Settings › Servers: ServerDock makes a one-time enrollment token (1 hour by default, 5 minutes to 24 hours) and shows, once, the command to run on the new server. Only the token's hash is stored; it needs a fresh two-factor check and is audited without the token.
+- `serverdock agent enroll --server … --ca-fingerprint … --enroll-token-file FILE` makes a key on the new server (it never leaves it), gets a one-year client certificate for that one name, and `serverdock agent` then connects with it (`--id` is optional). A failed `--force` keeps the identity that works.
+- The hub checks the certificate and the registry at connect, right after attach and before every operation. **Revoke** closes the session at once. Re-enrolling an enrolled server must be asked for (`reenroll`): it replaces the old certificate.
+- **Shared-token agents can no longer use a registered server's name** (in any letter case or state). Shared-token agents with other names work as before; the shared token is deprecated.
+- New actions `servers.list`, `servers.add` and `servers.revoke` (session only); `serverdock servers list|add|revoke` on the console (`add` and `revoke` need ServerDock stopped; `list` works beside it). Remote agents are still read-only (logs).
+
+### Fixes
+- **Passkeys from password managers.** Registering a passkey in a password manager that does not give the browser's public-key helpers (for example Bitwarden) now works: the server reads the key from the attestation object (ADR 0020 note).
+- **Two-factor code input.** Clicking any digit box now focuses the code field, and the field is focused when the page opens.
+
+
 ## v0.1.0 — 2026-12-12
 
 The first release: ServerDock for one server (Phase 1, "Solo on one server").

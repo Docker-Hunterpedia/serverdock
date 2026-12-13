@@ -376,18 +376,25 @@ export const getSetup = (signal?: AbortSignal) => runAction<Setup>('overview.set
 /** Hides one notice (or, with "getting_started", the checklist) on the server, for every browser. */
 export const dismissKey = (key: string) => runAction<{ dismissed: number }>('attention.dismiss', { key });
 
+/** What the Overview needs of the passkey list (read from auth.passkeys_list; undefined when it could not be read). */
+export type PasskeyState = { count: number; available: boolean };
+export const getPasskeyState = async (signal?: AbortSignal): Promise<PasskeyState> => {
+	const r = await runAction<{ passkeys: unknown[]; available: boolean }>('auth.passkeys_list', {}, signal);
+	return { count: r.passkeys.length, available: r.available };
+};
+
 export type SetupStep = { id: string; title: string; done: boolean; why: string; link?: { href: string; text: string; sr: string } };
 
 const STEPS: Record<string, { title: string; todo: string; done: string; link: { href: string; text: string; sr: string } }> = {
-	first_service: { title: 'Deploy your first service', todo: 'Run an image and ServerDock keeps it healthy.', done: '', link: { href: '/services/new', text: 'Deploy a service', sr: '' } },
-	panel_domain: { title: 'Give the panel a domain', todo: 'A trusted certificate, and sign-in with a passkey.', done: '', link: { href: '/settings/panel', text: 'Set a domain', sr: ' for the panel' } },
-	s3_target: { title: 'Save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
+	first_service: { title: 'Deploy your first app', todo: 'Run an image and ServerDock keeps it healthy.', done: '', link: { href: '/services/new', text: 'Deploy a service', sr: '' } },
+	panel_domain: { title: 'Add a domain', todo: 'Give the panel a name: a trusted certificate, and sign-in with a passkey.', done: '', link: { href: '/settings/panel', text: 'Set a domain', sr: ' for the panel' } },
+	s3_target: { title: 'Set up backups: save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
 	notification_channel: { title: 'Add a notification channel', todo: 'Hear about failed deploys and alerts.', done: '', link: { href: '/settings/notifications', text: 'Add a channel', sr: '' } },
-	backup_passphrase: { title: 'Set the backup passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/backups', text: 'Set a passphrase', sr: ' for state backups' } }
+	backup_passphrase: { title: 'Set up backups: set the passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/backups', text: 'Set a passphrase', sr: ' for state backups' } }
 };
 
 /** The checklist as the card shows it: server order, a fact only where the server sent one; null when it should not show. */
-export function setupSteps(s: Setup | undefined): SetupStep[] | null {
+export function setupSteps(s: Setup | undefined, pk?: PasskeyState): SetupStep[] | null {
 	if (!s || s.hidden) return null;
 	const out: SetupStep[] = [];
 	for (const st of s.steps) {
@@ -397,6 +404,17 @@ export function setupSteps(s: Setup | undefined): SetupStep[] | null {
 		if (st.done && st.id === 'first_service' && s.facts?.service) why = `${s.facts.service} is ${stateInfo(s.facts.service_state ?? 'unknown').word.toLowerCase()}.`;
 		if (st.done && st.id === 'panel_domain' && s.facts?.domain) why = s.facts.domain;
 		out.push({ id: st.id, title: d.title, done: st.done, why, link: st.done ? undefined : d.link });
+		// Secure sign-in follows the domain (a passkey needs one). Shown only when the list was read: never a guess.
+		if (st.id === 'panel_domain' && pk) {
+			const done = pk.count > 0;
+			out.push({
+				id: 'passkey',
+				title: 'Secure sign-in with a passkey',
+				done,
+				why: done ? `${pk.count} ${pk.count === 1 ? 'passkey' : 'passkeys'} saved.` : pk.available ? 'Sign in without typing a code.' : 'Possible once the panel has a domain.',
+				link: done ? undefined : { href: '/settings/security/passkeys', text: 'Add a passkey', sr: '' }
+			});
+		}
 	}
 	return out.length === 0 || out.every((x) => x.done) ? null : out;
 }

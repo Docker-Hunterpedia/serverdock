@@ -475,10 +475,10 @@
 		<nav aria-label="Service sections" class="tabs" onfocusin={showTab}>
 			<ul role="list">
 				<li><a href={servicePath(svc)} aria-current={section === 'deploys' ? 'page' : undefined}>Deploys</a></li>
+				<li><a href="{servicePath(svc)}/logs" aria-current={section === 'logs' ? 'page' : undefined}>Logs</a></li>
 				<li><a href="{servicePath(svc)}/environment" aria-current={section === 'environment' ? 'page' : undefined}>Environment</a></li>
 				<li><a href="{servicePath(svc)}/domains" aria-current={section === 'domains' ? 'page' : undefined}>Domains</a></li>
 				<li><a href="{servicePath(svc)}/builds" aria-current={section === 'builds' ? 'page' : undefined}>Builds</a></li>
-				<li><a href="{servicePath(svc)}/logs" aria-current={section === 'logs' ? 'page' : undefined}>Logs</a></li>
 				<li><a href="{servicePath(svc)}/settings" aria-current={section === 'settings' ? 'page' : undefined}>Settings</a></li>
 			</ul>
 		</nav>

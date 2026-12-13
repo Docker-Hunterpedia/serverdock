@@ -21,12 +21,32 @@
 	let mainEl: HTMLElement | undefined = $state();
 	let barEl: HTMLElement | undefined = $state();
 
+	// Desktop: the sidebar can fold to an icon rail. The choice is kept in this browser (localStorage, in try/catch: blocked
+	// storage still folds it for this page). Phones ignore it; their menu is the drawer with its own Close button.
+	const RAIL_KEY = 'sd-sidebar';
+	let rail = $state(false);
+	try {
+		rail = localStorage.getItem(RAIL_KEY) === 'collapsed';
+	} catch {
+		/* blocked storage: expanded */
+	}
+	function toggleRail() {
+		rail = !rail;
+		try {
+			if (rail) localStorage.setItem(RAIL_KEY, 'collapsed');
+			else localStorage.removeItem(RAIL_KEY);
+		} catch {
+			/* applied now, not remembered */
+		}
+	}
+
 	const path = $derived(page.url.pathname);
 	const onOverview = $derived(path === '/');
 	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
 	const onDatabases = $derived(path.startsWith('/databases'));
 	const onDocker = $derived(path.startsWith('/docker'));
-	const onSettings = $derived(path.startsWith('/settings'));
+	const onServers = $derived(path.startsWith('/settings/servers'));
+	const onSettings = $derived(path.startsWith('/settings') && !onServers);
 	const onShield = $derived(path.startsWith('/shield'));
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
@@ -130,7 +150,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 
-<div class="shell">
+<div class="shell" class:rail>
 	<header class="bar" bind:this={barEl}>
 		{#if bar.title}
 			<div class="brand"><Logo /><p class="bar-title">{bar.title}</p>{#if bar.state}<span aria-hidden="true"><StateBadge state={bar.state} /></span>{/if}</div>
@@ -151,19 +171,32 @@
 
 	<div id="main-nav" class="side" class:open={menuOpen} bind:this={navEl}>
 	<nav aria-label="Main">
-		<span class="brand side-brand"><Logo /> ServerDock</span>
-		<ul>
-			<li><a href="/" aria-current={onOverview ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" />Overview</a></li>
-			<li><a href="/services" aria-current={onServices ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="services" />Services</a></li>
-			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" />Databases</a></li>
-			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" />Docker</a></li>
-			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" />ShieldDock</a></li>
-			<li>
-				<a href="/settings" aria-current={onSettings ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" />Settings</a>
-			</li>
-			<li class="sep"><button type="button" class="signout" onclick={signOut}><Icon name="signout" />Sign out</button></li>
+		<div class="side-top">
+			<span class="brand side-brand"><Logo /><span class="label">ServerDock</span></span>
+			<button type="button" class="rail-toggle" aria-expanded={!rail} aria-controls="main-nav" title={rail ? 'Expand sidebar' : 'Collapse sidebar'} onclick={toggleRail}>
+				<Icon name={rail ? 'expand' : 'collapse'} /><span class="sr">{rail ? 'Expand sidebar' : 'Collapse sidebar'}</span>
+			</button>
+			<button type="button" class="drawer-close" onclick={() => closeMenu(true)}><Icon name="close" /> Close navigation</button>
+		</div>
+		<ul class="top-item">
+			<li><a href="/" aria-current={onOverview ? 'page' : undefined} title={rail ? 'Overview' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" /><span class="label">Overview</span></a></li>
 		</ul>
-		<div class="foot"><ThemeSwitch /></div>
+		<p class="group" id="g-apps"><span class="label">Apps</span></p>
+		<ul aria-labelledby="g-apps">
+			<li><a href="/services" aria-current={onServices ? 'page' : undefined} title={rail ? 'Services' : undefined} onclick={() => closeMenu(false)}><Icon name="services" /><span class="label">Services</span></a></li>
+			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} title={rail ? 'Databases' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" /><span class="label">Databases</span></a></li>
+		</ul>
+		<p class="group" id="g-infra"><span class="label">Infrastructure</span></p>
+		<ul aria-labelledby="g-infra">
+			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} title={rail ? 'Docker' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" /><span class="label">Docker</span></a></li>
+			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} title={rail ? 'ShieldDock' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" /><span class="label">ShieldDock</span></a></li>
+			<li><a href="/settings/servers" aria-current={onServers ? 'page' : undefined} title={rail ? 'Servers' : undefined} onclick={() => closeMenu(false)}><Icon name="servers" /><span class="label">Servers</span></a></li>
+		</ul>
+		<ul class="bottom" aria-label="Account and settings">
+			<li><a href="/settings" aria-current={onSettings ? 'page' : undefined} title={rail ? 'Settings' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" /><span class="label">Settings</span></a></li>
+			<li><button type="button" class="signout" title={rail ? 'Sign out' : undefined} onclick={signOut}><Icon name="signout" /><span class="label">Sign out</span></button></li>
+		</ul>
+		<div class="foot"><ThemeSwitch compact={rail} /></div>
 	</nav>
 		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
 	</div>
@@ -176,11 +209,12 @@
 <style>
 	.shell {
 		display: grid;
-		grid-template-columns: 14.5rem minmax(0, 1fr);
+		--side-w: 14.5rem;
+		grid-template-columns: var(--side-w) minmax(0, 1fr);
 		grid-template-areas: 'nav main';
 		/* The sidebar column reads full height on a tall page: its background and right border sit on the grid track,
 		   and the sticky sidebar paints over them. Phones have no column (below). */
-		background: linear-gradient(to right, var(--surface-soft) calc(14.5rem - 1px), var(--line) calc(14.5rem - 1px), var(--line) 14.5rem, transparent 14.5rem);
+		background: linear-gradient(to right, var(--surface-soft) calc(var(--side-w) - 1px), var(--line) calc(var(--side-w) - 1px), var(--line) var(--side-w), transparent var(--side-w));
 		min-height: 100vh;
 		min-height: 100dvh;
 	}
@@ -208,7 +242,6 @@
 		flex-direction: column;
 	}
 	.foot {
-		margin-top: auto;
 		padding: 0.75rem 0 0;
 	}
 	.status {
@@ -222,8 +255,57 @@
 		font-size: 1.0625rem;
 	}
 	.side-brand {
-		padding: 0.25rem 0.5rem 1.25rem;
+		padding: 0 0.5rem;
 		min-height: var(--target);
+		min-width: 0;
+	}
+	.side-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem;
+		padding-bottom: 0.75rem;
+	}
+	.rail-toggle,
+	.drawer-close {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		min-width: var(--target);
+		min-height: var(--target);
+		padding: 0;
+		border: 0;
+		border-radius: 0.5625rem;
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		cursor: pointer;
+	}
+	.rail-toggle:hover,
+	.drawer-close:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.drawer-close {
+		display: none;
+		padding: 0 0.625rem;
+		border: 1px solid var(--field);
+		color: var(--text);
+	}
+	.group {
+		margin: 1rem 0 0.25rem;
+		padding: 0 0.625rem;
+		font-size: 0.75rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+	.bottom {
+		margin-top: auto;
+		padding-top: 0.5rem;
+		border-top: 1px solid var(--line);
 	}
 	ul {
 		list-style: none;
@@ -262,12 +344,6 @@
 		/* The background alone is faint (about 1.15:1); an inset 3 px bar in the accent marks the current item. */
 		box-shadow: inset 3px 0 0 var(--accent-mark);
 	}
-	/* The separator before Sign out is the border of its list item (a role=presentation item would break the list). */
-	.sep {
-		border-top: 1px solid var(--line);
-		margin-top: 0.5rem;
-		padding-top: 0.375rem;
-	}
 	main {
 		grid-area: main;
 		padding: 1.75rem 2rem 3rem;
@@ -292,6 +368,43 @@
 		top: 0.5rem;
 	}
 
+	/* The icon rail (desktop only): labels stay in the page for screen readers, drawn off screen; the status panel folds away. */
+	@media (min-width: 56.25rem) {
+		.shell.rail {
+			--side-w: 4.75rem;
+		}
+		.rail .side {
+			padding: 1.25rem 0.5rem;
+			overflow-x: hidden;
+		}
+		.rail .label {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.rail .side-top {
+			flex-direction: column;
+			gap: 0.5rem;
+		}
+		.rail nav a,
+		.rail .signout {
+			justify-content: center;
+			padding: 0;
+		}
+		.rail .group {
+			height: 1px;
+			margin: 0.75rem 0.5rem;
+			padding: 0;
+			background: var(--line);
+		}
+		.rail .status {
+			display: none;
+		}
+	}
+
 	/* Forced colours: the current item gets an outline (the background is dropped), and focus keeps its own ring. */
 	@media (forced-colors: active) {
 		nav a[aria-current='page'] {
@@ -299,7 +412,9 @@
 			outline-offset: -2px;
 		}
 		nav a:focus-visible,
-		.signout:focus-visible {
+		.signout:focus-visible,
+		.rail-toggle:focus-visible,
+		.drawer-close:focus-visible {
 			outline: var(--focus-width) solid Highlight;
 			outline-offset: 2px;
 		}
@@ -363,8 +478,15 @@
 		.side.open {
 			display: flex;
 		}
-		.side-brand {
+		.side-brand,
+		.rail-toggle {
 			display: none;
+		}
+		.drawer-close {
+			display: inline-flex;
+		}
+		.side-top {
+			justify-content: flex-end;
 		}
 		main {
 			padding: 1.125rem 1rem 2.5rem;

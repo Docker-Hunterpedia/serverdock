@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -215,6 +216,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.Register(reg, dv)
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
+	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
 }
 
 // ---- helpers --------------------------------------------------------------------------------

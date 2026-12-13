@@ -19,7 +19,7 @@ const (
 
 func reg(r webauthntest.Registration) PasskeyRegistration {
 	return PasskeyRegistration{CredentialID: r.CredentialID, ClientDataJSON: r.ClientDataJSON, AuthenticatorData: r.AuthenticatorData,
-		PublicKey: r.PublicKey, Algorithm: r.Algorithm, Transports: r.Transports}
+		PublicKey: r.PublicKey, Algorithm: r.Algorithm, Transports: r.Transports, AttestationObject: r.AttestationObject}
 }
 
 func asr(a webauthntest.Assertion) PasskeyAssertion {
@@ -473,5 +473,48 @@ func TestPasskeyActionsNeedFreshTwoFactorAndThePanelDomain(t *testing.T) {
 	}
 	if a.count(`SELECT count(*) FROM sessions`) != sessions || a.count(`SELECT count(*) FROM passkeys`) != 0 {
 		t.Error("removing a passkey changed something else")
+	}
+}
+
+// A password-manager extension answers a registration with the attestation object
+// only; the server must derive the key and algorithm from it and still sign-in works.
+func TestPasskeyRegisterFromAttestationObjectOnly(t *testing.T) {
+	for _, k := range []*webauthntest.Key{webauthntest.NewES256(), webauthntest.NewEd25519()} {
+		e := newEnv(t)
+		e.user(1)
+		opts, err := e.s.PasskeyBeginRegister(ctx, 1, pkRP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		good := webauthntest.Opts{Origin: pkOrigin, RPID: pkRP}
+		info, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "bitwarden", reg(k.RegisterAttestationOnly(opts.Challenge, good)))
+		if err != nil {
+			t.Fatalf("alg %d: %v", k.Alg, err)
+		}
+		if !info.BackupEligible {
+			t.Error("backup eligible flag lost")
+		}
+		k.UserHandle, _ = e.s.userHandle(ctx, 1)
+		if _, err := e.s.PasskeyLogin(ctx, asr(k.Assert(e.loginChallenge(), good)), pkRP, pkOrigin, "", "1.2.3.4", "ua"); err != nil {
+			t.Errorf("alg %d sign-in: %v", k.Alg, err)
+		}
+		// The checks still apply to this path.
+		opts, _ = e.s.PasskeyBeginRegister(ctx, 1, pkRP)
+		nk := webauthntest.NewES256()
+		if _, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "x", reg(nk.RegisterAttestationOnly(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: "example.com"}))); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Errorf("wrong RP ID: %v", err)
+		}
+		opts, _ = e.s.PasskeyBeginRegister(ctx, 1, pkRP)
+		if _, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "x", reg(nk.RegisterAttestationOnly(opts.Challenge, webauthntest.Opts{Origin: pkOrigin, RPID: pkRP, Flags: webauthntest.UP | webauthntest.AT}))); !errors.Is(err, ErrPasskeyInvalid) {
+			t.Errorf("no UV: %v", err)
+		}
+	}
+}
+
+func TestParseAttestationObjectRejectsGarbage(t *testing.T) {
+	for _, in := range [][]byte{nil, {0xa0}, {0xbf, 0xff}, {0x9f, 0xff}, {0xa1, 0x68}, []byte("not cbor at all, really not"), {0xa1, 0x68, 'a', 'u', 't', 'h', 'D', 'a', 't', 'a', 0x40}} {
+		if _, err := parseAttestationObject(in); err == nil {
+			t.Errorf("%x accepted", in)
+		}
 	}
 }

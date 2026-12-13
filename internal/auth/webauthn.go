@@ -308,6 +308,11 @@ type PasskeyRegistration struct {
 	PublicKey         string   `json:"public_key"`
 	Algorithm         int      `json:"algorithm"`
 	Transports        []string `json:"transports,omitempty"`
+	// AttestationObject, when set, is the source of the authenticator data, the key
+	// and its algorithm (authenticator_data, public_key and algorithm are then
+	// ignored). Passkey providers that run as browser extensions often give nothing
+	// else.
+	AttestationObject string `json:"attestation_object,omitempty"`
 }
 
 // PasskeyAssertion is what the browser returns from navigator.credentials.get,
@@ -343,13 +348,25 @@ func verifyRegistration(in PasskeyRegistration, rpID, origin string, take func(c
 	if err != nil {
 		return v, err
 	}
-	adRaw, err := b64(in.AuthenticatorData, maxAuthData)
-	if err != nil {
-		return v, err
-	}
-	spki, err := b64(in.PublicKey, maxSPKI)
-	if err != nil {
-		return v, err
+	var adRaw, spki []byte
+	alg := in.Algorithm
+	if in.AttestationObject != "" {
+		ao, err := b64(in.AttestationObject, maxAttestationObject)
+		if err != nil {
+			return v, err
+		}
+		att, err := parseAttestationObject(ao)
+		if err != nil {
+			return v, err
+		}
+		adRaw, spki, alg = att.authData, att.spki, att.alg
+	} else {
+		if adRaw, err = b64(in.AuthenticatorData, maxAuthData); err != nil {
+			return v, err
+		}
+		if spki, err = b64(in.PublicKey, maxSPKI); err != nil {
+			return v, err
+		}
 	}
 	chal, err := checkClientData(cdRaw, "webauthn.create", origin)
 	if err != nil {
@@ -368,7 +385,7 @@ func verifyRegistration(in PasskeyRegistration, rpID, origin string, take func(c
 	if !bytes.Equal(ad.credID, credID) {
 		return v, ErrPasskeyInvalid
 	}
-	if _, err := parsePasskeyKey(spki, in.Algorithm); err != nil {
+	if _, err := parsePasskeyKey(spki, alg); err != nil {
 		return v, err
 	}
 	var ts []string
@@ -377,7 +394,7 @@ func verifyRegistration(in PasskeyRegistration, rpID, origin string, take func(c
 			ts = append(ts, t)
 		}
 	}
-	return verifiedRegistration{credID: credID, spki: spki, aaguid: append([]byte(nil), ad.aaguid...), alg: in.Algorithm, counter: ad.counter,
+	return verifiedRegistration{credID: credID, spki: spki, aaguid: append([]byte(nil), ad.aaguid...), alg: alg, counter: ad.counter,
 		backupEligible: ad.flags&flagBE != 0, transports: strings.Join(ts, ",")}, nil
 }
 

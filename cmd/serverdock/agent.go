@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 )
 
 const agentMemLimit = 20 << 20
@@ -30,6 +33,8 @@ type agentConfig struct {
 	ProxyUpstream string
 	Token         string // from --agent-token-file or SD_AGENT_TOKEN; never logged
 	TokenFile     string // --agent-token-file
+	// Cert is the enrolled identity (DATA/identity, plan 0028); when set no token is used.
+	Cert *tls.Certificate
 }
 
 func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
@@ -38,9 +43,9 @@ func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Server, "server", "", "hub URL, wss://host:7443/agent/connect (ws:// only for loopback)")
 	fs.StringVar(&c.CAFingerprint, "ca-fingerprint", "", "sha256:<hex> of the hub CA, printed by the server at startup (required for wss)")
-	fs.StringVar(&c.ID, "id", "", "agent id (letters, digits, _ . -)")
+	fs.StringVar(&c.ID, "id", "", "agent id (letters, digits, _ . -); for an enrolled server it comes from the certificate and may be left out")
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path")
-	fs.StringVar(&c.Data, "data", "/data", "data directory (Caddy storage when the proxy is enabled)")
+	fs.StringVar(&c.Data, "data", "/data", "data directory: the enrolled identity (identity/) and Caddy storage when the proxy is enabled")
 	fs.StringVar(&c.ProxyListen, "proxy-listen", "", "optional: run an embedded Caddy on this address")
 	fs.StringVar(&c.ProxyUpstream, "proxy-upstream", "", "upstream host:port for the optional proxy")
 	fs.StringVar(&c.TokenFile, "agent-token-file", "", "a file that holds the agent token, owned by the user the agent runs as with no group or other permission (instead of the SD_AGENT_TOKEN environment variable)")
@@ -53,8 +58,8 @@ func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
 	if err := (&agent.ClientConfig{URL: c.Server, CAFingerprint: c.CAFingerprint}).Validate(); err != nil {
 		return c, fmt.Errorf("--server: %w", err)
 	}
-	if c.ID == "" {
-		return c, errors.New("--id is required")
+	if c.ID == "" && !agent.HasIdentity(c.Data) {
+		return c, errors.New("--id is required (or enroll this server first: serverdock agent enroll)")
 	}
 	if (c.ProxyListen == "") != (c.ProxyUpstream == "") {
 		return c, errors.New("--proxy-listen and --proxy-upstream go together")
@@ -63,6 +68,9 @@ func parseAgentFlags(args []string, stderr io.Writer) (agentConfig, error) {
 }
 
 func agentMain(args []string, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "enroll" {
+		return agentEnrollMain(args[1:], stderr)
+	}
 	cfg, err := parseAgentFlags(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -70,6 +78,23 @@ func agentMain(args []string, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, "serverdock agent:", err)
 		return 2
+	}
+	if agent.HasIdentity(cfg.Data) {
+		// An enrolled server connects with its certificate (plan 0028 D9); no token.
+		cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
+		if err != nil {
+			fmt.Fprintln(stderr, "serverdock agent:", err)
+			return exitConfig
+		}
+		if cfg.ID != "" && !strings.EqualFold(cfg.ID, name) {
+			fmt.Fprintf(stderr, "serverdock agent: --id %s does not match this server's certificate (%s); leave --id out\n", cfg.ID, name)
+			return 2
+		}
+		if cfg.TokenFile != "" || os.Getenv("SD_AGENT_TOKEN") != "" {
+			fmt.Fprintln(stderr, "serverdock agent: warning: this server is enrolled; the shared agent token is ignored (remove it)")
+		}
+		cfg.ID, cfg.Cert = name, cert
+		return startAgentProcess(cfg, stderr)
 	}
 	var warnings []string
 	if cfg.Token, err = resolveAgentToken(cfg.TokenFile, os.Getenv("SD_AGENT_TOKEN"), os.Geteuid(), func(m string) { warnings = append(warnings, m) }); err != nil {
@@ -87,6 +112,10 @@ func agentMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serverdock agent: SD_AGENT_TOKEN:", err)
 		return 2
 	}
+	return startAgentProcess(cfg, stderr)
+}
+
+func startAgentProcess(cfg agentConfig, stderr io.Writer) int {
 	applyMemLimit(agentMemLimit)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -112,7 +141,7 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 	defer docker.Close()
 	logDockerVersion(ctx, docker, log)
 	return agent.RunClient(ctx, agent.ClientConfig{
-		URL: cfg.Server, CAFingerprint: cfg.CAFingerprint, Token: cfg.Token, ID: cfg.ID, Log: log,
+		URL: cfg.Server, CAFingerprint: cfg.CAFingerprint, Token: cfg.Token, Cert: cfg.Cert, ID: cfg.ID, Log: log,
 		Logs: docker, Version: version,
 	})
 }
@@ -129,4 +158,67 @@ func logDockerVersion(ctx context.Context, c *dockerapi.Client, log *slog.Logger
 		return
 	}
 	log.Info("docker engine", "version", engine, "api", api)
+}
+
+// agentEnrollMain implements `serverdock agent enroll` (plan 0028 D9): make a key on
+// this server, send a certificate request with the one-time token from the hub
+// admin, and store the certificate in DATA/identity. The token comes from a file
+// (mode 0600, owned by this user) or SD_ENROLL_TOKEN, never from the command line.
+func agentEnrollMain(args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("agent enroll", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	server := fs.String("server", "", "hub URL, wss://host:7443/agent/connect (the hub admin's servers add prints it)")
+	fp := fs.String("ca-fingerprint", "", "sha256:<hex> of the hub CA (printed with the token)")
+	data := fs.String("data", "/data", "data directory; the identity goes in its identity/ folder")
+	tokenFile := fs.String("enroll-token-file", "", "a file holding the one-time enrollment token (owned by this user, mode 600); or set SD_ENROLL_TOKEN")
+	force := fs.Bool("force", false, "replace this server's identity (kept if the new enrollment fails)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(stderr, "serverdock agent enroll: unexpected arguments: %v (the token goes in --enroll-token-file, never on the command line)\n", fs.Args())
+		return 2
+	}
+	env := os.Getenv("SD_ENROLL_TOKEN")
+	var tok string
+	switch {
+	case *tokenFile != "" && env != "":
+		fmt.Fprintln(stderr, "serverdock agent enroll: both --enroll-token-file and SD_ENROLL_TOKEN are set; use only the file")
+		return 2
+	case *tokenFile != "":
+		var err error
+		if tok, err = readTokenFile("--enroll-token-file", *tokenFile, os.Geteuid(), validEnrollToken); err != nil {
+			fmt.Fprintln(stderr, "serverdock agent enroll:", err)
+			return exitConfig
+		}
+	case env != "":
+		if err := validEnrollToken(env); err != nil {
+			fmt.Fprintln(stderr, "serverdock agent enroll: SD_ENROLL_TOKEN:", err)
+			return 2
+		}
+		tok = env
+	default:
+		fmt.Fprintln(stderr, "serverdock agent enroll: --enroll-token-file or SD_ENROLL_TOKEN is required")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	name, err := agent.Enroll(ctx, agent.EnrollConfig{URL: *server, CAFingerprint: *fp, Token: tok, Data: *data, Force: *force, Euid: os.Geteuid()})
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock agent enroll:", err)
+		return 1
+	}
+	fmt.Fprintf(stderr, "Enrolled as %s. The identity is in %s; the token is used up (delete its file).\nStart the agent: serverdock agent --server %s --ca-fingerprint %s --data %s\n",
+		name, *data+"/"+agent.IdentityDir, shellQuote(*server), shellQuote(*fp), shellQuote(*data))
+	return 0
+}
+
+func validEnrollToken(tok string) error {
+	if !servers.ValidTokenFormat(tok) {
+		return errors.New("this is not an enrollment token (sde_ followed by 43 characters)")
+	}
+	return nil
 }

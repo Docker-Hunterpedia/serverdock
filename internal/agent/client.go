@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,8 +27,11 @@ type ClientConfig struct {
 	URL string
 	// CAFingerprint is "sha256:<hex>" of the hub CA; required for wss.
 	CAFingerprint string
-	// Token is the shared spike token. It is never logged.
+	// Token is the shared Phase 1 token. It is never logged. Empty when Cert is set.
 	Token string
+	// Cert is the enrolled server's client certificate (plan 0028): sent in the TLS
+	// handshake instead of a token. The hub reads the name from it.
+	Cert *tls.Certificate
 	// ID names this agent; sent as ?id=.
 	ID   string
 	Logs LogSource
@@ -167,13 +172,17 @@ func runOnce(ctx context.Context, cfg *ClientConfig) (connectedAt time.Time, err
 	q := u.Query()
 	q.Set("id", cfg.ID)
 	u.RawQuery = q.Encode()
+	hdr := http.Header{}
+	if cfg.Cert == nil {
+		hdr.Set("Authorization", "Bearer "+cfg.Token)
+	}
 	c, resp, err := websocket.Dial(dctx, u.String(), &websocket.DialOptions{
 		HTTPClient: cfg.httpClient,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + cfg.Token}},
+		HTTPHeader: hdr,
 	})
 	dcancel()
 	if err != nil {
-		return time.Time{}, redact(explainDialError(err, resp), cfg.Token)
+		return time.Time{}, redact(explainDialError(err, resp, cfg.Cert != nil), cfg.Token)
 	}
 	defer c.CloseNow()
 	connectedAt = cfg.Now()
@@ -198,7 +207,12 @@ func httpClient(cfg *ClientConfig) (*http.Client, error) {
 		if err != nil {
 			return nil, err
 		}
+		if cfg.Cert != nil {
+			tc.Certificates = []tls.Certificate{*cfg.Cert}
+		}
 		tr.TLSClientConfig = tc
+	} else if cfg.Cert != nil {
+		return nil, errors.New("a client certificate needs wss://")
 	}
 	return &http.Client{
 		Transport: tr,
@@ -212,8 +226,12 @@ func httpClient(cfg *ClientConfig) (*http.Client, error) {
 
 // explainDialError turns the two failures an operator can fix into one clear
 // line each; anything else is returned unchanged.
-func explainDialError(err error, resp *http.Response) error {
+func explainDialError(err error, resp *http.Response, enrolled bool) error {
 	switch {
+	case enrolled && resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden):
+		return fmt.Errorf("the hub refused this server's certificate (%d: %s): it was revoked, replaced or has expired; run serverdock agent enroll with a new token", resp.StatusCode, hubReason(resp))
+	case resp != nil && resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("the hub refused this agent id (403: %s)", hubReason(resp))
 	case resp != nil && resp.StatusCode == http.StatusUnauthorized:
 		return errors.New("the hub rejected the agent token (401): check SD_AGENT_TOKEN")
 	case resp != nil && resp.StatusCode == http.StatusTooManyRequests:
@@ -227,8 +245,19 @@ func explainDialError(err error, resp *http.Response) error {
 }
 
 func redact(err error, token string) error {
-	if token == "" {
-		return err
+	if token == "" || err == nil || !strings.Contains(err.Error(), token) {
+		return err // nothing to hide: keep the error chain (errors.Is still works)
 	}
 	return errors.New(strings.ReplaceAll(err.Error(), token, "[redacted]"))
+}
+
+// hubReason is the first line of the hub's refusal text, cleaned and short (the
+// hub never puts a credential in it).
+func hubReason(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+	line, _, _ := strings.Cut(string(b), "\n")
+	return CleanText(line, 200)
 }

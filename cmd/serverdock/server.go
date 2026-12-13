@@ -52,6 +52,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/settingssum"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
@@ -627,7 +628,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		opened = append(opened, raw)
 		// Caps apply to the raw TCP connection, before any TLS work: 64 in total
 		// and 4 per client IP (a connection over the cap is closed in Accept).
-		agentLn = tls.NewListener(limits.NewListener(raw, agentMaxConns, agentMaxConnsPerIP, nil), mgr.TLSConfig())
+		// The agent listener asks for a client certificate (an enrolled server's identity,
+		// verified by the hub, not the TLS layer, so a refusal is an honest 401). The panel's
+		// listeners never do.
+		agentLn = tls.NewListener(limits.NewListener(raw, agentMaxConns, agentMaxConnsPerIP, nil), mgr.ServerTLSConfig())
 		addrs.Agent, addrs.CAFingerprint = raw.Addr().String(), mgr.CAFingerprint()
 	}
 	if cfg.DebugSocket != "" {
@@ -649,7 +653,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if maxSessions <= 0 {
 		maxSessions = hub.DefaultMaxSessions
 	}
-	h := hub.New(cpCtx, token, log, hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version))
+	// Enrolled servers (plan 0028): the registry is always there (servers.list works with
+	// the listener off); certificates and enrollment need the hub CA.
+	serverReg := &servers.Registry{DB: st, Audit: auditLog}
+	hubOpts := []hub.Option{hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version)}
+	if mgr != nil {
+		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
+		hubOpts = append(hubOpts, hub.WithRegistry(serverReg, mgr))
+	}
+	h := hub.New(cpCtx, token, log, hubOpts...)
 	lim := api.NewLimits(nil)
 	docker := dockerapi.New(cfg.DockerSocket)
 	defer docker.Close()
@@ -954,6 +966,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
+	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, Sessions: func() []servers.Session {
+		var out []servers.Session
+		for _, i := range h.List() {
+			if i.ID != hub.LocalID {
+				out = append(out, servers.Session{Name: i.ID, Serial: i.Serial, AgentVersion: i.AgentVersion, Since: i.Since})
+			}
+		}
+		return out
+	}}
+	if mgr != nil {
+		serverDeps.CAFingerprint, serverDeps.ServerURL = mgr.CAFingerprint(), agentConnectURL(cfg.AgentSANs, cfg.AgentListen)
+	}
+	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
@@ -1003,6 +1028,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// proxy reload cannot drop agents (ADR 0009).
 		mux := http.NewServeMux()
 		mux.Handle("GET "+agent.ConnectPath, h)
+		mux.Handle("POST "+hub.EnrollPath, h.EnrollHandler())
 		cpRunning++
 		// The only request is one upgrade: no keep-alives, and 5 s for the TLS
 		// handshake plus headers (an idle or slow handshake is dropped quickly).
@@ -1010,7 +1036,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			cpErr <- api.Serve(cpCtx, agentLn, mux, shutdownGrace,
 				api.WithReadHeaderTimeout(agentHeaderTimeout), api.WithoutKeepAlives())
 		}()
-		log.Info("agent listener (TLS 1.3, experimental, logs only)", "addr", addrs.Agent)
+		log.Info("agent listener (TLS 1.3; enrolled servers and the shared token; remote agents are read-only)", "addr", addrs.Agent)
 	}
 	if debugLn != nil {
 		cpRunning++
@@ -1237,4 +1263,14 @@ func newServerRegistry(sink actions.Sink, log *slog.Logger, deps actions.Deps, a
 	actions.RegisterBuiltins(reg, deps)
 	auth.RegisterAuthActions(reg, as, ad)
 	return reg
+}
+
+// agentConnectURL is the URL a new server dials: the first --agent-san and the
+// --agent-listen port ("" when either is missing).
+func agentConnectURL(sans []string, listen string) string {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil || len(sans) == 0 || port == "" {
+		return ""
+	}
+	return "wss://" + net.JoinHostPort(sans[0], port) + agent.ConnectPath
 }

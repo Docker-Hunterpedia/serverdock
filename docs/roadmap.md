@@ -69,7 +69,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 
 ## Phase 2 — Multi-server & builds
 
-- [ ] Remote agent (outbound, enrollment token, mTLS), SSH-assisted one-time install
+- [ ] Remote agent (outbound, enrollment token, mTLS), SSH-assisted one-time install — **M10a built** (enrollment token + per-server mTLS identity, Settings › Servers, `serverdock servers`, `serverdock agent enroll`; [plan 0028](plans/0028-m10a-server-enrollment.md), [ADR 0027](decisions/0027-server-enrollment.md)); remote operations and the Servers page (M10b), the slim agent and SSH-assisted install (M10c) and certificate renewal (M10d) are next
 - [ ] Slim agent build (no SQLite/SPA/control plane); scenario 3 gate ≤ 20 MB, hard fail 25 (ADR 0008)
 - [ ] Builder servers; CI build mode (generated GitHub Actions)
 - [ ] Railpack zero-config builds

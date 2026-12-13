@@ -90,6 +90,82 @@ type Registration struct {
 	PublicKey         string   `json:"public_key"`
 	Algorithm         int      `json:"algorithm"`
 	Transports        []string `json:"transports,omitempty"`
+	AttestationObject string   `json:"attestation_object,omitempty"`
+}
+
+// RegisterAttestationOnly answers a creation challenge the way a passkey provider
+// that runs as a browser extension does: only an attestation object ("none" format,
+// empty statement, a real COSE key, a non-zero AAGUID, backup flags set) and no
+// separate key, authenticator data or algorithm.
+func (k *Key) RegisterAttestationOnly(challenge string, o Opts) Registration {
+	flags := o.Flags
+	if flags == 0 {
+		flags = UP | UV | BE | 0x10 | AT
+	}
+	ad := k.authData(o.RPID, flags, k.Counter, true)
+	// Replace the stand-in key with the real COSE key, and set an AAGUID.
+	ad = append(ad[:len(ad)-1], k.coseKey()...)
+	for i := 0; i < 16; i++ {
+		ad[37+i] = byte(0xb0 + i)
+	}
+	obj := []byte{0xa3}
+	obj = append(obj, cborText("fmt")...)
+	obj = append(obj, cborText("none")...)
+	obj = append(obj, cborText("attStmt")...)
+	obj = append(obj, 0xa0)
+	obj = append(obj, cborText("authData")...)
+	obj = append(obj, cborBytes(ad)...)
+	return Registration{CredentialID: b64(k.CredID), ClientDataJSON: b64(clientData("webauthn.create", challenge, o.Origin)),
+		AttestationObject: b64(obj), Transports: []string{"internal", "hybrid"}}
+}
+
+func cborHead(major byte, n int) []byte {
+	switch {
+	case n < 24:
+		return []byte{major<<5 | byte(n)}
+	case n < 256:
+		return []byte{major<<5 | 24, byte(n)}
+	default:
+		return []byte{major<<5 | 25, byte(n >> 8), byte(n)}
+	}
+}
+func cborText(s string) []byte  { return append(cborHead(3, len(s)), s...) }
+func cborBytes(b []byte) []byte { return append(cborHead(2, len(b)), b...) }
+func cborInt(n int) []byte {
+	if n >= 0 {
+		return cborHead(0, n)
+	}
+	return cborHead(1, -1-n)
+}
+
+// coseKey encodes the public key as a COSE_Key (RFC 9052).
+func (k *Key) coseKey() []byte {
+	var b []byte
+	switch p := k.signer.Public().(type) {
+	case *ecdsa.PublicKey:
+		b = []byte{0xa5}
+		b = append(b, cborInt(1)...)
+		b = append(b, cborInt(2)...)
+		b = append(b, cborInt(3)...)
+		b = append(b, cborInt(-7)...)
+		b = append(b, cborInt(-1)...)
+		b = append(b, cborInt(1)...)
+		b = append(b, cborInt(-2)...)
+		b = append(b, cborBytes(p.X.FillBytes(make([]byte, 32)))...)
+		b = append(b, cborInt(-3)...)
+		b = append(b, cborBytes(p.Y.FillBytes(make([]byte, 32)))...)
+	case ed25519.PublicKey:
+		b = []byte{0xa4}
+		b = append(b, cborInt(1)...)
+		b = append(b, cborInt(1)...)
+		b = append(b, cborInt(3)...)
+		b = append(b, cborInt(-8)...)
+		b = append(b, cborInt(-1)...)
+		b = append(b, cborInt(6)...)
+		b = append(b, cborInt(-2)...)
+		b = append(b, cborBytes(p)...)
+	}
+	return b
 }
 
 // Register answers a creation challenge.

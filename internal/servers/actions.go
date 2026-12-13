@@ -1,0 +1,204 @@
+package servers
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+)
+
+// The servers actions (plan 0028 D7): servers.list, servers.add (Sensitive,
+// session only: it mints a credential) and servers.revoke (access removal: always
+// runs). The Servers page that calls them is M10b.
+
+// Session is what the actions need from the hub.
+type Session struct {
+	Name         string
+	Serial       string
+	AgentVersion string
+	Since        time.Time
+}
+
+// Deps wires the actions.
+type Deps struct {
+	Registry *Registry
+	// Sessions lists the hub's remote sessions; Disconnect closes one (any case).
+	Sessions   func() []Session
+	Disconnect func(name string) bool
+	// CAFingerprint is the hub CA's pin; "" when the agent listener is off (then
+	// servers.add is refused: no token could be used).
+	CAFingerprint string
+	// ServerURL is the connect URL agents dial, e.g. wss://hub.example:7443/agent/connect
+	// ("" when it cannot be told; the command then shows a placeholder).
+	ServerURL string
+}
+
+// ServerOut is one server as servers.list shows it.
+type ServerOut struct {
+	Name           string `json:"name"`
+	State          string `json:"state" doc:"pending (a token was issued, not used yet), enrolled or revoked"`
+	TokenExpiresAt string `json:"token_expires_at,omitempty" doc:"when the unused enrollment token stops working"`
+	CertNotAfter   string `json:"cert_not_after,omitempty" doc:"when the server's certificate expires; re-enroll before then"`
+	EnrolledAt     string `json:"enrolled_at,omitempty"`
+	EnrolledFrom   string `json:"enrolled_from,omitempty" doc:"the address the enrollment came from"`
+	Connected      bool   `json:"connected" doc:"connected now with its current certificate"`
+	ConnectedSince string `json:"connected_since,omitempty"`
+	AgentVersion   string `json:"agent_version,omitempty"`
+	CreatedAt      string `json:"created_at"`
+}
+
+// ListOut is the output of servers.list.
+type ListOut struct {
+	Servers []ServerOut `json:"servers"`
+	// Enabled is false when the agent listener is off.
+	Enabled bool `json:"enabled" doc:"false when the server runs without --agent-listen: no server can enroll or connect"`
+}
+
+// AddIn is the input of servers.add.
+type AddIn struct {
+	Name           string `json:"name" doc:"the server's name: 1 to 64 letters, digits, '_', '.' or '-'; not \"local\""`
+	ExpiresMinutes int    `json:"expires_minutes,omitempty" doc:"how long the token works: 5 to 1440 minutes, 60 by default"`
+	Reenroll       bool   `json:"reenroll,omitempty" doc:"issue a token for a server that is already enrolled: whoever uses it replaces that server's certificate"`
+}
+
+// Validate implements actions.Validator.
+func (in AddIn) Validate() error {
+	if !ValidName(in.Name) {
+		return ErrBadName
+	}
+	if in.ExpiresMinutes != 0 && (in.ExpiresMinutes < 5 || in.ExpiresMinutes > 1440) {
+		return ErrBadTTL
+	}
+	return nil
+}
+
+// AddOut is the output of servers.add.
+type AddOut struct {
+	Name          string `json:"name"`
+	Token         string `json:"token" doc:"the one-time enrollment token, shown once; it is never stored or shown again"`
+	ExpiresAt     string `json:"expires_at"`
+	CAFingerprint string `json:"ca_fingerprint"`
+	Command       string `json:"command" doc:"what to run on the new server (as the user the agent runs as); it reads the token from a file, never the command line"`
+	Reenroll      bool   `json:"reenroll"`
+}
+
+// NameIn names a server.
+type NameIn struct {
+	Name string `json:"name"`
+}
+
+// Validate implements actions.Validator.
+func (in NameIn) Validate() error {
+	if !ValidName(in.Name) {
+		return ErrBadName
+	}
+	return nil
+}
+
+// RevokeOut is the output of servers.revoke.
+type RevokeOut struct {
+	Name         string `json:"name"`
+	Disconnected bool   `json:"disconnected" doc:"a live session was closed"`
+}
+
+// Register adds the servers actions.
+func Register(r *actions.Registry, d Deps) {
+	actions.Register(r, actions.Def[actions.None, ListOut]{
+		Name: "servers.list", Summary: "Servers enrolled (or being enrolled) as remote agents, with their certificate expiry and whether they are connected.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) {
+			rows, err := d.Registry.List(ctx)
+			if err != nil {
+				return ListOut{}, err
+			}
+			live := map[string]Session{}
+			if d.Sessions != nil {
+				for _, s := range d.Sessions() {
+					live[key(s.Name)] = s
+				}
+			}
+			out := ListOut{Servers: make([]ServerOut, 0, len(rows)), Enabled: d.CAFingerprint != ""}
+			for _, s := range rows {
+				o := ServerOut{Name: s.Name, State: s.State, TokenExpiresAt: s.TokenExpiresAt, CertNotAfter: s.CertNotAfter,
+					EnrolledAt: s.EnrolledAt, EnrolledFrom: s.EnrolledFrom, CreatedAt: s.CreatedAt}
+				// Connected only with the current certificate: a session on a revoked or
+				// replaced one is about to be closed and must not look healthy.
+				if l, ok := live[key(s.Name)]; ok && s.State == StateEnrolled && l.Serial != "" && l.Serial == s.CertSerial {
+					o.Connected, o.ConnectedSince, o.AgentVersion = true, stamp(l.Since), l.AgentVersion
+				}
+				out.Servers = append(out.Servers, o)
+			}
+			return out, nil
+		},
+	})
+	actions.Register(r, actions.Def[AddIn, AddOut]{
+		Name: "servers.add", Summary: "Add a server: issue a one-time enrollment token (shown once) and the command to run on it. With reenroll, issue one for an enrolled server.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in AddIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in AddIn) (AddOut, error) {
+			if d.CAFingerprint == "" {
+				return AddOut{}, actions.Unavailable("remote servers are off: start ServerDock with --agent-listen and --agent-san first")
+			}
+			a, err := d.Registry.Add(ctx, in.Name, time.Duration(in.ExpiresMinutes)*time.Minute, in.Reenroll)
+			switch {
+			case errors.Is(err, ErrEnrolled):
+				return AddOut{}, actions.Conflict("%s is enrolled: set reenroll to issue a token that replaces its certificate", in.Name)
+			case err != nil:
+				return AddOut{}, err
+			}
+			// A shared-token session under this name loses it now (open item #3).
+			if !a.Reenroll && d.Disconnect != nil {
+				d.Disconnect(a.Name)
+			}
+			return AddOut{Name: a.Name, Token: a.Token, ExpiresAt: stamp(a.ExpiresAt), CAFingerprint: d.CAFingerprint,
+				Command: EnrollCommand(d.ServerURL, d.CAFingerprint, a.Token, a.Reenroll), Reenroll: a.Reenroll}, nil
+		},
+	})
+	actions.Register(r, actions.Def[NameIn, RevokeOut]{
+		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
+		Target: func(in NameIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (RevokeOut, error) {
+			name, err := d.Registry.Revoke(ctx, in.Name)
+			if errors.Is(err, ErrNotFound) {
+				return RevokeOut{}, actions.NotFound("no server named %q", in.Name)
+			}
+			if err != nil {
+				return RevokeOut{}, err
+			}
+			out := RevokeOut{Name: name}
+			if d.Disconnect != nil {
+				out.Disconnected = d.Disconnect(name)
+			}
+			return out, nil
+		},
+	})
+}
+
+func key(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 32
+		}
+	}
+	return string(b)
+}
+
+// EnrollCommand is the shell text to run on the new server. The token goes into a
+// 0600 file through a here-document (never into argv, so not into ps or the
+// shell history of the command line), and the file is removed afterwards.
+func EnrollCommand(serverURL, fingerprint, token string, force bool) string {
+	if serverURL == "" {
+		serverURL = "wss://HUB_ADDRESS:7443/agent/connect"
+	}
+	f := ""
+	if force {
+		f = " --force"
+	}
+	return "umask 077\n" +
+		"cat > /tmp/serverdock-enroll-token <<'EOF'\n" + token + "\nEOF\n" +
+		"serverdock agent enroll --server '" + serverURL + "' --ca-fingerprint '" + fingerprint + "' --enroll-token-file /tmp/serverdock-enroll-token" + f + "\n" +
+		"rm -f /tmp/serverdock-enroll-token\n"
+}

@@ -26,6 +26,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
 var agentIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
@@ -74,6 +75,10 @@ type Hub struct {
 	failLogs *limits.Keyed // one auth-failure log line per IP per minute
 	// protoLogs: one protocol-violation line per op name per minute.
 	protoLogs *limits.Keyed
+
+	// reg and ca enable enrolled servers (WithRegistry); nil keeps Phase 1 behaviour.
+	reg Registry
+	ca  *pki.Manager
 
 	mu       sync.Mutex
 	seq      uint64
@@ -152,6 +157,11 @@ type Session struct {
 	agentVer  string
 	helloDone chan struct{} // closed when the handshake has finished (either way)
 	helloOnce sync.Once
+
+	// cred is the certificate a session authenticated with (zero for the shared token
+	// and the local agent); recheck, when set, asks the registry again before every op.
+	cred    credential
+	recheck func(context.Context) error
 }
 
 // Info describes a session for the debug listing.
@@ -159,6 +169,10 @@ type Info struct {
 	ID    string    `json:"id"`
 	Seq   uint64    `json:"seq"`
 	Since time.Time `json:"since"`
+	// Serial is the certificate serial of an enrolled server's session ("" for the
+	// shared token), so a list can show "connected" only for the current certificate.
+	Serial       string `json:"serial,omitempty"`
+	AgentVersion string `json:"agent_version,omitempty"`
 }
 
 func (h *Hub) authorized(r *http.Request) bool {
@@ -178,18 +192,20 @@ func (h *Hub) authorized(r *http.Request) bool {
 func (h *Hub) reserve(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.slots[id] == 0 && len(h.slots) >= h.maxSessions {
+	k := key(id)
+	if h.slots[k] == 0 && len(h.slots) >= h.maxSessions {
 		return false
 	}
-	h.slots[id]++
+	h.slots[k]++
 	return true
 }
 
 func (h *Hub) release(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.slots[id]--; h.slots[id] <= 0 {
-		delete(h.slots, id)
+	k := key(id)
+	if h.slots[k]--; h.slots[k] <= 0 {
+		delete(h.slots, k)
 	}
 }
 
@@ -205,28 +221,48 @@ func (h *Hub) release(id string) {
 // (Concurrent handshakes per client IP are bounded one layer down, by the
 // listener's per-IP connection cap, so there is no separate handshake counter.)
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !h.hasToken {
-		http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
-		return
-	}
 	ip := limits.ClientIP(r) // direct TLS listener, no proxy mark: X-Forwarded-For is ignored
 	if blocked, retry := h.fails.Blocked(ip); blocked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(retry/time.Second)+1))
 		http.Error(w, "too many failed attempts", http.StatusTooManyRequests)
 		return
 	}
-	if !h.authorized(r) {
-		h.fails.Take(ip)
-		if h.failLogs.Take(ip) {
-			h.log.Warn("agent authentication failed", "client", ip)
+	var id string
+	var cred credential
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		// An enrolled server (plan 0028 D5): its name comes from the certificate, never
+		// from ?id=, and the registry must hold exactly this certificate. This path does
+		// not depend on the shared token.
+		ident, err := h.authCert(r.Context(), r.TLS.PeerCertificates)
+		if err != nil {
+			h.refuse(w, ip, http.StatusUnauthorized, err.Error())
+			return
 		}
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	id := r.URL.Query().Get("id")
-	if !agentIDRe.MatchString(id) || reservedID(id) {
-		http.Error(w, "bad agent id", http.StatusBadRequest)
-		return
+		id, cred = ident.Name, credential{serial: ident.Serial, sha: ident.SHA256}
+	} else {
+		if !h.hasToken {
+			if h.reg == nil {
+				http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
+			} else {
+				http.Error(w, "this hub accepts only enrolled servers (connect with the server's certificate)", http.StatusUnauthorized)
+			}
+			return
+		}
+		if !h.authorized(r) {
+			h.refuse(w, ip, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		id = r.URL.Query().Get("id")
+		if !agentIDRe.MatchString(id) || reservedID(id) {
+			http.Error(w, "bad agent id", http.StatusBadRequest)
+			return
+		}
+		// The shared token never speaks for a registered name, in any case or state
+		// (security open item #3).
+		if err := h.tokenNameFree(r.Context(), id); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 	}
 	if !h.reserve(id) {
 		w.Header().Set("Retry-After", "30")
@@ -242,7 +278,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sctx, cancel := context.WithCancel(h.ctx)
 	defer cancel()
 	nc := websocket.NetConn(sctx, c, websocket.MessageBinary)
-	if err := h.attach(sctx, id, ip, nc, agent.DefaultKeepAlive); err != nil {
+	if err := h.attachAs(sctx, id, ip, nc, agent.DefaultKeepAlive, cred); err != nil {
 		h.log.Warn("agent session ended", "agent", id, "err", err)
 	}
 }
@@ -256,6 +292,12 @@ func (h *Hub) Attach(ctx context.Context, id string, conn net.Conn, keepAlive ti
 // attach is Attach plus the peer's limiting key (an IP, never a token), used
 // only in log lines.
 func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keepAlive time.Duration) error {
+	return h.attachAs(ctx, id, remote, conn, keepAlive, credential{})
+}
+
+// attachAs is attach for a session with a known credential (a certificate, or the
+// shared token when cred is zero).
+func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, keepAlive time.Duration, cred credential) error {
 	ys, err := yamux.Client(agent.GuardPings(conn), agent.YamuxConfig(keepAlive))
 	if err != nil {
 		return fmt.Errorf("yamux client: %w", err)
@@ -263,21 +305,33 @@ func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keep
 	h.mu.Lock()
 	h.seq++
 	s := &Session{ID: id, Seq: h.seq, Since: time.Now(), ys: ys, sem: make(chan struct{}, streamCap(id)), remote: remote, specFor: h.specFor,
-		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{})}
+		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{}), cred: cred}
+	if id != LocalID && h.reg != nil {
+		s.recheck = func(ctx context.Context) error { return h.stillValid(ctx, s) }
+	}
 	if id == LocalID {
 		// The local agent is this binary: it is never at v0 and is not asked.
 		s.version.Store(agent.ProtocolVersion)
 		s.agentVer = agent.CleanText(h.localVersion, agent.MaxAgentVersion)
 		s.helloOnce.Do(func() { close(s.helloDone) })
 	}
-	old := h.sessions[id]
-	h.sessions[id] = s
+	old := h.sessions[key(id)]
+	h.sessions[key(id)] = s
 	h.mu.Unlock()
 	if old != nil {
 		h.log.Warn("agent session replaced by a new connection", "agent", id, "old_remote", old.remote, "new_remote", remote)
 		old.ys.Close()
 	}
-	h.log.Info("agent connected", "agent", id, "remote", remote)
+	// The registry is read again now that the session is visible: a revoke (or a
+	// servers add for a token session's name) that ran between the check in ServeHTTP
+	// and here found nothing to disconnect, so it is caught here instead.
+	if s.recheck != nil {
+		if err := s.recheck(ctx); err != nil {
+			h.log.Warn("agent session refused after connect", "agent", id, "reason", err.Error())
+			ys.Close()
+		}
+	}
+	h.log.Info("agent connected", "agent", id, "remote", remote, "enrolled", cred.serial != "")
 	// Agents never open streams to the hub, so the first one is a protocol
 	// violation: end the session (and log once). Merely closing the stream is
 	// not enough: yamux keeps an accepted-then-closed stream and its buffered
@@ -297,8 +351,8 @@ func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keep
 		ys.Close()
 		drain.Wait()
 		h.mu.Lock()
-		if h.sessions[id] == s {
-			delete(h.sessions, id)
+		if h.sessions[key(id)] == s {
+			delete(h.sessions, key(id))
 		}
 		h.mu.Unlock()
 		h.log.Info("agent disconnected", "agent", id)
@@ -314,7 +368,7 @@ func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keep
 func (h *Hub) Get(id string) (*Session, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s, ok := h.sessions[id]
+	s, ok := h.sessions[key(id)]
 	return s, ok
 }
 
@@ -324,7 +378,7 @@ func (h *Hub) List() []Info {
 	defer h.mu.Unlock()
 	out := make([]Info, 0, len(h.sessions))
 	for _, s := range h.sessions {
-		out = append(out, Info{ID: s.ID, Seq: s.Seq, Since: s.Since})
+		out = append(out, Info{ID: s.ID, Seq: s.Seq, Since: s.Since, Serial: s.cred.serial, AgentVersion: s.AgentVersion()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -454,6 +508,16 @@ func (s *Session) openStream(name string, useSlot bool) (*stream, error) {
 	}
 	if !spec.RemoteOK && s.ID != LocalID {
 		return nil, ErrLocalOnly
+	}
+	if s.recheck != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), recheckTimeout)
+		err := s.recheck(ctx)
+		cancel()
+		if err != nil {
+			s.log.Warn("agent session closed: its registration changed", "agent", s.ID, "reason", err.Error())
+			s.ys.Close()
+			return nil, ErrRevoked
+		}
 	}
 	if !useSlot {
 		ys, err := s.ys.OpenStream()

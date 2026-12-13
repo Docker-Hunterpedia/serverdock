@@ -41,6 +41,8 @@
 	// A passkey can replace the code, on the panel domain only (plan 0013).
 	let offerPasskey = $state(false);
 	onMount(() => {
+		// The code is what this page is for: put the caret in it, so typing (or the authenticator's autofill) works at once.
+		document.getElementById('code')?.focus();
 		if (passkeySupported())
 			setupStatus()
 				.then((st) => (offerPasskey = st.passkey_sign_in === true))
