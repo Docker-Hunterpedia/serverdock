@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/installscript"
 )
@@ -800,5 +802,132 @@ func TestStageCleanRemovesOnlyTheTwoNamesAndTheDirectory(t *testing.T) {
 		if err := exec.Command("sh", "-c", stageClean, "sh", p).Run(); err == nil {
 			t.Errorf("%s accepted", p)
 		}
+	}
+}
+
+// TestStageAAnswerIsTheOneMatchingLine (K2): the login shell may print a banner or a motd around
+// stage A's answer. The client takes the one line that is exactly the fixed directory pattern, so
+// the clean-up always names the right directory; two different matching lines, or none, give no
+// directory (and the client says a copy of the token may remain).
+func TestStageAAnswerIsTheOneMatchingLine(t *testing.T) {
+	const d1, d2 = "/tmp/serverdock-install.AbCdEfGh12", "/tmp/serverdock-install.ZzZzZzZz99"
+	for _, c := range []struct{ out, want string }{
+		{d1 + "\n", d1},
+		{"Welcome to host\nLast login: today\n" + d1 + "\nsee /tmp/serverdock-install.x for more\n", d1},
+		{"  " + d1 + "\r\n", d1}, // a CRLF terminal
+		{d1 + "\n" + d1 + "\n", d1},
+		{d1 + "\n" + d2 + "\n", ""},
+		{"no directory here\n", ""},
+		{"", ""},
+		{d1 + "/x\n", ""},
+	} {
+		if got := remoteDirFrom(c.out); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.out, got, c.want)
+		}
+	}
+	// End to end: a banner around the answer, and stage B and the clean-up use that directory.
+	r := newSIRig(t)
+	r.write("stageA.out", "Welcome\n"+d1+"\nmotd line\n")
+	r.write("stageB.rc", "0")
+	if code := r.run(); code != 0 {
+		t.Fatalf("%d %s", code, r.errb.String())
+	}
+	calls := r.sshCalls()
+	if len(calls) < 2 || !strings.Contains(strings.Join(calls[len(calls)-1], " "), d1) {
+		t.Errorf("stage B did not use the directory: %v", calls)
+	}
+	// With no matching line the client stops and says where a copy may remain.
+	r = newSIRig(t)
+	r.write("stageA.out", "Welcome\nmotd line\n")
+	if code := r.run(); code == 0 || !strings.Contains(r.errb.String(), "/tmp/serverdock-install.*") || len(r.sshCalls()) != 1 {
+		t.Errorf("%d %d calls %s", code, len(r.sshCalls()), r.errb.String())
+	}
+}
+
+// TestKnownHostsCommandRefusedWithHostKey: a KnownHostsCommand can add host keys of its own, so a
+// pinned --host-key cannot be trusted with it; "none" is not one. The refusal comes before the
+// scan and before anything is sent.
+func TestKnownHostsCommandRefusedWithHostKey(t *testing.T) {
+	r := newSIRig(t)
+	r.write("ssh-G.out", "hostname 203.0.113.7\nknownhostscommand /usr/local/bin/hostkeys %H\n")
+	r.write("keyscan.out", "203.0.113.7 ssh-ed25519 "+siHostKey+"\n")
+	if code := r.run("--host-key", siHostKey); code == 0 || !strings.Contains(r.errb.String(), "KnownHostsCommand") {
+		t.Fatalf("%d %s", code, r.errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(r.fake, "keyscan.argv")); err == nil {
+		t.Error("the scan ran after KnownHostsCommand was seen")
+	}
+	if len(r.sshCalls()) != 1 {
+		t.Errorf("more than the config query: %v", r.sshCalls())
+	}
+	// "none" is not a command.
+	r = newSIRig(t)
+	r.write("ssh-G.out", "knownhostscommand none\n")
+	r.write("keyscan.out", "203.0.113.7 ssh-ed25519 "+siHostKey+"\n")
+	r.write("stageA.out", stageADir)
+	r.write("stageB.rc", "0")
+	if code := r.run("--host-key", siHostKey); code != 0 {
+		t.Errorf("none: %d %s", code, r.errb.String())
+	}
+}
+
+// TestStageCleanOfAGoneDirectorySucceeds (V6): stage B removes the directory itself once it has
+// copied the files, so a clean-up that finds nothing there has nothing to do and succeeds; a
+// directory that is not the pattern is still refused.
+func TestStageCleanOfAGoneDirectorySucceeds(t *testing.T) {
+	gone := "/tmp/serverdock-install.GoneGone12"
+	os.RemoveAll(gone)
+	if out, err := exec.Command("sh", "-c", stageClean, "sh", gone).CombinedOutput(); err != nil {
+		t.Errorf("a gone directory: %v %s", err, out)
+	}
+	d := stageDir(t, []byte("x"))
+	if out, err := exec.Command("sh", "-c", stageClean, "sh", d).CombinedOutput(); err != nil {
+		t.Errorf("a present directory: %v %s", err, out)
+	}
+	if _, err := os.Stat(d); err == nil {
+		t.Error("the directory is still there")
+	}
+	if err := exec.Command("sh", "-c", stageClean, "sh", "/tmp/serverdock-install.x").Run(); err == nil {
+		t.Error("a name that is not the pattern was accepted")
+	}
+}
+
+// TestStageBHangupRemovesItsRootCopy (K6): a dropped SSH connection sends SIGHUP to stage B. Without
+// the HUP trap the shell dies without running its EXIT trap and the root-owned copy of the token and
+// the installer stay in /tmp; with it they are removed.
+func TestStageBHangupRemovesItsRootCopy(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "record")
+	script := []byte("#!/bin/sh\necho \"$0\" >" + record + "\nexec sleep 30\n")
+	d := stageDir(t, script)
+	cmd := exec.Command("sh", "-c", stageB, "sh", d, installscript.SHA256(script))
+	cmd.Env = append(os.Environ(), fmt.Sprintf("SUDO_UID=%d", os.Geteuid()))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var copyPath string
+	for i := 0; i < 200 && copyPath == ""; i++ {
+		if b, _ := os.ReadFile(record); len(b) > 0 {
+			copyPath = strings.TrimSpace(string(b))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if copyPath == "" {
+		cmd.Process.Kill()
+		t.Fatal("the installer never ran")
+	}
+	root := filepath.Dir(copyPath)
+	t.Cleanup(func() { os.RemoveAll(root) })
+	if _, err := os.Stat(filepath.Join(root, "token")); err != nil {
+		t.Fatalf("the root copy of the token is not there while stage B runs: %v", err)
+	}
+	// What ssh does when the connection drops: SIGHUP to the whole process group.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
+	err := cmd.Wait()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 129 {
+		t.Errorf("exit: %v (want 129)", err)
+	}
+	if _, err := os.Stat(root); err == nil {
+		t.Errorf("the root copy %s was left after a hangup", root)
 	}
 }
