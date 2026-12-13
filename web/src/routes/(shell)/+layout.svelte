@@ -30,6 +30,36 @@
 	} catch {
 		/* blocked storage: expanded */
 	}
+	// The rail only exists from 900 px up; below it the drawer always shows full labels, whatever is stored.
+	const DESKTOP = '(min-width: 56.25rem)';
+	let wide = $state(matchMedia(DESKTOP).matches);
+	const compact = $derived(rail && wide);
+
+	// A visible name for a rail icon on hover and keyboard focus (WCAG 1.4.13): one tooltip, fixed so the sidebar's own
+	// scrolling cannot clip it. It stays while the pointer is on it, and Escape dismisses it. The name is already the
+	// link's accessible name, so the tooltip is hidden from the accessibility tree.
+	let tip: { text: string } | undefined = $state();
+	let tipEl: HTMLElement | undefined = $state();
+	let tipTimer: ReturnType<typeof setTimeout> | undefined;
+	function showTip(e: Event) {
+		clearTimeout(tipTimer);
+		if (!compact) return;
+		const el = (e.target as Element | null)?.closest<HTMLElement>('[data-tip]');
+		if (!el) return;
+		const r = el.getBoundingClientRect();
+		tip = { text: el.dataset.tip ?? '' };
+		// CSSOM setProperty (not a style attribute), which the CSP allows.
+		void tick().then(() => {
+			if (!tipEl) return;
+			tipEl.style.setProperty('left', `${r.right + 8}px`);
+			tipEl.style.setProperty('top', `${r.top + r.height / 2}px`);
+		});
+	}
+	function hideTip(now = false) {
+		clearTimeout(tipTimer);
+		if (now) tip = undefined;
+		else tipTimer = setTimeout(() => (tip = undefined), 120);
+	}
 	function toggleRail() {
 		rail = !rail;
 		try {
@@ -75,6 +105,7 @@
 		// Escape belongs to an open dialog first.
 		if (e.target instanceof Element && e.target.closest('dialog')) return;
 		if (document.querySelector('dialog[open]')) return;
+		if (e.key === 'Escape' && tip) hideTip(true);
 		if (e.key === 'Escape' && menuOpen) {
 			e.preventDefault();
 			void closeMenu(true);
@@ -128,7 +159,9 @@
 		// Going to the desktop layout closes the menu, so it is not open when the viewport shrinks again.
 		const mq = matchMedia('(min-width: 56.25rem)');
 		const onChange = () => {
+			wide = mq.matches;
 			if (mq.matches) menuOpen = false;
+			else tip = undefined;
 			apply();
 		};
 		mq.addEventListener('change', onChange);
@@ -170,36 +203,41 @@
 	</header>
 
 	<div id="main-nav" class="side" class:open={menuOpen} bind:this={navEl}>
-	<nav aria-label="Main">
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions (delegation only: shows the rail's tooltip for the focused or hovered control) -->
+	<nav aria-label="Main" onpointerover={showTip} onpointerout={() => hideTip()} onfocusin={showTip} onfocusout={() => hideTip(true)}>
 		<div class="side-top">
 			<span class="brand side-brand"><Logo /><span class="label">ServerDock</span></span>
-			<button type="button" class="rail-toggle" aria-expanded={!rail} aria-controls="main-nav" title={rail ? 'Expand sidebar' : 'Collapse sidebar'} onclick={toggleRail}>
-				<Icon name={rail ? 'expand' : 'collapse'} /><span class="sr">{rail ? 'Expand sidebar' : 'Collapse sidebar'}</span>
+			<button type="button" class="rail-toggle" aria-expanded={!rail} title={rail ? undefined : 'Collapse sidebar'} data-tip={compact ? 'Expand sidebar' : undefined} onclick={toggleRail}>
+				<Icon name={rail ? 'expand' : 'collapse'} /><span class="sr">Sidebar</span>
 			</button>
 			<button type="button" class="drawer-close" onclick={() => closeMenu(true)}><Icon name="close" /> Close navigation</button>
 		</div>
 		<ul class="top-item">
-			<li><a href="/" aria-current={onOverview ? 'page' : undefined} title={rail ? 'Overview' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" /><span class="label">Overview</span></a></li>
+			<li><a href="/" aria-current={onOverview ? 'page' : undefined} data-tip={compact ? 'Overview' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" /><span class="label">Overview</span></a></li>
 		</ul>
 		<p class="group" id="g-apps"><span class="label">Apps</span></p>
 		<ul aria-labelledby="g-apps">
-			<li><a href="/services" aria-current={onServices ? 'page' : undefined} title={rail ? 'Services' : undefined} onclick={() => closeMenu(false)}><Icon name="services" /><span class="label">Services</span></a></li>
-			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} title={rail ? 'Databases' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" /><span class="label">Databases</span></a></li>
+			<li><a href="/services" aria-current={onServices ? 'page' : undefined} data-tip={compact ? 'Services' : undefined} onclick={() => closeMenu(false)}><Icon name="services" /><span class="label">Services</span></a></li>
+			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} data-tip={compact ? 'Databases' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" /><span class="label">Databases</span></a></li>
 		</ul>
 		<p class="group" id="g-infra"><span class="label">Infrastructure</span></p>
 		<ul aria-labelledby="g-infra">
-			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} title={rail ? 'Docker' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" /><span class="label">Docker</span></a></li>
-			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} title={rail ? 'ShieldDock' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" /><span class="label">ShieldDock</span></a></li>
-			<li><a href="/settings/servers" aria-current={onServers ? 'page' : undefined} title={rail ? 'Servers' : undefined} onclick={() => closeMenu(false)}><Icon name="servers" /><span class="label">Servers</span></a></li>
+			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} data-tip={compact ? 'Docker' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" /><span class="label">Docker</span></a></li>
+			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} data-tip={compact ? 'ShieldDock' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" /><span class="label">ShieldDock</span></a></li>
+			<li><a href="/settings/servers" aria-current={onServers ? 'page' : undefined} data-tip={compact ? 'Servers' : undefined} onclick={() => closeMenu(false)}><Icon name="servers" /><span class="label">Servers</span></a></li>
 		</ul>
 		<ul class="bottom" aria-label="Account and settings">
-			<li><a href="/settings" aria-current={onSettings ? 'page' : undefined} title={rail ? 'Settings' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" /><span class="label">Settings</span></a></li>
-			<li><button type="button" class="signout" title={rail ? 'Sign out' : undefined} onclick={signOut}><Icon name="signout" /><span class="label">Sign out</span></button></li>
+			<li><a href="/settings" aria-current={onSettings ? 'page' : undefined} data-tip={compact ? 'Settings' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" /><span class="label">Settings</span></a></li>
+			<li><button type="button" class="signout" data-tip={compact ? 'Sign out' : undefined} onclick={signOut}><Icon name="signout" /><span class="label">Sign out</span></button></li>
 		</ul>
-		<div class="foot"><ThemeSwitch compact={rail} /></div>
+		<div class="foot"><ThemeSwitch compact={compact} /></div>
 	</nav>
 		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
 	</div>
+	{#if tip}
+		<!-- svelte-ignore a11y_no_static_element_interactions (keeps the tooltip open while the pointer is on it) -->
+		<div class="tip" aria-hidden="true" bind:this={tipEl} onpointerenter={() => clearTimeout(tipTimer)} onpointerleave={() => hideTip()}>{tip.text}</div>
+	{/if}
 
 	<main id="main" tabindex="-1" bind:this={mainEl}>
 		{@render children()}
@@ -400,13 +438,45 @@
 			padding: 0;
 			background: var(--line);
 		}
-		.rail .status {
-			display: none;
+		/* ServerDock's figures stay, compact: RAM and CPU as short lines, the rest only for screen readers (the version is
+		   in the tooltip of the block). */
+		.rail .status :global(.self) {
+			padding: 0.5rem 0 0;
+			text-align: center;
+		}
+		.rail .status :global(.who),
+		.rail .status :global(.version) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+		.rail .status :global(.figures) {
+			font-size: 0.6875rem;
+			overflow-wrap: anywhere;
+		}
+		.tip {
+			position: fixed;
+			z-index: 30;
+			transform: translateY(-50%);
+			padding: 0.375rem 0.625rem;
+			border: 1px solid var(--text);
+			border-radius: 0.5rem;
+			background: var(--surface);
+			color: var(--text);
+			font-size: 0.875rem;
+			font-weight: 600;
+			white-space: nowrap;
 		}
 	}
 
 	/* Forced colours: the current item gets an outline (the background is dropped), and focus keeps its own ring. */
 	@media (forced-colors: active) {
+		.tip {
+			border-color: CanvasText;
+		}
 		nav a[aria-current='page'] {
 			outline: 2px solid CanvasText;
 			outline-offset: -2px;

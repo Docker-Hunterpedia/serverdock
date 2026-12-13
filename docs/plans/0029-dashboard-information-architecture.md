@@ -47,12 +47,17 @@ account creation (it cannot be undone). The "No services yet" card gains links t
 
 ## Sidebar behaviour
 
-- Desktop: a button at the top ("Collapse sidebar" / "Expand sidebar", `aria-expanded`, `aria-controls="main-nav"`) folds
-  the 14.5 rem sidebar to a 4.75 rem icon rail. Labels stay in the DOM (visually hidden, plus a `title` tooltip), group
-  headings become hairlines, ServerDock's figures fold away (they return when expanded). Focus stays on the button. The
-  choice is kept in `localStorage['sd-sidebar']` (`collapsed`; expanded removes the key), in try/catch.
+- Desktop: a button at the top folds the 14.5 rem sidebar to a 4.75 rem icon rail. Its accessible name is fixed
+  ("Sidebar"); `aria-expanded` carries the state, and only the icon and tooltip text change ("Collapse sidebar" /
+  "Expand sidebar"). Labels stay in the DOM (visually hidden); group headings become hairlines. ServerDock's figures stay
+  in compact form (RAM and CPU as short lines, the version in the block's tooltip and kept for screen readers). Focus stays
+  on the button. The choice is kept in `localStorage['sd-sidebar']` (`collapsed`; expanded removes the key), in try/catch.
+- Rail tooltips: hovering or focusing an icon shows its name in one fixed tooltip (WCAG 1.4.13): it stays while the pointer
+  is on it, Escape dismisses it, and it is hidden from the accessibility tree (the name is already the control's name). The
+  compact theme icons use the same tooltip.
 - Phone: the drawer is unchanged (Menu opens it, Escape closes and returns focus to Menu) and gains a visible "Close
-  navigation" button, 44 px, that also returns focus to Menu. The rail never applies below 900 px.
+  navigation" button, 44 px, that also returns focus to Menu. The rail, and the compact theme control, apply only from
+  900 px up, whatever is stored.
 
 ## Theme control
 

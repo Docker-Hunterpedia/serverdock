@@ -8,6 +8,7 @@
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Dialog from '../../../../lib/Dialog.svelte';
 	import Field from '../../../../lib/Field.svelte';
+	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { copyText } from '../../../../lib/copy';
@@ -143,6 +144,20 @@
 		}
 	}
 
+	/** Escape or a click outside while the command is shown: it would be lost, so say how to close. */
+	async function refused() {
+		dlgStatus = '';
+		await tick();
+		dlgStatus = 'The command is shown only once. Copy it, then choose “I have copied it”.';
+	}
+	/** A disabled action (remote servers are off): say why instead of doing nothing. */
+	async function off() {
+		alert = null;
+		status = '';
+		await tick();
+		status = 'Remote servers are turned off on this server: start it with --agent-listen first.';
+	}
+
 	async function copyCommand() {
 		dlgStatus = added && (await copyText(added.command)) ? 'Command copied.' : 'Could not copy. Select the command and copy it yourself.';
 	}
@@ -185,20 +200,20 @@
 <ConfirmDialog bind:this={confirmDialog} />
 
 {#if loadError}
-	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the servers. {loadError}</p>
+	<Alerts error={`Status unknown: could not load the servers. ${loadError}`} />
 	<p><button type="button" onclick={() => load(true)}>Try again</button></p>
 {:else if servers === undefined}
-	<p class="note">Loading the servers…</p>
+	<Alerts status="Loading the servers…" />
 {:else}
 	{#if !enabled}
 		<section class="panel" aria-labelledby="off-title" data-testid="servers-off">
 			<h2 id="off-title">Remote servers are turned off</h2>
-			<p>This server does not accept other servers yet. Start ServerDock with <code>--agent-listen :7443</code> and <code>--agent-san</code> set to the name other servers use to reach it, then open port 7443 to them.</p>
+			<p id="off-why">This server does not accept other servers yet. Start ServerDock with <code>--agent-listen :7443</code> and <code>--agent-san</code> set to the name other servers use to reach it, then open port 7443 to them.</p>
 			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">How to add a server (opens GitHub)</a></p>
 		</section>
 	{/if}
 	<div class="toolbar">
-		<button type="button" class="primary" onclick={() => openAdd()} disabled={!enabled}>Add server…</button>
+		<button type="button" class="primary" onclick={() => (enabled ? openAdd() : off())} aria-disabled={enabled ? undefined : 'true'} aria-describedby={enabled ? undefined : 'off-why'}>Add server…</button>
 		<button type="button" onclick={() => load(true)}>Refresh</button>
 	</div>
 	{#if servers.length === 0}
@@ -212,53 +227,55 @@
 			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">Read the guide (opens GitHub)</a></p>
 		</section>
 	{:else}
-		<table data-testid="servers">
-			<caption>Servers</caption>
-			<thead>
-				<tr>
-					<th scope="col">Name</th>
-					<th scope="col">State</th>
-					<th scope="col">Certificate expires</th>
-					<th scope="col">Enrolled</th>
-					<th scope="col"><span class="sr">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each servers as s (s.name)}
-					{@const st = stateOf(s)}
-					<tr data-server={s.name}>
-						<th scope="row"><code>{s.name}</code></th>
-						<td data-label="State">
-							<span class="nowrap"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>
-							{#if s.state === 'pending' && s.token_expires_at}<span class="sub">Token works until {absolute(s.token_expires_at)}</span>{/if}
-							{#if s.connected && s.agent_version}<span class="sub">Agent {s.agent_version}{s.connected_since ? `, since ${absolute(s.connected_since)}` : ''}</span>{/if}
-						</td>
-						<td data-label="Certificate expires">{s.cert_not_after ? absolute(s.cert_not_after) : 'None'}</td>
-						<td data-label="Enrolled">{s.enrolled_at ? `${absolute(s.enrolled_at)}${s.enrolled_from ? ` from ${s.enrolled_from}` : ''}` : 'Not yet'}</td>
-						<td class="nolabel">
+		<div data-testid="servers">
+			<ResponsiveTable
+				caption="Servers"
+				columns={[
+					{ key: 'name', label: 'Name' },
+					{ key: 'state', label: 'State' },
+					{ key: 'cert', label: 'Certificate expires' },
+					{ key: 'enrolled', label: 'Enrolled' },
+					{ key: 'action', label: 'Actions' }
+				]}
+				rows={servers}
+				rowKey={(s) => s.name}
+				rowLabel={(s) => s.name}
+				empty="No servers yet."
+			>
+				{#snippet cell(s, key)}
+					{#if key === 'name'}<code data-server={s.name}>{s.name}</code>
+					{:else if key === 'state'}
+						{@const st = stateOf(s)}
+						<span class="nowrap"><span aria-hidden="true">{st.symbol}</span> {st.word}</span>
+						{#if s.state === 'pending' && s.token_expires_at}<span class="sub">Token works until {absolute(s.token_expires_at)}</span>{/if}
+						{#if s.connected && s.agent_version}<span class="sub">Agent {s.agent_version}{s.connected_since ? `, since ${absolute(s.connected_since)}` : ''}</span>{/if}
+					{:else if key === 'cert'}{s.cert_not_after ? absolute(s.cert_not_after) : 'None'}
+					{:else if key === 'enrolled'}{s.enrolled_at ? `${absolute(s.enrolled_at)}${s.enrolled_from ? ` from ${s.enrolled_from}` : ''}` : 'Not yet'}
+					{:else}
+						<span class="acts">
 							{#if s.state === 'enrolled'}
-								<button type="button" onclick={() => openAdd(s.name, true)} disabled={!enabled}>Re-enroll<span class="sr"> {s.name}</span></button>
+								<button type="button" class="row-action" onclick={() => (enabled ? openAdd(s.name, true) : off())} aria-disabled={enabled ? undefined : 'true'}>Re-enroll<span class="sr"> {s.name}</span></button>
 							{:else}
-								<button type="button" onclick={() => openAdd(s.name, false)} disabled={!enabled}>New token<span class="sr"> for {s.name}</span></button>
+								<button type="button" class="row-action" onclick={() => (enabled ? openAdd(s.name, false) : off())} aria-disabled={enabled ? undefined : 'true'}>New token<span class="sr"> for {s.name}</span></button>
 							{/if}
 							{#if s.state !== 'revoked'}
-								<button type="button" onclick={() => revoke(s)}>Revoke<span class="sr"> {s.name}</span></button>
+								<button type="button" class="row-action" onclick={() => revoke(s)}>Revoke<span class="sr"> {s.name}</span></button>
 							{/if}
-						</td>
-					</tr>
-				{/each}
-			</tbody>
-		</table>
+						</span>
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		</div>
 	{/if}
 {/if}
 
-<Dialog bind:this={dlg} title={added ? `Enroll ${added.name}` : 'Add server'} onclose={wipe}>
+<Dialog bind:this={dlg} title={added ? `Enroll ${added.name}` : 'Add server'} dismissable={!added} onrefuse={refused} onclose={wipe}>
 	<Alerts error={dlgError} links={dlgLinks} status={dlgStatus} bind:this={dlgAlerts} />
 	{#if added}
 		<div role="group" aria-labelledby="enroll-heading">
 			<h3 id="enroll-heading" tabindex="-1">Run this on {added.name}</h3>
 			<p>It is shown only once. The token works once, until {absolute(added.expires_at)}.{added.reenroll ? ' Using it replaces the server’s current certificate.' : ''}</p>
-			<pre class="cmd" aria-label="Command to run on {added.name}"><code>{added.command}</code></pre>
+			<pre class="cmd"><code>{added.command}</code></pre>
 			<p><button type="button" onclick={copyCommand}>Copy command</button></p>
 			<p class="hint">Then start <code>serverdock agent</code> with the same <code>--server</code> and <code>--ca-fingerprint</code>. Hub CA: <code class="fp">{added.ca_fingerprint}</code></p>
 		</div>
@@ -320,7 +337,8 @@
 	.cmd {
 		margin: 0 0 0.75rem;
 		padding: 0.75rem;
-		overflow-x: auto;
+		white-space: pre-wrap; /* wrapped, never a scroll region: readable at 320 px and by keyboard */
+		overflow-wrap: anywhere;
 		background: var(--surface-soft);
 		border: 1px solid var(--line);
 		border-radius: 0.5625rem;
@@ -359,68 +377,9 @@
 		height: 1.25rem;
 		margin: 0;
 	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		margin: 0 0 1rem;
-	}
-	caption {
-		text-align: left;
-		font-weight: 700;
-		padding: 0.5rem 0;
-	}
-	th,
-	td {
-		text-align: left;
-		vertical-align: top;
-		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--line);
-		overflow-wrap: anywhere;
-	}
-	td.nolabel {
-		white-space: nowrap;
-	}
-	td.nolabel button + button {
-		margin-left: 0.5rem;
-	}
-	@media (max-width: 63.99rem) {
-		table,
-		tbody,
-		tr,
-		th,
-		td,
-		caption {
-			display: block;
-		}
-		thead {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
-		}
-		tr {
-			border: 1px solid var(--line);
-			border-radius: 0.75rem;
-			padding: 0.75rem 1rem;
-			background: var(--surface);
-			margin: 0 0 0.75rem;
-		}
-		th,
-		td {
-			border: 0;
-			padding: 0.25rem 0;
-		}
-		td::before {
-			content: attr(data-label);
-			display: block;
-			color: var(--muted);
-		}
-		td.nolabel::before {
-			display: none;
-		}
-		td.nolabel {
-			white-space: normal;
-		}
+	.acts {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
 	}
 </style>

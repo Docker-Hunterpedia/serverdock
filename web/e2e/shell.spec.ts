@@ -86,25 +86,41 @@ test.describe('shell states', () => {
 	test('desktop: the sidebar folds to an icon rail, the choice is remembered, links keep their names', async ({ page }) => {
 		test.skip(isPhone(page), 'wide layouts only');
 		await openOverview(page);
-		const toggle = page.getByRole('button', { name: 'Collapse sidebar' });
+		const toggle = page.getByRole('button', { name: 'Sidebar', exact: true });
 		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-		await expect(toggle).toHaveAttribute('aria-controls', 'main-nav');
 		const wide = (await page.locator('#main-nav').boundingBox())!.width;
 		await toggle.focus();
 		await page.keyboard.press('Enter');
-		const expand = page.getByRole('button', { name: 'Expand sidebar' });
-		await expect(expand).toHaveAttribute('aria-expanded', 'false');
+		const expand = page.getByRole('button', { name: 'Sidebar', exact: true });
+		await expect(expand).toHaveAttribute('aria-expanded', 'false'); // one fixed name; the state is aria-expanded
 		await expect(expand).toBeFocused();
 		expect((await page.locator('#main-nav').boundingBox())!.width).toBeLessThan(wide / 2);
 		expect(await page.evaluate(() => localStorage.getItem('sd-sidebar'))).toBe('collapsed');
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' })).toBeVisible();
 		expect((await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' }).boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		await expect(footer(page)).toContainText('MB RAM'); // ServerDock's figures stay, compact
+		const services = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' });
+		await services.focus();
+		await expect(page.locator('.tip')).toHaveText('Services'); // a visible name on focus
+		await page.keyboard.press('Escape');
+		await expect(page.locator('.tip')).toHaveCount(0);
+		await services.hover();
+		await expect(page.locator('.tip')).toHaveText('Services');
 		await expectNoAxeViolations(page, 'collapsed sidebar');
 		await page.reload();
-		await expect(page.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false');
-		await page.getByRole('button', { name: 'Expand sidebar' }).click();
-		await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toHaveAttribute('aria-expanded', 'false');
+		await page.getByRole('button', { name: 'Sidebar', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toBeFocused();
 		expect(await page.evaluate(() => localStorage.getItem('sd-sidebar'))).toBeNull();
+	});
+
+	test('a stored collapsed sidebar does not shrink the phone drawer', async ({ page }) => {
+		test.skip(!isPhone(page), 'phone layouts only');
+		await page.addInitScript(() => localStorage.setItem('sd-sidebar', 'collapsed'));
+		await openOverview(page);
+		await page.getByRole('banner').getByRole('button', { name: 'Menu' }).click();
+		await expect(page.getByRole('group', { name: 'Theme' }).getByText('Light', { exact: true })).toBeVisible();
+		await expect(page.getByRole('navigation', { name: 'Main' }).getByText('Services', { exact: true })).toBeVisible();
 	});
 
 	test('the phone drawer has a Close button that returns focus to Menu', async ({ page }) => {
@@ -112,7 +128,7 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		const menu = page.getByRole('banner').getByRole('button', { name: 'Menu' });
 		await menu.click();
-		await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeHidden();
+		await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toBeHidden();
 		await page.getByRole('button', { name: 'Close navigation' }).click();
 		await expect(menu).toHaveAttribute('aria-expanded', 'false');
 		await expect(menu).toBeFocused();
@@ -274,7 +290,7 @@ test.describe('keyboard, focus and targets', () => {
 			await expect(page.getByRole('button', { name: 'Menu' })).toHaveAttribute('aria-expanded', 'true');
 			await tab(page);
 			await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
-		} else await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeFocused();
+		} else await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Overview' })).toBeFocused();
 		await tab(page);
@@ -638,7 +654,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await tab(page);
 		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
 		await tab(page);
-		await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeFocused();
+		await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toBeFocused();
 		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'Settings']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();

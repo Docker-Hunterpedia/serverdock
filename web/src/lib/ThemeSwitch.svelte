@@ -49,7 +49,7 @@
 	<legend class:sr={compact}>Theme</legend>
 	<div class="seg">
 		{#each choices as c (c.value)}
-			<label class:on={choice === c.value} title={compact ? c.label : undefined}
+			<label class:on={choice === c.value} data-tip={compact ? c.label : undefined}
 				><input type="radio" name="theme" value={c.value} checked={choice === c.value} onchange={() => pick(c.value)} /><Icon name={c.icon} /><span class:sr={compact}>{c.label}</span></label
 			>
 		{/each}

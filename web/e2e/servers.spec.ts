@@ -22,7 +22,12 @@ test.describe('Settings > Servers', () => {
 		await page.goto(`${server.baseURL}/settings/servers`);
 		await expect(page.getByRole('heading', { name: 'Servers', level: 1 })).toBeVisible();
 		await expect(page.getByTestId('servers-off')).toContainText('--agent-listen');
-		await expect(page.getByRole('button', { name: 'Add server…' })).toBeDisabled();
+		const add = page.getByRole('button', { name: 'Add server…' });
+		await expect(add).toHaveAttribute('aria-disabled', 'true');
+		await expect(add).toHaveAccessibleDescription(/does not accept other servers/);
+		await add.click();
+		await expect(page.getByRole('status').filter({ hasText: 'Remote servers are turned off' })).toBeVisible();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Servers, off');
 	});
 
@@ -39,8 +44,8 @@ test.describe('Settings > Servers', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/servers`);
 		const table = page.getByTestId('servers');
-		await expect(table.locator('tr[data-server="web-2"]')).toContainText('Connected');
-		await expect(table.locator('tr[data-server="db-1"]')).toContainText('Waiting to enroll');
+		await expect(table).toContainText('Connected');
+		await expect(table).toContainText('Waiting to enroll');
 		await expectNoAxeViolations(page, 'Servers, list');
 
 		await page.getByRole('button', { name: 'Add server…' }).click();
@@ -54,6 +59,10 @@ test.describe('Settings > Servers', () => {
 		await expect(shown.getByRole('heading', { name: 'Run this on cache-1' })).toBeFocused();
 		await expect(shown.locator('pre')).toContainText('serverdock agent enroll');
 		await expectNoAxeViolations(page, 'Servers, token shown');
+		// Escape does not throw the one-time command away; it says how to close.
+		await page.keyboard.press('Escape');
+		await expect(shown).toBeVisible();
+		await expect(shown.getByRole('status')).toContainText('shown only once');
 		await shown.getByRole('button', { name: 'I have copied it' }).click();
 		await expect(page.getByText('sde_AAAA')).toHaveCount(0);
 	});

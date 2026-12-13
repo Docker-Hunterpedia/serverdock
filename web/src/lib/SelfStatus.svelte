@@ -14,7 +14,7 @@
 	});
 </script>
 
-<div class="self" data-testid="self-status">
+<div class="self" data-testid="self-status" title={status.state === 'ok' ? `ServerDock ${status.version}` : undefined}>
 	<p class="who">ServerDock itself</p>
 	{#if status.state === 'ok'}
 		<p class="figures">
