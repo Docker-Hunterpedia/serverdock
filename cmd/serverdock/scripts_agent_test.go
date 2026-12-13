@@ -97,8 +97,14 @@ func addAgentRelease(t *testing.T, rel *testRelease) {
 const agentArgs = "--agent --server wss://hub.example:7443/agent/connect --ca-fingerprint " + agentFP +
 	" --enroll-token-file /tmp/serverdock-root.AbCdEfGh12/token --cleanup /tmp/serverdock-root.AbCdEfGh12"
 
+// agentToken is a token of the enrollment shape that each step writes where agentArgs names it
+// (install.sh copies it into its root stage and removes the original at the hand-over, W4).
+const agentToken = "sde_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+
 func agentStep(name, base, extra string) string {
-	return "mkdir -p /out; echo 'STEP " + name + "' >>/out/stub.log\nrun " + name + " sh /in/install.sh --base-url " + shq(base) + " " + agentArgs + " " + extra + "\nls -d /var/lib/.serverdock-install.* >/out/" + name + ".stages 2>/dev/null\n"
+	return "mkdir -p /out /tmp/serverdock-root.AbCdEfGh12; (umask 077; echo " + agentToken + " >/tmp/serverdock-root.AbCdEfGh12/token)\n" +
+		"echo 'STEP " + name + "' >>/out/stub.log\nrun " + name + " sh /in/install.sh --base-url " + shq(base) + " " + agentArgs + " " + extra + "\nls -d /var/lib/.serverdock-install.* >/out/" + name + ".stages 2>/dev/null\n" +
+		"[ -e /tmp/serverdock-root.AbCdEfGh12/token ] && echo kept >/out/" + name + ".token\n"
 }
 
 func TestScriptAgentWorkerVerifiesThenHandsOver(t *testing.T) {
@@ -120,7 +126,7 @@ func TestScriptAgentWorkerVerifiesThenHandsOver(t *testing.T) {
 		if strings.Count(log, "AGENTARGV install ") != 2 || !strings.Contains(log, " --check") {
 			t.Errorf("want a check and an install:\n%s", log)
 		}
-		for _, want := range []string{"--server wss://hub.example:7443/agent/connect", "--ca-fingerprint " + agentFP, "--enroll-token-file /tmp/serverdock-root.AbCdEfGh12/token",
+		for _, want := range []string{"--server wss://hub.example:7443/agent/connect", "--ca-fingerprint " + agentFP, "--enroll-token-file /var/lib/.serverdock-install.",
 			"--cleanup /tmp/serverdock-root.AbCdEfGh12", "EUID 0"} {
 			if !strings.Contains(log, want) {
 				t.Errorf("the hand-over lacks %q:\n%s", want, log)
@@ -137,6 +143,13 @@ func TestScriptAgentWorkerVerifiesThenHandsOver(t *testing.T) {
 		// The staging directory is the verified installer's to remove: it is gone once the stub ran.
 		if st := strings.TrimSpace(r.file("worker.stages")); st != "" {
 			t.Errorf("a staging directory was left: %s", st)
+		}
+		// The installer reads root's copy in the stage (W4); the original goes at the hand-over.
+		if strings.Contains(log, "--enroll-token-file /tmp/") {
+			t.Errorf("the original token file was handed over instead of the stage copy:\n%s", log)
+		}
+		if r.file("worker.token") != "" {
+			t.Error("the original token file was left after the hand-over")
 		}
 	})
 }
