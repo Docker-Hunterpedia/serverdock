@@ -35,7 +35,7 @@ serverdock agent enroll --server 'wss://hub.example.com:7443/agent/connect' --ca
 rm -f "$T"
 ```
 
-The token goes through a new private file (`mktemp`), never the command line (which other users can see). Enrollment writes `DATA/identity/agent.key` and `agent.crt` (the folder is 0700).
+The token goes through a new private file (`mktemp`), never the command line (which other users can see). Pasted into an interactive shell, the token is kept in the shell's history; it works once and expires, but if enrollment fails before using it, clear it (`history -c` in bash) or revoke the server. Enrollment writes `DATA/identity/agent.key` and `agent.crt` (the folder is 0700).
 
 Then start the agent; the name comes from the certificate:
 

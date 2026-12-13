@@ -94,7 +94,7 @@ func (r *cborReader) next(depth int) (any, error) {
 		if arg > maxCBORItems {
 			return nil, errCBOR
 		}
-		out := make([]any, 0, arg)
+		out := make([]any, 0, min(arg, uint64(len(r.b)-r.pos))) // each item is at least one byte
 		for i := uint64(0); i < arg; i++ {
 			v, err := r.next(depth + 1)
 			if err != nil {
@@ -107,7 +107,7 @@ func (r *cborReader) next(depth int) (any, error) {
 		if arg > maxCBORItems {
 			return nil, errCBOR
 		}
-		out := make(map[any]any, arg)
+		out := make(map[any]any, min(arg, uint64(len(r.b)-r.pos)/2)) // each entry is at least two bytes
 		for i := uint64(0); i < arg; i++ {
 			k, err := r.next(depth + 1)
 			if err != nil {

@@ -187,6 +187,16 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 	}
 	h := hashToken(token)
 	now := r.now()
+	// A wrong token is answered from the read pool: only a token that names a row
+	// takes the database's single write lock (the compare-and-update below still
+	// makes it single use).
+	var one int
+	if err := r.DB.R.QueryRowContext(ctx, `SELECT 1 FROM servers WHERE enroll_hash = ?`, h).Scan(&one); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Enrolled{}, ErrBadToken
+		}
+		return Enrolled{}, err
+	}
 	var out Enrolled
 	err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var name, exp string

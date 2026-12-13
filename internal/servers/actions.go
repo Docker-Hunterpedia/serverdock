@@ -187,8 +187,10 @@ func key(s string) string {
 }
 
 // EnrollCommand is the shell text to run on the new server. The token goes into a
-// 0600 file through a here-document (never into argv, so not into ps or the
-// shell history of the command line), and the file is removed afterwards.
+// new 0600 file (mktemp) through a here-document, never into argv (so not into ps),
+// and the file is removed afterwards. Typed into an interactive shell, the
+// here-document is kept in the shell's history like any other input: the token
+// works once and expires, and the guide says to clear it if enrollment fails.
 func EnrollCommand(serverURL, fingerprint, token string, force bool) string {
 	if serverURL == "" {
 		serverURL = "wss://HUB_ADDRESS:7443/agent/connect"
