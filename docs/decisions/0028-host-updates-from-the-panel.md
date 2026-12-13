@@ -61,6 +61,8 @@
 
 **Consequences.**
 
+- **Liveness.** The runner holds an OFD write lock on `/run/serverdock-host-update-run.alive` (0644) while it runs. The service only asks (`F_OFD_GETLK`), so a local user cannot block a run with it. No lock while the status says `running` means the runner died, and the panel says interrupted.
+
 - **Idle cost: none.** Path units are inotify watches held by PID 1. ServerDock adds no goroutine, timer or poll. The service reads the files only when someone opens Settings › Updates or a run is in progress.
 - **The attack surface grows** by six static root units and one root subcommand. A compromised service can make root run:
   - a package-list refresh, at most once per 5 minutes across `check` and `upgrade`;

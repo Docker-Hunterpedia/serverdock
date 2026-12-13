@@ -86,7 +86,7 @@
 {#if !m}
 	{#if !view.error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => view.load()}>Try again</button></div>{/if}
 {:else}
-	<Card id="updates" title="Updates">
+	<Card id="updates" title="ServerDock updates">
 		{#snippet actions()}
 			<button type="button" onclick={() => view.load(true)}>Refresh</button>
 		{/snippet}

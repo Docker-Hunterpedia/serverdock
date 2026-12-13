@@ -155,6 +155,8 @@ gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the 
 
 **Checklist line: a security fix to `host-update run` or to the root wrapper raises the manifest floor** (`build/FLOOR`), so installs refuse the older build (plan 0030, ADR 0028).
 
+**Checklist line: measure the release binary** (linux/amd64 `-tags spa`, `gzip -9`, in the pinned release container) and check it is at most **23 MB gzip** ([ADR 0029](docs/decisions/0029-raise-binary-ceiling-23mb.md)). Nothing in CI checks it yet.
+
 ### 5. The preflight, before publishing
 
 Run **release-preflight** (Actions, "Run workflow", with the tag). It downloads the draft's assets, serves them on loopback and, on fresh amd64 and arm64 runners, runs two legs: the draft's own `install.sh --base-url` (fresh), and the newest published release installed with its own `install.sh` and then moved to the draft with `serverdock upgrade --version X.Y.Z --base-url ... --yes` (upgrade; with no earlier release it says "no earlier release: upgrade leg skipped" and passes). Each leg then checks that the service is active, is the draft's version, and holds TCP 80 and 443 and nothing else (no UDP). The upgrade leg starts from the newest published release by date, so when you preflight a fix on an older line after a newer release is out (0.1.2 after 0.2.0, say), that leg would be a downgrade and fails loudly; that is expected, not a bug. **Publishing depends on all four being green.** (Its job that reads the draft has `contents: write`, because GitHub shows draft releases only to people with push access; that job runs no code from the repository and writes nothing.)

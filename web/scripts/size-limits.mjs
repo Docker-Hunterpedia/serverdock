@@ -111,11 +111,13 @@ export const JS_TRACKS = {
 	serversPage: 4_900,
 	// Plan 0030 (server updates from the panel): the Settings > Updates "Server (Linux) updates" card (states, facts, package
 	// disclosure, the Install and Restart dialogs, the live log, the reconnect screen), the ShieldDock row link and the alert
-	// label: +3,763 B on a fresh build of the parent (328,317 B -> 332,080 B), rounded up to 3,800 B. The plan expected about
-	// +2 KB; the cut order it names (disclosure, Copy output, row link) saves only about 0.6 KB in all and the disclosure
-	// carries the "changed" review, so nothing was cut. A lazily loaded route, not first load. BUDGET and the first-load row are
-	// untouched. Needs the footprint review and the maintainer's written approval of the 1.8 KB over the plan.
-	hostUpdatesRun: 3_800
+	// label. +3,763 B on a fresh build of the parent (328,317 B -> 332,080 B) at the first implementation; the code review
+	// round (job-level outcomes, a stale-data notice, reconnect timeout, focus handling, announcements through one channel,
+	// the install's list hash and the accessibility fixes) brought it to +5,064 B (333,381 B), rounded up to 5,100 B. The plan
+	// expected about +2 KB; the cut order it names (disclosure, Copy output, row link) saves about 0.6 KB in all and the
+	// disclosure carries the "changed" review, so nothing was cut. A lazily loaded route, not first load. BUDGET and the
+	// first-load row are untouched. Needs the footprint review and the maintainer's written approval of the excess.
+	hostUpdatesRun: 5_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
