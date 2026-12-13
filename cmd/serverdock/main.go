@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"io"
 	"os"
 
@@ -13,6 +14,7 @@ import (
 var version = "dev"
 
 func main() {
+	proxy.RegisterCertCheck()
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 

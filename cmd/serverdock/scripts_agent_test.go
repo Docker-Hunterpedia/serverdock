@@ -123,8 +123,9 @@ func TestScriptAgentWorkerVerifiesThenHandsOver(t *testing.T) {
 				t.Errorf("the hand-over lacks %q:\n%s", want, log)
 			}
 		}
-		if strings.Contains(log, "release-base-url") {
-			t.Errorf("no --base-url was recorded for a default install of a mirror-free run:\n%s", log)
+		// The step names --base-url, so the verified installer is told to record it for the agent's upgrades.
+		if !strings.Contains(log, "--release-base-url "+srv.base()) {
+			t.Errorf("--base-url was not handed over as --release-base-url:\n%s", log)
 		}
 		// The staging directory is the verified installer's to remove: it is gone once the stub ran.
 		if st := strings.TrimSpace(r.file("worker.stages")); st != "" {
@@ -192,15 +193,29 @@ func TestScriptAgentDockerOnlyWithInstallDocker(t *testing.T) {
 		addAgentRelease(t, rel)
 		srv := newRelServer(t, rel)
 		r := srv.scenario("mkdir -p /stub; echo 10 >/stub/check-rc; echo 0 >/stub/check-rc-after-docker\n"+
-			agentStep("nodocker", srv.base(), "")+agentStep("withdocker", srv.base(), "--install-docker")).run(t, img)
+			agentStep("nodocker", srv.base(), "")+"cp /out/apt.log /out/apt.nodocker 2>/dev/null; rm -f /out/apt.log\n"+agentStep("withdocker", srv.base(), "--install-docker")).run(t, img)
 		if r.status("nodocker") == 0 || !strings.Contains(r.text("nodocker"), "Docker is not installed") {
 			t.Errorf("no --install-docker must stop:\n%s", r.text("nodocker"))
 		}
-		if strings.Contains(r.file("apt.log"), "docker-ce") && !strings.Contains(r.text("withdocker"), "Installing Docker Engine") {
+		if strings.Contains(r.file("apt.nodocker"), "docker-ce") {
 			t.Error("docker was installed without --install-docker")
+		}
+		if !strings.Contains(r.file("apt.log"), "apt-get install -y docker-ce") {
+			t.Errorf("--install-docker ran no apt install:\n%s", r.file("apt.log"))
 		}
 		if r.status("withdocker") != 0 || !strings.Contains(r.text("withdocker"), "Installing Docker Engine") {
 			t.Errorf("--install-docker should install Docker (docker.asc comes from the main manifest) and then the agent:\n%s", r.text("withdocker"))
 		}
 	})
+}
+
+// K5: the options of the server install are refused with --agent, not dropped.
+func TestScriptAgentRefusesServerInstallOptions(t *testing.T) {
+	for _, opt := range [][]string{{"--reinstall"}, {"--allow-below-floor"}, {"--yes"}, {"--skip-check", "os"}, {"--downgrade-to", "0.0.1"}} {
+		args := append([]string{"--agent", "--server", "wss://hub.example:7443/agent/connect", "--ca-fingerprint", agentFP}, opt...)
+		out, err := runScript(t, args...)
+		if err == nil || !strings.Contains(out, "options of the server install, not of --agent") {
+			t.Errorf("%v: %v\n%s", opt, err, out)
+		}
+	}
 }

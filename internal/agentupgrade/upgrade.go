@@ -20,7 +20,7 @@ import (
 // MaxVersionLen bounds the version an `agent_upgrade` request names.
 const MaxVersionLen = 32
 
-var versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+var versionRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`) })
 
 // Refusal is an upgrade that was not started: its text is safe to show (it names no secret).
 type Refusal struct{ Msg string }
@@ -127,7 +127,7 @@ func (u *Upgrader) Upgrade(ctx context.Context, req Request) (Result, error) {
 	if err := u.Layout.Check(); err != nil {
 		return Result{}, refuse("%v", err)
 	}
-	if req.Version != "" && (len(req.Version) > MaxVersionLen || !versionRe.MatchString(req.Version)) {
+	if req.Version != "" && (len(req.Version) > MaxVersionLen || !versionRe().MatchString(req.Version)) {
 		return Result{}, refuse("the version must look like 0.1.0")
 	}
 	u.mu.Lock()

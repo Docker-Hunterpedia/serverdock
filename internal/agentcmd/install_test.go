@@ -408,8 +408,23 @@ func TestInstallPortsTakenWithProxyAndDockerMissing(t *testing.T) {
 	f2 := newFake(t)
 	f2.ports = map[int]string{80: "the program serverdock", 443: "the program serverdock"}
 	f2.active = true
+	if err := os.MkdirAll(filepath.Join(f2.Root, filepath.Dir(UnitFile)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f2.Root, UnitFile), []byte(UnitText(Shape{Edge: true}, 998)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if code := RunInstall(context.Background(), f2.Host, Shape{Edge: true}, f2.opts(t, true)); code != 0 {
 		t.Errorf("re-run with our own unit active: %d %s", code, f2.out.String())
+	}
+	// V11: an active WORKER unit does not own 80 and 443: turning it into an edge server finds them taken.
+	w := newFake(t)
+	w.ports = map[int]string{80: "the program serverdock-agent"}
+	w.active = true
+	os.MkdirAll(filepath.Join(w.Root, filepath.Dir(UnitFile)), 0o755)
+	os.WriteFile(filepath.Join(w.Root, UnitFile), []byte(UnitText(Shape{}, 998)), 0o644)
+	if code := RunInstall(context.Background(), w.Host, Shape{Edge: true}, w.opts(t, true)); code == 0 {
+		t.Error("a worker unit being replaced by an edge one skipped the port check")
 	}
 	// A worker never checks the ports.
 	f3 := newFake(t)
@@ -543,5 +558,48 @@ func TestInstallRemovesTheStageOnlyWhenItIsInstallShsDirectory(t *testing.T) {
 		if err := o.Validate(Shape{}); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// K3/K4: a path that is not a token file is never deleted, a token file that is loose is refused,
+// and a directory the installer needs must be a real one.
+func TestInstallDeletesOnlyAValidatedTokenFile(t *testing.T) {
+	f := newFake(t)
+	o := f.opts(t, false)
+	other := filepath.Join(f.Root, "tmp", "notes.txt")
+	if err := os.WriteFile(other, []byte("my notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.TokenFile = "/tmp/notes.txt"
+	RunInstall(context.Background(), f.Host, Shape{}, o)
+	if !f.has("/tmp/notes.txt") {
+		t.Error("a file that is not a token was deleted")
+	}
+	// A group-readable token file is refused (the same rule as every token file).
+	g := newFake(t)
+	o = g.opts(t, false)
+	if err := os.Chmod(filepath.Join(g.Root, o.TokenFile), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if code := RunInstall(context.Background(), g.Host, Shape{}, o); code == 0 || len(g.enrollEnv) != 0 {
+		t.Errorf("a loose token file: %d", code)
+	}
+}
+
+func TestInstallRefusesALinkedBinDir(t *testing.T) {
+	f := newFake(t)
+	o := f.opts(t, false)
+	elsewhere := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(f.Root, DataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(f.Root, BinDir)); err != nil {
+		t.Fatal(err)
+	}
+	if code := RunInstall(context.Background(), f.Host, Shape{}, o); code == 0 {
+		t.Error("a linked bin directory was used")
+	}
+	if ents, _ := os.ReadDir(elsewhere); len(ents) != 0 {
+		t.Error("files were written through the link")
 	}
 }

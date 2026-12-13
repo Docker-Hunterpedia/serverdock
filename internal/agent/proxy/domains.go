@@ -40,7 +40,10 @@ var (
 	ErrCertRefused = proxyspec.ErrCertRefused
 )
 
-func init() { proxyspec.SetPublicCertCheck(certmagic.SubjectQualifiesForPublicCert) }
+// RegisterCertCheck gives proxyspec.ValidName certmagic's rule for a name that can get a public
+// certificate. It is wiring, called by the program's main and by NewApplier (no init(): the agent
+// links this package and nothing may run at load). Until it is called ValidName fails closed.
+func RegisterCertCheck() { proxyspec.SetPublicCertCheck(certmagic.SubjectQualifiesForPublicCert) }
 
 // ValidName is the check every domain name sent to the proxy passes (proxyspec.ValidName).
 func ValidName(s string) error { return proxyspec.ValidName(s) }

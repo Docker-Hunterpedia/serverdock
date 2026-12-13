@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -76,11 +77,11 @@ type Host struct {
 var ErrNoDocker = errors.New("Docker is missing or older than 25")
 
 var (
-	stageRE   = regexp.MustCompile(`^/var/lib/\.serverdock-install\.[A-Za-z0-9]{6}$`)
-	cleanupRE = regexp.MustCompile(`^/tmp/serverdock-root\.[A-Za-z0-9]{10}$`)
-	groupRE   = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-	tokenFile = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,200}$`)
-	fpRE      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	stageRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^/var/lib/\.serverdock-install\.[A-Za-z0-9]{6}$`) })
+	cleanupRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^/tmp/serverdock-root\.[A-Za-z0-9]{10}$`) })
+	groupRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`) })
+	tokenFile = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,200}$`) })
+	fpRE      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`) })
 )
 
 func (h *Host) path(p string) string { return filepath.Join(h.Root, p) }
@@ -98,19 +99,19 @@ func (o *InstallOptions) Validate(shape Shape) error {
 	if strings.ContainsAny(o.Server, " \t\r\n\"'\\$%") {
 		return errors.New("--server holds a character that cannot go in the unit's environment file")
 	}
-	if o.CAFingerprint != "" && !fpRE.MatchString(o.CAFingerprint) {
+	if o.CAFingerprint != "" && !fpRE().MatchString(o.CAFingerprint) {
 		return errors.New("--ca-fingerprint must be sha256: and 64 lower-case hex digits")
 	}
-	if o.TokenFile != "" && !tokenFile.MatchString(o.TokenFile) {
+	if o.TokenFile != "" && !tokenFile().MatchString(o.TokenFile) {
 		return errors.New("--enroll-token-file must be an absolute path of plain characters")
 	}
-	if o.CleanupDir != "" && !cleanupRE.MatchString(o.CleanupDir) {
+	if o.CleanupDir != "" && !cleanupRE().MatchString(o.CleanupDir) {
 		return errors.New("--cleanup must be install.sh's /tmp/serverdock-root.XXXXXXXXXX directory")
 	}
-	if o.Stage != "" && !stageRE.MatchString(o.Stage) {
+	if o.Stage != "" && !stageRE().MatchString(o.Stage) {
 		return errors.New("--stage must be install.sh's /var/lib/.serverdock-install.XXXXXX directory")
 	}
-	if o.DockerGroup != "" && !groupRE.MatchString(o.DockerGroup) {
+	if o.DockerGroup != "" && !groupRE().MatchString(o.DockerGroup) {
 		return errors.New("--docker-group takes a group name")
 	}
 	if o.BaseURL != "" {
@@ -262,7 +263,7 @@ func (h *Host) check(ctx context.Context, shape Shape) int {
 			return 1
 		}
 	}
-	if shape.Edge && h.PortHolder != nil && !h.unitActive(ctx) {
+	if shape.Edge && h.PortHolder != nil && !(h.unitActive(ctx) && h.unitIsEdge()) {
 		for _, p := range []int{80, 443} {
 			if who := h.PortHolder(p); who != "" {
 				h.say("serverdock-agent install: port %d is already in use by %s; an edge server needs 80 and 443 for its sites. Stop that program or install without --proxy.", p, who)
@@ -271,6 +272,13 @@ func (h *Host) check(ctx context.Context, shape Shape) int {
 		}
 	}
 	return 0
+}
+
+// unitIsEdge reports whether the installed unit already runs the edge shape: only then is a busy
+// port 80 or 443 the agent's own. A worker being turned into an edge server has to find them free.
+func (h *Host) unitIsEdge() bool {
+	b, err := os.ReadFile(h.path(UnitFile))
+	return err == nil && strings.Contains(string(b), "ExecStart="+BinDir+"/"+Shape{Edge: true}.BinaryName()+" ")
 }
 
 func (h *Host) unitActive(ctx context.Context) bool {
@@ -319,6 +327,10 @@ func (h *Host) dirs(uid, gid int) error {
 		if err := os.MkdirAll(h.path(d.p), d.mode); err != nil {
 			return err
 		}
+		// A real directory, never a link someone else put there (the install runs as root).
+		if st, err := os.Lstat(h.path(d.p)); err != nil || !st.IsDir() {
+			return fmt.Errorf("%s is not a real directory", d.p)
+		}
 		if err := os.Chmod(h.path(d.p), d.mode); err != nil {
 			return err
 		}
@@ -360,10 +372,12 @@ func (h *Host) writeBytes(p string, content []byte, mode os.FileMode, uid, gid i
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	// Owner before the name appears: the file is never visible under its final name as root's.
+	if err := h.Chown(name, uid, gid); err != nil {
+		tmp.Close()
 		return err
 	}
-	if err := h.Chown(name, uid, gid); err != nil {
+	if err := tmp.Close(); err != nil {
 		return err
 	}
 	return os.Rename(name, full)
@@ -401,16 +415,13 @@ func (h *Host) placeBinary(shape Shape, uid, gid int, o InstallOptions) error {
 // deletes the file again whatever the result. The token is never an argument or an environment
 // variable, and the command's output (which holds none) is shown only on failure.
 func (h *Host) enroll(ctx context.Context, shape Shape, uid, gid int, o InstallOptions) int {
-	tok, err := os.ReadFile(h.path(o.TokenFile))
+	// The same reader as every other token file: a real file of ours, mode 600, the token's shape.
+	t, err := ReadTokenFile("--enroll-token-file", h.path(o.TokenFile), os.Geteuid(), ValidEnrollToken)
 	if err != nil {
-		h.say("serverdock-agent install: reading the token file: %v", errors.Unwrap(err))
-		return 1
-	}
-	tok = bytes.TrimSpace(tok)
-	if !ValidEnroll(string(tok)) {
-		h.say("serverdock-agent install: the token file does not hold an enrollment token")
+		h.say("serverdock-agent install: %v", err)
 		return 2
 	}
+	tok := []byte(t)
 	tmp := DataDir + "/.enroll-token"
 	if err := h.writeBytes(tmp, append(tok, '\n'), 0o600, uid, gid); err != nil {
 		h.say("serverdock-agent install: %v", err)
@@ -459,17 +470,20 @@ func (h *Host) waitConnected(ctx context.Context, since time.Time) bool {
 // cleanup removes the original token file and install.sh's staging directory (its two named
 // files, then the directory itself: never a recursive delete).
 func (h *Host) cleanup(o InstallOptions) {
-	if o.TokenFile != "" && tokenFile.MatchString(o.TokenFile) {
-		_ = os.Remove(h.path(o.TokenFile))
+	if o.TokenFile != "" && tokenFile().MatchString(o.TokenFile) {
+		// Only a file that is a token is deleted: a wrong path given by mistake is left alone.
+		if _, err := ReadTokenFile("--enroll-token-file", h.path(o.TokenFile), os.Geteuid(), ValidEnrollToken); err == nil {
+			_ = os.Remove(h.path(o.TokenFile))
+		}
 	}
-	if o.Stage != "" && stageRE.MatchString(o.Stage) {
+	if o.Stage != "" && stageRE().MatchString(o.Stage) {
 		// A real directory made by root (install.sh's mktemp, mode 0700): never a link, never another user's.
 		d := h.path(o.Stage)
 		if st, err := os.Lstat(d); err == nil && st.IsDir() && st.Mode().Perm() == 0o700 && h.ownedByRoot(st) {
 			_ = os.RemoveAll(d)
 		}
 	}
-	if o.CleanupDir != "" && cleanupRE.MatchString(o.CleanupDir) {
+	if o.CleanupDir != "" && cleanupRE().MatchString(o.CleanupDir) {
 		d := h.path(o.CleanupDir)
 		_ = os.Remove(filepath.Join(d, "token"))
 		_ = os.Remove(filepath.Join(d, "install.sh"))

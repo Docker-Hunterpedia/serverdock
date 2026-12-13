@@ -351,6 +351,9 @@ download_agent_and_verify() {
 # agent_main: install the agent of a server this hub manages (plan 0032 D3). Only downloads and verifies, then
 # hands over to the verified binary's own installer, which does everything else.
 agent_main() {
+	# These are options of the server install; the agent installer has no use for them, and silently
+	# dropping --allow-below-floor would leave the floor check on while the admin asked for it off.
+	[ -z "$MAIN_ONLY" ] || die "options of the server install, not of --agent:$MAIN_ONLY"
 	[ -n "$A_SERVER" ] && [ -n "$A_FP" ] || die "--agent needs --server and --ca-fingerprint"
 	USABLE=no
 	check_host
@@ -388,9 +391,10 @@ agent_main() {
 			MF=serverdock-release.txt
 			download_and_verify_manifest
 			[ "$ver" = "$agent_ver" ] || refuse "the agent manifest is for $agent_ver and the main manifest for $ver."
-			MF=serverdock-agent-release.txt
 		fi
+		# MF stays the main manifest here: install_docker reads docker.asc from it.
 		install_docker
+		MF=serverdock-agent-release.txt
 		rc=0
 		"$BIN" "$@" --check </dev/null || rc=$?
 	fi
@@ -410,26 +414,26 @@ usage() {
 
 main() {
 	VERSION=; INSTALL_DOCKER=0; REINSTALL=0; BELOW=0; BASE=$DEFAULT_BASE; SEEN_END=0; HELP=0
-	AGENT=0; BASE_GIVEN=0; A_PROXY=0; A_FORCE=0; A_SERVER=; A_FP=; A_TOKEN=; A_CLEANUP=; A_GROUP=
+	AGENT=0; MAIN_ONLY=; BASE_GIVEN=0; A_PROXY=0; A_FORCE=0; A_SERVER=; A_FP=; A_TOKEN=; A_CLEANUP=; A_GROUP=
 	n=$#
 	while [ "$n" -gt 0 ]; do
 		a=$1; shift; n=$((n - 1))
 		case $a in
 		--help | -h) HELP=1 ;;
-		--yes) set -- "$@" --yes ;;
+		--yes) MAIN_ONLY="$MAIN_ONLY $a"; set -- "$@" --yes ;;
 		--install-docker) INSTALL_DOCKER=1 ;;
 		--agent) AGENT=1 ;;
 		--proxy) A_PROXY=1 ;;
 		--force) A_FORCE=1 ;;
-		--reinstall) REINSTALL=1; set -- "$@" --reinstall ;;
-		--allow-below-floor) BELOW=1; set -- "$@" --allow-below-floor ;;
+		--reinstall) MAIN_ONLY="$MAIN_ONLY $a"; REINSTALL=1; set -- "$@" --reinstall ;;
+		--allow-below-floor) MAIN_ONLY="$MAIN_ONLY $a"; BELOW=1; set -- "$@" --allow-below-floor ;;
 		--version | --downgrade-to | --skip-check | --docker-group | --base-url | --server | --ca-fingerprint | --enroll-token-file | --cleanup)
 			[ "$n" -ge 1 ] || die "$a needs a value"
 			v=$1; shift; n=$((n - 1))
 			case $a in
 			--version) v=${v#v}; matches "$SEMVER" "$v" || die "--version must look like 0.1.0"; VERSION=$v ;;
-			--downgrade-to) v=${v#v}; matches "$SEMVER" "$v" || die "--downgrade-to must look like 0.1.0"; set -- "$@" "$a" "$v" ;;
-			--skip-check) matches '[a-z0-9][a-z0-9-]{0,31}' "$v" || die "--skip-check takes a check name such as os"; set -- "$@" "$a" "$v" ;;
+			--downgrade-to) MAIN_ONLY="$MAIN_ONLY $a"; v=${v#v}; matches "$SEMVER" "$v" || die "--downgrade-to must look like 0.1.0"; set -- "$@" "$a" "$v" ;;
+			--skip-check) MAIN_ONLY="$MAIN_ONLY $a"; matches '[a-z0-9][a-z0-9-]{0,31}' "$v" || die "--skip-check takes a check name such as os"; set -- "$@" "$a" "$v" ;;
 			--docker-group) matches '[a-z_][a-z0-9_-]{0,31}' "$v" || die "--docker-group takes a group name"; set -- "$@" "$a" "$v"; A_GROUP=$v ;;
 			--server) matches 'wss://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~-]+)*|ws://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*' "$v" || die "--server must be a wss:// URL"; A_SERVER=$v ;;
 			--ca-fingerprint) matches 'sha256:[0-9a-f]{64}' "$v" || die "--ca-fingerprint must be sha256: and 64 lower-case hex digits"; A_FP=$v ;;

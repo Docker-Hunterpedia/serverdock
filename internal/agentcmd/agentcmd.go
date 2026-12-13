@@ -20,6 +20,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -91,6 +92,9 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 		fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "with --proxy: the HTTPS listen address")
 	}
 	if err := fs.Parse(args); err != nil {
+		if a.StartEdge == nil && strings.Contains(err.Error(), "flag provided but not defined: -proxy") {
+			return c, errors.New("--proxy is not part of the worker agent: a server that serves domains runs the full serverdock binary as `serverdock agent --proxy`")
+		}
 		return c, err
 	}
 	if fs.NArg() != 0 {
@@ -376,11 +380,11 @@ func (a Agent) enrollMain(args []string, stderr io.Writer) int {
 
 // enrollTokenRE is the shape of an enrollment token (servers.ValidTokenFormat; a test keeps the
 // two the same). The agent side does not import the control plane.
-var enrollTokenRE = regexp.MustCompile(`^sde_[A-Za-z0-9_-]{43}$`)
+var enrollTokenRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sde_[A-Za-z0-9_-]{43}$`) })
 
 // ValidEnrollToken checks the shape of an enrollment token.
 func ValidEnrollToken(tok string) error {
-	if !enrollTokenRE.MatchString(tok) {
+	if !enrollTokenRE().MatchString(tok) {
 		return errors.New("this is not an enrollment token (sde_ followed by 43 characters)")
 	}
 	return nil

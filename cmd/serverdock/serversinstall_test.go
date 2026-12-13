@@ -179,7 +179,7 @@ func TestServersInstallArgvHasNoSecretAndFixedOptions(t *testing.T) {
 		t.Errorf("stage A's standard input is the token line, then the installer: %.60q", r.stdin(1))
 	}
 	fixed := []string{"StrictHostKeyChecking=yes", "UpdateHostKeys=no", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes",
-		"PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ConnectTimeout=15"}
+		"PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ConnectTimeout=15", "VerifyHostKeyDNS=no"}
 	for i, argv := range calls {
 		joined := strings.Join(argv, " ")
 		if strings.Contains(joined, siToken) {
@@ -712,7 +712,7 @@ func TestUploadStageReadDoesNotEatScript(t *testing.T) {
 // TestStageARemoteDirMustMatchFixedPattern: an answer that is not the fixed pattern stops the command
 // before stage B, and nothing is sent to rm for an answer that is not a pattern match.
 func TestStageARemoteDirMustMatchFixedPattern(t *testing.T) {
-	for _, bad := range []string{"/tmp/other\n", "/tmp/serverdock-install.short\n", "/tmp/serverdock-install.AbCdEfGh12/../x\n", "$(reboot)\n", "/tmp/serverdock-install.AbCdEfGh12; reboot\n", "\n", "/tmp/serverdock-install.AbCdEfGh12\nextra\n"} {
+	for _, bad := range []string{"/tmp/other\n", "/tmp/serverdock-install.short\n", "/tmp/serverdock-install.AbCdEfGh12/../x\n", "$(reboot)\n", "/tmp/serverdock-install.AbCdEfGh12; reboot\n", "\n", "/tmp/serverdock-install.AbCdEfGh12\n/tmp/serverdock-install.ZzZzZzZz99\n"} {
 		r := newSIRig(t)
 		r.write("stageA.out", bad)
 		if code := r.run(); code == 0 {
@@ -801,28 +801,4 @@ func TestStageCleanRemovesOnlyTheTwoNamesAndTheDirectory(t *testing.T) {
 			t.Errorf("%s accepted", p)
 		}
 	}
-}
-
-// Container-only checks. They need a real sshd, and fish and csh login shells; this build environment
-// has none of them, so they are skipped here and reported as not run.
-func TestStagesRunUnderNonPosixLoginShell(t *testing.T) {
-	if os.Getenv("SERVERDOCK_CONTAINER_TESTS") == "" {
-		t.Skip("needs SERVERDOCK_CONTAINER_TESTS and a host with sshd, fish and csh login shells")
-	}
-	for _, sh := range []string{"fish", "csh"} {
-		if _, err := exec.LookPath(sh); err != nil {
-			t.Skipf("%s is not installed", sh)
-		}
-	}
-	t.Skip("run by the container harness against a real sshd (plan 0032 step 5)")
-}
-
-func TestServersInstallAgainstRealSSHD(t *testing.T) {
-	if os.Getenv("SERVERDOCK_CONTAINER_TESTS") == "" {
-		t.Skip("needs SERVERDOCK_CONTAINER_TESTS and a real sshd")
-	}
-	if _, err := exec.LookPath("sshd"); err != nil {
-		t.Skip("sshd is not installed")
-	}
-	t.Skip("run by the container harness (plan 0032 step 5)")
 }

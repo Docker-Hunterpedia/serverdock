@@ -51,7 +51,7 @@ func NewHost(out io.Writer) (*Host, error) {
 			return uid, gid, nil
 		},
 		DockerSocketGroup: dockerSocketGroup,
-		Chown:             os.Chown,
+		Chown:             os.Lchown,
 		EnrollAs: func(ctx context.Context, uid, gid int, bin string, args []string) ([]byte, error) {
 			cmd := exec.CommandContext(ctx, bin, args...)
 			cmd.Env = []string{hostPATH, "LC_ALL=C"} // no SD_ENROLL_TOKEN and nothing else from this process
@@ -177,7 +177,7 @@ func (a Agent) Install(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, a.Prog+" install:", err)
 		return 1
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
 	return RunInstall(ctx, h, Shape{Edge: o.Proxy}, o)
 }

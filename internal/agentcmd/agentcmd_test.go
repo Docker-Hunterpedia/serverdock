@@ -183,3 +183,11 @@ func (l *lockedBuffer) String() string {
 	defer l.mu.Unlock()
 	return l.b.String()
 }
+
+// V13: the worker agent says where --proxy lives instead of "flag provided but not defined".
+func TestSlimAgentProxyFlagSaysWhereItLives(t *testing.T) {
+	var buf bytes.Buffer
+	if code := slim().Main([]string{"--proxy"}, &buf); code == 0 || !strings.Contains(buf.String(), "serverdock agent --proxy") {
+		t.Errorf("%d %s", code, buf.String())
+	}
+}

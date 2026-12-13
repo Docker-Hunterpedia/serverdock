@@ -77,6 +77,7 @@ type Applier struct {
 // NewApplier returns an Applier over base. base.Apps is ignored: routes come
 // from Apply only.
 func NewApplier(base Config) *Applier {
+	RegisterCertCheck()
 	base.Apps = nil
 	return &Applier{base: base, load: Load, stop: Stop, desired: Desired{TLS: base.TLS}}
 }

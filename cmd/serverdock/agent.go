@@ -16,6 +16,9 @@ func fullAgent() agentcmd.Agent {
 	return agentcmd.Agent{Prog: "serverdock agent", Version: version, Floor: floor, StartEdge: startEdgeProxy}
 }
 
+// The proxy applier is the certificate admin the ops look for on the edge (plan 0032 D1).
+var _ agentops.CertAdmin = (*proxy.Applier)(nil)
+
 func agentMain(args []string, stderr io.Writer) int { return fullAgent().Main(args, stderr) }
 
 // startEdgeProxy starts the embedded Caddy in edge mode for this server's own app domains

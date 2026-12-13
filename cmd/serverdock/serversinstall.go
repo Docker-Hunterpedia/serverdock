@@ -32,8 +32,9 @@ import (
 
 // stageA uploads (one connection): a private directory with a fixed template, the token line, then
 // the installer, read from standard input. `read -r` reads a pipe byte by byte, so it never eats the
-// script's first bytes. It answers the directory's path.
-const stageA = `umask 077 && d=$(mktemp -d /tmp/serverdock-install.XXXXXXXXXX) && IFS= read -r t && printf "%s\n" "$t" > "$d/token" && cat > "$d/install.sh" && printf "%s\n" "$d"`
+// script's first bytes. It prints the directory's path right after making it (K2), so the client
+// can clean up whatever happens next.
+const stageA = `umask 077 && d=$(mktemp -d /tmp/serverdock-install.XXXXXXXXXX) && printf "%s\n" "$d" && IFS= read -r t && printf "%s\n" "$t" > "$d/token" && cat > "$d/install.sh"`
 
 // stageB runs as root from a root-owned copy (one connection, -t). One && chain: every step must
 // succeed before the next. $1 is the directory stage A made, $2 the installer's SHA-256 (built in
@@ -54,7 +55,7 @@ const stageA = `umask 077 && d=$(mktemp -d /tmp/serverdock-install.XXXXXXXXXX) &
 const stageB = `umask 077 && d="$1" && s="$2" && shift 2 && printf "%s\n" "$d" | grep -Eqx "/tmp/serverdock-install[.][A-Za-z0-9]{10}" && ` +
 	`[ "$(stat -c %F "$d")" = directory ] && [ "$(stat -c %u:%a "$d")" = "${SUDO_UID:-0}:700" ] && ` +
 	`[ "$(stat -c %F "$d/token")" = "regular file" ] && [ "$(stat -c %F "$d/install.sh")" = "regular file" ] && ` +
-	`r=$(mktemp -d /tmp/serverdock-root.XXXXXXXXXX) && trap "rm -f $r/token $r/install.sh && rmdir $r" EXIT && ` +
+	`r=$(mktemp -d /tmp/serverdock-root.XXXXXXXXXX) && trap "rm -f $r/token $r/install.sh && rmdir $r" EXIT && trap "exit 129" HUP INT TERM && ` +
 	`cat < "$d/token" > "$r/token" && cat < "$d/install.sh" > "$r/install.sh" && ` +
 	`[ "$(wc -c < "$r/token")" = 48 ] && grep -Eqx "sde_[A-Za-z0-9_-]{43}" "$r/token" && ` +
 	`cd -P -- "$d" && [ "$(pwd -P)" = "$d" ] && rm -f token install.sh && cd / && rmdir "$d" && ` +
@@ -62,8 +63,9 @@ const stageB = `umask 077 && d="$1" && s="$2" && shift 2 && printf "%s\n" "$d" |
 	`sh "$r/install.sh" --agent "$@" --enroll-token-file "$r/token" --cleanup "$r"`
 
 // stageClean removes what stage A left after a failure: the two named files and the directory, for a
-// directory that matches the exact pattern.
-const stageClean = `printf "%s\n" "$1" | grep -Eqx "/tmp/serverdock-install[.][A-Za-z0-9]{10}" && rm -f "$1/token" "$1/install.sh" && rmdir "$1"`
+// directory that matches the exact pattern. A directory that is already gone is success (stage B
+// removes it itself once it has copied the files).
+const stageClean = `printf "%s\n" "$1" | grep -Eqx "/tmp/serverdock-install[.][A-Za-z0-9]{10}" && rm -f "$1/token" "$1/install.sh" && ( rmdir "$1" 2>/dev/null || [ -z "$(ls -d "$1" 2>/dev/null)" ] )`
 
 var (
 	sshUserRE   = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
@@ -246,6 +248,24 @@ func sshQuoteAll(ws []string) string {
 	return strings.Join(q, " ")
 }
 
+// remoteDirFrom returns the one line of a stage A answer that is exactly the fixed directory pattern
+// (the login shell may print banners or motd lines around it), or "" when there is none or the
+// matching lines differ.
+func remoteDirFrom(out string) string {
+	found := ""
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if !remoteDirRE.MatchString(line) {
+			continue
+		}
+		if found != "" && found != line {
+			return ""
+		}
+		found = line
+	}
+	return found
+}
+
 // remoteA, remoteB and remoteClean are the remote command strings: sh -c '<CONST>' and then the
 // validated words, each single-quoted.
 func remoteA() string { return "sh -c '" + stageA + "'" }
@@ -311,14 +331,16 @@ func runServersInstall(ctx context.Context, args []string, env sshEnv) int {
 	a.Stdout, a.Stderr = &out, stderr
 	if err := a.Run(); err != nil {
 		fmt.Fprintf(stderr, "serverdock servers install: stage A (the upload) failed: %v\nNothing was installed. The token is still unused.\n", err)
-		if d := strings.TrimSpace(out.String()); remoteDirRE.MatchString(d) {
+		if d := remoteDirFrom(out.String()); d != "" {
 			o.cleanRemote(ctx, env, opts, d)
+		} else {
+			fmt.Fprintln(stderr, "A copy of the token may remain on the server in /tmp/serverdock-install.*; remove that directory yourself.")
 		}
 		return 1
 	}
-	dir := strings.TrimSpace(out.String())
-	if !remoteDirRE.MatchString(dir) { // X0032-1: exactly the directory a fixed template makes
-		fmt.Fprintln(stderr, "serverdock servers install: stage A answered something that is not the upload directory; stopping. Nothing was installed. The token is still unused.")
+	dir := remoteDirFrom(out.String())
+	if dir == "" { // X0032-1: exactly the directory a fixed template makes
+		fmt.Fprintln(stderr, "serverdock servers install: stage A did not answer with the upload directory; stopping. Nothing was installed. The token is still unused, but a copy may remain on the server in /tmp/serverdock-install.*: remove that directory yourself.")
 		return 1
 	}
 
@@ -356,7 +378,7 @@ func (o *sshInstallOpts) hostKeyOptions(ctx context.Context, env sshEnv, tmp str
 	stderr := env.Stderr
 	opts := []string{"-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
 		"-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
-		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=15", "-p", strconv.Itoa(o.Port)}
+		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=15", "-o", "VerifyHostKeyDNS=no", "-p", strconv.Itoa(o.Port)}
 	port := strconv.Itoa(o.Port)
 	if o.HostKey == "" {
 		// The admin's known_hosts must already hold the host: ssh-keygen -F says so.
@@ -379,6 +401,10 @@ func (o *sshInstallOpts) hostKeyOptions(ctx context.Context, env sshEnv, tmp str
 	}
 	for _, line := range strings.Split(string(cfg), "\n") {
 		k, v, _ := strings.Cut(line, " ")
+		if strings.EqualFold(k, "knownhostscommand") && v != "" && !strings.EqualFold(v, "none") {
+			fmt.Fprintln(stderr, "serverdock servers install: your ssh configuration sets KnownHostsCommand, which can add host keys of its own; --host-key cannot be pinned with it. Remove it for this host or use the known_hosts mode.")
+			return nil, 1
+		}
 		if (strings.EqualFold(k, "proxyjump") || strings.EqualFold(k, "proxycommand")) && v != "" && !strings.EqualFold(v, "none") {
 			fmt.Fprintln(stderr, "serverdock servers install: --host-key cannot be checked through a jump host (ssh-keyscan does not follow it): add the host to known_hosts and leave --host-key out")
 			return nil, 1
@@ -424,8 +450,9 @@ func (o *sshInstallOpts) hostKeyOptions(ctx context.Context, env sshEnv, tmp str
 	return append(opts, "-o", "UserKnownHostsFile="+kh, "-o", "GlobalKnownHostsFile=/dev/null"), 0
 }
 
-// sshCmd builds one ssh command with the fixed options, which come after everything the admin's
-// own configuration says and so win over it. -t only for stage B (it needs a terminal for sudo);
+// sshCmd builds one ssh command with the fixed options. They are -o options on the command line,
+// and OpenSSH takes the first value it sees for an option with the command line first, so they win
+// over the admin's own configuration files. -t only for stage B (it needs a terminal for sudo);
 // -T for the others.
 func (o *sshInstallOpts) sshCmd(ctx context.Context, env sshEnv, opts []string, tty bool, remote string) *exec.Cmd {
 	args := append([]string{}, opts...)
