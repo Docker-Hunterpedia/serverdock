@@ -30,11 +30,7 @@ type topRig struct {
 
 func newTopRig(t *testing.T, withCollector bool) *topRig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openStore(t)
 	g := &topRig{t: t, st: st, root: t.TempDir(), now: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC), ids: map[string]int64{}, cid: map[string]string{}}
 	g.reg = actions.New(nopSink{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d := MetricsDeps{DB: st, Now: func() time.Time { return g.now }}
