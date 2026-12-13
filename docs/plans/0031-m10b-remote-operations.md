@@ -273,9 +273,9 @@ Bundles are created when a server's session first passes its re-check, and dropp
     - A replaced or dropped session's sync stops at once instead of running its remaining ops until each fails.
     - `TestSyncStopsWhenSessionCloses`.
   - **A global cap of 4 concurrent syncs (F8).** One buffered-channel semaphore in the hub, taken on the hello goroutine before the sync's first op, and released at its end.
-    - The wait for a slot ends with the session context. The 10-minute bound starts after the slot is taken.
+    - The wait for a slot ends with the session context. The 3-minute bound (Y-9; 10 minutes in Revision 2) starts after the slot is taken.
     - A waiting session counts as not synced, so the resolver's 60 s wait and `ErrServerSyncing` apply.
-  - The sync is bounded by a 10-minute context derived from that session context. It holds `inUse` while it runs. There is no job kind, no extra goroutine and no in-memory mutex. One `Session.syncing` flag (compare-and-swap) stops a second concurrent sync on the same session.
+  - The sync is bounded by a 3-minute context (`SyncBound`, Y-9) derived from that session context. It holds `inUse` while it runs. There is no job kind, no extra goroutine and no in-memory mutex. One `Session.syncing` flag (compare-and-swap) stops a second concurrent sync on the same session.
 - **Steps, in the order of the local resync** (`resync.go`: settle, routes, finish):
   1. `server_info`: record `info_json` and the offset. Record `instance_id` when it is NULL. When it differs, mark the session `instance_changed` (X0031-1):
      - **The sync stops after step 3's reads.** It changes no flags, and **step 4's route apply is skipped**: the hub must not send another machine the routes, upstream addresses or domains of the recorded one.
@@ -288,7 +288,7 @@ Bundles are created when a server's session first passes its re-check, and dropp
   5. **Finish:** remove uncommitted candidates (in a stop-first gap, before the old version starts), orphans (own instance, no row) and the old containers of finished deploys, and start live containers that are stopped.
   6. Plan 0033: renewal, if due, as the last step (under the gate).
   7. Mark the session synced (`Synced` records the `Seq`) and write `last_seen_at`.
-- **Check now:** `servers.sync` calls the same entry point in the request (bounded by the same 10 minutes). It answers 409 when the server is offline or a sync is running.
+- **Check now:** `servers.sync` calls the same entry point in the request (bounded by the same 3 minutes). It answers 409 when the server is offline or a sync is running.
 - **Disconnect:** `OnDetach` writes `last_seen_at` and queues one `server_offline_check` job (system kind, `run_after` now + 5 min, at most one queued per server, on the scheduler's existing timer). If the server is still disconnected when it runs, it raises `server_offline` (the M8 engine, deduplicated hourly); the next sync closes it. A flapping agent costs at most one queued row.
 
 **5. After each remote job** (deploy, restart, redeploy, rollback, delete):
