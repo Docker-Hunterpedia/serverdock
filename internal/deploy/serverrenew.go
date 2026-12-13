@@ -303,7 +303,7 @@ func (ss *ServerSync) RenewNow(ctx context.Context, name, actorKind, actorID str
 	if _, err := ss.RenewIfDue(rctx, s, RenewMode{ActorKind: actorKind, ActorID: actorID, Waive: true}); err != nil {
 		return servers.RenewOut{}, err
 	}
-	return servers.RenewOut{Name: row.Name, Renewed: true}, nil
+	return servers.RenewOut{Name: row.Name, Installed: true}, nil
 }
 
 // DailyServerCerts is the daily housekeeping run's part for the servers' certificates: it clears

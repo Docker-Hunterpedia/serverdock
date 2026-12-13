@@ -5697,9 +5697,9 @@ export interface components {
             name: string;
         };
         ServersRenewOutput: {
+            /** @description a new certificate was installed on the server and its session was closed; it starts using it the next time it connects, normally within seconds. False means nothing was installed */
+            installed: boolean;
             name: string;
-            /** @description the new certificate is installed on the server and its session was closed; it reconnects with the new certificate within seconds */
-            renewed: boolean;
         };
         ServersRevokeInput: {
             name: string;

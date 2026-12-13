@@ -8967,17 +8967,17 @@
       "ServersRenewOutput": {
         "additionalProperties": false,
         "properties": {
+          "installed": {
+            "description": "a new certificate was installed on the server and its session was closed; it starts using it the next time it connects, normally within seconds. False means nothing was installed",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
-          },
-          "renewed": {
-            "description": "the new certificate is installed on the server and its session was closed; it reconnects with the new certificate within seconds",
-            "type": "boolean"
           }
         },
         "required": [
           "name",
-          "renewed"
+          "installed"
         ],
         "type": "object"
       },

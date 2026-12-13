@@ -411,8 +411,8 @@ func (e *RenewRefusal) Error() string { return e.Msg }
 
 // RenewOut is the output of servers.renew.
 type RenewOut struct {
-	Name    string `json:"name"`
-	Renewed bool   `json:"renewed" doc:"the new certificate is installed on the server and its session was closed; it reconnects with the new certificate within seconds"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed" doc:"a new certificate was installed on the server and its session was closed; it starts using it the next time it connects, normally within seconds. False means nothing was installed"`
 }
 
 // UpgradeRefusal is an upgrade of a server's agent that was not started, with the reason for the

@@ -269,7 +269,7 @@ func TestServersRenewActionAndView(t *testing.T) {
 		if calls == 1 {
 			return RenewOut{}, &RenewRefusal{Msg: name + " connected 3 minutes ago: wait until it has been connected for 10 minutes"}
 		}
-		return RenewOut{Name: name, Renewed: true}, nil
+		return RenewOut{Name: name, Installed: true}, nil
 	}})
 	if _, err := e.run(actions.TokenActor("t", actions.ScopeWrite), "servers.renew", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("a write token: %v", err)
@@ -279,7 +279,7 @@ func TestServersRenewActionAndView(t *testing.T) {
 		t.Fatalf("refusal: %v", err)
 	}
 	out, err := e.run(e.fresh(), "servers.renew", `{"name":"WEB-1"}`)
-	if err != nil || !out.(RenewOut).Renewed || out.(RenewOut).Name != "web-1" {
+	if err != nil || !out.(RenewOut).Installed || out.(RenewOut).Name != "web-1" {
 		t.Fatalf("renew: %+v %v", out, err)
 	}
 	// The view: days left and no attention while the certificate is young; expired later.
