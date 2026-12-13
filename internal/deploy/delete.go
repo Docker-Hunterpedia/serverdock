@@ -113,6 +113,9 @@ type ServiceDeleteIn struct {
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
 	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	// Forget removes the service's rows of a REVOKED server without touching that server: its
+	// containers and volumes there are left as they are. Refused in any other state.
+	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
 }
 
 // Validate implements actions.Validator.
@@ -127,6 +130,13 @@ func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn
 		return DeleteOut{}, err
 	}
 	target := r.project + "/" + r.name
+	gerr := d.serverGate(ctx, r.id)
+	if in.Forget {
+		return d.forget(ctx, r, target, gerr)
+	}
+	if gerr != nil {
+		return DeleteOut{}, gerr
+	}
 	out, err := d.Jobs.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes})
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
@@ -193,7 +203,7 @@ func removeLogs(root string, service int64) error {
 }
 
 // runDelete is jobs.run_service_delete's Execute.
-func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (RunDeleteOut, error) {
+func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (RunDeleteOut, error) {
 	if r.cfg.Ops == nil || r.cfg.Tracker == nil || r.cfg.Routes == nil {
 		return RunDeleteOut{}, errors.New("deletes are not wired on this server")
 	}
@@ -205,7 +215,19 @@ func (r *Runner) runDelete(ctx context.Context, _ actions.Call, jobID int64) (Ru
 	if err := agent.DecodeArgs(j.Payload, &p); err != nil || p.Service < 1 || p.Target == "" {
 		return RunDeleteOut{}, errors.New("the job has no service")
 	}
+	if !r.bundled && r.cfg.Servers != nil {
+		if srv := r.serverOfService(ctx, p.Service); !srv.Local {
+			rr, release := r.pick(ctx, srv)
+			defer release()
+			out, err := rr.runDelete(rr.leaseCtx(ctx), c, jobID)
+			// The service's rows are gone after a delete: nothing is left to settle.
+			return out, err
+		}
+	}
 	out := RunDeleteOut{Service: p.Target}
+	if r.pickErr != nil {
+		return out, errors.New(agent.CleanText(r.pickErr.Error(), 240))
+	}
 	defer func() { r.saveDeleteResult(jobID, out.Volumes) }() // also on a failure: what was done to the volumes is told
 	// The project of a service never changes. The delete takes NO project lock while it
 	// works (a slow volume removal must not hold up the project's other services): the
@@ -596,4 +618,40 @@ func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteRe
 		_ = json.Unmarshal([]byte(res.String), &out.Volumes)
 	}
 	return out, nil
+}
+
+// forget removes a service on a revoked server from ServerDock: its rows, and its project when it
+// was the last service. Nothing is sent to the server. It is refused for any other state of the
+// server (and for a service on this server), and while a job of the service is queued or running.
+func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate error) (DeleteOut, error) {
+	if gate == nil || !errors.Is(gate, ErrServerRevoked) && !isRevokedConflict(gate) {
+		return DeleteOut{}, actions.Conflict("forget is only for a service on a revoked server")
+	}
+	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var busy int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deploys WHERE service_id = ? AND status IN ('queued', 'running')`, r.id).Scan(&busy); err != nil {
+			return err
+		}
+		if busy > 0 {
+			return actions.Conflict("%s has work queued or running; cancel it first", target)
+		}
+		var project int64
+		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, r.id).Scan(&project); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		return err
+	})
+	if err != nil {
+		return DeleteOut{}, err
+	}
+	return DeleteOut{Service: target, Status: "forgotten: the containers and volumes on the revoked server were not touched"}, nil
+}
+
+func isRevokedConflict(err error) bool {
+	var ue *actions.UserError
+	return errors.As(err, &ue) && ue.Code == "server_revoked"
 }

@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,6 +125,10 @@ type RunnerConfig struct {
 	// update is reported to, and a hook that queues the next one when an update ends.
 	AutoUpdate      *autoupdate.Hub
 	AfterAutoUpdate func(ctx context.Context)
+	// Servers gives a job on an enrolled server its bundle (plan 0031 D6 item 2): its ops
+	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
+	// runs on this server.
+	Servers JobServers
 }
 
 // HostFactsSource is the Docker host's facts: *Engine.
@@ -150,7 +155,14 @@ type Runner struct {
 	// drain and stop_old, so a test can record the exact order against the ops.
 	trace func(event string)
 
-	progMu   sync.Mutex
+	// bundled is true for the per-job copy of a Runner made for an enrolled server; pickErr is
+	// why that server could not be used (the job then ends failed before it touches anything).
+	bundled bool
+	pickErr error
+	server  Server
+	lease   *Lease // the bundle's lease: route applies made under the job's context use it
+
+	progMu   *sync.Mutex                     // a pointer: the per-job copy shares it with the original
 	progress map[int64]agentops.PullProgress // latest pull progress of each running deploy; bounded (maxProgress), removed when the deploy ends
 }
 
@@ -178,6 +190,71 @@ func (r *Runner) dropProgress(deploy int64) {
 	r.progMu.Lock()
 	delete(r.progress, deploy)
 	r.progMu.Unlock()
+}
+
+// pick returns the Runner a job on srv runs with: r itself for this server, else a copy whose
+// config is that server's bundle. The copy is taken BEFORE any lock (the resolver's wait comes
+// first in the lock order). release ends the lease. A server that cannot be used gives a copy
+// with pickErr set: the deploy ends failed with the reason before any op.
+func (r *Runner) pick(ctx context.Context, srv Server) (rr *Runner, release func()) {
+	if srv.Local || r.bundled || r.cfg.Servers == nil {
+		return r, func() {}
+	}
+	cp := *r
+	cp.bundled, cp.server = true, srv
+	b, err := r.cfg.Servers.ForJob(ctx, srv.Name)
+	if err != nil {
+		cp.pickErr = err
+		return &cp, func() {}
+	}
+	cp.lease = b.Lease
+	c := &cp.cfg
+	c.Ops, c.Alloc, c.Tracker, c.Routes, c.Net, c.AppNet = b.Ops, b.Alloc, b.Tracker, b.Routes, b.Net, b.AppNet
+	c.Instance, c.Projects, c.Host, c.OOM = b.Instance, b.Projects, b.Host, nil
+	if b.Registries != nil {
+		c.Registries = b.Registries
+	}
+	c.KeepLog, c.KeepLogNote = b.KeepLog, b.KeepNote
+	return &cp, b.Release
+}
+
+// leaseCtx makes ops calls of the job's route applier use the job's own lease.
+func (r *Runner) leaseCtx(ctx context.Context) context.Context {
+	if r.lease != nil {
+		return WithLease(ctx, r.lease)
+	}
+	return ctx
+}
+
+// serverOfJobDeploy is the server of the deploy a job runs (copied onto the deploy at queue time).
+func (r *Runner) serverOfJobDeploy(ctx context.Context, job int64) (Server, int64) {
+	var n sql.NullString
+	var service int64
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT server_name, service_id FROM deploys WHERE job_id = ?`, job).Scan(&n, &service); err != nil {
+		return LocalServer(), 0
+	}
+	return OfProject(n.String, n.Valid), service
+}
+
+// serverOfService is the server a service's project runs on (the project's never changes).
+func (r *Runner) serverOfService(ctx context.Context, service int64) Server {
+	var n sql.NullString
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&n); err != nil {
+		return LocalServer()
+	}
+	return OfProject(n.String, n.Valid)
+}
+
+// ServiceServer is the server of a service (this server when it has no row).
+func (r *Runner) ServiceServer(ctx context.Context, service int64) Server {
+	return r.serverOfService(ctx, service)
+}
+
+// afterJob is the per-service resync that ends a job on an enrolled server.
+func (r *Runner) afterJob(ctx context.Context, service int64) {
+	if r.bundled && !r.server.Local && r.cfg.Servers != nil {
+		r.cfg.Servers.AfterJob(ctx, r.server.Name, service)
+	}
 }
 
 // Progress is the latest pull progress of a running deploy (for deploys.get, step
@@ -226,7 +303,7 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	if cfg.DrainUnit == 0 {
 		cfg.DrainUnit = time.Second
 	}
-	r := &Runner{cfg: cfg, progress: map[int64]agentops.PullProgress{}}
+	r := &Runner{cfg: cfg, progMu: &sync.Mutex{}, progress: map[int64]agentops.PullProgress{}}
 	r.exec = r.runDeploy
 	return r
 }

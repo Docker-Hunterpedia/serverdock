@@ -675,7 +675,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The sync of an enrolled server runs on its session's hello goroutine (plan 0031 D6); the
 	// hooks are late-bound because the sync needs the runner's locks and the alert engine.
 	var serverSync atomic.Pointer[deploy.ServerSync]
+	// trialDone is closed when no update trial is pending (at once outside a trial): nothing acts
+	// on Docker or on an enrolled server until then. A sync waits for it before it takes a slot.
+	trialDone := make(chan struct{})
+	if !trial { // a trial closes it when it passes (below)
+		close(trialDone)
+	}
 	hubOpts = append(hubOpts, hub.WithHooks(hub.Hooks{
+		Ready: trialDone, // nothing acts on a server during an update trial
 		OnAttach: func(ctx context.Context, s *hub.Session) {
 			if ss := serverSync.Load(); ss != nil {
 				ss.OnAttach(ctx, s)
@@ -764,7 +771,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	},
 		OnDone: func(j jobs.Job) {
 			builds.engine.DeployDone(j) // a GitHub build's final commit status (non-blocking)
-			rec.ResyncService(deploy.ServiceOfJob(j))
+			if svc := deploy.ServiceOfJob(j); runner == nil || runner.ServiceServer(context.Background(), svc).Local {
+				rec.ResyncService(svc) // a remote service is settled by its own server's resync
+			}
 		}})
 	if err != nil {
 		return err
@@ -895,7 +904,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve,
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver,
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
@@ -979,12 +988,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
 		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
-	serverSync.Store(deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
-		ServiceSecrets: secrets.ForService, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
+	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
-		}, Log: log}))
+		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
@@ -993,7 +1003,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }})
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
@@ -1017,15 +1027,25 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
-	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, Sync: func(ctx context.Context, name string) error {
-		err := serverSync.Load().CheckNow(ctx, name)
+	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, Gate: func() error {
+		select {
+		case <-trialDone:
+			return nil
+		default:
+			return errors.New("an update trial is running; servers are not checked until it has passed")
+		}
+	}, Forget: func(name string) {
+		ss.Forget(name)
+		resolver.Forget(name)
+	}, Sync: func(ctx context.Context, name string) (servers.SyncResult, error) {
+		st, err := serverSync.Load().CheckNow(ctx, name)
 		switch {
 		case errors.Is(err, deploy.ErrServerOffline):
-			return servers.ErrSyncOffline
+			return servers.SyncResult{}, servers.ErrSyncOffline
 		case errors.Is(err, deploy.ErrSyncRunning):
-			return servers.ErrSyncRunning
+			return servers.SyncResult{}, servers.ErrSyncRunning
 		}
-		return err
+		return servers.SyncResult{Applied: st.Applied, Reason: st.Reason}, err
 	}, Sessions: func() []servers.Session {
 		var out []servers.Session
 		for _, i := range h.List() {
@@ -1119,10 +1139,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// trialDone gates everything that acts on Docker or runs jobs: the scheduler, the
 	// reconciler and the boot run start only after the trial passed (plan 0002 M7b
 	// step 4; plan 0010 D7). Outside a trial it is closed at once.
-	trialDone := make(chan struct{})
-	if !trial {
-		close(trialDone)
-	}
 	go func() {
 		defer close(schedDone)
 		select {

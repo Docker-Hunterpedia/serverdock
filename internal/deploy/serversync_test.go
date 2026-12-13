@@ -36,6 +36,7 @@ type fakeBox struct {
 	listBlock  chan struct{} // a container_list waits for it to be closed, when set
 	listing    atomic.Int32
 	applyCount int
+	failList   error // container_list answers this, when set
 }
 
 type fakeCtr struct {
@@ -80,6 +81,12 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 		},
 		agent.OpContainerList: func(ctx context.Context, _ json.RawMessage, _ *agent.Out) (any, error) {
 			b.note("list")
+			b.mu.Lock()
+			fl := b.failList
+			b.mu.Unlock()
+			if fl != nil {
+				return nil, &agent.OpError{Code: agent.CodeDocker, Msg: fl.Error()}
+			}
 			b.listing.Add(1)
 			defer b.listing.Add(-1)
 			b.mu.Lock()
@@ -414,7 +421,7 @@ func TestInstanceChangedSkipsRouteApplyAndAlerts(t *testing.T) {
 	g.box.mu.Lock()
 	g.box.log = nil
 	g.box.mu.Unlock()
-	if err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
+	if _, err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"proxy_apply", "network_ensure", "stop:", "remove:", "start:"} {
@@ -477,6 +484,18 @@ func TestOfflineAlertAfterFiveMinutesOnly(t *testing.T) {
 	if jobs.ServerOfflineDelay != 5*time.Minute {
 		t.Fatalf("delay %s", jobs.ServerOfflineDelay)
 	}
+	// Y-7: a check that fires within the delay of the LATEST disconnect (an earlier row of a
+	// flapping agent) raises nothing and queues the next one.
+	if err := g.ss.RunOfflineCheck(context.Background(), job()); err != nil || len(g.alertKinds()) != 0 {
+		t.Fatalf("a flapping agent: %v %v", err, g.alertKinds())
+	}
+	g.mu.Lock()
+	requeued := len(g.queuedOff)
+	g.mu.Unlock()
+	if requeued != 2 {
+		t.Fatalf("the check was not queued again: %d", requeued)
+	}
+	g.ss.cfg.Now = func() time.Time { return time.Now().Add(6 * time.Minute) }
 	if err := g.ss.RunOfflineCheck(context.Background(), job()); err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +535,7 @@ func TestOneSyncPerSessionAndCheckNowReusesSync(t *testing.T) {
 	// Check now runs the same entry again.
 	before := func() int { g.box.mu.Lock(); defer g.box.mu.Unlock(); return g.box.infoCalls }
 	n := before()
-	if err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
+	if _, err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
 		t.Fatal(err)
 	}
 	if before() != n+1 {
@@ -528,14 +547,14 @@ func TestOneSyncPerSessionAndCheckNowReusesSync(t *testing.T) {
 	g.box.listBlock = block
 	g.box.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- g.ss.CheckNow(context.Background(), "web1") }()
+	go func() { _, err := g.ss.CheckNow(context.Background(), "web1"); done <- err }()
 	for deadline := time.Now().Add(5 * time.Second); g.box.listing.Load() == 0; {
 		if time.Now().After(deadline) {
 			t.Fatal("the sync never listed containers")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if err := g.ss.CheckNow(context.Background(), "web1"); !errors.Is(err, ErrSyncRunning) {
+	if _, err := g.ss.CheckNow(context.Background(), "web1"); !errors.Is(err, ErrSyncRunning) {
 		t.Fatalf("second sync: %v", err)
 	}
 	if err := g.ss.Run(context.Background(), s); !errors.Is(err, ErrSyncRunning) {
@@ -546,7 +565,7 @@ func TestOneSyncPerSessionAndCheckNowReusesSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Offline and unknown servers are refused.
-	if err := g.ss.CheckNow(context.Background(), "nope"); !errors.Is(err, servers.ErrNotFound) {
+	if _, err := g.ss.CheckNow(context.Background(), "nope"); !errors.Is(err, servers.ErrNotFound) {
 		t.Fatalf("unknown: %v", err)
 	}
 }
@@ -660,8 +679,9 @@ func perServerInUse(t *testing.T) int64 {
 func TestHeapPerEnrolledServer(t *testing.T) {
 	per := perServerInUse(t)
 	t.Logf("%d KiB per server for both ends in this process; the hub's share is about %d KiB", per>>10, per/2>>10)
-	if per/2 > 300<<10 {
-		t.Fatalf("about %d KiB per enrolled server on the hub, budget 300 KiB", per/2>>10)
+	// Y-10: the in-process total (both ends) must stay within 400 KiB; the hub's half within 300.
+	if per > 400<<10 || per/2 > 300<<10 {
+		t.Fatalf("%d KiB per enrolled server for both ends (about %d KiB on the hub); budgets 400 and 300 KiB", per>>10, per/2>>10)
 	}
 	if per > 600<<10 {
 		t.Errorf("both ends together grew %d KiB per server: look at what the sync keeps", per>>10)

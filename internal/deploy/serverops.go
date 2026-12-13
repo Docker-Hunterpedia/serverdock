@@ -60,6 +60,7 @@ var (
 	ErrServerDisconnected = errors.New("disconnected during the operation")
 	ErrServerBusy         = errors.New("is busy: an operation that needs it exclusively is running")
 	ErrAgentTooOld        = errors.New("has an agent that needs an upgrade for this operation")
+	ErrNoLease            = errors.New("has no ops lease for this change (a programming error)")
 	ErrInstanceChanged    = errors.New("changed its Docker identity: re-enroll this server")
 )
 
@@ -145,6 +146,11 @@ type Lease struct {
 	once    sync.Once
 }
 
+// HasCap reports whether the session the lease is bound to lists capability c.
+func (l *Lease) HasCap(c string) bool {
+	return l != nil && l.caller != nil && l.caller.s.Facts().HasCap(c)
+}
+
 // Release ends the lease (the ops-in-use gate). It is safe to call twice.
 func (l *Lease) Release() {
 	if l != nil && l.release != nil {
@@ -208,29 +214,18 @@ func (r *Resolver) resolve(ctx context.Context, srv Server, mutating bool, caps 
 	if srv.Local {
 		return &Lease{Ops: agentops.NewClient(r.LocalCaller()), release: func() {}}, nil
 	}
-	row, err := r.cfg.Servers.Get(ctx, srv.Name)
-	switch {
-	case errors.Is(err, servers.ErrNotFound):
-		return nil, serr(srv.Name, ErrServerRevoked)
-	case err != nil:
-		return nil, fmt.Errorf("reading the server registry: %w", err)
-	}
-	switch row.State {
-	case servers.StatePending:
-		return nil, serr(row.Name, ErrServerPending)
-	case servers.StateEnrolled:
-	default:
-		return nil, serr(row.Name, ErrServerRevoked)
-	}
-	s, ok := r.cfg.Hub.Get(row.Name)
-	if !ok || s.Serial() == "" || s.Serial() != row.CertSerial {
-		return nil, serr(row.Name, ErrServerOffline)
+	row, s, err := r.session(ctx, srv)
+	if err != nil {
+		return nil, err
 	}
 	// Wait for this session's sync, bound to this one session: a sync that has not finished
 	// is the reason jobs wait; a session that closes meanwhile ends the wait.
 	select {
 	case <-s.Synced():
 	default:
+		if msg := s.SyncError(); msg != "" {
+			return nil, serr(row.Name, syncFailure(msg)) // the last attempt failed: no wait
+		}
 		t := time.NewTimer(r.cfg.SyncWait)
 		select {
 		case <-s.Synced():
@@ -238,6 +233,13 @@ func (r *Resolver) resolve(ctx context.Context, srv Server, mutating bool, caps 
 		case <-s.Closed():
 			t.Stop()
 			return nil, serr(row.Name, ErrServerDisconnected)
+		case <-s.SyncFailures():
+			t.Stop()
+			select {
+			case <-s.Synced(): // a retry finished meanwhile
+			default:
+				return nil, serr(row.Name, syncFailure(s.SyncError()))
+			}
 		case <-t.C:
 			return nil, serr(row.Name, ErrServerSyncing)
 		case <-ctx.Done():
@@ -245,26 +247,93 @@ func (r *Resolver) resolve(ctx context.Context, srv Server, mutating bool, caps 
 			return nil, context.Cause(ctx)
 		}
 	}
-	f := s.Facts()
-	if !f.HasInfo {
-		return nil, serr(row.Name, ErrAgentTooOld)
-	}
-	for _, c := range caps {
-		if !f.HasCap(c) {
-			return nil, serr(row.Name, ErrAgentTooOld)
-		}
-	}
-	if mutating && (f.InstanceChanged || (row.InstanceID != "" && f.Instance != row.InstanceID)) {
-		return nil, serr(row.Name, ErrInstanceChanged)
-	}
-	if r.cfg.Hub.Replaced(s) {
-		return nil, serr(row.Name, ErrServerDisconnected)
+	if err := r.facts(row, s, mutating, caps); err != nil {
+		return nil, err
 	}
 	release, ok := r.enter(row.Name)
 	if !ok {
 		return nil, serr(row.Name, ErrServerBusy)
 	}
 	return r.lease(s, row.Name, release), nil
+}
+
+// session reads the registry row and finds the live session of its current certificate.
+func (r *Resolver) session(ctx context.Context, srv Server) (servers.Server, *hub.Session, error) {
+	row, err := r.cfg.Servers.Get(ctx, srv.Name)
+	switch {
+	case errors.Is(err, servers.ErrNotFound):
+		return row, nil, serr(srv.Name, ErrServerRevoked)
+	case err != nil:
+		return row, nil, fmt.Errorf("reading the server registry: %w", err)
+	}
+	switch row.State {
+	case servers.StatePending:
+		return row, nil, serr(row.Name, ErrServerPending)
+	case servers.StateEnrolled:
+	default:
+		return row, nil, serr(row.Name, ErrServerRevoked)
+	}
+	s, ok := r.cfg.Hub.Get(row.Name)
+	if !ok || s.Serial() == "" || s.Serial() != row.CertSerial {
+		return row, nil, serr(row.Name, ErrServerOffline)
+	}
+	return row, s, nil
+}
+
+// facts checks the session's capabilities, instance id and that it is still the current one.
+func (r *Resolver) facts(row servers.Server, s *hub.Session, mutating bool, caps []string) error {
+	f := s.Facts()
+	if !f.HasInfo {
+		return serr(row.Name, ErrAgentTooOld)
+	}
+	for _, c := range caps {
+		if !f.HasCap(c) {
+			return serr(row.Name, ErrAgentTooOld)
+		}
+	}
+	if mutating && (f.InstanceChanged || (row.InstanceID != "" && f.Instance != row.InstanceID)) {
+		return serr(row.Name, ErrInstanceChanged)
+	}
+	if r.cfg.Hub.Replaced(s) {
+		return serr(row.Name, ErrServerDisconnected)
+	}
+	return nil
+}
+
+// Check is the queue-time look at a server (plan 0031 D8): the same refusals as For, with no
+// wait and no lease. A session whose sync has not finished is ErrServerSyncing at once. It is
+// advice for the request; the job asks For again when it runs.
+func (r *Resolver) Check(ctx context.Context, srv Server, caps ...string) error {
+	if srv.Local {
+		return nil
+	}
+	row, s, err := r.session(ctx, srv)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-s.Synced():
+	default:
+		if msg := s.SyncError(); msg != "" {
+			return serr(row.Name, syncFailure(msg))
+		}
+		return serr(row.Name, ErrServerSyncing)
+	}
+	return r.facts(row, s, true, caps)
+}
+
+// CurrentSynced returns the server's current session when it is synced (ok false otherwise).
+func (r *Resolver) CurrentSynced(ctx context.Context, srv Server) (*hub.Session, bool) {
+	_, s, err := r.session(ctx, srv)
+	if err != nil {
+		return nil, false
+	}
+	select {
+	case <-s.Synced():
+		return s, true
+	default:
+		return nil, false
+	}
 }
 
 // ForSync is the lease the session's own sync uses: it needs no finished sync (it is the
@@ -324,6 +393,16 @@ func (r *Resolver) TryExclusive(name string) (release func(), ok bool) {
 		defer r.mu.Unlock()
 		g.exclusive = false
 	}, true
+}
+
+// Forget drops a revoked server's gate entry (it holds nothing once its jobs ended).
+func (r *Resolver) Forget(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := strings.ToLower(name)
+	if g := r.gates[k]; g != nil && g.inUse == 0 && !g.exclusive {
+		delete(r.gates, k)
+	}
 }
 
 // InUse reports how many jobs and syncs hold a server's gate (for the Servers page and tests).
@@ -396,4 +475,10 @@ func (b *boundCaller) mapErr(ctx context.Context, err error) error {
 		return serr(b.name, ErrServerDisconnected)
 	}
 	return err
+}
+
+// syncFailure is ErrServerSyncing carrying the sync's own reason (still transient: a retry of
+// the sync, or the next connect, may finish it).
+func syncFailure(msg string) error {
+	return fmt.Errorf("%w (its last check failed: %s)", ErrServerSyncing, msg)
 }

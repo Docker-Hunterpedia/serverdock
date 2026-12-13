@@ -70,6 +70,10 @@ type ProjectNetsConfig struct {
 	// It applies to allocations only: a project keeps the range it has.
 	Pool netip.Prefix
 	Log  *slog.Logger
+	// Remote is true for an enrolled server's project networks (plan 0031 D3, D6 item 2): the
+	// agent there picks each /25 itself, so the hub sends none the first time and records the
+	// one the agent reports. Docker and Host are not used.
+	Remote bool
 }
 
 // ProjectNets owns the per-project networks.
@@ -77,7 +81,7 @@ type ProjectNets struct{ cfg ProjectNetsConfig }
 
 // NewProjectNets returns a ProjectNets; it panics on a missing dependency (a wiring bug).
 func NewProjectNets(cfg ProjectNetsConfig) *ProjectNets {
-	if cfg.DB == nil || cfg.Ops == nil || cfg.Docker == nil || len(cfg.Instance) < 8 {
+	if cfg.DB == nil || cfg.Ops == nil || (cfg.Docker == nil && !cfg.Remote) || len(cfg.Instance) < 8 {
 		panic("deploy: NewProjectNets needs a database, ops, Docker and the install id")
 	}
 	if cfg.Host == nil {
@@ -115,6 +119,9 @@ func (p *ProjectNets) projectName(ctx context.Context, project int64) string {
 // only), or the agent's error from project_network_ensure (a foreign network, another
 // range, a refused option).
 func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, error) {
+	if p.cfg.Remote {
+		return p.ensureRemote(ctx, project)
+	}
 	subnet, err := p.subnetOf(ctx, project)
 	if err != nil {
 		return netip.Prefix{}, err
@@ -160,6 +167,49 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 		return netip.Prefix{}, err
 	}
 	return subnet, nil
+}
+
+// ensureRemote is Ensure on an enrolled server: the recorded /25, or none the first time, and the
+// agent's answer recorded. A range the agent reports that the unique index (per server) refuses
+// is returned as an error rather than guessed.
+func (p *ProjectNets) ensureRemote(ctx context.Context, project int64) (netip.Prefix, error) {
+	var cur sql.NullString
+	err := p.cfg.DB.R.QueryRowContext(ctx, `SELECT subnet FROM projects WHERE id = ?`, project).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return netip.Prefix{}, &Error{Code: CodeProjectNet, Msg: "the project no longer exists"}
+	}
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	want := ""
+	if cur.Valid {
+		pr, err := parseProjectSubnet(cur.String)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		want = pr.String()
+	}
+	res, err := p.cfg.Ops.ProjectNetworkEnsure(ctx, p.Name(project), want, project)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	got, err := parseProjectSubnet(res.Subnet)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if want != "" {
+		if got.String() != want {
+			return netip.Prefix{}, &Error{Code: CodeProjectNet, Msg: fmt.Sprintf("the server reports the range %s for this project's network, but %s is recorded", got, agentCleanShort(want))}
+		}
+		return got, nil
+	}
+	if err := p.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE projects SET subnet = ? WHERE id = ? AND subnet IS NULL`, got.String(), project)
+		return err
+	}); err != nil {
+		return netip.Prefix{}, err
+	}
+	return got, nil
 }
 
 func dockerNetErr(err error) error {

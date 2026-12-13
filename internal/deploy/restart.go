@@ -60,6 +60,9 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	if err != nil {
 		return RestartOut{}, err
 	}
+	if err := d.serverGate(ctx, r.id); err != nil {
+		return RestartOut{}, err
+	}
 	if !r.activeDeploy.Valid {
 		return RestartOut{}, actions.Conflict("%s has no live version to restart; deploy it first", in.Service)
 	}
@@ -89,7 +92,7 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 }
 
 // runRestart is jobs.run_restart's Execute.
-func (r *Runner) runRestart(ctx context.Context, _ actions.Call, jobID int64) (RunRestartOut, error) {
+func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (RunRestartOut, error) {
 	if r.cfg.Ops == nil || r.cfg.Tracker == nil {
 		return RunRestartOut{}, errors.New("restarts are not wired on this server")
 	}
@@ -100,6 +103,18 @@ func (r *Runner) runRestart(ctx context.Context, _ actions.Call, jobID int64) (R
 	var p restartPayload
 	if err := agent.DecodeArgs(j.Payload, &p); err != nil || p.Service < 1 {
 		return RunRestartOut{}, errors.New("the job has no service")
+	}
+	if !r.bundled && r.cfg.Servers != nil {
+		if srv := r.serverOfService(ctx, p.Service); !srv.Local {
+			rr, release := r.pick(ctx, srv)
+			defer release()
+			out, err := rr.runRestart(rr.leaseCtx(ctx), c, jobID)
+			rr.afterJob(ctx, p.Service)
+			return out, err
+		}
+	}
+	if r.pickErr != nil {
+		return RunRestartOut{}, errors.New(agent.CleanText(r.pickErr.Error(), 240))
 	}
 	unlock, err := r.cfg.Locks.Lock(ctx, p.Service)
 	if err != nil {

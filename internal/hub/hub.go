@@ -102,6 +102,9 @@ type Hooks struct {
 	// ends when the session closes (it is also bounded by the hub's lifetime), and a
 	// slot of the global sync cap is held while it runs. It must return when ctx ends.
 	OnAttach func(ctx context.Context, s *Session)
+	// Ready, if set, is closed when OnAttach may run (no update trial is pending). The wait for
+	// it comes BEFORE the wait for a slot, so a waiting session holds none.
+	Ready <-chan struct{}
 	// OnDetach runs once when the session has ended, after OnAttach has returned.
 	OnDetach func(s *Session)
 }
@@ -192,6 +195,12 @@ type Session struct {
 	synced     chan struct{}
 	syncedOnce sync.Once
 	syncing    atomic.Bool
+	// failed is closed by the first failed sync attempt of this session (syncErr says why), so a
+	// job that waits for the sync fails at once with that reason instead of waiting out the wait.
+	failed     chan struct{}
+	failedOnce sync.Once
+	syncErrMu  sync.Mutex
+	syncErr    string
 	factsMu    sync.Mutex
 	facts      Facts
 }
@@ -239,6 +248,26 @@ func (s *Session) Synced() <-chan struct{} { return s.synced }
 
 // MarkSynced closes Synced (once).
 func (s *Session) MarkSynced() { s.syncedOnce.Do(func() { close(s.synced) }) }
+
+// SyncFailed records that a sync attempt of this session ended without finishing, with the
+// (cleaned) reason; it wakes everyone waiting for Synced. A later successful attempt still
+// closes Synced.
+func (s *Session) SyncFailed(reason string) {
+	s.syncErrMu.Lock()
+	s.syncErr = reason
+	s.syncErrMu.Unlock()
+	s.failedOnce.Do(func() { close(s.failed) })
+}
+
+// SyncFailures is closed once an attempt of this session's sync has failed.
+func (s *Session) SyncFailures() <-chan struct{} { return s.failed }
+
+// SyncError is the reason of the last failed attempt ("" for none).
+func (s *Session) SyncError() string {
+	s.syncErrMu.Lock()
+	defer s.syncErrMu.Unlock()
+	return s.syncErr
+}
 
 // BeginSync claims the session's one sync slot; false when a sync is running already.
 func (s *Session) BeginSync() bool { return s.syncing.CompareAndSwap(false, true) }
@@ -435,7 +464,7 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 	h.mu.Lock()
 	h.seq++
 	s := &Session{ID: id, Seq: h.seq, Since: time.Now(), ys: ys, sem: make(chan struct{}, streamCap(id)), remote: remote, specFor: h.specFor,
-		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{}), synced: make(chan struct{}), cred: cred}
+		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{}), synced: make(chan struct{}), failed: make(chan struct{}), cred: cred}
 	if id != LocalID && h.reg != nil {
 		s.recheck = func(ctx context.Context) error { return h.stillValid(ctx, s) }
 	}
@@ -529,12 +558,57 @@ func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, ke
 // runAttach runs OnAttach under a slot of the global sync cap. The wait for a slot ends
 // with the session context, so a session that closes while it waits returns at once.
 func (h *Hub) runAttach(ctx context.Context, s *Session) {
+	if h.hooks.Ready != nil { // an update trial: nothing acts on a server until it has passed
+		select {
+		case <-h.hooks.Ready:
+		case <-ctx.Done():
+			return
+		}
+	}
 	release, err := h.SyncSlot(ctx)
 	if err != nil {
 		return
 	}
-	defer release()
-	h.hooks.OnAttach(ctx, s)
+	slot := &Slot{h: h, release: release, held: true}
+	defer slot.Release()
+	h.hooks.OnAttach(context.WithValue(ctx, slotKey{}, slot), s)
+}
+
+type slotKey struct{}
+
+// Slot is the hook's hold on the global sync cap. A hook that waits a long time before it tries
+// again releases it meanwhile and takes one again before it goes on.
+type Slot struct {
+	h       *Hub
+	release func()
+	held    bool
+}
+
+// SlotOf returns the slot of the hook whose context ctx is (nil outside a hook).
+func SlotOf(ctx context.Context) *Slot {
+	s, _ := ctx.Value(slotKey{}).(*Slot)
+	return s
+}
+
+// Release gives the slot back (a second call does nothing).
+func (sl *Slot) Release() {
+	if sl != nil && sl.held {
+		sl.held = false
+		sl.release()
+	}
+}
+
+// Acquire takes a slot again; it waits until one is free or ctx ends.
+func (sl *Slot) Acquire(ctx context.Context) error {
+	if sl == nil || sl.held {
+		return nil
+	}
+	r, err := sl.h.SyncSlot(ctx)
+	if err != nil {
+		return err
+	}
+	sl.release, sl.held = r, true
+	return nil
 }
 
 // Get returns the current session for id.

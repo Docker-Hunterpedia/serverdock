@@ -114,8 +114,12 @@ type ServiceDeps struct {
 	// ResolveAlert ends an open alert by key at once (plan 0027, D12: a certificate's expiry
 	// alert when it is deleted or its last domain leaves). Nil: the daily check does it.
 	ResolveAlert func(key string)
-	Now          func() time.Time
-	Log          *slog.Logger
+	// Gate is the queue-time look at an enrolled server (*Resolver.Check): a deploy, restart or
+	// delete of a service on a server that is offline, revoked, pending, too old, changed or
+	// still being checked answers 409 with the reason. Nil: a service on another server is refused.
+	Gate ServerGate
+	Now  func() time.Time
+	Log  *slog.Logger
 }
 
 type svcDeps struct {

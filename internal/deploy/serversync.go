@@ -27,7 +27,7 @@ import (
 // a slot of the hub's global cap of four syncs. It adds no job kind, goroutine or timer.
 
 // SyncBound is the longest one sync runs (the bound starts after its slot is taken).
-const SyncBound = 10 * time.Minute
+const SyncBound = 3 * time.Minute
 
 // ErrSyncRunning: a sync of this session is running already (Check now answers 409).
 var ErrSyncRunning = errors.New("a check of this server is already running")
@@ -54,15 +54,26 @@ type SyncConfig struct {
 	// the target). Nil writes none (tests).
 	Audit          audit.Appender
 	ServiceSecrets ServiceSecretsFunc
+	// Logs keeps the deploy logs; a remote server's tails are read through its own session.
+	Logs *DeployLogs
+	// Registries is the install's registry resolver; a remote pull asks it through the
+	// per-server credential gate.
+	Registries *RegistryResolver
 	// Slot takes a slot of the hub's global sync cap (hub.SyncSlot); CheckNow uses it.
 	Slot func(ctx context.Context) (release func(), err error)
+	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
+	// 2 min, 10 min, then stop).
+	RetryDelays []time.Duration
 	// Raise and Resolve are the alert engine's (*alerts.Engine); nil sends none.
 	Raise   func(alerts.Alert)
 	Resolve func(key string)
 	// QueueOffline queues the server_offline_check job (*jobs.Scheduler.EnqueueServerOfflineCheck).
 	QueueOffline func(ctx context.Context, server string) error
-	Now          func() time.Time
-	Log          *slog.Logger
+	// Stopping reports that the hub is shutting down: its sessions end then, which is no
+	// disconnect worth a check (nil: never).
+	Stopping func() bool
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 // SyncStatus is what the last sync of a server learned, kept in memory only: the Servers page
@@ -77,8 +88,12 @@ type SyncStatus struct {
 	Changed  bool   // the instance id differs from the recorded one
 	OffsetMS int64  // the agent's clock minus ours, with ErrMS as its bound
 	ErrMS    int64
+	Applied  bool // the server's routes were applied and confirmed
 	Saved    bool // the agent's routes are saved on that server
 	SaveWhy  string
+	// MemBytes and CPUs are the host's totals from server_info (0: not known).
+	MemBytes int64
+	CPUs     int
 }
 
 // ServerSync runs and remembers the syncs. It keeps one small bundle and one status per server
@@ -94,8 +109,9 @@ type ServerSync struct {
 // serverBundle is what a server keeps between syncs and jobs: its routes (route lock, state
 // map and applier through its own proxy_apply).
 type serverBundle struct {
-	name   string
-	routes *Routes
+	name    string
+	routes  *Routes
+	allocMu sync.Mutex // the server's allocation lock, shared by its jobs
 }
 
 // NewServerSync returns a ServerSync; it panics on a missing dependency (a wiring bug).
@@ -176,21 +192,45 @@ type serverApplier struct {
 
 func (a serverApplier) ProxyApply(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
 	if l, ok := ctx.Value(leaseKey{}).(*Lease); ok && l != nil {
+		if len(routes) == 0 && !l.HasCap(agent.CapProxy) {
+			return agentops.ApplyResult{}, nil // without proxy/1 an empty list counts as applied
+		}
 		return l.Ops.ProxyApply(ctx, routes, retry)
 	}
-	l, err := a.res.For(ctx, a.srv, agent.CapProxy)
-	if err != nil {
-		return agentops.ApplyResult{}, err
-	}
-	defer l.Release()
-	return l.Ops.ProxyApply(ctx, routes, retry)
+	// A route list is sent only under a lease the caller already holds (a job, a sync or a domain
+	// action): with none, a second lease taken here could wait behind that caller's own gate or
+	// sync, and an unleased apply could reach a session the caller never checked (Y-5).
+	return agentops.ApplyResult{}, serr(a.srv.Name, ErrNoLease)
 }
 
 // OnAttach is the hub's hook: the sync, on the session's hello goroutine.
 func (ss *ServerSync) OnAttach(ctx context.Context, s *hub.Session) {
-	err := ss.Run(ctx, s)
-	if err != nil && ctx.Err() == nil {
-		ss.cfg.Log.Warn("a server's sync did not finish; its jobs wait for the next one", "server", s.ID, "err", agent.CleanText(err.Error(), 200))
+	delays := ss.cfg.RetryDelays
+	if delays == nil {
+		delays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+	}
+	for i := 0; ; i++ {
+		err := ss.Run(ctx, s)
+		if err == nil || errors.Is(err, ErrSyncRunning) || ctx.Err() != nil {
+			return
+		}
+		ss.cfg.Log.Warn("a server's sync did not finish; it is tried again", "server", s.ID, "attempt", i+1, "err", agent.CleanText(err.Error(), 200))
+		if i >= len(delays) {
+			return // then the next connect, or "Check now", tries again
+		}
+		// Wait on the hello goroutine, holding no slot of the cap meanwhile.
+		slot := hub.SlotOf(ctx)
+		slot.Release()
+		t := time.NewTimer(delays[i])
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
+		if slot.Acquire(ctx) != nil {
+			return
+		}
 	}
 }
 
@@ -202,7 +242,7 @@ func (ss *ServerSync) OnDetach(s *hub.Session) {
 	if err := ss.cfg.Servers.Seen(ctx, s.ID); err != nil && !errors.Is(err, servers.ErrNotFound) {
 		ss.cfg.Log.Warn("a server's last-seen time could not be written", "server", s.ID, "err", agent.CleanText(err.Error(), 120))
 	}
-	if ss.cfg.QueueOffline != nil {
+	if ss.cfg.QueueOffline != nil && (ss.cfg.Stopping == nil || !ss.cfg.Stopping()) {
 		if err := ss.cfg.QueueOffline(ctx, s.ID); err != nil {
 			ss.cfg.Log.Warn("the offline check of a server could not be queued", "server", s.ID, "err", agent.CleanText(err.Error(), 120))
 		}
@@ -212,23 +252,27 @@ func (ss *ServerSync) OnDetach(s *hub.Session) {
 // CheckNow is "Check now": the same sync, in the request, under a slot of the same cap. It
 // fails ErrServerOffline without a session for the current certificate and ErrSyncRunning while
 // one is running.
-func (ss *ServerSync) CheckNow(ctx context.Context, name string) error {
+func (ss *ServerSync) CheckNow(ctx context.Context, name string) (SyncStatus, error) {
 	row, err := ss.cfg.Servers.Get(ctx, name)
 	if err != nil {
-		return err
+		return SyncStatus{}, err
 	}
 	s, ok := ss.cfg.Resolver.cfg.Hub.Get(row.Name)
 	if row.State != servers.StateEnrolled || !ok || s.Serial() == "" || s.Serial() != row.CertSerial {
-		return serr(row.Name, ErrServerOffline)
+		return SyncStatus{}, serr(row.Name, ErrServerOffline)
 	}
 	if ss.cfg.Slot != nil {
 		release, err := ss.cfg.Slot(ctx)
 		if err != nil {
-			return err
+			return SyncStatus{}, err
 		}
 		defer release()
 	}
-	return ss.Run(ctx, s)
+	if err := ss.Run(ctx, s); err != nil {
+		return SyncStatus{}, err
+	}
+	st, _ := ss.Status(row.Name)
+	return st, nil
 }
 
 // Run is the one sync entry (the hub hook and Check now). It returns ErrSyncRunning when this
@@ -252,6 +296,7 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	st.Synced = err == nil
 	if err != nil {
 		st.Err = agent.CleanText(err.Error(), 200)
+		s.SyncFailed(st.Err) // jobs waiting for this session's sync fail now, with the reason
 	}
 	ss.setStatus(s.ID, st)
 	return err
@@ -278,6 +323,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	st.OffsetMS = info.NowMS - (t0.UnixMilli()+t1.UnixMilli())/2
 	st.ErrMS = t1.Sub(t0).Milliseconds() / 2
 	st.Saved, st.SaveWhy = info.ProxyState.Saved, info.ProxyState.Reason
+	st.MemBytes, st.CPUs = info.MemBytes, info.CPUs
 	if err := ss.cfg.Servers.RecordInfo(ctx, name, string(raw)); err != nil {
 		return fmt.Errorf("recording the server's facts: %w", err)
 	}
@@ -324,14 +370,23 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	case nerr != nil:
 		st.Reason = "the app network cannot be used: " + agent.CleanText(nerr.Error(), 200)
 	case want == "":
-		if _, err := ss.cfg.Servers.RecordSubnet(ctx, name, res.Subnet); err != nil {
+		rec, err := ss.cfg.Servers.RecordSubnet(ctx, name, res.Subnet)
+		if err != nil {
 			return fmt.Errorf("recording the app subnet: %w", err)
+		}
+		if rec != res.Subnet {
+			st.Reason = "the app network's subnet " + agent.CleanText(res.Subnet, 40) + " differs from the recorded " + agent.CleanText(rec, 40)
 		}
 	}
 	// 3 to 5. Settle, apply that server's routes and confirm, finish.
 	bundle.routes.ForgetApplied(ctx)
-	if _, err := rc.serverSync(ctx, false); err != nil {
+	applied, err := rc.serverSync(ctx, false)
+	if err != nil {
 		return fmt.Errorf("settling the containers: %w", err)
+	}
+	st.Applied = applied
+	if !applied && st.Reason == "" {
+		st.Reason = "the routes could not be applied; nothing was removed or started"
 	}
 	// 7. The session is synced.
 	ss.seen(ctx, name)
@@ -341,8 +396,12 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 
 func (ss *ServerSync) reconciler(name string, ops *agentops.Client, b *serverBundle, proxy bool) *Reconciler {
 	acts := &serverActs{server: name, audit: ss.cfg.Audit, log: ss.cfg.Log}
-	rc := NewReconciler(ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ops, Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
-		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1})
+	rcc := ReconcilerConfig{Server: name, DB: ss.cfg.DB, Ops: ops, Routes: b.routes, Locks: ss.cfg.Locks, Act: acts,
+		Proxy: proxy, ServiceSecrets: ss.cfg.ServiceSecrets, Log: ss.cfg.Log, MaxQueued: 1}
+	if ss.cfg.Logs != nil {
+		rcc.KeepLog = ss.cfg.Logs.Keep // the sync's context carries its lease: the tail is read from that server
+	}
+	rc := NewReconciler(rcc)
 	acts.rc = rc
 	return rc
 }
@@ -384,6 +443,11 @@ func (ss *ServerSync) RunOfflineCheck(ctx context.Context, j jobs.Job) error {
 	}
 	if s, ok := ss.cfg.Resolver.cfg.Hub.Get(row.Name); ok && s.Serial() == row.CertSerial {
 		return nil // it came back
+	}
+	// An agent that flapped: the row that fired was queued by an earlier disconnect. Within the
+	// delay of the latest one, it is not offline yet: queue the next check instead (Y-7).
+	if t, perr := time.Parse(time.RFC3339, row.LastSeenAt); perr == nil && ss.cfg.Now().Sub(t) < jobs.ServerOfflineDelay && ss.cfg.QueueOffline != nil {
+		return ss.cfg.QueueOffline(ctx, row.Name)
 	}
 	since := row.LastSeenAt
 	if since == "" {

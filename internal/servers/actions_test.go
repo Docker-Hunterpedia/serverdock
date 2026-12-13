@@ -142,11 +142,15 @@ func TestServersRevokeRemovesAccess(t *testing.T) {
 func TestServersSyncAction(t *testing.T) {
 	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
 	var asked []string
-	var answer error
+	var answer, gate error
+	applied := true
 	// Re-register with a Sync: newActEnv has none.
 	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
 	Register(e.reg, Deps{Registry: e.fixture.reg, CAFingerprint: "x",
-		Sync: func(_ context.Context, name string) error { asked = append(asked, name); return answer }})
+		Sync: func(_ context.Context, name string) (SyncResult, error) {
+			asked = append(asked, name)
+			return SyncResult{Applied: applied}, answer
+		}, Gate: func() error { return gate }})
 	a, _ := e.fixture.reg.Add(ctx, "web-1", 0, false)
 	if _, err := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "x"); err != nil {
 		t.Fatal(err)
@@ -171,6 +175,20 @@ func TestServersSyncAction(t *testing.T) {
 		}
 	}
 	answer = nil
+	// Y-4: "synced" only when the routes were applied.
+	applied = false
+	out, err = e.run(w, "servers.sync", `{"name":"web-1"}`)
+	if err != nil || out.(SyncOut).Synced || out.(SyncOut).Applied {
+		t.Fatalf("a check that applied nothing reads as settled: %+v %v", out, err)
+	}
+	applied = true
+	// Y-2: no check during an update trial.
+	gate = errors.New("an update trial is running")
+	n := len(asked)
+	if _, err := e.run(w, "servers.sync", `{"name":"web-1"}`); err == nil || len(asked) != n || !strings.Contains(err.Error(), "trial") {
+		t.Fatalf("a check ran during a trial: %v", err)
+	}
+	gate = nil
 	if _, err := e.run(w, "servers.sync", `{"name":"nope"}`); err == nil {
 		t.Fatal("an unknown server")
 	}

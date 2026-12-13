@@ -61,6 +61,13 @@ const (
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
 	CodeInternal      = "internal"
+	// The reasons a deploy on an enrolled server ends for (plan 0031 D10).
+	CodeServerOffline      = "server_offline"
+	CodeServerRevoked      = "server_revoked"
+	CodeServerDisconnected = "server_disconnected"
+	CodeServerSyncing      = "server_syncing"
+	CodeAgentTooOld        = "agent_too_old"
+	CodeInstanceChanged    = "instance_changed"
 )
 
 // app_safe values (deploys.app_safe).
@@ -198,6 +205,9 @@ type run struct {
 	restartKnown bool
 	grewWaited   bool // the gate has waited one interval for the oom event of a restart it saw
 
+	// srvErr is the last resolver refusal an op returned (the server dropped or was revoked).
+	srvErr error
+
 	// unlockProject releases the shared project lock (nil: not held, or already released).
 	unlockProject func()
 }
@@ -210,7 +220,16 @@ func (rn *run) releaseProject() {
 	}
 }
 
-func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (out RunDeployOut, err error) {
+func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (out RunDeployOut, err error) {
+	if !r.bundled && r.cfg.Servers != nil {
+		if srv, service := r.serverOfJobDeploy(ctx, jobID); !srv.Local {
+			rr, release := r.pick(ctx, srv)
+			defer release()
+			out, err = rr.runDeploy(rr.leaseCtx(ctx), c, jobID)
+			rr.afterJob(ctx, service) // the job's locks are let go: the resync takes its own
+			return out, err
+		}
+	}
 	if r.cfg.Ops == nil || r.cfg.Alloc == nil || r.cfg.Net == nil || r.cfg.Tracker == nil || r.cfg.Routes == nil || r.cfg.AppNet == nil || r.cfg.Instance == "" {
 		return RunDeployOut{}, errors.New("deploys are not wired on this server")
 	}
@@ -224,6 +243,12 @@ func (r *Runner) runDeploy(ctx context.Context, _ actions.Call, jobID int64) (ou
 	rn := &run{r: r, job: j, attempt: j.Attempt, jobCtx: ctx}
 	if err := rn.load(ctx); err != nil {
 		return RunDeployOut{}, err
+	}
+	if r.pickErr != nil {
+		// The server cannot be used now (offline, revoked, still syncing, ...): the deploy ends
+		// with that reason before anything is asked of it.
+		f := rn.serverFailure(r.pickErr)
+		return RunDeployOut{Deploy: rn.svc.deployNumber, Status: rn.statusOf(f)}, rn.finish(f)
 	}
 	// The project's lock comes first (lock order: project, service, allocator, route),
 	// shared: it is held until this deploy's container is created, so the project's
@@ -570,6 +595,40 @@ func (rn *run) op(ctx context.Context, err error) {
 	case isDockerTrouble(err):
 		st.MarkUnknown(rn.svc.id)
 	}
+	if isServerErr(err) {
+		rn.srvErr = err
+	}
+}
+
+// serverErrCode is the failure code of a refusal from an enrolled server's resolver.
+func serverErrCode(err error) string {
+	switch {
+	case errors.Is(err, ErrServerRevoked):
+		return CodeServerRevoked
+	case errors.Is(err, ErrServerDisconnected):
+		return CodeServerDisconnected
+	case errors.Is(err, ErrServerSyncing), errors.Is(err, ErrServerBusy):
+		return CodeServerSyncing
+	case errors.Is(err, ErrServerPending):
+		return CodeServerOffline
+	case errors.Is(err, ErrAgentTooOld):
+		return CodeAgentTooOld
+	case errors.Is(err, ErrInstanceChanged):
+		return CodeInstanceChanged
+	}
+	return CodeServerOffline
+}
+
+func isServerErr(err error) bool {
+	var se *ServerError
+	return errors.As(err, &se)
+}
+
+// serverFailure is the failure for a refusal from the resolver (before or during the deploy).
+func (rn *run) serverFailure(err error) *failure {
+	f := &failure{code: serverErrCode(err), msg: agent.CleanText(err.Error(), 300)}
+	f.retry = Transient(err) && rn.canRetry()
+	return f
 }
 
 // ErrAgentDown is what a caller returns when the local agent is not connected.
@@ -587,6 +646,8 @@ func isDockerTrouble(err error) bool {
 		return oe.Code == agent.CodeDocker || oe.Code == agent.CodeTimeout
 	case errors.Is(err, hub.ErrOpTimeout), errors.Is(err, ErrAgentDown):
 		return true
+	case isServerErr(err):
+		return true // the server dropped, or cannot be used now: what is there is not known
 	}
 	return false
 }
@@ -656,6 +717,9 @@ func (rn *run) redactor() (*redact.Redactor, bool) {
 // a secret and keep its start. When the secrets cannot be gathered the text is a
 // fixed one (fail closed).
 func (rn *run) opText(err error, fallback string) string {
+	if isServerErr(err) {
+		return agent.CleanText(err.Error(), 240) // names the server and the reason; no request text
+	}
 	var oe *agent.OpError
 	if errors.As(err, &oe) && oe.Msg != "" {
 		rd, ok := rn.redactor()
@@ -1393,6 +1457,17 @@ func (rn *run) finish(f *failure) error {
 	if f == nil {
 		f = &failure{code: CodeStartFailed, msg: "the deploy ended without a result"}
 	}
+	if rn.srvErr != nil && f.status == "" && f.code != CodeSuperseded && f.code != CodeCancelled {
+		// The server dropped (or was revoked) during the job: that is the reason, whatever
+		// stage noticed it. A revoked server is never retried.
+		f.code = serverErrCode(rn.srvErr)
+		if errors.Is(rn.srvErr, ErrServerRevoked) {
+			f.retry = false
+		}
+		if !strings.Contains(f.msg, rn.svcServerName()) {
+			f.msg = agent.CleanText(rn.srvErr.Error(), 120) + ": " + f.msg
+		}
+	}
 	bound := rn.cleanupBound() // 30 s, or 5 s when the process is going away
 	if rn.switched {
 		// The routes may point at the candidate (a panic, or any early return, after
@@ -1645,4 +1720,12 @@ func (rn *run) keepCandidateLog(ctx context.Context, id string, f *failure) {
 		rn.logNote = "log not kept: " + agent.CleanText(err.Error(), 120)
 		rn.r.cfg.Log.Warn("the candidate's log was not kept", "deploy", rn.deploy, "err", rn.logNote)
 	}
+}
+
+func (rn *run) svcServerName() string {
+	var se *ServerError
+	if errors.As(rn.srvErr, &se) {
+		return se.Server
+	}
+	return "\x00"
 }

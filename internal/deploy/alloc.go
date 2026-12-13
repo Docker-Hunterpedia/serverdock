@@ -62,14 +62,24 @@ type Allocator struct {
 	st     *store.Store
 	docker Lister
 	subnet SubnetSource
-	mu     sync.Mutex
+	mu     *sync.Mutex
+	// server is "" for this server's allocator, else the enrolled server's name: its addresses
+	// are the ones recorded for deploys of that server (plan 0031 D6 item 2).
+	server string
 
 	beforeWrite func(ip netip.Addr) // test hook: runs before the address is written
 }
 
 // NewAllocator returns an Allocator.
 func NewAllocator(st *store.Store, docker Lister, subnet SubnetSource) *Allocator {
-	return &Allocator{st: st, docker: docker, subnet: subnet}
+	return &Allocator{st: st, docker: docker, subnet: subnet, mu: &sync.Mutex{}}
+}
+
+// NewServerAllocator is the allocator of an enrolled server: its app subnet, its own network
+// and the deploys recorded for it. mu is that server's allocation lock, shared by every job
+// of the server (the caller keeps one per server).
+func NewServerAllocator(st *store.Store, docker Lister, subnet SubnetSource, server string, mu *sync.Mutex) *Allocator {
+	return &Allocator{st: st, docker: docker, subnet: subnet, mu: mu, server: server}
 }
 
 // Allocate picks a free static address for deployID and records it in
@@ -133,8 +143,8 @@ func (a *Allocator) Allocate(ctx context.Context, deployID int64) (netip.Addr, e
 		hold(ip)
 	}
 	// This server's addresses only: another server's apps live in another network (plan 0031 D5).
-	rows, err := a.st.R.QueryContext(ctx, `SELECT ip FROM deploys WHERE ip IS NOT NULL AND id <> ? AND server_name IS NULL
-		AND (status IN ('queued', 'running') OR id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL))`, deployID)
+	rows, err := a.st.R.QueryContext(ctx, `SELECT ip FROM deploys WHERE ip IS NOT NULL AND id <> ? AND ifnull(server_name, '') = ? COLLATE NOCASE
+		AND (status IN ('queued', 'running') OR id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL))`, deployID, a.server)
 	if err != nil {
 		return netip.Addr{}, err
 	}

@@ -36,7 +36,13 @@ type Deps struct {
 	// the hub runs on connect, bounded by the same ten minutes. It returns ErrNotFound for an
 	// unknown name, ErrSyncOffline when the server has no live session and ErrSyncRunning when
 	// a sync of it is running. Nil means servers.sync answers that remote servers are off.
-	Sync func(ctx context.Context, name string) error
+	Sync func(ctx context.Context, name string) (SyncResult, error)
+	// Forget drops the in-memory state kept for a server (its bundle, status and gate) when it is
+	// revoked. Nil: nothing to drop.
+	Forget func(name string)
+	// Gate, if set, refuses a check while the process is in an update trial (nothing acts on a
+	// server then): it returns the reason.
+	Gate func() error
 }
 
 // Errors of Deps.Sync; the action answers each with a 409.
@@ -45,10 +51,20 @@ var (
 	ErrSyncRunning = errors.New("servers: a check of this server is already running")
 )
 
+// SyncResult is what a finished check learned.
+type SyncResult struct {
+	// Applied is true when the server's routes were applied and confirmed (so removals and
+	// starts could run). Reason is why the server needs attention ("" for none).
+	Applied bool
+	Reason  string
+}
+
 // SyncOut is the output of servers.sync.
 type SyncOut struct {
-	Name   string `json:"name"`
-	Synced bool   `json:"synced" doc:"the check finished: the server's containers and routes were settled"`
+	Name    string `json:"name"`
+	Synced  bool   `json:"synced" doc:"true only when the check finished, the routes were applied and nothing needs attention"`
+	Applied bool   `json:"applied" doc:"the server's routes were applied and confirmed"`
+	Reason  string `json:"reason,omitempty" doc:"why the server still needs attention, when it does"`
 }
 
 // ServerOut is one server as servers.list shows it.
@@ -187,9 +203,15 @@ func Register(r *actions.Registry, d Deps) {
 			if err != nil {
 				return SyncOut{}, err
 			}
-			switch err := d.Sync(ctx, row.Name); {
+			if d.Gate != nil {
+				if err := d.Gate(); err != nil {
+					return SyncOut{}, actions.Conflict("%v", err)
+				}
+			}
+			res, err := d.Sync(ctx, row.Name)
+			switch {
 			case err == nil:
-				return SyncOut{Name: row.Name, Synced: true}, nil
+				return SyncOut{Name: row.Name, Synced: res.Applied && res.Reason == "", Applied: res.Applied, Reason: res.Reason}, nil
 			case errors.Is(err, ErrNotFound):
 				return SyncOut{}, actions.NotFound("no server named %q", in.Name)
 			case errors.Is(err, ErrSyncOffline):
@@ -216,6 +238,9 @@ func Register(r *actions.Registry, d Deps) {
 			out := RevokeOut{Name: name}
 			if d.Disconnect != nil {
 				out.Disconnected = d.Disconnect(name)
+			}
+			if d.Forget != nil {
+				d.Forget(name)
 			}
 			return out, nil
 		},
