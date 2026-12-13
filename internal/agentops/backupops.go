@@ -115,7 +115,7 @@ func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (dockerapi.ContainerInfo, error) {
 	info, err := h.Docker.ContainerInspect(ctx, id)
 	if err != nil {
-		return info, h.fail("container_inspect", err)
+		return info, h.fail(ctx, "container_inspect", err)
 	}
 	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) || info.Labels[LabelService] != strconv.FormatInt(service, 10) || info.ID != id {
 		return info, opErr(agent.CodeRefusedUnowned, "the container is not this service's ServerDock container")
@@ -182,7 +182,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	defer s3.Close()
 	execID, err := h.Docker.ExecCreate(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
 	if err != nil {
-		return nil, h.fail("exec_create", err)
+		return nil, h.fail(ctx, "exec_create", err)
 	}
 	up, err := s3.NewUpload(ctx, a.Key)
 	if err != nil {
@@ -208,7 +208,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "exec stream") {
 			return nil, uploadErr("the dump could not be read or uploaded", err)
 		}
-		return nil, h.fail("exec_start", err)
+		return nil, h.fail(ctx, "exec_start", err)
 	}
 	rawN := rawCount.n
 	if code != 0 {
@@ -351,7 +351,7 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 		// flags the service restore_interrupted).
 		file := dockerapi.ArchiveFile{Name: "dump.rdb", Size: a.RawBytes, Mode: 0o600, UID: 999, GID: 1000}
 		if err := h.Docker.Stop(ctx, a.Container, 30); err != nil {
-			return nil, h.fail("container_stop", err)
+			return nil, h.fail(ctx, "container_stop", err)
 		}
 		perr := h.Docker.PutFile(ctx, a.Container, "/data", file, checked)
 		if perr == nil {
@@ -361,7 +361,7 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 			return nil, restoreErr(fmt.Errorf("%w; the database is left stopped so the partial file is not loaded", perr))
 		}
 		if err := h.Docker.ContainerStart(ctx, a.Container); err != nil {
-			return nil, h.fail("container_start", err)
+			return nil, h.fail(ctx, "container_start", err)
 		}
 		return BackupResult{DumpBytes: dump.n, DumpSHA256: a.DumpSHA256, RawBytes: counted.n}, nil
 	}
@@ -369,7 +369,7 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 	// file is written in the container.
 	execID, err := h.Docker.ExecCreateStdin(ctx, a.Container, a.Dump.Cmd, a.Dump.Env)
 	if err != nil {
-		return nil, h.fail("exec_create", err)
+		return nil, h.fail(ctx, "exec_create", err)
 	}
 	var stderr stderrTail
 	if err := h.Docker.ExecStdin(ctx, execID, checked, io.Discard, &stderr); err != nil {
@@ -378,11 +378,11 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 			errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, restoreErr(err)
 		}
-		return nil, h.fail("exec", err)
+		return nil, h.fail(ctx, "exec", err)
 	}
 	code, err := h.Docker.ExecExitCode(ctx, execID)
 	if err != nil {
-		return nil, h.fail("exec_inspect", err)
+		return nil, h.fail(ctx, "exec_inspect", err)
 	}
 	if code != 0 {
 		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr.String()))

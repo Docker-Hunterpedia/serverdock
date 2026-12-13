@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -156,7 +157,7 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 		Logs: dockerapi.NewOwnedLogs(docker, instance), Version: version,
 	}
 	if cfg.Cert != nil {
-		ops, err := remoteOps(docker, instance, log)
+		ops, err := remoteOps(docker, instance, cfg.Data, log)
 		if err != nil {
 			return err
 		}
@@ -177,15 +178,19 @@ func runAgent(ctx context.Context, cfg agentConfig, log *slog.Logger) error {
 // remoteOps builds the handlers an enrolled agent serves (plan 0031 D2). The agent serves
 // only the EnrolledOK and RemoteOK ops from this map, whatever it holds: its serving mode
 // leaves every local-only op out of the table.
-func remoteOps(docker *dockerapi.Client, instance string, log *slog.Logger) (map[string]agent.Handler, error) {
-	return agentops.Handlers(remoteDeps(docker, instance, log))
+func remoteOps(docker *dockerapi.Client, instance, data string, log *slog.Logger) (map[string]agent.Handler, error) {
+	return agentops.Handlers(remoteDeps(docker, instance, data, log))
 }
 
 // remoteDeps is the least-privilege wiring of an enrolled agent (plan 0031 D3): Remote on,
 // no bind check (bind mounts off), no S3 dialer, no loopback registry, no uploads manager.
 // TestRemoteDepsAreLeastPrivilege pins it.
-func remoteDeps(docker *dockerapi.Client, instance string, log *slog.Logger) agentops.Deps {
-	return agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, Remote: true, Version: version, Log: log}
+func remoteDeps(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.Deps {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, Remote: true, Version: version, Log: log}
+	if data != "" {
+		d.PulledFile = filepath.Join(data, "pulled-images.json")
+	}
+	return d
 }
 
 // errIdentityUnusable: the enrolled identity can no longer be used (expired,

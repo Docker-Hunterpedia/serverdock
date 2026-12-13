@@ -62,11 +62,11 @@ func (h *handlers) volumeEnsure(ctx context.Context, raw json.RawMessage, _ *age
 		// Docker's create is idempotent for a name that exists, so the result is
 		// checked like an existing volume (another creator may have won).
 		if v, err = h.Docker.VolumeCreate(ctx, a.Name, h.volumeLabels(a.Service)); err != nil {
-			return nil, h.fail(agent.OpVolumeEnsure, err)
+			return nil, h.fail(ctx, agent.OpVolumeEnsure, err)
 		}
 		created = true
 	case err != nil:
-		return nil, h.fail(agent.OpVolumeEnsure, err)
+		return nil, h.fail(ctx, agent.OpVolumeEnsure, err)
 	}
 	if err := h.checkOurVolume(v, a.Service); err != nil {
 		return nil, err
@@ -84,14 +84,14 @@ func (h *handlers) volumeRemove(ctx context.Context, raw json.RawMessage, _ *age
 	}
 	v, err := h.Docker.VolumeInspect(ctx, a.Name)
 	if err != nil {
-		return nil, h.fail(agent.OpVolumeRemove, err)
+		return nil, h.fail(ctx, agent.OpVolumeRemove, err)
 	}
 	if err := h.checkOurVolume(v, a.Service); err != nil {
 		return nil, err
 	}
 	// Never forced: a volume that is in use comes back as a conflict.
 	if err := h.Docker.VolumeRemove(ctx, a.Name); err != nil {
-		return nil, h.fail(agent.OpVolumeRemove, err)
+		return nil, h.fail(ctx, agent.OpVolumeRemove, err)
 	}
 	return Empty{}, nil
 }
@@ -126,7 +126,7 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 		if errors.Is(err, dockerapi.ErrInvalidSubnet) {
 			return nil, opErr(agent.CodeInvalid, "subnet must be a canonical IPv4 /25")
 		}
-		return nil, h.fail(agent.OpProjectNetworkEnsure, err)
+		return nil, h.fail(ctx, agent.OpProjectNetworkEnsure, err)
 	}
 	return ProjectNetworkResult{ID: agent.CleanText(n.ID, 80), Subnet: a.Subnet}, nil
 }
@@ -159,7 +159,7 @@ func (h *handlers) networkRemove(ctx context.Context, raw json.RawMessage, _ *ag
 		return nil
 	})
 	if err != nil {
-		return nil, h.fail(agent.OpNetworkRemove, err)
+		return nil, h.fail(ctx, agent.OpNetworkRemove, err)
 	}
 	return Empty{}, nil
 }
@@ -192,7 +192,7 @@ func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateS
 			return opErr(agent.CodeNotFound, "the volume %q does not exist; it must be ensured before the container is created", agent.CleanText(m.Source, 64))
 		}
 		if err != nil {
-			return h.fail(agent.OpContainerCreate, err)
+			return h.fail(ctx, agent.OpContainerCreate, err)
 		}
 		if err := h.checkOurVolume(v, service); err != nil {
 			return err

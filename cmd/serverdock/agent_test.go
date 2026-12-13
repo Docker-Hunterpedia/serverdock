@@ -92,7 +92,7 @@ func TestRunAgentStopsOnCancelAndNeverLogsToken(t *testing.T) {
 func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	docker := dockerapi.New("/nonexistent")
 	defer docker.Close()
-	d := remoteDeps(docker, "0123456789abcdef0123456789abcdef", slog.New(slog.DiscardHandler))
+	d := remoteDeps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler))
 	if !d.Remote {
 		t.Error("Remote is off")
 	}
@@ -108,7 +108,7 @@ func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	if d.CheckCreate == nil {
 		t.Error("no create policy")
 	}
-	ops, err := remoteOps(docker, "0123456789abcdef0123456789abcdef", slog.New(slog.DiscardHandler))
+	ops, err := remoteOps(docker, "0123456789abcdef0123456789abcdef", "", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

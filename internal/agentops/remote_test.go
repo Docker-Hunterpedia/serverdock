@@ -3,12 +3,16 @@ package agentops
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,7 +27,7 @@ func nilDial(bool) stream.DialFunc { return nil }
 // and Deps.Remote. (The hub session is the in-process one: only the agent side is under test.)
 func remoteRig(t *testing.T, mods ...func(*Deps)) *rig {
 	t.Helper()
-	return newRigMode(t, agent.ModeEnrolled, append([]func(*Deps){func(d *Deps) { d.Remote = true }}, mods...)...)
+	return newRigMode(t, agent.ModeEnrolled, append([]func(*Deps){func(d *Deps) { d.Remote = true; d.pulledSeed = []string{goodCreate().ImageID} }}, mods...)...)
 }
 
 func opCode(err error) string {
@@ -428,5 +432,114 @@ func TestRemoteAgentLogsNoArguments(t *testing.T) {
 		if strings.Contains(line, leak) {
 			t.Errorf("the log line holds an argument %q: %s", leak, line)
 		}
+	}
+}
+
+// TestRemoteCreateOnlyFromImagesItPulled (review C2): a remote agent starts containers only from
+// images it pulled itself, and remembers them across a restart in a 0600 file.
+func TestRemoteCreateOnlyFromImagesItPulled(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pulled-images.json")
+	r := remoteRig(t, func(d *Deps) {
+		d.pulledSeed = nil
+		d.PulledFile = file
+		d.lookup = func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		}
+	})
+	if _, err := r.create(goodCreate()); opCode(err) != agent.CodePolicy || !strings.Contains(err.Error(), "did not pull") {
+		t.Fatalf("an image the agent never pulled: %v", err)
+	}
+	r.fd.addImage("public.example/team/app:1", imgID)
+	if _, err := r.rawCall(agent.OpImagePull, PullArgs{Ref: "public.example/team/app:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.create(goodCreate()); err != nil {
+		t.Fatalf("after the pull: %v", err)
+	}
+	st, err := os.Stat(file)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("the pulled file: %v %v", st, err)
+	}
+	if !loadPulled(file).has(imgID) {
+		t.Error("a restart forgets the pulled image")
+	}
+}
+
+func TestPulledSetIsBoundedAndSurvivesDamage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "p.json")
+	p := loadPulled(file)
+	id := func(i int) string { return fmt.Sprintf("sha256:%064x", i) }
+	for i := 0; i < maxPulled+10; i++ {
+		if err := p.add(id(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.has(id(0)) || !p.has(id(maxPulled+9)) || len(p.ids) != maxPulled {
+		t.Fatalf("not bounded to the newest: %d", len(p.ids))
+	}
+	if q := loadPulled(file); len(q.ids) != maxPulled || !q.has(id(maxPulled+9)) {
+		t.Fatalf("reload: %d", len(q.ids))
+	}
+	if err := os.WriteFile(file, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if q := loadPulled(file); len(q.ids) != 0 {
+		t.Fatal("a damaged file was believed")
+	}
+}
+
+// TestRemoteInspectRefusesUnownedContainers (review C6).
+func TestRemoteInspectRefusesUnownedContainers(t *testing.T) {
+	r := remoteRig(t)
+	foreign := r.fd.add(&fakeContainer{Name: "other-app", Labels: map[string]string{}})
+	mine := r.fd.add(&fakeContainer{Name: "sd-p-web-d1-a1", Labels: ours(nil), IP: "10.250.7.2", Configured: "10.250.7.2"})
+	if _, err := r.rawCall(agent.OpContainerInspect, map[string]any{"id": containerID(foreign.Name)}); opCode(err) != agent.CodeRefusedUnowned {
+		t.Errorf("unowned: %v", err)
+	}
+	if _, err := r.rawCall(agent.OpContainerInspect, map[string]any{"id": mine.ID}); err != nil {
+		t.Errorf("owned: %v", err)
+	}
+}
+
+// TestHandlerLogLinesAreRedactedToo (review C4): a log line written inside a handler (h.fail) on
+// a remote agent carries no part of the request's secrets, an image_pull auth value included.
+func TestHandlerLogLinesAreRedactedToo(t *testing.T) {
+	var logs bytes.Buffer
+	h := &handlers{Deps: Deps{Remote: true, Log: slog.New(slog.NewTextHandler(&logs, nil))}}
+	const pass = "registry-PASSWORD-1234"
+	dec := `{"username":"u","password":"` + pass + `","serveraddress":"ghcr.io"}`
+	auth := base64.RawURLEncoding.EncodeToString([]byte(dec))
+	pull := json.RawMessage(`{"ref":"ghcr.io/o/a:1","auth":"` + auth + `"}`)
+	fn := func(ctx context.Context, _ json.RawMessage, _ *agent.Out) (any, error) {
+		return nil, h.fail(ctx, agent.OpImagePull, errors.New("dial tcp ghcr.io: connect failed (auth "+auth+", password "+pass+")"))
+	}
+	_, err := h.redacting(agent.OpImagePull, fn)(context.Background(), pull, nil)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	for _, leak := range []string{auth, pass, strings.TrimRight(auth, "=")} {
+		if strings.Contains(logs.String(), leak) || strings.Contains(err.Error(), leak) {
+			t.Errorf("a secret reached the log or the error: %s", logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "docker call failed") {
+		t.Errorf("the handler's own line is gone: %s", logs.String())
+	}
+}
+
+// TestOpSecretsCoverTheDecodedAuthAndExpandedCommands (review C5).
+func TestOpSecretsCoverTheDecodedAuthAndExpandedCommands(t *testing.T) {
+	dec := `{"username":"u","password":"pw-1234567","identitytoken":"idtok-123","registrytoken":"regtok-12"}`
+	auth := base64.RawURLEncoding.EncodeToString([]byte(dec))
+	got := strings.Join(opSecrets(agent.OpImagePull, json.RawMessage(`{"ref":"x","auth":"`+auth+`"}`)), "|")
+	for _, want := range []string{auth, "pw-1234567", "idtok-123", "regtok-12"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in the secrets", want)
+		}
+	}
+	create := json.RawMessage(`{"spec":{"Env":["TOKEN=s3cr3t-value"],"Cmd":["serve","--key=s3cr3t-value","--port=80"]}}`)
+	got = strings.Join(opSecrets(agent.OpContainerCreate, create), "|")
+	if !strings.Contains(got, "--key=s3cr3t-value") || strings.Contains(got, "--port=80") || strings.Contains(got, "|serve") {
+		t.Errorf("secrets %q", got)
 	}
 }

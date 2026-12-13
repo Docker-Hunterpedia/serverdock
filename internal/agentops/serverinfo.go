@@ -27,7 +27,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	}
 	facts, err := h.Docker.Facts(ctx)
 	if err != nil {
-		return nil, h.fail(agent.OpServerInfo, err)
+		return nil, h.fail(ctx, agent.OpServerInfo, err)
 	}
 	var r agent.ServerInfoResult
 	r.Instance = h.Instance

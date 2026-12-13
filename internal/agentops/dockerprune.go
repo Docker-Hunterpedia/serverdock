@@ -73,7 +73,7 @@ func (h *handlers) dockerVolumeSizes(ctx context.Context, raw json.RawMessage, _
 	}
 	v, trunc, err := h.Docker.VolumeSizes(ctx)
 	if err != nil {
-		return nil, h.fail(agent.OpDockerVolumeSizes, err)
+		return nil, h.fail(ctx, agent.OpDockerVolumeSizes, err)
 	}
 	return VolumeSizesResult{Volumes: v, Truncated: trunc}, nil
 }
@@ -99,7 +99,7 @@ func (h *handlers) dockerPrunePreview(ctx context.Context, raw json.RawMessage, 
 	case "containers":
 		l, err := h.Docker.ContainerListStopped(ctx)
 		if err != nil {
-			return nil, h.fail(agent.OpDockerPrunePreview, err)
+			return nil, h.fail(ctx, agent.OpDockerPrunePreview, err)
 		}
 		return PreviewResult{Containers: &l}, nil
 	case "build_cache":
@@ -109,7 +109,7 @@ func (h *handlers) dockerPrunePreview(ctx context.Context, raw json.RawMessage, 
 		}
 		recs, err := h.Docker.BuildCacheRecords(ctx)
 		if err != nil {
-			return nil, h.fail(agent.OpDockerPrunePreview, err)
+			return nil, h.fail(ctx, agent.OpDockerPrunePreview, err)
 		}
 		return PreviewResult{Cache: summarizeCache(recs, cutoff)}, nil
 	case "users":
@@ -127,7 +127,7 @@ func (h *handlers) dockerPrunePreview(ctx context.Context, raw json.RawMessage, 
 			}
 			users, err := h.Docker.ContainersUsing(ctx, filter, ref)
 			if err != nil {
-				return nil, h.fail(agent.OpDockerPrunePreview, err)
+				return nil, h.fail(ctx, agent.OpDockerPrunePreview, err)
 			}
 			ru := RefUsers{Ref: ref, Names: []string{}}
 			for _, u := range users {

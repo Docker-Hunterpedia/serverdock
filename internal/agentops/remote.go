@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
@@ -44,6 +45,7 @@ func opSecrets(op string, raw json.RawMessage) []string {
 		var a struct {
 			Spec struct {
 				Env []string `json:"Env"`
+				Cmd []string `json:"Cmd"`
 			} `json:"spec"`
 		}
 		if json.Unmarshal(raw, &a) != nil {
@@ -55,6 +57,16 @@ func opSecrets(op string, raw json.RawMessage) []string {
 				out = append(out, v)
 			}
 		}
+		// A command word that holds a variable's value (the hub expands $(NAME) before it
+		// sends) is secret as a whole: a failure may quote the word, not just the value.
+		for _, c := range a.Spec.Cmd {
+			for _, v := range out[:len(out):len(out)] {
+				if strings.Contains(c, v) {
+					out = append(out, c)
+					break
+				}
+			}
+		}
 		return out
 	case agent.OpImagePull:
 		var a struct {
@@ -63,9 +75,37 @@ func opSecrets(op string, raw json.RawMessage) []string {
 		if json.Unmarshal(raw, &a) != nil || a.Auth == "" {
 			return nil
 		}
-		return []string{a.Auth}
+		out := []string{a.Auth, strings.TrimRight(a.Auth, "=")}
+		// What the header holds: the password and the tokens, as a failure of the registry's
+		// own text could quote one of them without the encoded whole.
+		if dec, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(a.Auth, "=")); err == nil {
+			var c struct {
+				Password      string `json:"password"`
+				IdentityToken string `json:"identitytoken"`
+				RegistryToken string `json:"registrytoken"`
+			}
+			if json.Unmarshal(dec, &c) == nil {
+				for _, v := range []string{c.Password, c.IdentityToken, c.RegistryToken} {
+					if v != "" {
+						out = append(out, v)
+					}
+				}
+			}
+		}
+		return out
 	}
 	return nil
+}
+
+type redactorKey struct{}
+
+// opLogText is err as a log line for the op in ctx: with its request's secrets removed and cut,
+// when the op runs on a remote agent; as it is otherwise.
+func opLogText(ctx context.Context, err error) any {
+	if red, ok := ctx.Value(redactorKey{}).(*redact.Redactor); ok && red != nil {
+		return agent.CleanText(red.Err(err), maxErrText)
+	}
+	return err
 }
 
 // maxErrText bounds the text a remote agent logs or returns for a failed op.
@@ -78,11 +118,11 @@ const maxErrText = 256
 // serving loop never logs a raw error of a handler that held a secret.
 func (h *handlers) redacting(op string, fn agent.Handler) agent.Handler {
 	return func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
-		res, err := fn(ctx, raw, out)
+		red := redact.ForSecrets(opSecrets(op, raw)...)
+		res, err := fn(context.WithValue(ctx, redactorKey{}, red), raw, out)
 		if err == nil {
 			return res, nil
 		}
-		red := redact.ForSecrets(opSecrets(op, raw)...)
 		var oe *agent.OpError
 		if errors.As(err, &oe) {
 			return nil, &agent.OpError{Code: oe.Code, Msg: agent.CleanText(red.String(oe.Msg), maxErrText)}
@@ -142,7 +182,7 @@ func (h *handlers) checkPullRegistry(ctx context.Context, host string, allowPriv
 func (h *handlers) ownRunningAddrs(ctx context.Context, op string) (map[netip.Addr]bool, error) {
 	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{Labels: h.labels})
 	if err != nil {
-		return nil, h.fail(op, err)
+		return nil, h.fail(ctx, op, err)
 	}
 	out := map[netip.Addr]bool{}
 	for _, s := range all {
@@ -195,7 +235,7 @@ func (h *handlers) pickAppSubnet(ctx context.Context) (string, error) {
 		}
 		return n.Subnet, nil
 	case !errors.Is(err, dockerapi.ErrNotFound):
-		return "", h.fail(agent.OpNetworkEnsure, err)
+		return "", h.fail(ctx, agent.OpNetworkEnsure, err)
 	}
 	avoid, err := h.avoidRanges(ctx, "", agent.OpNetworkEnsure)
 	if err != nil {
@@ -220,7 +260,7 @@ func (h *handlers) pickProjectSubnet(ctx context.Context, name string) (string, 
 	case err == nil:
 		return n.Subnet, nil // the ensure that follows checks that the network is ours
 	case !errors.Is(err, dockerapi.ErrNotFound):
-		return "", h.fail(agent.OpProjectNetworkEnsure, err)
+		return "", h.fail(ctx, agent.OpProjectNetworkEnsure, err)
 	}
 	avoid, err := h.avoidRanges(ctx, name, agent.OpProjectNetworkEnsure)
 	if err != nil {
@@ -238,7 +278,7 @@ func (h *handlers) pickProjectSubnet(ctx context.Context, name string) (string, 
 func (h *handlers) avoidRanges(ctx context.Context, except, op string) ([]netip.Prefix, error) {
 	nets, err := h.Docker.NetworkSubnets(ctx)
 	if err != nil {
-		return nil, h.fail(op, err)
+		return nil, h.fail(ctx, op, err)
 	}
 	host, err := netpolicy.HostNetworks("")
 	if err != nil {

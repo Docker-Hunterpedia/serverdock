@@ -79,12 +79,17 @@ type Deps struct {
 	// ProxyState reports whether the last applied route list was saved to
 	// DATA/proxy-state.json and why not (server_info). Nil means "saved".
 	ProxyState func() (saved bool, reason string)
+	// PulledFile is where a remote agent keeps the ids of the images it pulled (mode 0600, the
+	// last 256). Empty: they are kept in memory only.
+	PulledFile string
 
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
 	dial          func(ctx context.Context, network, addr string) (net.Conn, error)
+	// pulledSeed is the image ids a test says were pulled.
+	pulledSeed []string
 }
 
 var instanceRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{16,64}$`) })
@@ -113,6 +118,8 @@ type handlers struct {
 	Deps
 	network string
 	labels  []string // the label filter that selects this install's containers
+	// pulled is the image ids a remote agent pulled (nil on a local one).
+	pulled *pulledSet
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in
@@ -147,6 +154,12 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
+	if d.Remote {
+		h.pulled = loadPulled(d.PulledFile)
+		for _, id := range d.pulledSeed {
+			_ = h.pulled.add(id)
+		}
+	}
 	table := map[string]agent.Handler{
 		agent.OpBackupRun:        h.backupRun,
 		agent.OpBackupVerify:     h.backupVerify,
@@ -204,7 +217,7 @@ func opErr(code, format string, a ...any) *agent.OpError {
 // Docker's own message (already cleaned and capped) is kept for an API error;
 // anything else (a dial error naming the socket, say) is logged here and sent
 // as a generic line.
-func (h *handlers) fail(op string, err error) error {
+func (h *handlers) fail(ctx context.Context, op string, err error) error {
 	var oe *agent.OpError
 	switch {
 	case errors.As(err, &oe):
@@ -230,7 +243,9 @@ func (h *handlers) fail(op string, err error) error {
 	if errors.As(err, &ae) {
 		return opErr(agent.CodeDocker, "%s", strings.TrimPrefix(ae.Error(), "dockerapi: "))
 	}
-	h.Log.Warn("docker call failed", "op", op, "err", err)
+	// A remote agent's op has its request's secrets in the context: the line is redacted and
+	// cut like the error the serving wrapper returns.
+	h.Log.Warn("docker call failed", "op", op, "err", opLogText(ctx, err))
 	return opErr(agent.CodeDocker, "the Docker request failed")
 }
 
@@ -269,7 +284,7 @@ func (h *handlers) owned(ctx context.Context, op, id string) (dockerapi.Containe
 	}
 	info, err := h.Docker.ContainerInspect(ctx, id)
 	if err != nil {
-		return dockerapi.ContainerInfo{}, h.fail(op, err)
+		return dockerapi.ContainerInfo{}, h.fail(ctx, op, err)
 	}
 	if info.ID != id {
 		return dockerapi.ContainerInfo{}, opErr(agent.CodeInvalid, "id must be a full 64-character hex container id")
@@ -290,8 +305,10 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	if !dockerapi.ValidPullRef(a.Ref) {
 		return nil, opErr(agent.CodeInvalid, "ref must name one image by tag or sha256 digest")
 	}
-	// The agent judges the registry itself: it must not pull from the host's
-	// metadata endpoint whatever the control plane asked.
+	// The agent judges the registry's name itself (loopback, link-local and metadata
+	// addresses are refused here, as this agent resolves them). That does not cover DNS
+	// rebinding between this check and the pull, a registry's redirects, or the token
+	// realms: dockerd resolves and follows those itself.
 	pr, err := policy.ParseRef(a.Ref)
 	if err == nil {
 		err = policy.CheckRegistry(pr.Host, policy.Options{AllowLoopbackRegistry: h.AllowLoopbackRegistry})
@@ -327,7 +344,7 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	// in a container, say) is not a reason to refuse; say so and go on.
 	root, err := h.Docker.DataRoot(ctx)
 	if err != nil {
-		return nil, h.fail(agent.OpImagePull, err)
+		return nil, h.fail(ctx, agent.OpImagePull, err)
 	}
 	free, ferr := uint64(0), errors.New("no data root")
 	if root != "" {
@@ -369,7 +386,7 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 		if errors.Is(context.Cause(pctx), errStalled) && ctx.Err() == nil {
 			return nil, opErr(agent.CodeStalled, "the pull made no progress for %d seconds", a.StallS)
 		}
-		return nil, h.fail(agent.OpImagePull, err)
+		return nil, h.fail(ctx, agent.OpImagePull, err)
 	}
 	if unsent {
 		send() // the final line
@@ -377,7 +394,12 @@ func (h *handlers) pull(ctx context.Context, raw json.RawMessage, out *agent.Out
 	// The pull said "done": prove the image is there before reporting it.
 	info, err := h.Docker.ImageInspect(ctx, a.Ref)
 	if err != nil {
-		return nil, h.fail(agent.OpImagePull, err)
+		return nil, h.fail(ctx, agent.OpImagePull, err)
+	}
+	if h.pulled != nil {
+		if err := h.pulled.add(info.ID); err != nil {
+			h.Log.Warn("the pulled image ids could not be saved", "err", agent.CleanText(err.Error(), 128))
+		}
 	}
 	return PullResult{ImageID: info.ID, RepoDigest: pickRepoDigest(a.Ref, info.RepoDigests)}, nil
 }
@@ -426,7 +448,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 	}
 	info, err := h.Docker.ImageInspect(ctx, which)
 	if err != nil {
-		return nil, h.fail(agent.OpImageInspect, err)
+		return nil, h.fail(ctx, agent.OpImageInspect, err)
 	}
 	return ImageInfo{
 		ID:                info.ID,
@@ -459,7 +481,7 @@ func (h *handlers) ourNetwork(ctx context.Context, op string) (dockerapi.Network
 		return dockerapi.NetworkInfo{}, opErr(agent.CodeNotFound, MsgNetworkMissing)
 	}
 	if err != nil {
-		return dockerapi.NetworkInfo{}, h.fail(op, err)
+		return dockerapi.NetworkInfo{}, h.fail(ctx, op, err)
 	}
 	if n.Labels[LabelInstance] != h.Instance {
 		return dockerapi.NetworkInfo{}, opErr(agent.CodeRefusedUnowned, "the app network is not this install's")
@@ -498,6 +520,9 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	if a.Spec.Image != a.ImageID {
 		return nil, opErr(agent.CodePolicy, "the image must be the expected image id")
 	}
+	if h.pulled != nil && !h.pulled.has(a.ImageID) {
+		return nil, opErr(agent.CodePolicy, "this agent did not pull that image: pull it first")
+	}
 	if h.Remote {
 		if err := refuseRemoteBinds(a.Spec.HostConfig.Mounts); err != nil {
 			return nil, err
@@ -524,7 +549,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	// (making it fail the ownership rule, so it could never be removed).
 	img, err := h.Docker.ImageInspect(ctx, a.ImageID)
 	if err != nil {
-		return nil, h.fail(agent.OpContainerCreate, err)
+		return nil, h.fail(ctx, agent.OpContainerCreate, err)
 	}
 	if img.HasReservedLabel {
 		return nil, opErr(agent.CodePolicy, "the image carries serverdock.* labels")
@@ -572,9 +597,9 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 		if _, ierr := h.Docker.NetworkInspect(ctx, projectNet); errors.Is(ierr, dockerapi.ErrNotFound) {
 			return nil, opErr(agent.CodeNotFound, MsgProjectNetworkMissing)
 		}
-		return nil, h.fail(agent.OpContainerCreate, err)
+		return nil, h.fail(ctx, agent.OpContainerCreate, err)
 	case !errors.Is(err, dockerapi.ErrConflict):
-		return nil, h.fail(agent.OpContainerCreate, err)
+		return nil, h.fail(ctx, agent.OpContainerCreate, err)
 	}
 
 	// 409: the name is taken. It is a repeat of this create only if the
@@ -584,7 +609,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 		return nil, opErr(agent.CodeConflict, "the container name was in use and is gone now; retry")
 	}
 	if err != nil {
-		return nil, h.fail(agent.OpContainerCreate, err)
+		return nil, h.fail(ctx, agent.OpContainerCreate, err)
 	}
 	if !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) || !sameLabels(info.Labels, spec.Labels) {
 		return nil, opErr(agent.CodeConflict, "a container ServerDock does not own uses this name")
@@ -630,7 +655,7 @@ func (h *handlers) start(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	}
 	// Already running (304) is the state the caller wanted.
 	if err := h.Docker.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
-		return nil, h.fail(agent.OpContainerStart, err)
+		return nil, h.fail(ctx, agent.OpContainerStart, err)
 	}
 	return Empty{}, nil
 }
@@ -655,7 +680,7 @@ func (h *handlers) restart(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 		return nil, err
 	}
 	if err := h.Docker.ContainerRestart(ctx, info.ID, a.Grace); err != nil {
-		return nil, h.fail(agent.OpContainerRestart, err)
+		return nil, h.fail(ctx, agent.OpContainerRestart, err)
 	}
 	return Empty{}, nil
 }
@@ -673,7 +698,7 @@ func (h *handlers) stop(ctx context.Context, raw json.RawMessage, _ *agent.Out) 
 		return nil, err
 	}
 	if err := h.Docker.Stop(ctx, info.ID, a.Grace); err != nil {
-		return nil, h.fail(agent.OpContainerStop, err)
+		return nil, h.fail(ctx, agent.OpContainerStop, err)
 	}
 	return Empty{}, nil
 }
@@ -688,7 +713,7 @@ func (h *handlers) remove(ctx context.Context, raw json.RawMessage, _ *agent.Out
 		return nil, err
 	}
 	if err := h.Docker.ContainerRemove(ctx, info.ID); err != nil {
-		return nil, h.fail(agent.OpContainerRemove, err)
+		return nil, h.fail(ctx, agent.OpContainerRemove, err)
 	}
 	return Empty{}, nil
 }
@@ -703,7 +728,11 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	}
 	info, err := h.Docker.ContainerInspect(ctx, a.ID)
 	if err != nil {
-		return nil, h.fail(agent.OpContainerInspect, err)
+		return nil, h.fail(ctx, agent.OpContainerInspect, err)
+	}
+	// A remote agent tells nothing about a container that is not its own (plan 0031 review C6).
+	if h.Remote && !ownedLabels(info.Labels, info.LabelsDropped, h.Instance) {
+		return nil, opErr(agent.CodeRefusedUnowned, "this container is not owned by this ServerDock install")
 	}
 	r := ContainerState{
 		ID: info.ID, State: info.State.Status, Running: info.State.Running, Restarting: info.State.Restarting,
@@ -731,7 +760,7 @@ func (h *handlers) list(ctx context.Context, raw json.RawMessage, _ *agent.Out) 
 	}
 	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true, Labels: h.labels})
 	if err != nil {
-		return nil, h.fail(agent.OpContainerList, err)
+		return nil, h.fail(ctx, agent.OpContainerList, err)
 	}
 	res := ListResult{Containers: []ListedContainer{}}
 	for _, s := range all {
@@ -768,7 +797,7 @@ func (h *handlers) ports(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	}
 	all, err := h.Docker.ContainerPorts(ctx)
 	if err != nil {
-		return nil, h.fail(agent.OpContainerPorts, err)
+		return nil, h.fail(ctx, agent.OpContainerPorts, err)
 	}
 	res := PortsResult{Containers: []PublishingContainer{}}
 	for _, c := range all {
@@ -882,7 +911,7 @@ func (h *handlers) networkEnsure(ctx context.Context, raw json.RawMessage, _ *ag
 		if errors.Is(err, dockerapi.ErrInvalidSubnet) {
 			return nil, opErr(agent.CodeInvalid, "subnet must be a canonical IPv4 CIDR from /16 to /26")
 		}
-		return nil, h.fail(agent.OpNetworkEnsure, err)
+		return nil, h.fail(ctx, agent.OpNetworkEnsure, err)
 	}
 	return NetworkResult{ID: n.ID, Subnet: n.Subnet, Gateway: n.Gateway}, nil
 }
@@ -917,7 +946,7 @@ func (h *handlers) events(ctx context.Context, raw json.RawMessage, out *agent.O
 		return out.Event(Event{Action: e.Action, ID: e.ID, Service: e.Service, Deploy: e.Deploy, ExitCode: e.ExitCode, Time: e.Time})
 	})
 	if err != nil {
-		return nil, h.fail(agent.OpEvents, err)
+		return nil, h.fail(ctx, agent.OpEvents, err)
 	}
 	return Empty{}, nil // Docker ended the stream: the watcher resyncs
 }
@@ -1063,7 +1092,7 @@ func (h *handlers) checkProjectEndpoint(ctx context.Context, spec dockerapi.Crea
 		return "", opErr(agent.CodeNotFound, MsgProjectNetworkMissing)
 	}
 	if err != nil {
-		return "", h.fail(agent.OpContainerCreate, err)
+		return "", h.fail(ctx, agent.OpContainerCreate, err)
 	}
 	if n.Labels[LabelManaged] != "1" || n.Labels[LabelInstance] != h.Instance || n.Labels[LabelProject] != ps {
 		return "", opErr(agent.CodeRefusedUnowned, "the project network is not this install's network for project %s", ps)

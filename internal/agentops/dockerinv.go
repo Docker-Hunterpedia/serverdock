@@ -41,10 +41,10 @@ func (h *handlers) dockerInventory(ctx context.Context, raw json.RawMessage, _ *
 	res.Volumes, errs[2] = readList(ctx, h.Docker.VolumeListAll)
 	res.Networks, errs[3] = readList(ctx, h.Docker.NetworkListAll)
 	if err := ctx.Err(); err != nil {
-		return nil, h.fail(agent.OpDockerInventory, err)
+		return nil, h.fail(ctx, agent.OpDockerInventory, err)
 	}
 	if errs[0] != nil && errs[1] != nil && errs[2] != nil && errs[3] != nil {
-		return nil, h.fail(agent.OpDockerInventory, errs[0])
+		return nil, h.fail(ctx, agent.OpDockerInventory, errs[0])
 	}
 	for _, err := range errs {
 		if err != nil {
