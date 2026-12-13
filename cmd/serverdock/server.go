@@ -863,7 +863,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	secrets := &deploy.Secrets{DB: st, Box: box}
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
-	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
+	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log, Servers: serverReg})
 	// Notifications and alerts (plan 0011 step 2): channels sealed with the master key,
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
 	notifyStore := newNotifyStore(st, box, docker, version, log)
@@ -1028,7 +1028,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
-	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, Gate: func() error {
+	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string) (servers.Live, bool) {
+		st, ok := ss.Status(name)
+		if !ok {
+			return servers.Live{}, false
+		}
+		return servers.Live{Synced: st.Synced, Failed: st.Err != "", TooOld: st.TooOld, Changed: st.Changed, Reason: st.Reason,
+			OffsetS: float64(st.OffsetMS) / 1000}, true
+	}, Gate: func() error {
 		select {
 		case <-trialDone:
 			return nil

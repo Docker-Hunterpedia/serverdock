@@ -114,12 +114,12 @@ func TestServersListConnectedOnlyWithCurrentCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := out.(ListOut); len(l.Servers) != 1 || l.Servers[0].Connected || !l.Enabled {
+	if l := out.(ListOut); len(l.Servers) != 2 || l.Servers[1].Connected || !l.Enabled {
 		t.Fatalf("a session on another certificate shows as connected: %+v", l)
 	}
 	e.sessions[0].Serial = en.Cert.Serial
 	out, _ = e.run(actions.TokenActor("t", actions.ScopeRead), "servers.list", `{}`)
-	if l := out.(ListOut); !l.Servers[0].Connected || l.Servers[0].EnrolledFrom != "203.0.113.9" {
+	if l := out.(ListOut); !l.Servers[1].Connected || l.Servers[1].EnrolledFrom != "203.0.113.9" {
 		t.Fatalf("%+v", l)
 	}
 }
@@ -207,4 +207,44 @@ func mustAudit(t *testing.T, e *actEnv) *audit.Logger {
 		t.Fatal(err)
 	}
 	return al
+}
+
+func TestServersListHasLocalRowAndGetShowsFacts(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	a, _ := e.fixture.reg.Add(ctx, "web-1", 0, false)
+	en, _ := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "203.0.113.9")
+	e.sessions = []Session{{Name: "web-1", Serial: en.Cert.Serial, Since: e.clk.Now(), AgentVersion: "1.2"}}
+	if err := e.fixture.reg.RecordInfo(ctx, "web-1", `{"caps":["proxy/1"],"docker":{"engine":"27.0"},"docker_root_free_bytes":12345,"proxy_state":{"saved":true}}`); err != nil {
+		t.Fatal(err)
+	}
+	tok := actions.TokenActor("t", actions.ScopeRead)
+	out, err := e.run(tok, "servers.list", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := out.(ListOut)
+	if len(l.Servers) != 2 || l.Servers[0].Kind != "local" || l.Servers[0].Name != "local" || l.Servers[0].Status != "connected" {
+		t.Fatalf("the first row is not this server: %+v", l.Servers)
+	}
+	if r := l.Servers[1]; r.Kind != "remote" || r.Status != "syncing" || r.DockerVersion != "27.0" || r.DockerRootFreeBytes != 12345 || len(r.Caps) != 1 {
+		t.Fatalf("remote row: %+v", r)
+	}
+	g, err := e.run(tok, "servers.get", `{"name":"WEB-1"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := g.(GetOut); o.Name != "web-1" || o.ProxyState != "saved" || o.Apps == nil {
+		t.Fatalf("%+v", o)
+	}
+	if g, err = e.run(tok, "servers.get", `{"name":"local"}`); err != nil || g.(GetOut).Kind != "local" {
+		t.Fatalf("local: %+v %v", g, err)
+	}
+	if _, err := e.run(tok, "servers.get", `{"name":"nobody"}`); !errors.Is(err, actions.ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+	e.sessions = nil
+	out, _ = e.run(tok, "servers.list", `{}`)
+	if s := out.(ListOut).Servers[1].Status; s != "offline" {
+		t.Fatalf("status %s", s)
+	}
 }

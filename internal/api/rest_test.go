@@ -328,7 +328,7 @@ func validInput(name string) string {
 		return `{"service":"p/x","base_version":0,"vars":[]}`
 	case "services.env_reveal":
 		return `{"service":"p/x","name":"A"}`
-	case "registries.set", "registries.delete":
+	case "registries.set", "registries.delete", "registries.set_servers":
 		return `{"host":"localhost:5000"}`
 	case "services.rollback":
 		return `{"service":"p/x","to":1}`

@@ -8327,6 +8327,13 @@
                   "description": "the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io",
                   "type": "string"
                 },
+                "servers": {
+                  "description": "the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "updated_at": {
                   "type": "string"
                 },
@@ -8338,7 +8345,8 @@
                 "host",
                 "has_secret",
                 "allow_private",
-                "updated_at"
+                "updated_at",
+                "servers"
               ],
               "type": "object"
             },
@@ -8402,6 +8410,13 @@
                 "description": "the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io",
                 "type": "string"
               },
+              "servers": {
+                "description": "the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "updated_at": {
                 "type": "string"
               },
@@ -8413,13 +8428,54 @@
               "host",
               "has_secret",
               "allow_private",
-              "updated_at"
+              "updated_at",
+              "servers"
             ],
             "type": "object"
           }
         },
         "required": [
           "registry"
+        ],
+        "type": "object"
+      },
+      "RegistriesSetServersInput": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "description": "the registry host as registries.list shows it",
+            "type": "string"
+          },
+          "servers": {
+            "description": "the enrolled servers the registry's credentials may be sent to (at most 16); replaces the list; empty: this server only",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host",
+          "servers"
+        ],
+        "type": "object"
+      },
+      "RegistriesSetServersOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "servers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host",
+          "servers"
         ],
         "type": "object"
       },
@@ -8478,6 +8534,144 @@
         ],
         "type": "object"
       },
+      "ServersGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the server's name, or local for this server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServersGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_version": {
+            "type": "string"
+          },
+          "app_subnet": {
+            "type": "string"
+          },
+          "apps": {
+            "description": "the services assigned to this server; services.list has their state",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "attention": {
+            "description": "why the server needs attention, when it does",
+            "type": "string"
+          },
+          "caps": {
+            "description": "what the agent can do, as it reported (text from the remote server)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cert_not_after": {
+            "description": "when the server's certificate expires; re-enroll before then",
+            "type": "string"
+          },
+          "clock_offset_s": {
+            "description": "the agent's clock minus the hub's, in seconds, as of the last sync",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "connected": {
+            "description": "connected now with its current certificate",
+            "type": "boolean"
+          },
+          "connected_since": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "docker_root_free_bytes": {
+            "type": "integer"
+          },
+          "docker_version": {
+            "description": "text from the remote server",
+            "type": "string"
+          },
+          "enrolled_at": {
+            "type": "string"
+          },
+          "enrolled_from": {
+            "description": "the address the enrollment came from",
+            "type": "string"
+          },
+          "hub_version": {
+            "description": "the ServerDock version of this hub",
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "local (this server) or remote (an enrolled agent)",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projects": {
+            "type": "integer"
+          },
+          "proxy_state": {
+            "description": "saved, or why the server's routes are not saved on it (text from the remote server)",
+            "type": "string"
+          },
+          "services": {
+            "type": "integer"
+          },
+          "state": {
+            "description": "pending (a token was issued, not used yet), enrolled or revoked",
+            "type": "string"
+          },
+          "status": {
+            "description": "connected, syncing, offline, pending, revoked, too_old or instance_changed",
+            "type": "string"
+          },
+          "token_expires_at": {
+            "description": "when the unused enrollment token stops working",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "connected",
+          "created_at",
+          "kind",
+          "status",
+          "projects",
+          "services",
+          "apps"
+        ],
+        "type": "object"
+      },
       "ServersListInput": {
         "additionalProperties": false,
         "properties": {},
@@ -8497,9 +8691,27 @@
                 "agent_version": {
                   "type": "string"
                 },
+                "attention": {
+                  "description": "why the server needs attention, when it does",
+                  "type": "string"
+                },
+                "caps": {
+                  "description": "what the agent can do, as it reported (text from the remote server)",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "cert_not_after": {
                   "description": "when the server's certificate expires; re-enroll before then",
                   "type": "string"
+                },
+                "clock_offset_s": {
+                  "description": "the agent's clock minus the hub's, in seconds, as of the last sync",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
                 },
                 "connected": {
                   "description": "connected now with its current certificate",
@@ -8511,6 +8723,13 @@
                 "created_at": {
                   "type": "string"
                 },
+                "docker_root_free_bytes": {
+                  "type": "integer"
+                },
+                "docker_version": {
+                  "description": "text from the remote server",
+                  "type": "string"
+                },
                 "enrolled_at": {
                   "type": "string"
                 },
@@ -8518,11 +8737,32 @@
                   "description": "the address the enrollment came from",
                   "type": "string"
                 },
+                "hub_version": {
+                  "description": "the ServerDock version of this hub",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "local (this server) or remote (an enrolled agent)",
+                  "type": "string"
+                },
+                "last_seen_at": {
+                  "type": "string"
+                },
                 "name": {
                   "type": "string"
                 },
+                "projects": {
+                  "type": "integer"
+                },
+                "services": {
+                  "type": "integer"
+                },
                 "state": {
                   "description": "pending (a token was issued, not used yet), enrolled or revoked",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "connected, syncing, offline, pending, revoked, too_old or instance_changed",
                   "type": "string"
                 },
                 "token_expires_at": {
@@ -8534,7 +8774,11 @@
                 "name",
                 "state",
                 "connected",
-                "created_at"
+                "created_at",
+                "kind",
+                "status",
+                "projects",
+                "services"
               ],
               "type": "object"
             },
@@ -8591,17 +8835,26 @@
       "ServersSyncOutput": {
         "additionalProperties": false,
         "properties": {
+          "applied": {
+            "description": "the server's routes were applied and confirmed",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
+          "reason": {
+            "description": "why the server still needs attention, when it does",
+            "type": "string"
+          },
           "synced": {
-            "description": "the check finished: the server's containers and routes were settled",
+            "description": "true only when the check finished, the routes were applied and nothing needs attention",
             "type": "boolean"
           }
         },
         "required": [
           "name",
-          "synced"
+          "synced",
+          "applied"
         ],
         "type": "object"
       },
@@ -9966,6 +10219,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -10033,6 +10290,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -10119,6 +10384,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -10136,6 +10402,10 @@
         "properties": {
           "delete_volumes": {
             "description": "also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted",
+            "type": "boolean"
+          },
+          "forget": {
+            "description": "for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)",
             "type": "boolean"
           },
           "service": {
@@ -10984,6 +11254,10 @@
             "description": "the memory limit the next deploy uses, in MB; absent when there is none",
             "type": "integer"
           },
+          "metrics": {
+            "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -11051,6 +11325,14 @@
           "routes_stale": {
             "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
             "type": "boolean"
+          },
+          "server": {
+            "description": "the server the service runs on: local, or the name of an enrolled server",
+            "type": "string"
+          },
+          "server_status": {
+            "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+            "type": "string"
           },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -11137,6 +11419,7 @@
           "routes_stale",
           "routes_ready",
           "warnings",
+          "server",
           "created_at",
           "updated_at"
         ],
@@ -11669,6 +11952,10 @@
                   "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                   "type": "integer"
                 },
+                "metrics": {
+                  "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                  "type": "string"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -11736,6 +12023,14 @@
                 "routes_stale": {
                   "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                   "type": "boolean"
+                },
+                "server": {
+                  "description": "the server the service runs on: local, or the name of an enrolled server",
+                  "type": "string"
+                },
+                "server_status": {
+                  "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                  "type": "string"
                 },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -11822,6 +12117,7 @@
                 "routes_stale",
                 "routes_ready",
                 "warnings",
+                "server",
                 "created_at",
                 "updated_at"
               ],
@@ -12597,6 +12893,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -12664,6 +12964,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -12750,6 +13058,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -13516,6 +13825,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -13583,6 +13896,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -13669,6 +13990,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -14328,6 +14650,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -14395,6 +14721,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -14481,6 +14815,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -15109,6 +15444,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -15176,6 +15515,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -15262,6 +15609,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -15900,6 +16248,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -15967,6 +16319,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -16053,6 +16413,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -16675,6 +17036,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -16742,6 +17107,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -16828,6 +17201,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -17479,6 +17853,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -17546,6 +17924,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -17632,6 +18018,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -18321,6 +18708,10 @@
                 "description": "the memory limit the next deploy uses, in MB; absent when there is none",
                 "type": "integer"
               },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -18388,6 +18779,14 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
               },
               "service": {
                 "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
@@ -18474,6 +18873,7 @@
               "routes_stale",
               "routes_ready",
               "warnings",
+              "server",
               "created_at",
               "updated_at"
             ],
@@ -38439,6 +38839,185 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/registries.set_servers": {
+      "post": {
+        "operationId": "registries.set_servers",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistriesSetServersInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RegistriesSetServersOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Choose the enrolled servers a registry's credentials may be sent to. With none listed they go to this server only. The audit record names the servers, never the credential.",
+        "tags": [
+          "registries"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/servers.add": {
       "post": {
         "operationId": "servers.add",
@@ -38616,6 +39195,188 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/servers.get": {
+      "post": {
+        "operationId": "servers.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServersGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServersGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One server (or local) with its facts, subnet, proxy state and the services assigned to it.",
+        "tags": [
+          "servers"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/servers.list": {

@@ -624,8 +624,8 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				if d.Gate == nil {
 					return DomainChangeOut{}, actions.Conflict("domains of services on %s are not available here", agent.CleanText(server, 64))
 				}
-				if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy); err != nil {
-					return DomainChangeOut{}, domainGateConflict(err, server)
+				if err := d.proxyGate(ctx, server); err != nil {
+					return DomainChangeOut{}, err
 				}
 				ctx = withDomainServer(ctx, server)
 			}

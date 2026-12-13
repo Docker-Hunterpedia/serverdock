@@ -3,6 +3,7 @@ package servers
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -43,6 +44,11 @@ type Deps struct {
 	// Gate, if set, refuses a check while the process is in an update trial (nothing acts on a
 	// server then): it returns the reason.
 	Gate func() error
+	// Live reports what the last sync of a server found (false: it has not synced since the
+	// start). Nil: unknown.
+	Live func(name string) (Live, bool)
+	// HubVersion is this hub's version, for the local row.
+	HubVersion string
 }
 
 // Errors of Deps.Sync; the action answers each with a 409.
@@ -79,6 +85,34 @@ type ServerOut struct {
 	ConnectedSince string `json:"connected_since,omitempty"`
 	AgentVersion   string `json:"agent_version,omitempty"`
 	CreatedAt      string `json:"created_at"`
+	// Kind is local for the first row (this server) and remote for an enrolled one.
+	Kind   string `json:"kind" doc:"local (this server) or remote (an enrolled agent)"`
+	Status string `json:"status" doc:"connected, syncing, offline, pending, revoked, too_old or instance_changed"`
+	// Projects and Services count what is assigned to the server.
+	Projects int `json:"projects"`
+	Services int `json:"services"`
+	// The next fields come from the server's last server_info; the text is the remote agent's.
+	HubVersion          string   `json:"hub_version,omitempty" doc:"the ServerDock version of this hub"`
+	Caps                []string `json:"caps,omitempty" doc:"what the agent can do, as it reported (text from the remote server)"`
+	DockerVersion       string   `json:"docker_version,omitempty" doc:"text from the remote server"`
+	ClockOffsetS        *float64 `json:"clock_offset_s,omitempty" doc:"the agent's clock minus the hub's, in seconds, as of the last sync"`
+	DockerRootFreeBytes int64    `json:"docker_root_free_bytes,omitempty"`
+	LastSeenAt          string   `json:"last_seen_at,omitempty"`
+	Attention           string   `json:"attention,omitempty" doc:"why the server needs attention, when it does"`
+}
+
+// GetOut is the output of servers.get: the list row and more.
+type GetOut struct {
+	ServerOut
+	InstanceID string      `json:"instance_id,omitempty"`
+	AppSubnet  string      `json:"app_subnet,omitempty"`
+	ProxyState string      `json:"proxy_state,omitempty" doc:"saved, or why the server's routes are not saved on it (text from the remote server)"`
+	Apps       []ServerApp `json:"apps" doc:"the services assigned to this server; services.list has their state"`
+}
+
+// ServerApp is one service of a server.
+type ServerApp struct {
+	Service string `json:"service" doc:"<project>/<service>"`
 }
 
 // ListOut is the output of servers.list.
@@ -129,6 +163,19 @@ func (in NameIn) Validate() error {
 	return nil
 }
 
+// GetIn is the input of servers.get.
+type GetIn struct {
+	Name string `json:"name" doc:"the server's name, or local for this server"`
+}
+
+// Validate implements actions.Validator.
+func (in GetIn) Validate() error {
+	if strings.EqualFold(in.Name, "local") || ValidName(in.Name) {
+		return nil
+	}
+	return ErrBadName
+}
+
 // RevokeOut is the output of servers.revoke.
 type RevokeOut struct {
 	Name         string `json:"name"`
@@ -145,25 +192,27 @@ func Register(r *actions.Registry, d Deps) {
 			if err != nil {
 				return ListOut{}, err
 			}
-			live := map[string]Session{}
-			if d.Sessions != nil {
-				for _, s := range d.Sessions() {
-					live[key(s.Name)] = s
-				}
+			out := ListOut{Servers: make([]ServerOut, 0, len(rows)+1), Enabled: d.CAFingerprint != ""}
+			local, err := d.localRow(ctx)
+			if err != nil {
+				return ListOut{}, err
 			}
-			out := ListOut{Servers: make([]ServerOut, 0, len(rows)), Enabled: d.CAFingerprint != ""}
+			out.Servers = append(out.Servers, local)
 			for _, s := range rows {
-				o := ServerOut{Name: s.Name, State: s.State, TokenExpiresAt: s.TokenExpiresAt, CertNotAfter: s.CertNotAfter,
-					EnrolledAt: s.EnrolledAt, EnrolledFrom: s.EnrolledFrom, CreatedAt: s.CreatedAt}
-				// Connected only with the current certificate: a session on a revoked or
-				// replaced one is about to be closed and must not look healthy.
-				if l, ok := live[key(s.Name)]; ok && s.State == StateEnrolled && l.Serial != "" && l.Serial == s.CertSerial {
-					o.Connected, o.ConnectedSince, o.AgentVersion = true, stamp(l.Since), l.AgentVersion
+				o := d.row(ctx, s)
+				if _, err := d.fillRemote(ctx, s, &o); err != nil {
+					return ListOut{}, err
 				}
 				out.Servers = append(out.Servers, o)
 			}
 			return out, nil
 		},
+	})
+	actions.Register(r, actions.Def[GetIn, GetOut]{
+		Name: "servers.get", Summary: "One server (or local) with its facts, subnet, proxy state and the services assigned to it.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Target:  func(in GetIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in GetIn) (GetOut, error) { return d.getOut(ctx, in.Name) },
 	})
 	actions.Register(r, actions.Def[AddIn, AddOut]{
 		Name: "servers.add", Summary: "Add a server: issue a one-time enrollment token (shown once) and the command to run on it. With reenroll, issue one for an enrolled server.",
@@ -245,6 +294,21 @@ func Register(r *actions.Registry, d Deps) {
 			return out, nil
 		},
 	})
+}
+
+// row is the stored part of a server's row; Connected only with the current certificate: a
+// session on a revoked or replaced one is about to be closed and must not look healthy.
+func (d Deps) row(_ context.Context, s Server) ServerOut {
+	o := ServerOut{Name: s.Name, State: s.State, TokenExpiresAt: s.TokenExpiresAt, CertNotAfter: s.CertNotAfter,
+		EnrolledAt: s.EnrolledAt, EnrolledFrom: s.EnrolledFrom, CreatedAt: s.CreatedAt}
+	if d.Sessions != nil {
+		for _, l := range d.Sessions() {
+			if key(l.Name) == key(s.Name) && s.State == StateEnrolled && l.Serial != "" && l.Serial == s.CertSerial {
+				o.Connected, o.ConnectedSince, o.AgentVersion = true, stamp(l.Since), l.AgentVersion
+			}
+		}
+	}
+	return o
 }
 
 func key(s string) string {

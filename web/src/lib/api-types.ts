@@ -1721,6 +1721,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/registries.set_servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose the enrolled servers a registry's credentials may be sent to. With none listed they go to this server only. The audit record names the servers, never the credential. */
+        post: operations["registries.set_servers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/servers.add": {
         parameters: {
             query?: never;
@@ -1732,6 +1749,23 @@ export interface paths {
         put?: never;
         /** Add a server: issue a one-time enrollment token (shown once) and the command to run on it. With reenroll, issue one for an enrolled server. */
         post: operations["servers.add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One server (or local) with its facts, subnet, proxy state and the services assigned to it. */
+        post: operations["servers.get"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5417,6 +5451,8 @@ export interface components {
                 has_secret: boolean;
                 /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
                 host: string;
+                /** @description the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only */
+                servers: string[];
                 updated_at: string;
                 username?: string;
             }[];
@@ -5445,9 +5481,21 @@ export interface components {
                 has_secret: boolean;
                 /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
                 host: string;
+                /** @description the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only */
+                servers: string[];
                 updated_at: string;
                 username?: string;
             };
+        };
+        RegistriesSetServersInput: {
+            /** @description the registry host as registries.list shows it */
+            host: string;
+            /** @description the enrolled servers the registry's credentials may be sent to (at most 16); replaces the list; empty: this server only */
+            servers: string[];
+        };
+        RegistriesSetServersOutput: {
+            host: string;
+            servers: string[];
         };
         ServersAddInput: {
             /** @description how long the token works: 5 to 1440 minutes, 60 by default */
@@ -5467,24 +5515,90 @@ export interface components {
             /** @description the one-time enrollment token, shown once; it is never stored or shown again */
             token: string;
         };
+        ServersGetInput: {
+            /** @description the server's name, or local for this server */
+            name: string;
+        };
+        ServersGetOutput: {
+            agent_version?: string;
+            app_subnet?: string;
+            /** @description the services assigned to this server; services.list has their state */
+            apps: {
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+            /** @description why the server needs attention, when it does */
+            attention?: string;
+            /** @description what the agent can do, as it reported (text from the remote server) */
+            caps?: string[];
+            /** @description when the server's certificate expires; re-enroll before then */
+            cert_not_after?: string;
+            /** @description the agent's clock minus the hub's, in seconds, as of the last sync */
+            clock_offset_s?: number | null;
+            /** @description connected now with its current certificate */
+            connected: boolean;
+            connected_since?: string;
+            created_at: string;
+            docker_root_free_bytes?: number;
+            /** @description text from the remote server */
+            docker_version?: string;
+            enrolled_at?: string;
+            /** @description the address the enrollment came from */
+            enrolled_from?: string;
+            /** @description the ServerDock version of this hub */
+            hub_version?: string;
+            instance_id?: string;
+            /** @description local (this server) or remote (an enrolled agent) */
+            kind: string;
+            last_seen_at?: string;
+            name: string;
+            projects: number;
+            /** @description saved, or why the server's routes are not saved on it (text from the remote server) */
+            proxy_state?: string;
+            services: number;
+            /** @description pending (a token was issued, not used yet), enrolled or revoked */
+            state: string;
+            /** @description connected, syncing, offline, pending, revoked, too_old or instance_changed */
+            status: string;
+            /** @description when the unused enrollment token stops working */
+            token_expires_at?: string;
+        };
         ServersListInput: Record<string, never>;
         ServersListOutput: {
             /** @description false when the server runs without --agent-listen: no server can enroll or connect */
             enabled: boolean;
             servers: {
                 agent_version?: string;
+                /** @description why the server needs attention, when it does */
+                attention?: string;
+                /** @description what the agent can do, as it reported (text from the remote server) */
+                caps?: string[];
                 /** @description when the server's certificate expires; re-enroll before then */
                 cert_not_after?: string;
+                /** @description the agent's clock minus the hub's, in seconds, as of the last sync */
+                clock_offset_s?: number | null;
                 /** @description connected now with its current certificate */
                 connected: boolean;
                 connected_since?: string;
                 created_at: string;
+                docker_root_free_bytes?: number;
+                /** @description text from the remote server */
+                docker_version?: string;
                 enrolled_at?: string;
                 /** @description the address the enrollment came from */
                 enrolled_from?: string;
+                /** @description the ServerDock version of this hub */
+                hub_version?: string;
+                /** @description local (this server) or remote (an enrolled agent) */
+                kind: string;
+                last_seen_at?: string;
                 name: string;
+                projects: number;
+                services: number;
                 /** @description pending (a token was issued, not used yet), enrolled or revoked */
                 state: string;
+                /** @description connected, syncing, offline, pending, revoked, too_old or instance_changed */
+                status: string;
                 /** @description when the unused enrollment token stops working */
                 token_expires_at?: string;
             }[];
@@ -5501,8 +5615,12 @@ export interface components {
             name: string;
         };
         ServersSyncOutput: {
+            /** @description the server's routes were applied and confirmed */
+            applied: boolean;
             name: string;
-            /** @description the check finished: the server's containers and routes were settled */
+            /** @description why the server still needs attention, when it does */
+            reason?: string;
+            /** @description true only when the check finished, the routes were applied and nothing needs attention */
             synced: boolean;
         };
         ServicesAutoUpdateOffInput: {
@@ -5959,6 +6077,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -5985,6 +6105,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -6014,6 +6138,8 @@ export interface components {
         ServicesDeleteInput: {
             /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted */
             delete_volumes?: boolean;
+            /** @description for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay) */
+            forget?: boolean;
             /** @description <project>/<service> */
             service: string;
         };
@@ -6290,6 +6416,8 @@ export interface components {
             last_oom_at?: string;
             /** @description the memory limit the next deploy uses, in MB; absent when there is none */
             memory_mb?: number;
+            /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+            metrics?: string;
             name: string;
             needs_attention?: string;
             /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -6316,6 +6444,10 @@ export interface components {
             routes_ready: boolean;
             /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
             routes_stale: boolean;
+            /** @description the server the service runs on: local, or the name of an enrolled server */
+            server: string;
+            /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+            server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
             /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -6517,6 +6649,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -6543,6 +6677,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -6816,6 +6954,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -6842,6 +6982,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -7119,6 +7263,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7145,6 +7291,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -7388,6 +7538,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7414,6 +7566,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -7645,6 +7801,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7671,6 +7829,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -7904,6 +8066,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7930,6 +8094,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -8159,6 +8327,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -8185,6 +8355,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -8424,6 +8598,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -8450,6 +8626,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -8695,6 +8875,8 @@ export interface components {
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -8721,6 +8903,10 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
@@ -21062,6 +21248,123 @@ export interface operations {
             };
         };
     };
+    "registries.set_servers": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesSetServersInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesSetServersOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "servers.add": {
         parameters: {
             query?: never;
@@ -21088,6 +21391,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServersAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersGetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

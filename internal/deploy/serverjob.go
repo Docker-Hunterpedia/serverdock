@@ -399,6 +399,14 @@ func domainGateConflict(err error, server string) error {
 	return gateConflict(err)
 }
 
+// proxyGate refuses with a 409 unless the server is connected, synced and lists the proxy.
+func (d *svcDeps) proxyGate(ctx context.Context, server string) error {
+	if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy); err != nil {
+		return domainGateConflict(err, server)
+	}
+	return nil
+}
+
 // serverOfServiceID is the server a service runs on ("" for this server).
 func (d *svcDeps) serverOfServiceID(ctx context.Context, service int64) (string, error) {
 	var n sql.NullString

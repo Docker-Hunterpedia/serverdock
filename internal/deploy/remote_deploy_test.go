@@ -381,3 +381,40 @@ func del(g *svcRig, ref string) (DeleteOut, error) {
 	}
 	return res.Out.(DeleteOut), nil
 }
+
+// TestServiceOutNamesItsServer: services.get and services.list say where a service runs, what
+// its server's state is now, and that live figures are not available for a remote one.
+func TestServiceOutNamesItsServer(t *testing.T) {
+	var gate error
+	g := newSvcRig(t, func(d *ServiceDeps) { d.Gate = gateFunc(func() error { return gate }) })
+	enrolledServerRow(t, g, "web1", "enrolled")
+	g.create("shop", "api", m{"server": "web1"})
+	g.create("home", "api", nil)
+	remote, err := callAs[ServiceOut](g, adminActor(), "services.get", m{"service": "shop/api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remote.Server != "web1" || remote.ServerStatus != "connected" || remote.Metrics != "not_available" {
+		t.Fatalf("%+v", remote)
+	}
+	gate = serr("web1", ErrServerOffline)
+	remote, _ = callAs[ServiceOut](g, adminActor(), "services.get", m{"service": "shop/api"})
+	if remote.ServerStatus != "offline" {
+		t.Fatalf("status %q", remote.ServerStatus)
+	}
+	local, _ := callAs[ServiceOut](g, adminActor(), "services.get", m{"service": "home/api"})
+	if local.Server != "local" || local.ServerStatus != "" || local.Metrics != "" {
+		t.Fatalf("%+v", local)
+	}
+	list, err := callAs[ServicesOut](g, adminActor(), "services.list", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range list.Services {
+		got[s.Service] = s.Server
+	}
+	if got["shop/api"] != "web1" || got["home/api"] != "local" {
+		t.Fatalf("%v", got)
+	}
+}

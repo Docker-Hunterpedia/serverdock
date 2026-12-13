@@ -242,6 +242,10 @@ type ServiceOut struct {
 	RoutesReady bool      `json:"routes_ready" doc:"false until the first container list has finished: no app route is served before that"`
 	RouteError  string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
 	Warnings    []Warning `json:"warnings"`
+	// Server is the enrolled server the service runs on; "local" for this server.
+	Server       string `json:"server" doc:"the server the service runs on: local, or the name of an enrolled server"`
+	ServerStatus string `json:"server_status,omitempty" doc:"for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now"`
+	Metrics      string `json:"metrics,omitempty" doc:"not_available for a service on another server: CPU and memory are not read from it yet"`
 	// Domains are the service's domains with their certificate states.
 	Domains []DomainOut `json:"domains,omitempty"`
 	// AutoUpdate is the service's auto-update policy and whether it can have one (plan
@@ -773,7 +777,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -813,6 +817,8 @@ type svcRow struct {
 	command sql.NullString
 	// keepVersions is services.keep_versions (plan 0019).
 	keepVersions int
+	// server is projects.server_name: null when the service runs on this server.
+	server sql.NullString
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -830,7 +836,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -928,6 +934,12 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 		RoutesReady: d.Routes.Ready(), RoutesStale: d.Routes.Stale(), Warnings: []Warning{}, CreatedAt: r.created, UpdatedAt: r.updated,
 	}
 	o.State = d.state(r)
+	o.Server = "local"
+	if r.server.Valid {
+		o.Server = r.server.String
+		o.Metrics = "not_available"
+		o.ServerStatus = d.serverStatus(r.server.String)
+	}
 	o.EnvLost = r.envLost
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
@@ -1783,4 +1795,17 @@ func commandOf(s sql.NullString) []string {
 		return nil
 	}
 	return cmd
+}
+
+// serverStatus is a remote service's server as the queue-time gate sees it now: "connected" or
+// the refusal's code word. It never waits.
+func (d *svcDeps) serverStatus(name string) string {
+	if d.Gate == nil {
+		return "offline"
+	}
+	err := d.Gate.Check(context.Background(), RemoteServer(name))
+	if err == nil {
+		return "connected"
+	}
+	return codeWord(err)
 }
