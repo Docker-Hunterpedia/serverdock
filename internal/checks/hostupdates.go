@@ -248,9 +248,12 @@ func DecodeHostUpdates(b []byte) (*HostUpdates, error) {
 // ErrNoHostUpdates means the file does not exist (no run has happened yet).
 var ErrNoHostUpdates = errors.New("no host updates file")
 
+// ErrBadHostUpdates wraps a file that has the right owner and mode but does not decode.
+var ErrBadHostUpdates = errors.New("the host updates file is not valid")
+
 // checkUpdatesOwner is the common test of the directory and of a file in it: a real entry
 // (never a link), owned by root, group gid, with exactly mode.
-func checkUpdatesOwner(fsys FS, path string, gid uint32, dir bool) error {
+func checkUpdatesOwner(fsys FS, path string, uid, gid uint32, dir bool) error {
 	st, err := fsys.Lstat(path)
 	if err != nil {
 		if isNotExist(err) {
@@ -263,7 +266,7 @@ func checkUpdatesOwner(fsys FS, path string, gid uint32, dir bool) error {
 	if dir {
 		want, ok = 0o750, st.IsDir()
 	}
-	if !ok || st.UID != 0 || st.GID != gid || st.Mode.Perm() != want {
+	if !ok || st.UID != uid || st.GID != gid || st.Mode.Perm() != want {
 		return errors.New("the host updates files are not root:serverdock with mode 0750 (directory) and 0640 (files)")
 	}
 	return nil
@@ -273,18 +276,27 @@ func checkUpdatesOwner(fsys FS, path string, gid uint32, dir bool) error {
 // a group other than gid (the service's own) and a mode other than 0750 for the directory
 // and 0640 for the file.
 func ReadHostUpdates(fsys FS, dir string, gid uint32) (*HostUpdates, error) {
-	if err := checkUpdatesOwner(fsys, dir, gid, true); err != nil {
+	return ReadHostUpdatesAs(fsys, dir, 0, gid)
+}
+
+// ReadHostUpdatesAs is ReadHostUpdates for a directory owned by uid (root's own read, and tests).
+func ReadHostUpdatesAs(fsys FS, dir string, uid, gid uint32) (*HostUpdates, error) {
+	if err := checkUpdatesOwner(fsys, dir, uid, gid, true); err != nil {
 		return nil, err
 	}
 	p := dir + "/" + HostUpdatesStatusFile
-	if err := checkUpdatesOwner(fsys, p, gid, false); err != nil {
+	if err := checkUpdatesOwner(fsys, p, uid, gid, false); err != nil {
 		return nil, err
 	}
 	b, err := fsys.ReadFileNoFollow(p, MaxHostUpdatesStatus)
 	if err != nil {
 		return nil, errors.New("the host updates file could not be read")
 	}
-	return DecodeHostUpdates(b)
+	h, err := DecodeHostUpdates(b)
+	if err != nil {
+		return nil, fmt.Errorf("%w (%v)", ErrBadHostUpdates, err)
+	}
+	return h, nil
 }
 
 // HostUpdatesLog is the tail of the latest run's log.
@@ -297,7 +309,7 @@ type HostUpdatesLog struct {
 // partial first line is dropped, and the text is valid UTF-8 without control characters
 // (root cleaned it already; the reader does not trust that).
 func ReadHostUpdatesLog(fsys FS, dir string, gid uint32) (HostUpdatesLog, error) {
-	if err := checkUpdatesOwner(fsys, dir, gid, true); err != nil {
+	if err := checkUpdatesOwner(fsys, dir, 0, gid, true); err != nil {
 		return HostUpdatesLog{}, err
 	}
 	p := dir + "/" + HostUpdatesLogFile
@@ -308,7 +320,7 @@ func ReadHostUpdatesLog(fsys FS, dir string, gid uint32) (HostUpdatesLog, error)
 		}
 		return HostUpdatesLog{}, errors.New("the host updates log could not be looked at")
 	}
-	if err := checkUpdatesOwner(fsys, p, gid, false); err != nil {
+	if err := checkUpdatesOwner(fsys, p, 0, gid, false); err != nil {
 		return HostUpdatesLog{}, err
 	}
 	b, err := fsys.ReadTailNoFollow(p, HostUpdatesLogTail)

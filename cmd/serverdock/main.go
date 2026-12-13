@@ -58,6 +58,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return stateMain(args[1:], os.Stdin, stdout, stderr)
 	case "update":
 		return updateMain(args[1:], stdout, stderr)
+	case "host-update":
+		return hostUpdateMain(args[1:], stdout, stderr)
+	case "host-updates":
+		return hostUpdatesMain(args[1:], stdout, stderr)
 	case "verify-manifest":
 		return verifyManifestMain(args[1:], stdout, stderr, release.ProductionKeys)
 	case "-h", "--help", "help":

@@ -152,7 +152,7 @@ func (e *installEnv) acquireLock() (release func(), r *refusal) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, refuseWith(guardConcurrency, "Another ServerDock install, upgrade or uninstall is running (it holds %s). Wait for it to finish, then run this again. Nothing was changed.", instLock)
+			return nil, refuseWith(guardConcurrency, "Another ServerDock install, upgrade or uninstall is running, or a server update started from the panel (see `systemctl status 'serverdock-host-update-*'`); it holds %s. Wait for it to finish, then run this again. Nothing was changed.", instLock)
 		}
 		return nil, refuseWith(guardConcurrency, "Could not take the install lock: %v", err)
 	}

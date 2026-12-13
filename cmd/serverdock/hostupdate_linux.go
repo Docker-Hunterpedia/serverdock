@@ -1,0 +1,72 @@
+//go:build linux
+
+package main
+
+import (
+	"errors"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// The request entry of a host update (plan 0030 D2 step 2). Everything goes through
+// directory descriptors: the service user owns the request directory, so a name in it can
+// be swapped for a link at any moment. The entry itself is never opened, read or followed.
+
+type reqResult int
+
+const (
+	reqMissing reqResult = iota // nothing to do: a spurious trigger
+	reqFile                     // a regular file: it was unlinked, run
+	reqBad                      // the directory or the entry is not what the service writes: refused bad_request
+)
+
+// consumeRequest opens dataDir (no link followed), then host-requests inside it (no link
+// followed), checks that it is a directory owned by ownerUID that neither group nor others
+// can write, and only then handles the entry named kind:
+//
+//   - missing: reqMissing, nothing is changed;
+//   - a regular file: unlinkat, and its change time is returned;
+//   - an empty directory: removed (AT_REMOVEDIR), reqBad;
+//   - anything else (a link, FIFO, socket): unlinkat removes the entry itself, reqBad;
+//   - a directory that is not empty cannot be removed: reqBad.
+//
+// When the directory check fails nothing is unlinked.
+func consumeRequest(dataDir, kind string, ownerUID uint32) (reqResult, time.Time, error) {
+	dfd, err := unix.Open(dataDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return reqBad, time.Time{}, nil
+	}
+	defer unix.Close(dfd)
+	rfd, err := unix.Openat(dfd, "host-requests", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return reqMissing, time.Time{}, nil
+		}
+		return reqBad, time.Time{}, nil
+	}
+	defer unix.Close(rfd)
+	var dst unix.Stat_t
+	if err := unix.Fstat(rfd, &dst); err != nil || dst.Mode&unix.S_IFMT != unix.S_IFDIR || dst.Uid != ownerUID || dst.Mode&0o022 != 0 {
+		return reqBad, time.Time{}, nil
+	}
+	var st unix.Stat_t
+	if err := unix.Fstatat(rfd, kind, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return reqMissing, time.Time{}, nil
+		}
+		return reqBad, time.Time{}, nil
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFREG:
+		if err := unix.Unlinkat(rfd, kind, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return reqBad, time.Time{}, nil
+		}
+		return reqFile, time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec)), nil //nolint:unconvert // field types differ per arch
+	case unix.S_IFDIR:
+		_ = unix.Unlinkat(rfd, kind, unix.AT_REMOVEDIR)
+	default:
+		_ = unix.Unlinkat(rfd, kind, 0)
+	}
+	return reqBad, time.Time{}, nil
+}
