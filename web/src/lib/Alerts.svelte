@@ -12,7 +12,7 @@
 	export function focus() {
 		box?.focus();
 	}
-	/** Moves focus to the status region (a result was just said there and the control that was used is gone). */
+	/** Moves focus to the status region, so the result just said there is read out and the keyboard stays beside it. */
 	export function focusStatus() {
 		statusBox?.focus();
 	}

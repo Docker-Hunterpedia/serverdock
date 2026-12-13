@@ -440,7 +440,7 @@ test.describe('Servers', () => {
 		const note = page.getByTestId('cert-note');
 		await expect(note).toContainText('Renewal is paused');
 		await expect(note).toContainText('two live connections used the same certificate');
-		await expect(page.getByTestId('server-status')).toContainText('renewed 2026-11-01 10:00 UTC');
+		await expect(page.getByTestId('server-status')).toContainText('Last renewed 2026-11-01 10:00 UTC');
 		await expect(page.getByTestId('server-status')).toContainText('connected from a new address');
 		await page.getByRole('button', { name: 'Renew certificate of web-2' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: 'renewal of web-2 is paused' })).toBeVisible();
@@ -450,11 +450,11 @@ test.describe('Servers', () => {
 	test('Renew certificate: success is only said after the action answered, and an expired certificate offers only re-enroll', async ({ page, server, admin }) => {
 		await mockAction(page, 'servers.get', detail({ caps: ['deploy/1', 'identity/1'], cert_not_after: soon, cert_days_left: 10 }));
 		await mockAction(page, 'services.list', { services: remoteServices });
-		await mockAction(page, 'servers.renew', { name: 'web-2', renewed: true });
+		await mockAction(page, 'servers.renew', { name: 'web-2', installed: true });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/web-2`);
 		await page.getByRole('button', { name: 'Renew certificate of web-2' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'The certificate of web-2 was renewed' })).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'A new certificate was installed on web-2. It starts using it the next time it connects.' })).toBeVisible();
 		await page.unroute('**/api/v1/actions/servers.get');
 		await mockAction(page, 'servers.get', detail({ caps: ['deploy/1', 'identity/1'], cert_not_after: '2020-01-01T00:00:00Z', cert_days_left: -5 }));
 		await page.getByRole('button', { name: 'Refresh' }).click();

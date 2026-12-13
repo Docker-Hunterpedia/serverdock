@@ -127,16 +127,25 @@ function absoluteText(iso: string): string {
 /** Days until a certificate expires; flagged at 30 days or less. */
 export const CERT_WARN_DAYS = 30;
 
+/** Whole days left on a server's certificate, from the hub's count or the date; null when it has none. The one count the list and the detail share. */
+export const certDaysLeft = (s: { cert_not_after?: string; cert_days_left?: number | null }): number | null => s.cert_days_left ?? (s.cert_not_after ? daysUntil(s.cert_not_after) : null);
+
+/** "Expires today", "Expires in 1 day", "Expires in N days" (a negative count is "Expired"). */
+export const expiresText = (days: number): string => (days < 0 ? 'Expired' : days === 0 ? 'Expires today' : days === 1 ? 'Expires in 1 day' : `Expires in ${days} days`);
+
+/** A reason from the hub without its closing full stop, so the sentence around it can end its own. */
+const reasonText = (r: string | undefined, none: string): string => (r?.trim() ? r.trim().replace(/\.+$/, '') : none);
+
 /** What the certificate line says besides its date: renewal state in words, never a promise (plan 0033 D6). */
 export function certNote(s: { cert_not_after?: string; cert_days_left?: number | null; connected?: boolean; renewal?: { state: string; reason?: string; until?: string } | null }): { text: string; warn: boolean } | null {
-	const days = s.cert_days_left ?? (s.cert_not_after ? daysUntil(s.cert_not_after) : null);
+	const days = certDaysLeft(s);
 	if (days === null) return null;
 	if (days < 0) return { text: 'Expired: it can no longer connect. Re-enroll it with a new token.', warn: true };
 	const r = s.renewal;
 	if (r?.state === 'pending') return { text: 'A new certificate was issued and is installed when the server reconnects.', warn: false };
-	if (r?.state === 'paused') return { text: `Renewal is paused${r.until ? ` until ${absoluteText(r.until)}` : ''}: ${r.reason ?? 'a takeover signal was seen'}.`, warn: true };
-	if (r?.state === 'failed') return { text: `The last renewal failed: ${r.reason ?? 'no reason was given'}. It is tried again at the next daily check.`, warn: true };
-	if (r?.state === 'skipped') return { text: `Not renewed today: ${r.reason ?? 'the server was busy'}. It is tried again.`, warn: days <= CERT_WARN_DAYS };
+	if (r?.state === 'paused') return { text: `Renewal is paused${r.until ? ` until ${absoluteText(r.until)}` : ''}: ${reasonText(r.reason, 'the reason is unknown')}.`, warn: true };
+	if (r?.state === 'failed') return { text: `The last renewal failed: ${reasonText(r.reason, 'no reason was given')}. It is tried again at the next daily check.`, warn: true };
+	if (r?.state === 'skipped') return { text: `Not renewed today: ${reasonText(r.reason, 'the reason is unknown')}. It is tried again.`, warn: days <= CERT_WARN_DAYS };
 	if (days <= CERT_WARN_DAYS) return { text: s.connected ? 'It renews at the next daily check.' : 'It renews when the server is connected. If it expires first, re-enroll it.', warn: true };
 	return null;
 }

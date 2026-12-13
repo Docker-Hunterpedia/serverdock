@@ -14,9 +14,9 @@
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
 	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
-	import { agentShape, canUpgrade, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
+	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
-	import { absolute, daysUntil } from '../../../../lib/time';
+	import { absolute } from '../../../../lib/time';
 
 	const name = $derived(page.params.name ?? '');
 	let s: ServerDetail | undefined = $state();
@@ -80,14 +80,15 @@
 	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'sync_failed' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
 	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
 
-	async function fail(err: unknown, what: string) {
+	/** `what` is the full sentence for a network failure; `short` leads the hub's own message ("The agent on X was not upgraded"). */
+	async function fail(err: unknown, what: string, short: string) {
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
 			return;
 		}
 		status = '';
-		alert = err.code === 'network' ? `Could not reach ServerDock. ${what}` : `${what.split('.')[0]}: ${err.message.replace(/^[a-z_.]+:\s*/i, '')}`;
+		alert = err.code === 'network' ? `Could not reach ServerDock. ${what}` : `${short}: ${err.message.replace(/^[a-z_.]+:\s*/i, '')}`;
 		await tick();
 		alerts?.focus();
 	}
@@ -104,7 +105,7 @@
 			await load(false, true);
 			status = syncText(n, out) + (s?.status && s.status !== 'connected' ? ` Status: ${statusMark(s.status).word}.` : '');
 		} catch (err) {
-			await fail(err, `${n} was not checked. Use Check now to try again.`);
+			await fail(err, `${n} was not checked. Use Check now to try again.`, `${n} was not checked`);
 		} finally {
 			busy = false;
 		}
@@ -139,7 +140,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`);
+			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`, `The agent on ${n} was not upgraded`);
 		} finally {
 			busy = false;
 		}
@@ -153,13 +154,13 @@
 		alert = null;
 		status = `Renewing the certificate of ${n}…`;
 		try {
-			const out = await withStepUp(() => runAction<{ name: string; renewed: boolean }>('servers.renew', { name: n }));
+			const out = await withStepUp(() => runAction<{ name: string; installed: boolean }>('servers.renew', { name: n }));
 			await load(false, true);
-			status = out.renewed ? `The certificate of ${out.name} was renewed. It reconnects with the new certificate within seconds.` : `The certificate of ${out.name} was not renewed. Use Refresh to see why.`;
+			status = out.installed ? `A new certificate was installed on ${out.name}. It starts using it the next time it connects.` : `The certificate of ${out.name} was not renewed, and no reason was given. Use Refresh to see its status.`;
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `The certificate of ${n} was not renewed. Use Refresh to see its status.`);
+			await fail(err, `The certificate of ${n} was not renewed. Use Refresh to see its status.`, `The certificate of ${n} was not renewed`);
 		} finally {
 			busy = false;
 		}
@@ -190,7 +191,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `${n} was not revoked. Use Refresh to see its status.`);
+			await fail(err, `${n} was not revoked. Use Refresh to see its status.`, `${n} was not revoked`);
 		}
 	}
 
@@ -226,7 +227,7 @@
 			{#if s && !local}
 				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
 				{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
-				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (s.cert_days_left ?? (s.cert_not_after ? daysUntil(s.cert_not_after) : -1)) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
+				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
 				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
@@ -275,7 +276,15 @@
 					<dt>Certificate</dt>
 					<dd>
 						{#if s.cert_not_after}
-											expires {absolute(s.cert_not_after)}{#if s.renewed_at}<span class="sl">renewed {absolute(s.renewed_at)}</span>{/if}{#if certNote(s)}{@const note = certNote(s)}<strong class="sl" data-testid="cert-note">{note?.text}</strong>{/if}{#if s.address_changed_at}<span class="sl">It last connected from a new address on {absolute(s.address_changed_at)}.</span>{/if}
+							{@const note = certNote(s)}
+							<span>Expires {absolute(s.cert_not_after)}.</span>
+							{#if s.renewed_at}<span class="sl">Last renewed {absolute(s.renewed_at)}.</span>{/if}
+							{#if note}
+								<span class="sl" data-testid="cert-note">
+									{#if note.warn}<StatusIcon name="warn" /> <strong>{note.text}</strong>{:else}<StatusIcon name="info" /> <span>{note.text}</span>{/if}
+								</span>
+							{/if}
+							{#if s.address_changed_at}<span class="sl">It last connected from a new address on {absolute(s.address_changed_at)}.</span>{/if}
 						{:else}None{/if}
 					</dd>
 					<dt>Enrolled</dt>

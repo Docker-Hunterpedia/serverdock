@@ -7,9 +7,9 @@
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../lib/ServerEnroll.svelte';
-	import { CERT_WARN_DAYS, GUIDE_URL, listServers, serverPath, statusMark, type ServerRow } from '../../../lib/servers';
+	import { CERT_WARN_DAYS, GUIDE_URL, certDaysLeft, expiresText, listServers, serverPath, statusMark, type ServerRow } from '../../../lib/servers';
 	import { loadErrorMessage } from '../../../lib/services';
-	import { absolute, daysUntil } from '../../../lib/time';
+	import { absolute } from '../../../lib/time';
 
 	let servers: ServerRow[] | undefined = $state();
 	let enabled = $state(true);
@@ -117,7 +117,8 @@
 					{#if s.kind === 'local'}Not applicable
 					{:else if s.cert_not_after}
 						{absolute(s.cert_not_after)}
-						{#if daysUntil(s.cert_not_after) <= CERT_WARN_DAYS}<strong class="sub2">{daysUntil(s.cert_not_after) < 0 ? 'Expired' : `Expires in ${daysUntil(s.cert_not_after)} days`}{daysUntil(s.cert_not_after) < 0 ? ': re-enroll it' : ''}</strong>{/if}
+						{@const days = certDaysLeft(s) ?? 0}
+						{#if days <= CERT_WARN_DAYS}<strong class="sub2">{expiresText(days)}{days < 0 ? ': re-enroll it' : ''}</strong>{/if}
 					{:else}None{/if}
 				{:else if s.kind === 'local'}Now
 				{:else if s.last_seen_at}{absolute(s.last_seen_at)}
