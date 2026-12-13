@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"go.uber.org/goleak"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 )
 
 // closeIdle drops the idle keep-alive connections tests leave in the shared
@@ -18,4 +20,7 @@ func (c closeIdle) Run() int {
 }
 
 // TestMain fails the package's tests if any goroutine outlives them.
-func TestMain(m *testing.M) { goleak.VerifyTestMain(closeIdle{m}) }
+func TestMain(m *testing.M) {
+	proxy.RegisterCertCheck() // the program's main does this; there is no init() in the proxy package
+	goleak.VerifyTestMain(closeIdle{m})
+}
