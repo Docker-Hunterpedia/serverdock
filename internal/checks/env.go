@@ -59,6 +59,9 @@ type FS interface {
 	// ReadFileNoFollow is ReadFile for a path the service user can write (inside DATA):
 	// a link in the last position is refused.
 	ReadFileNoFollow(name string, limit int) ([]byte, error)
+	// ReadTailNoFollow returns the last max bytes of a regular file (a link in the last
+	// position is refused); a shorter file is returned whole.
+	ReadTailNoFollow(name string, max int) ([]byte, error)
 	// HashFile returns the lower-case hex SHA-256 of a regular file (a link is refused),
 	// reading at most limit bytes; a larger file is ErrTooLarge.
 	HashFile(name string, limit int64) (string, error)
@@ -187,6 +190,31 @@ func (o OSFS) ReadFile(name string, limit int) ([]byte, error) { return o.read(n
 // ReadFileNoFollow implements FS.
 func (o OSFS) ReadFileNoFollow(name string, limit int) ([]byte, error) {
 	return o.read(name, limit, false)
+}
+
+// ReadTailNoFollow implements FS.
+func (o OSFS) ReadTailNoFollow(name string, max int) ([]byte, error) {
+	f, err := os.OpenFile(o.path(name), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, unwrapPathError(err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	if max < 0 {
+		max = 0
+	}
+	if st.Size() > int64(max) {
+		if _, err := f.Seek(st.Size()-int64(max), io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	return io.ReadAll(io.LimitReader(f, int64(max)))
 }
 
 // HashFile implements FS.

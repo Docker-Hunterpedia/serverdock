@@ -512,6 +512,7 @@ var errNoFS = errors.New("checks: no file system was provided")
 
 func (noFS) ReadFile(string, int) ([]byte, error)         { return nil, errNoFS }
 func (noFS) ReadFileNoFollow(string, int) ([]byte, error) { return nil, errNoFS }
+func (noFS) ReadTailNoFollow(string, int) ([]byte, error) { return nil, errNoFS }
 func (noFS) HashFile(string, int64) (string, error)       { return "", errNoFS }
 func (noFS) Lstat(string) (FileInfo, error)               { return FileInfo{}, errNoFS }
 func (noFS) ReadDir(string) ([]string, error)             { return nil, errNoFS }

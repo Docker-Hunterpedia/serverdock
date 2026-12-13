@@ -40,6 +40,16 @@ func (m *mapFS) ReadFile(name string, limit int) ([]byte, error) {
 func (m *mapFS) ReadFileNoFollow(name string, limit int) ([]byte, error) {
 	return m.ReadFile(name, limit)
 }
+func (m *mapFS) ReadTailNoFollow(name string, max int) ([]byte, error) {
+	b, err := m.ReadFile(name, 1<<30)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > max {
+		b = b[len(b)-max:]
+	}
+	return b, nil
+}
 func (m *mapFS) Lstat(name string) (checks.FileInfo, error) {
 	s, ok := m.files[name]
 	if !ok {

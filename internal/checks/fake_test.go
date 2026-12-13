@@ -82,6 +82,17 @@ func (m *memFS) ReadFileNoFollow(name string, limit int) ([]byte, error) {
 	return m.read(name, limit, false)
 }
 
+func (m *memFS) ReadTailNoFollow(name string, max int) ([]byte, error) {
+	b, err := m.read(name, 1<<30, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > max {
+		b = b[len(b)-max:]
+	}
+	return b, nil
+}
+
 func (m *memFS) HashFile(name string, limit int64) (string, error) {
 	m.saw(name)
 	n, ok := m.nodes[name]
