@@ -231,6 +231,8 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 		res.OldID, res.NewID, res.Resumed = op.KeyID(), cur.KeyID(), true
 	case cfg.Resume:
 		return res, refuse("--resume needs a database sealed with a retired key; the key files are in another state (row %d). See docs/install.md#master-key-recovery", rec.Row)
+	case rec.Row == 3:
+		return res, refuse("an earlier re-key had committed and has now been finished: the database uses the new master key. Nothing else was changed; run the command again only to re-key once more")
 	case rec.Row != 1:
 		if rec.Note != "" {
 			return res, refuse("the master key files were not in their normal state: %s. Run the command again", rec.Note)
@@ -353,32 +355,52 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 
 	// 7. One synchronous=FULL write transaction.
 	if err := resealTx(ctx, cfg.DB, rows, from, to, hook); err != nil {
-		return res, err
+		var ac *afterCommitError
+		if !errors.As(err, &ac) {
+			return res, err
+		}
+		return res, committed(res, cfg.Resume, ac.err)
 	}
 	say("%d sealed values re-sealed", res.Rows)
+	// From here the database is sealed with the new key: a failure must say so, and where the key is.
 	if err := hook("after-commit"); err != nil {
-		return res, err
+		return res, committed(res, cfg.Resume, err)
 	}
 	if err := syncFile(dbPath); err != nil {
-		return res, err
+		return res, committed(res, cfg.Resume, err)
 	}
 	if err := syncDir(cfg.DataDir); err != nil {
-		return res, err
+		return res, committed(res, cfg.Resume, err)
 	}
 	if err := hook("after-checkpoint"); err != nil {
-		return res, err
+		return res, committed(res, cfg.Resume, err)
 	}
 
 	// 8. The new key takes the name.
 	if !cfg.Resume {
 		if err := os.Rename(KeyPath(cfg.DataDir)+nextSuffix, KeyPath(cfg.DataDir)); err != nil {
-			return res, err
+			return res, committed(res, cfg.Resume, err)
 		}
 		if err := syncDir(filepath.Dir(KeyPath(cfg.DataDir))); err != nil {
-			return res, err
+			return res, committed(res, cfg.Resume, err)
 		}
 	}
 	return res, nil
+}
+
+// afterCommitError marks a failure of resealTx that came after its COMMIT.
+type afterCommitError struct{ err error }
+
+func (e *afterCommitError) Error() string { return e.err.Error() }
+func (e *afterCommitError) Unwrap() error { return e.err }
+
+// committed words a failure after the re-seal's COMMIT: the database is already sealed with the new
+// key, so the operator must not remove the file that holds it.
+func committed(res RekeyResult, resume bool, err error) error {
+	if resume {
+		return fmt.Errorf("the database is re-sealed with the current key %s, but a step after the commit failed: %w. Start the server, or run this command again, and it is checked", res.NewID, err)
+	}
+	return fmt.Errorf("the database is re-sealed with key %s; keys/master.key.next holds it, do not delete it; the next start, or running this command again, finishes the re-key (a step after the commit failed: %w)", res.NewID, err)
 }
 
 func syncFile(p string) error {
@@ -479,8 +501,11 @@ func resealTx(ctx context.Context, db *sql.DB, rows []sealedRow, from func(strin
 		return err
 	}
 	committed = true
+	if err := hook("committed"); err != nil {
+		return &afterCommitError{err}
+	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return fmt.Errorf("secretbox: checkpoint: %w", err)
+		return &afterCommitError{fmt.Errorf("secretbox: checkpoint: %w", err)}
 	}
 	return nil
 }

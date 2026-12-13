@@ -63,14 +63,29 @@ func syncDir(dir string) error {
 // first match wins; meta = id(master.key) is tested first.
 func Recover(dataDir, metaID string, haveMeta, apply bool) (Recovery, error) {
 	master, next := KeyPath(dataDir), KeyPath(dataDir)+nextSuffix
+	if apply {
+		// Half-written key copies of a crashed atomic write (the caller holds the lock): the new key
+		// and the retired keys are written this way, and a leftover is key material nobody reads.
+		for _, pat := range []string{next + ".tmp*", filepath.Join(RetiredDir(dataDir), "*.tmp*")} {
+			tmps, _ := filepath.Glob(pat)
+			for _, t := range tmps {
+				_ = os.Remove(t)
+			}
+		}
+	}
 	masterID, haveMaster, merr := keyFileID(master)
 	nextID, haveNext, nerr := keyFileID(next)
 	if haveNext && nerr != nil {
 		return Recovery{}, fmt.Errorf("%w: %v", ErrKeyFilesMismatch, nerr)
 	}
 	if haveMaster && merr != nil {
-		// An unreadable master key is LoadOrCreate's message to give, never repaired here.
-		return Recovery{Row: 6}, nil
+		// An unreadable master key is LoadOrCreate's message to give, never repaired here, except
+		// that a committed re-key (row 3) does not need it: the new key is the one the database
+		// names, and the rename replaces the unreadable file.
+		if !(haveNext && haveMeta && metaID == nextID) {
+			return Recovery{Row: 6}, nil
+		}
+		haveMaster = false
 	}
 	switch {
 	case haveMeta && haveMaster && metaID == masterID && !haveNext:

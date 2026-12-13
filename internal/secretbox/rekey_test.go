@@ -49,7 +49,15 @@ func (r *rk) fill() {
 	}
 	for i, c := range SealedValues() {
 		if c.Table == "domain_certificates" {
-			continue // the legacy table: its trigger needs a domain that uses an upload; it holds no rows on a new database
+			// The legacy table: a row belongs to an app domain that uses an upload (its trigger).
+			if _, err := r.st.W.Exec(`INSERT INTO domains(id, name, kind, service_id, cert_source, created_at) VALUES (1, 'legacy.example.com', 'app', 1, 'upload', '2026-01-01T00:00:00Z')`); err != nil {
+				r.t.Fatal(err)
+			}
+			if _, err := r.st.W.Exec(`INSERT INTO domain_certificates(domain_id, chain_pem, key_ciphertext, sha256, issuer, sans_json, not_before, not_after, cloudflare_origin, actor_kind, actor_id, uploaded_at)
+				VALUES (1, 'c', x'00', 'sha', 'i', '[]', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z', 0, 'system', 'system', '2026-01-01T00:00:00Z')`); err != nil {
+				r.t.Fatal(err)
+			}
+			continue
 		}
 		if c.Table == "meta" {
 			if _, err := r.st.W.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES ('state_backup_mac', 'x')`); err != nil {
@@ -291,7 +299,7 @@ func TestKeyIdCollisionRegenerates(t *testing.T) {
 }
 
 func TestRekeyKillPoints(t *testing.T) {
-	for _, point := range []string{"after-check", "after-snapshot", "after-next", "after-retire", "before-commit", "after-commit", "after-checkpoint"} {
+	for _, point := range []string{"after-check", "after-snapshot", "after-next", "after-retire", "before-commit", "committed", "after-commit", "after-checkpoint"} {
 		t.Run(point, func(t *testing.T) {
 			r := newRK(t)
 			old := r.box
@@ -319,8 +327,8 @@ func TestRekeyKillPoints(t *testing.T) {
 				t.Fatalf("after a crash at %s (row %d): %v", point, rec.Row, err)
 			}
 			r.assertOpensWith(box.Open)
-			committed := point == "after-commit" || point == "after-checkpoint"
-			if committed == (box.KeyID() == old.KeyID()) {
+			wasCommitted := point == "committed" || point == "after-commit" || point == "after-checkpoint"
+			if wasCommitted == (box.KeyID() == old.KeyID()) {
 				t.Errorf("at %s the database names key %s (old %s)", point, box.KeyID(), old.KeyID())
 			}
 			if _, err := os.Stat(KeyPath(r.dir) + nextSuffix); err == nil {
@@ -458,11 +466,18 @@ func TestResumeCrashThenRerun(t *testing.T) {
 // A power loss after the commit: the database file as it was on disk before the checkpoint
 // (main file plus log) opens to the new key, and Recover finishes the rename.
 func TestRekeyPowerLossAfterCommit(t *testing.T) {
+	// "committed" is between COMMIT and the checkpoint: the log still holds the whole transaction.
+	for _, point := range []string{"committed", "after-commit"} {
+		t.Run(point, func(t *testing.T) { powerLossAt(t, point) })
+	}
+}
+
+func powerLossAt(t *testing.T, point string) {
 	r := newRK(t)
 	cfg := r.cfg()
 	copyDir := t.TempDir()
 	cfg.Hook = func(p string) error {
-		if p != "after-commit" {
+		if p != point {
 			return nil
 		}
 		// After the commit and the checkpoint the file is complete; copy it with the key files as
@@ -583,6 +598,37 @@ func TestRecoverTable(t *testing.T) {
 	if rec, err := Recover(dir, "00000000", true, true); err != nil || rec.Row != 6 {
 		t.Errorf("row 6: %+v %v", rec, err)
 	}
+	// An unreadable master.key does not hide a committed re-key (row 3): it is replaced.
+	dir, ids = mk(t, 1, 2)
+	os.WriteFile(KeyPath(dir), []byte("short"), 0o600)
+	if rec, err := Recover(dir, ids[2], true, true); err != nil || rec.Row != 3 {
+		t.Errorf("row 3 with an unreadable master.key: %+v %v", rec, err)
+	}
+	if b, _ := os.ReadFile(KeyPath(dir)); !bytes.Equal(b, bytes.Repeat([]byte{2}, 32)) {
+		t.Error("the unreadable master.key was not replaced by the committed one")
+	}
+	// ... but without a committed .next it is still row 6 (LoadOrCreate says why).
+	dir, ids = mk(t, 1, 0)
+	os.WriteFile(KeyPath(dir), []byte("short"), 0o600)
+	if rec, err := Recover(dir, ids[1], true, true); err != nil || rec.Row != 6 {
+		t.Errorf("unreadable master.key: %+v %v", rec, err)
+	}
+	// Half-written key copies are removed (apply only).
+	dir, _ = mk(t, 1, 0)
+	tmpNext, tmpRet := KeyPath(dir)+nextSuffix+".tmp123", filepath.Join(RetiredDir(dir), "ab.key.tmp9")
+	os.MkdirAll(RetiredDir(dir), 0o700)
+	os.WriteFile(tmpNext, []byte("x"), 0o600)
+	os.WriteFile(tmpRet, []byte("x"), 0o600)
+	Recover(dir, "00000000", true, false)
+	if _, err := os.Stat(tmpNext); err != nil {
+		t.Error("a read-only Recover removed a file")
+	}
+	Recover(dir, "00000000", true, true)
+	for _, p := range []string{tmpNext, tmpRet} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s was left", p)
+		}
+	}
 	// Read-only: nothing is changed.
 	dir, ids = mk(t, 1, 2)
 	Recover(dir, ids[1], true, false)
@@ -631,5 +677,45 @@ func TestRekeyNeverLogsKeyBytes(t *testing.T) {
 		if fi, err := os.Stat(filepath.Join(r.dir, f)); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", f, fi, err)
 		}
+	}
+}
+
+// A failure after the COMMIT says the database is already re-sealed and where the new key is; a
+// re-run after a roll-forward says the earlier re-key has now finished.
+func TestRekeyFailureAfterCommitNamesTheKeyFile(t *testing.T) {
+	for _, point := range []string{"committed", "after-commit", "after-checkpoint"} {
+		t.Run(point, func(t *testing.T) {
+			r := newRK(t)
+			cfg := r.cfg()
+			boom := errors.New("disk trouble")
+			cfg.Hook = func(p string) error {
+				if p == point {
+					return boom
+				}
+				return nil
+			}
+			res, err := Rekey(context.Background(), cfg)
+			if !errors.Is(err, boom) {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"is re-sealed with key " + res.NewID, "keys/master.key.next holds it", "do not delete it", "finishes the re-key"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error lacks %q: %v", want, err)
+				}
+			}
+			if _, serr := os.Stat(KeyPath(r.dir) + nextSuffix); serr != nil {
+				t.Errorf("master.key.next is gone: %v", serr)
+			}
+			// Running it again finishes the earlier re-key and says so.
+			cfg2 := r.cfg()
+			_, err = Rekey(context.Background(), cfg2)
+			var ref *RekeyRefusal
+			if !errors.As(err, &ref) || !strings.Contains(ref.Msg, "has now been finished") {
+				t.Fatalf("rerun: %v", err)
+			}
+			if _, serr := os.Stat(KeyPath(r.dir) + nextSuffix); serr == nil {
+				t.Error("master.key.next is left after the rerun")
+			}
+		})
 	}
 }

@@ -114,3 +114,43 @@ func (o *RekeyOpener) KeyID() string { return o.box.KeyID() }
 
 // Open opens ct, sealed for aad, with the retired key.
 func (o *RekeyOpener) Open(aad string, ct []byte) ([]byte, error) { return o.box.Open(aad, ct) }
+
+// RetireReplacedKeys keeps the master keys of a key directory that a state restore replaced
+// (keptKeys, usually DATA/backups/pre-restore-<time>/keys) in DATA/keys/retired, so that S3 backups
+// made with them still open. A key that is the current master key, or is already retired, is
+// skipped; a retired file with other content is never overwritten. It returns the ids it copied.
+func RetireReplacedKeys(dataDir, keptKeys string) ([]string, error) {
+	cur, _, _ := keyFileID(KeyPath(dataDir))
+	var copied []string
+	try := func(src string) error {
+		id, exists, err := keyFileID(src)
+		if err != nil || !exists || id == cur {
+			return nil // an unreadable or missing file is not retired
+		}
+		dst, err := RetiredPath(dataDir, id)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			return nil
+		}
+		if err := copyKey(src, dst); err != nil {
+			return fmt.Errorf("secretbox: retiring a replaced key: %w", err)
+		}
+		copied = append(copied, id)
+		return nil
+	}
+	if err := try(filepath.Join(keptKeys, keyFile)); err != nil {
+		return copied, err
+	}
+	ents, _ := os.ReadDir(filepath.Join(keptKeys, retiredDir))
+	for _, e := range ents {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".key") {
+			if err := try(filepath.Join(keptKeys, retiredDir, e.Name())); err != nil {
+				return copied, err
+			}
+		}
+	}
+	sort.Strings(copied)
+	return copied, nil
+}

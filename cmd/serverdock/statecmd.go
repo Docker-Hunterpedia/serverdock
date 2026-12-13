@@ -10,12 +10,14 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"golang.org/x/term"
@@ -60,7 +62,6 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	data := fs.String("data", "/var/lib/serverdock", "data directory")
 	rehearse := fs.Bool("rehearse", false, "check the archive on a copy in DATA/tmp (integrity, audit chain, migrations) and change nothing; the server may keep running")
 	yes := fs.Bool("yes", false, "do not ask for confirmation (the passphrase is still read from standard input)")
-	reseal := fs.Bool("reseal", false, "if the restored database is sealed with a retired master key, re-seal it with the current key at once")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -182,6 +183,14 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	if res.Kept != "" {
 		fmt.Fprintf(stdout, "What was replaced is in %s. It holds the old master key: delete it once you are sure.\n", res.Kept)
 	}
+	// The replaced master keys stay usable for S3 backups made with them (plan 0033 D8).
+	if res.Kept != "" {
+		if ids, err := secretbox.RetireReplacedKeys(*data, filepath.Join(res.Kept, "keys")); err != nil {
+			fmt.Fprintln(stderr, "serverdock state restore: the replaced master key could not be kept in DATA/keys/retired:", err)
+		} else if len(ids) > 0 {
+			fmt.Fprintf(stdout, "The replaced master key(s) %s were copied to DATA/keys/retired, so S3 backups made with them still open.\n", strings.Join(ids, ", "))
+		}
+	}
 	// A database from before a master key re-key names a retired key (Recover row 5, plan 0033 D7).
 	rec, rerr := recoverKeyFiles(ctx, stor, *data, true, log)
 	switch {
@@ -190,19 +199,8 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		return 1
 	case rec.Row == 5:
 		fmt.Fprintln(stdout, rec.Note)
-		do := *reseal
-		if !do && !*yes && tty {
-			fmt.Fprint(stdout, "Re-seal it now with the current key? [y/N] ")
-			line, _ := in.ReadString('\n')
-			do = strings.EqualFold(strings.TrimSpace(line), "y")
-		}
-		if !do {
-			fmt.Fprintln(stdout, "Not re-sealed: the server will not start until you run `serverdock admin rekey-master --resume`.")
-			return 0
-		}
-		if code := runRekey(ctx, stor, *data, true, log, stdout, stderr); code != 0 {
-			return code
-		}
+		fmt.Fprintln(stdout, "The server will not start until you run `serverdock admin rekey-master --resume`.")
+		fmt.Fprintln(stdout, "Servers whose certificates were renewed after this archive was made must be enrolled again (their new certificates are not in it); see docs/install.md#master-key-recovery.")
 		return 0
 	}
 	fmt.Fprintln(stdout, "Servers whose certificates were renewed after this archive was made must be enrolled again (their new certificates are not in it); see docs/install.md#master-key-recovery.")

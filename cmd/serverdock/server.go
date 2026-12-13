@@ -520,7 +520,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// it) belongs to this point of the startup order.
 	// Plan 0033 D7: finish or undo an interrupted re-key before the key is read.
 	if rec, rerr := recoverKeyFiles(ctx, st, cfg.Data, true, log); rerr != nil {
-		return refuse(rerr)
+		return refuseUnlessIO(rerr) // key files that do not match are a refusal; an I/O error may pass
 	} else if rec.Row == 5 {
 		return refuse(errors.New(rec.Note))
 	}

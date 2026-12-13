@@ -6,9 +6,11 @@ import (
 	"sync"
 )
 
-// ErrUnregisteredClass is returned by Seal for an AAD whose class (the part before its first "/")
-// is not in the registry below. A sealed value that is not registered would be missed by a master
-// key re-key (plan 0033 D8), so a new seal site fails its own tests until its class is listed.
+// ErrUnregisteredClass is returned by Seal for an AAD that no registered column describes: the
+// class (the part before its first "/") is not in the registry below, or the AAD has the class but
+// not the shape of any of its columns. A sealed value that is not registered would be missed by a
+// master key re-key (plan 0033 D8), so a new seal site fails its own tests until its column is
+// listed.
 var ErrUnregisteredClass = errors.New("secretbox: the AAD class is not registered (add its column to secretbox.AppColumns)")
 
 // Column names a database column that holds secretbox ciphertext, and says how its AAD is built
@@ -25,6 +27,9 @@ type Column struct {
 	Where string
 	// Base64 marks a value stored as base64 text instead of a BLOB.
 	Base64 bool
+	// Match says whether an AAD has the shape of this column's AAD (class, one key part, the
+	// column's suffix). Seal accepts only an AAD that some registered column matches.
+	Match func(aad string) bool
 	// Guard names a BEFORE UPDATE trigger that forbids changing the row. A re-key drops it for its
 	// transaction and creates it again from its stored definition.
 	Guard string
@@ -43,13 +48,24 @@ func joinAAD(parts ...string) func(k []string) string {
 	}
 }
 
+// shape matches class + "/" + one non-empty key part + suffix.
+func shape(class, suffix string) func(string) bool {
+	return func(aad string) bool {
+		pre := class + "/"
+		return len(aad) > len(pre)+len(suffix) && strings.HasPrefix(aad, pre) && strings.HasSuffix(aad, suffix)
+	}
+}
+
+// exact matches one AAD with no key part.
+func exact(want string) func(string) bool { return func(aad string) bool { return aad == want } }
+
 // AdminColumns lists the ciphertext columns of the admin's sign-in data. `admin
 // reset` clears them.
 func AdminColumns() []Column {
 	return []Column{
-		{Table: "users", Column: "totp_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_seed")},
-		{Table: "users", Column: "totp_pending_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_pending_seed")},
-		{Table: "setup_state", Column: "pending_seed", Class: "setup_state", Key: []string{"id"}, AAD: joinAAD("setup_state/", "/pending_seed")},
+		{Table: "users", Column: "totp_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_seed"), Match: shape("users", "/totp_seed")},
+		{Table: "users", Column: "totp_pending_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_pending_seed"), Match: shape("users", "/totp_pending_seed")},
+		{Table: "setup_state", Column: "pending_seed", Class: "setup_state", Key: []string{"id"}, AAD: joinAAD("setup_state/", "/pending_seed"), Match: shape("setup_state", "/pending_seed")},
 	}
 }
 
@@ -61,21 +77,27 @@ func AppColumns() []Column {
 	gh := func(what string) func([]string) string { return joinAAD("github_app/", "/"+what) }
 	return []Column{
 		{Table: "service_env_versions", Column: "ciphertext", Class: "service_env_versions", Key: []string{"service_id", "version"},
-			AAD: func(k []string) string { return "service_env_versions/" + k[0] + "/v" + k[1] }, Guard: "service_env_versions_immutable"},
-		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret")},
+			AAD: func(k []string) string { return "service_env_versions/" + k[0] + "/v" + k[1] }, Guard: "service_env_versions_immutable",
+			Match: func(aad string) bool {
+				// service_env_versions/<service id>/v<version>
+				rest, ok := strings.CutPrefix(aad, "service_env_versions/")
+				i := strings.Index(rest, "/v")
+				return ok && i > 0 && len(rest) > i+2
+			}},
+		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret"), Match: shape("registries", "/secret")},
 		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
 		// release drops it, so the start check and `admin reset` see both.
-		{Table: "certificates", Column: "key_ciphertext", Class: "certificates", Key: []string{"id"}, AAD: joinAAD("certificates/", "/key")},
+		{Table: "certificates", Column: "key_ciphertext", Class: "certificates", Key: []string{"id"}, AAD: joinAAD("certificates/", "/key"), Match: shape("certificates", "/key")},
 		{Table: "domain_certificates", Column: "key_ciphertext", Class: "domain_certificates",
-			Key: []string{"(SELECT name FROM domains WHERE domains.id = domain_certificates.domain_id)"}, AAD: joinAAD("domain_certificates/", "/key")},
+			Key: []string{"(SELECT name FROM domains WHERE domains.id = domain_certificates.domain_id)"}, AAD: joinAAD("domain_certificates/", "/key"), Match: shape("domain_certificates", "/key")},
 		// M5 (plan 0007): git tokens, webhook secrets and the GitHub App's keys.
-		{Table: "git_credentials", Column: "token", Class: "git_credentials", Key: []string{"id"}, AAD: joinAAD("git_credentials/", "/token")},
-		{Table: "webhooks", Column: "secret", Class: "webhooks", Key: []string{"public_id"}, AAD: joinAAD("webhooks/", "/secret")},
-		{Table: "github_app", Column: "private_key", Class: "github_app", Key: []string{"app_id"}, AAD: gh("private_key")},
-		{Table: "github_app", Column: "webhook_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("webhook_secret")},
-		{Table: "github_app", Column: "client_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("client_secret")},
-		{Table: "backup_target", Column: "secret", Class: "backup_target", AAD: func([]string) string { return "backup_target/secret" }},
-		{Table: "notify_channels", Column: "secret", Class: "notify_channels", Key: []string{"name"}, AAD: joinAAD("notify_channels/", "")}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
+		{Table: "git_credentials", Column: "token", Class: "git_credentials", Key: []string{"id"}, AAD: joinAAD("git_credentials/", "/token"), Match: shape("git_credentials", "/token")},
+		{Table: "webhooks", Column: "secret", Class: "webhooks", Key: []string{"public_id"}, AAD: joinAAD("webhooks/", "/secret"), Match: shape("webhooks", "/secret")},
+		{Table: "github_app", Column: "private_key", Class: "github_app", Key: []string{"app_id"}, AAD: gh("private_key"), Match: shape("github_app", "/private_key")},
+		{Table: "github_app", Column: "webhook_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("webhook_secret"), Match: shape("github_app", "/webhook_secret")},
+		{Table: "github_app", Column: "client_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("client_secret"), Match: shape("github_app", "/client_secret")},
+		{Table: "backup_target", Column: "secret", Class: "backup_target", AAD: func([]string) string { return "backup_target/secret" }, Match: exact("backup_target/secret")},
+		{Table: "notify_channels", Column: "secret", Class: "notify_channels", Key: []string{"name"}, AAD: joinAAD("notify_channels/", ""), Match: shape("notify_channels", "")}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
 	}
 }
 
@@ -87,7 +109,7 @@ func Columns() []Column { return append(AdminColumns(), AppColumns()...) }
 // archives' authentication key in meta (base64 text), which is not part of the start check.
 func SealedValues() []Column {
 	return append(Columns(), Column{Table: "meta", Column: "value", Class: "meta", Where: "key = 'state_backup_mac'", Base64: true,
-		AAD: func([]string) string { return "meta/state_backup_mac" }})
+		AAD: func([]string) string { return "meta/state_backup_mac" }, Match: exact("meta/state_backup_mac")})
 }
 
 // notInDatabase are AAD classes whose sealed values are not in the database, so a re-key does not
@@ -125,15 +147,24 @@ func aadClass(aad string) string {
 	return aad
 }
 
+// MatchColumn returns the registered column whose AAD shape aad has. Seal sites' own tests use it
+// to prove that the AAD they build is one a re-key will find.
+func MatchColumn(aad string) (Column, bool) {
+	for _, col := range SealedValues() {
+		if col.Match != nil && col.Match(aad) {
+			return col, true
+		}
+	}
+	return Column{}, false
+}
+
 func classRegistered(aad string) bool {
 	c := aadClass(aad)
 	if NotInDatabase(c) {
 		return true
 	}
-	for _, col := range SealedValues() {
-		if col.Class == c {
-			return true
-		}
+	if _, ok := MatchColumn(aad); ok {
+		return true
 	}
 	extraMu.RLock()
 	defer extraMu.RUnlock()

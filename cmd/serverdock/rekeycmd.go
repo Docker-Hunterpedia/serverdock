@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -125,8 +124,12 @@ func adminRekey(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	return runRekey(ctx, stor, *data, *resume, log, stdout, stderr)
 }
 
+// rekeyHook is set by tests to stop the re-key at a named point, as a crash would.
+var rekeyHook func(point string) error
+
 // runRekey runs the re-key (or the resume) on an open store under the data-directory lock, writes
-// its audit rows and prints the honest summary.
+// its audit rows (actor system/console: an intent row first, the outcome with the key ids and the
+// row count after; never key bytes) and prints the honest summary.
 func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, log *slog.Logger, stdout, stderr io.Writer) int {
 	auditLog, err := audit.New(stor, log)
 	if err != nil {
@@ -134,27 +137,33 @@ func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, 
 		return 1
 	}
 	defer func() { _ = auditLog.Flush(context.WithoutCancel(ctx)) }()
-	var result secretbox.RekeyResult
-	reg := actions.New(auditLog, log)
-	actions.Register(reg, actions.Def[rekeyIn, rekeyOut]{
-		Name: actRekeyMaster, Summary: "Re-seal every secret with a new master key (or the current one, after a restore from before a re-key).",
-		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true,
-		System: "the console re-keys the master key (plan 0033, ADR 0033)",
-		Target: func(rekeyIn) string { return "master key" },
-		Execute: func(ctx context.Context, _ actions.Call, in rekeyIn) (rekeyOut, error) {
-			var err error
-			result, err = secretbox.Rekey(ctx, secretbox.RekeyConfig{
-				DataDir: data, DB: stor.W, Snapshot: stor.Snapshot, Resume: in.Resume,
-				Progress: func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) },
-			})
-			if err != nil {
-				return rekeyOut{}, err
-			}
-			return rekeyOut{OldKeyID: result.OldID, NewKeyID: result.NewID, Rows: result.Rows}, nil
-		},
+	argsIn, _ := json.Marshal(rekeyIn{Resume: resume})
+	intent := audit.Entry{ActorKind: "system", ActorID: "console", Action: actRekeyMaster, Target: "master key", Risk: "destructive",
+		Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: string(argsIn)}
+	intentID, err := auditLog.Append(ctx, intent)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock admin rekey-master: the audit log could not be written, so nothing was changed:", err)
+		return 1
+	}
+	result, err := secretbox.Rekey(ctx, secretbox.RekeyConfig{
+		DataDir: data, DB: stor.W, Snapshot: stor.Snapshot, Resume: resume, Hook: rekeyHook,
+		Progress: func(f string, a ...any) { fmt.Fprintf(stdout, f+"\n", a...) },
 	})
-	raw, _ := json.Marshal(rekeyIn{Resume: resume})
-	res, err := reg.SystemInvoker().Invoke(ctx, actRekeyMaster, raw, actions.Options{})
+	outcome := audit.Entry{ActorKind: "system", ActorID: "console", Action: actRekeyMaster, Target: "master key", Risk: "destructive",
+		Phase: audit.PhaseOutcome, IntentID: intentID, Result: audit.ResultOK}
+	switch {
+	case errors.Is(err, secretbox.ErrNothingToResume):
+		outcome.ArgsJSON = `{"nothing_to_resume":true}`
+	case err != nil:
+		outcome.Result, outcome.Error = audit.ResultError, strings.Join(strings.Fields(err.Error()), " ")
+		if len(outcome.Error) > 300 {
+			outcome.Error = outcome.Error[:300]
+		}
+	default:
+		out, _ := json.Marshal(rekeyOut{OldKeyID: result.OldID, NewKeyID: result.NewID, Rows: result.Rows})
+		outcome.ArgsJSON = string(out)
+	}
+	_, werr := auditLog.Append(context.WithoutCancel(ctx), outcome)
 	if errors.Is(err, secretbox.ErrNothingToResume) {
 		fmt.Fprintln(stdout, "Nothing to resume: this database already uses the current master key.")
 		return 0
@@ -163,10 +172,10 @@ func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, 
 		fmt.Fprintln(stderr, "serverdock admin rekey-master:", err)
 		return 1
 	}
-	if !res.AuditOutcomeRecorded {
+	if werr != nil {
 		fmt.Fprintln(stdout, "Warning: the audit outcome row could not be written.")
 	}
-	printRekeySummary(stdout, result, res.AuditIntentID)
+	printRekeySummary(stdout, result, intentID)
 	return 0
 }
 

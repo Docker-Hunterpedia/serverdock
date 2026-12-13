@@ -448,3 +448,39 @@ func TestRetiredKeyOpensOnlyBackups(t *testing.T) {
 		t.Error("a retired key file with the wrong content was accepted")
 	}
 }
+
+// Seal takes an AAD only when a registered column has its shape: a registered class with another
+// column name, or with no key part, is refused, and each column's own AAD matches that column only.
+func TestSealRefusesAShapeNoColumnHas(t *testing.T) {
+	b := newBox(t, 1)
+	for _, aad := range []string{"users/1/other", "users//totp_seed", "users/1", "service_env_versions/1/3", "service_env_versions//v3",
+		"registries/x", "meta/other", "backup_target/other", "github_app/1/other", "notify_channels/", "certificates/1"} {
+		if _, err := b.Seal(aad, []byte("v")); !errors.Is(err, ErrUnregisteredClass) {
+			t.Errorf("%q was sealed", aad)
+		}
+	}
+	for _, aad := range []string{"users/1/totp_seed", "service_env_versions/4/v3", "registries/h/secret", "meta/state_backup_mac", "notify_channels/n", "backups/anything"} {
+		if _, err := b.Seal(aad, []byte("v")); err != nil {
+			t.Errorf("%q: %v", aad, err)
+		}
+	}
+	for _, c := range SealedValues() {
+		parts := make([]string, len(c.Key))
+		for i := range parts {
+			parts[i] = "7"
+		}
+		aad := c.AAD(parts)
+		n := 0
+		for _, d := range SealedValues() {
+			if d.Match(aad) {
+				n++
+				if d.Table != c.Table || d.Column != c.Column {
+					t.Errorf("%s.%s: its AAD %q also matches %s.%s", c.Table, c.Column, aad, d.Table, d.Column)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s.%s: its AAD %q matches %d columns", c.Table, c.Column, aad, n)
+		}
+	}
+}
