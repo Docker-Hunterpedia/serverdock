@@ -110,7 +110,9 @@ This draft matches the code on branch `phase-1-m3a` at the close of M3a (plan 00
 | Cookies or tokens over plain HTTP | `__Host-` cookie, `Secure`; `:80` redirects (and, since M4a, answers HTTP-01 challenges and "being set up" pages only); API tokens accepted only from the `Authorization` header | `internal/api` | **Built (M2 steps 3 and 6a):** `TestPanelServedOnHTTPSAndHTTPOnlyRedirects`, `TestRouteMatrix`, `TestRouteMatrixSubsetThroughRealCaddy` (the redirect, TLS, Host and Origin rules through the real proxy). |
 | Users trained to click through certificate warnings forever | An optional panel domain with a trusted certificate; while it is trusted, the IP and `--panel-host` names redirect to it and refuse sign-in; HSTS on the domain only | `internal/agent/proxy`, `internal/deploy/panel*.go`, `internal/api` | **Gap G15 closed (M4a step 10).** The self-signed panel still teaches a click-through at first use, and always without a panel domain (accepted). See the M4a surface. |
 
-### A3 — Compromised remote agent or hub (the shared token is gone since M10b)
+### A3 — Shared-token holder / compromised remote agent
+
+The shared token is gone since M10b: this section now covers a compromised remote agent or hub. The heading keeps its old name so that existing links to it still work.
 
 | Threat | Mitigation | Where | Status |
 |---|---|---|---|
