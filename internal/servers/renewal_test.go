@@ -246,7 +246,11 @@ func TestAddressChangeIsInformationOnly(t *testing.T) {
 
 // issue is IssueNext followed by the outcome row the caller writes once the agent has the certificate.
 func issue(r *Registry, name string, der []byte, kind, id string) (pki.AgentCert, error) {
-	is, err := r.IssueNext(ctx, name, der, kind, id)
+	var base string
+	if row, gerr := r.Get(ctx, name); gerr == nil {
+		base = row.CertSerial
+	}
+	is, err := r.IssueNext(ctx, name, der, base, kind, id)
 	if err != nil {
 		return pki.AgentCert{}, err
 	}
@@ -306,5 +310,73 @@ func TestServersRenewActionAndView(t *testing.T) {
 	d.fillCert(row, &o)
 	if o.Renewal.State != "paused" || !strings.Contains(o.Attention, "a second connection for web-1") || !strings.Contains(o.Attention, "revoke web-1 and re-enroll") {
 		t.Fatalf("paused view: %+v attention %q", o.Renewal, o.Attention)
+	}
+}
+
+// A session renews over the serial it holds: a re-enrollment during the exchange leaves the row
+// with another serial, and the issue is refused (nothing is stored).
+func TestIssueNextRefusesWhenTheRowWasReenrolledMeanwhile(t *testing.T) {
+	f, e := enrolledFixture(t)
+	b, err := f.reg.Add(ctx, "web-1", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Enroll(ctx, b.Token, csr(t), "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), e.Cert.Serial, "system", "system"); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("issue over a replaced base serial: %v", err)
+	}
+	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), "", "system", "system"); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("issue without a base serial: %v", err)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.NextSerial != "" {
+		t.Fatalf("a next was stored: %+v", row)
+	}
+}
+
+// A next is bound to the current serial it was issued over: if the row's current serial is another
+// one (however it got there), the next neither authenticates nor promotes.
+func TestStaleNextIsNeverUsedOverADifferentCurrent(t *testing.T) {
+	f, e := enrolledFixture(t)
+	next, err := issue(f.reg, "web-1", csr(t), "system", "system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.W.Exec(`UPDATE servers SET cert_serial = 'other', cert_sha256 = 'sha256:other' WHERE name = 'web-1'`); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := f.reg.AuthenticateCert(ctx, "web-1", next.Serial, next.SHA256); a.Kind != CertNone {
+		t.Fatalf("a stale next authenticated: kind %d", a.Kind)
+	}
+	if ok, _ := f.reg.PromoteCAS(ctx, "web-1", "other", next.Serial); ok {
+		t.Fatal("a stale next was promoted over a different current")
+	}
+	// The binding itself is all-or-none with the other next_* columns.
+	if _, err := f.st.W.Exec(`UPDATE servers SET next_base_serial = NULL WHERE name = 'web-1'`); err == nil {
+		t.Fatal("a next without its base serial was accepted")
+	}
+	_ = e
+}
+
+// A confirmed takeover signal that arrives while the exchange runs pauses the renewal: the issue
+// inside the transaction sees it and refuses.
+func TestIssueNextRefusesAPausedServer(t *testing.T) {
+	f, e := enrolledFixture(t)
+	if err := f.reg.NoteTakeover(ctx, "web-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), e.Cert.Serial, "system", "system"); !errors.Is(err, ErrRenewalPaused) {
+		t.Fatalf("issue while paused: %v", err)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.NextSerial != "" {
+		t.Fatalf("a next was stored while paused: %+v", row)
+	}
+	// The pause ends after PauseFor.
+	f.clk.Add(PauseFor + time.Minute)
+	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), e.Cert.Serial, "system", "system"); err != nil {
+		t.Fatalf("issue after the pause: %v", err)
 	}
 }

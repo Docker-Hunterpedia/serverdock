@@ -187,6 +187,30 @@ func TestRenewedSessionIsDisconnectedNotRevoked(t *testing.T) {
 	}
 }
 
+// CloseSession ends exactly the session it is given, not the one the name has by then.
+func TestCloseSessionClosesOnlyThatSession(t *testing.T) {
+	e := newRenewEnv(t, Hooks{})
+	e.attach(t, "web1", "203.0.113.1", credential{serial: "c1", sha: "x"}, nil)
+	waitFor(t, func() bool { _, ok := e.h.Get("web1"); return ok })
+	first, _ := e.h.Get("web1")
+	hello := make(chan struct{})
+	e.attach(t, "web1", "203.0.113.1", nextCred, func() { close(hello) })
+	<-hello
+	second, _ := e.h.Get("web1")
+	if second == first {
+		t.Skip("the first session was still the live one")
+	}
+	e.h.CloseSession(first, "renewed") // already closed by the promotion; must not touch the second
+	if isClosed(second.Closed()) {
+		t.Fatal("CloseSession closed the session the name has now")
+	}
+	e.h.CloseSession(second, "renewed")
+	if !second.ys.IsClosed() {
+		t.Fatal("CloseSession did not close the session")
+	}
+	e.h.CloseSession(nil, "x")
+}
+
 func TestLiveConcurrentSessionRaisesTakeover(t *testing.T) {
 	e := newRenewEnv(t, Hooks{})
 	e.attach(t, "web1", "203.0.113.1", credential{serial: "c1", sha: "x"}, nil)
@@ -281,7 +305,7 @@ func TestReplacedSerialAfter15MinutesAlerts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	is, err := e.reg.IssueNext(context.Background(), "web1", csr, "system", "system")
+	is, err := e.reg.IssueNext(context.Background(), "web1", csr, cur.CertSerial, "system", "system")
 	if err != nil {
 		t.Fatal(err)
 	}

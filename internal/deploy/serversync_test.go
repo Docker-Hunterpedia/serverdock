@@ -46,6 +46,8 @@ type fakeBox struct {
 	renewer    func() *agent.Renewer
 	csrBlock   chan struct{}
 	installErr error
+	// installBlock makes identity_install wait (a timeout on the hub's side).
+	installBlock chan struct{}
 }
 
 type fakeCtr struct {
@@ -210,8 +212,15 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			}
 			return agent.IdentityCSRResult{CSR: csr}, nil
 		}
-		h[agent.OpIdentityInstall] = func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+		h[agent.OpIdentityInstall] = func(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 			b.note("identity_install")
+			if blk := b.installBlock; blk != nil {
+				select {
+				case <-blk:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
 			var a agent.IdentityInstallArgs
 			if err := agent.DecodeArgs(raw, &a); err != nil {
 				return nil, err

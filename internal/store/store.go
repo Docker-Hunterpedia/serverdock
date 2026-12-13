@@ -223,6 +223,46 @@ func (s *Store) WriteTx(ctx context.Context, fn func(*sql.Tx) error) (err error)
 	return tx.Commit()
 }
 
+// WriteTxDurable is WriteTx with PRAGMA synchronous=FULL for this one transaction: the commit
+// is on disk (WAL synced) when it returns, which the default NORMAL does not promise. It is for
+// the few writes that something outside the database is told about at once (a certificate
+// promotion, an issued certificate): after a power loss the database must not be behind what the
+// agent was told. The setting is put back to what it was before the writer is given back.
+func (s *Store) WriteTxDurable(ctx context.Context, fn func(*sql.Tx) error) (err error) {
+	conn, err := s.W.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var prev int
+	if err := conn.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&prev); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA synchronous=FULL`); err != nil {
+		return err
+	}
+	defer func() {
+		if _, rerr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA synchronous=%d", prev)); rerr != nil && err == nil {
+			err = rerr
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil) // _txlock=immediate
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback()
+			panic(p)
+		}
+	}()
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 // CloseWait bounds how long Close waits for connections still in use.
 var CloseWait = 5 * time.Second
 

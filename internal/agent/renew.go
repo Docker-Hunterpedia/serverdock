@@ -73,8 +73,14 @@ func (r *Renewer) now() time.Time {
 	return time.Now()
 }
 
-// NewCSR makes a new P-256 key in identity/agent.key.next (an older .next pair is removed first)
-// and returns the PEM certificate request for it.
+// ErrRenewalInProgress: a complete renewal pair is on disk. It may be the pair the running session
+// authenticated with (the dial loop moves it over the current one once `hello` shows the hub
+// promoted it), so it is never replaced or deleted here.
+var ErrRenewalInProgress = errors.New("a renewal is already in progress on this server; it finishes when the agent next connects")
+
+// NewCSR makes a new P-256 key in identity/agent.key.next and returns the PEM certificate request
+// for it. An unfinished older pair (a key without its certificate) is removed first; a complete
+// pair is never touched: the request is refused (ErrRenewalInProgress).
 func (r *Renewer) NewCSR() (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -82,8 +88,12 @@ func (r *Renewer) NewCSR() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, _, err := LoadIdentity(r.Data, r.Euid, r.now()); err != nil {
+	_, name, err := LoadIdentity(r.Data, r.Euid, r.now())
+	if err != nil {
 		return "", err // no usable current identity: nothing to renew
+	}
+	if LoadNext(r.Data, r.Euid, r.now(), name) != nil {
+		return "", ErrRenewalInProgress
 	}
 	_, keyPEM, csrDER, err := pki.NewAgentKey("")
 	if err != nil {

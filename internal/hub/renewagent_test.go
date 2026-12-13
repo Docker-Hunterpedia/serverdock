@@ -50,7 +50,11 @@ func (a *renewAgent) exchange(t *testing.T) servers.Server {
 		t.Fatal(err)
 	}
 	blk, _ := pem.Decode([]byte(csr))
-	is, err := a.e.reg.IssueNext(context.Background(), a.name, blk.Bytes, "system", "system")
+	cur, err := a.e.reg.Get(context.Background(), a.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is, err := a.e.reg.IssueNext(context.Background(), a.name, blk.Bytes, cur.CertSerial, "system", "system")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +158,7 @@ func TestRefusedNextFallsBackImmediately(t *testing.T) {
 	}
 	// The hub forgets the renewal (an older backup): clear the next columns.
 	st := e.reg.DB
-	if _, err := st.W.Exec(`UPDATE servers SET next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL`); err != nil {
+	if _, err := st.W.Exec(`UPDATE servers SET next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL`); err != nil {
 		t.Fatal(err)
 	}
 	a.start(t)

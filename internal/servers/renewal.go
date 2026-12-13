@@ -34,6 +34,9 @@ const (
 // ErrRenewalPending: a next certificate was issued less than RenewalGap ago and has not been used.
 var ErrRenewalPending = errors.New("servers: a renewal was issued and is not finished yet")
 
+// ErrRenewalPaused: a confirmed takeover signal paused renewal (D4), seen again inside the issue.
+var ErrRenewalPaused = errors.New("servers: renewal is paused by a takeover signal")
+
 // ErrNotEnrolled: the row is not an enrolled server (revoked, re-enrolled meanwhile, or gone).
 var ErrNotEnrolled = errors.New("servers: the server is not enrolled")
 
@@ -57,9 +60,9 @@ type CertAuth struct {
 // an issued next one that is younger than NextLifetime (an expired next is refused).
 func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha string) (CertAuth, error) {
 	var stored, cur, curSHA string
-	var nextSerial, nextSHA, nextIssued sql.NullString
-	err := r.DB.R.QueryRowContext(ctx, `SELECT name, cert_serial, cert_sha256, next_serial, next_sha256, next_issued_at FROM servers WHERE name = ? AND state = 'enrolled'`,
-		name).Scan(&stored, &cur, &curSHA, &nextSerial, &nextSHA, &nextIssued)
+	var nextSerial, nextSHA, nextIssued, nextBase sql.NullString
+	err := r.DB.R.QueryRowContext(ctx, `SELECT name, cert_serial, cert_sha256, next_serial, next_sha256, next_issued_at, next_base_serial FROM servers WHERE name = ? AND state = 'enrolled'`,
+		name).Scan(&stored, &cur, &curSHA, &nextSerial, &nextSHA, &nextIssued, &nextBase)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CertAuth{}, nil
 	}
@@ -69,7 +72,8 @@ func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha strin
 	if cur == serial && curSHA == sha {
 		return CertAuth{Name: stored, Kind: CertCurrent, Current: cur}, nil
 	}
-	if nextSerial.Valid && nextSerial.String == serial && nextSHA.String == sha {
+	// A next is accepted only while the certificate it was issued over is still the current one.
+	if nextSerial.Valid && nextSerial.String == serial && nextSHA.String == sha && nextBase.Valid && nextBase.String == cur {
 		if t, perr := time.Parse(time.RFC3339, nextIssued.String); perr == nil && r.now().Before(t.Add(NextLifetime)) {
 			return CertAuth{Name: stored, Kind: CertNext, Current: cur}, nil
 		}
@@ -153,15 +157,17 @@ func (r *Registry) NoteTakeover(ctx context.Context, name string) error {
 }
 
 // PromoteCAS makes the next certificate the current one, only while the row still holds exactly
-// the serials the session saw (D3). It reports whether a row changed: false means revoked,
-// re-enrolled or promoted meanwhile, and nothing was promoted.
+// the serials the session saw (D3), and the next was issued over this very current one. The commit
+// is durable before it returns: the agent starts using the certificate on the strength of it. It
+// reports whether a row changed: false means revoked, re-enrolled or promoted meanwhile, and
+// nothing was promoted.
 func (r *Registry) PromoteCAS(ctx context.Context, name, curSerial, nextSerial string) (bool, error) {
 	var n int64
-	err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err := r.DB.WriteTxDurable(ctx, func(tx *sql.Tx) error {
 		now := stamp(r.now())
 		res, err := tx.ExecContext(ctx, `UPDATE servers SET replaced_serial = cert_serial, replaced_at = ?, cert_serial = next_serial, cert_sha256 = next_sha256,
-			cert_not_after = next_not_after, next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL, renewed_at = ?, updated_at = ?
-			WHERE name = ? AND state = 'enrolled' AND cert_serial = ? AND next_serial = ?`, now, now, now, name, curSerial, nextSerial)
+			cert_not_after = next_not_after, next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL, renewed_at = ?, updated_at = ?
+			WHERE name = ? AND state = 'enrolled' AND cert_serial = ? AND next_serial = ? AND next_base_serial = cert_serial`, now, now, now, name, curSerial, nextSerial)
 		if err != nil {
 			return err
 		}
@@ -181,8 +187,11 @@ type Issued struct {
 // IssueNext signs a certificate for the CSR with the server's own name and stores it as the next
 // one, replacing an unused next that is at least RenewalGap old. The intent audit row is written
 // first (a failed write issues nothing); the outcome row is the caller's FinishRenew. actorKind
-// and actorID say who asked: "system" or an admin.
-func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, actorKind, actorID string) (Issued, error) {
+// and actorID say who asked: "system" or an admin. baseSerial is the current serial the renewing
+// session holds: the row must still hold it (enrolled, not re-enrolled or replaced meanwhile) and
+// not be paused, both checked again inside the transaction, which is durable before it returns
+// because the agent is told to install the certificate on the strength of it.
+func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, baseSerial, actorKind, actorID string) (Issued, error) {
 	if r.Signer == nil {
 		return Issued{}, ErrNoAuthority
 	}
@@ -191,8 +200,11 @@ func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, ac
 	if err != nil {
 		return Issued{}, err
 	}
-	if row.State != StateEnrolled {
+	if row.State != StateEnrolled || baseSerial == "" || row.CertSerial != baseSerial {
 		return Issued{}, ErrNotEnrolled
+	}
+	if _, paused := r.Paused(row); paused {
+		return Issued{}, ErrRenewalPaused
 	}
 	stored := row.Name
 	if err := r.checkGap(row); err != nil {
@@ -211,21 +223,32 @@ func (r *Registry) IssueNext(ctx context.Context, name string, csrDER []byte, ac
 			return Issued{}, errors.New("servers: the audit log could not be written, so no certificate was issued")
 		}
 	}
-	err = r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = r.DB.WriteTxDurable(ctx, func(tx *sql.Tx) error {
 		var state string
-		var issued sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT state, next_issued_at FROM servers WHERE name = ?`, stored).Scan(&state, &issued); err != nil {
+		var cur, issued, takeover, oldSeen sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT state, cert_serial, next_issued_at, takeover_at, old_cert_seen_at FROM servers WHERE name = ?`, stored).
+			Scan(&state, &cur, &issued, &takeover, &oldSeen); err != nil {
 			return err
 		}
-		if state != StateEnrolled {
+		if state != StateEnrolled || !cur.Valid || cur.String != baseSerial {
 			return ErrNotEnrolled
+		}
+		if _, paused := r.Paused(Server{TakeoverAt: takeover.String, OldCertSeenAt: oldSeen.String}); paused {
+			return ErrRenewalPaused
 		}
 		if err := r.checkGap(Server{NextIssuedAt: issued.String}); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE servers SET next_serial = ?, next_sha256 = ?, next_not_after = ?, next_issued_at = ?, updated_at = ? WHERE name = ?`,
-			cert.Serial, cert.SHA256, stamp(cert.NotAfter), stamp(r.now()), stamp(r.now()), stored)
-		return err
+		res, err := tx.ExecContext(ctx, `UPDATE servers SET next_serial = ?, next_sha256 = ?, next_not_after = ?, next_base_serial = ?, next_issued_at = ?, updated_at = ?
+			WHERE name = ? AND state = 'enrolled' AND cert_serial = ?`,
+			cert.Serial, cert.SHA256, stamp(cert.NotAfter), baseSerial, stamp(r.now()), stamp(r.now()), stored, baseSerial)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrNotEnrolled
+		}
+		return nil
 	})
 	if err != nil {
 		r.FinishRenew(ctx, stored, actorKind, actorID, out.Intent, err)
@@ -299,7 +322,7 @@ func (r *Registry) ExpireNext(ctx context.Context) ([]string, error) {
 			return err
 		}
 		rows.Close()
-		_, err = tx.ExecContext(ctx, `UPDATE servers SET next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL WHERE next_serial IS NOT NULL AND next_issued_at <= ?`, cutoff)
+		_, err = tx.ExecContext(ctx, `UPDATE servers SET next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL WHERE next_serial IS NOT NULL AND next_issued_at <= ?`, cutoff)
 		return err
 	})
 	return names, err

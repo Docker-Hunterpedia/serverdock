@@ -154,6 +154,17 @@ func (h *Hub) DisconnectFor(name, reason string) bool {
 	return ok
 }
 
+// CloseSession closes exactly session s (not whichever session the name has now), with the reason
+// for the log line. A renewal uses it: the session that made the exchange is the one that ends,
+// even if the agent has already reconnected with the new certificate and holds the name.
+func (h *Hub) CloseSession(s *Session, reason string) {
+	if s == nil {
+		return
+	}
+	h.log.Info("agent session closed", "agent", s.ID, "reason", reason)
+	s.ys.Close()
+}
+
 type enrollRequest struct {
 	Token string `json:"token"`
 	CSR   string `json:"csr"`

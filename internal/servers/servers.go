@@ -216,7 +216,7 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE servers SET state = 'enrolled', enroll_hash = NULL, enroll_expires_at = NULL,
 			cert_serial = ?, cert_sha256 = ?, cert_not_after = ?, enrolled_at = ?, enrolled_from = ?, updated_at = ?,
-			next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL, renewed_at = NULL,
+			next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL, renewed_at = NULL,
 			replaced_serial = NULL, replaced_at = NULL, takeover_at = NULL, old_cert_seen_at = NULL, addr_changed_at = NULL
 			WHERE name = ? AND enroll_hash = ?`,
 			cert.Serial, cert.SHA256, stamp(cert.NotAfter), stamp(now), from, stamp(now), name, h)
@@ -305,7 +305,7 @@ func (r *Registry) Revoke(ctx context.Context, name string) (string, error) {
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE servers SET state = 'revoked', enroll_hash = NULL, enroll_expires_at = NULL,
 			cert_serial = NULL, cert_sha256 = NULL, updated_at = ?,
-				next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_issued_at = NULL, renewed_at = NULL,
+				next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL, renewed_at = NULL,
 				replaced_serial = NULL, replaced_at = NULL, takeover_at = NULL, old_cert_seen_at = NULL, addr_changed_at = NULL
 				WHERE name = ?`, stamp(r.now()), stored)
 		return err

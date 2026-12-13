@@ -19,8 +19,8 @@ import (
 
 // Agent certificate renewal on the hub (plan 0033 D1, D2, ADR 0032). renewIfDue is the one
 // renewal-only entry: server_info, the ops gate taken exclusively, and the exchange, bounded at 60 s
-// per server. It never lists containers or applies routes. Four triggers call it: the last step of
-// the sync, the daily housekeeping run, the end of a remote job, and "Renew now". It adds no timer,
+// per server. It never lists containers or applies routes. Three triggers call it: the daily
+// housekeeping run, the end of a remote job, and "Renew now". It adds no timer,
 // goroutine or job kind.
 
 const (
@@ -39,7 +39,7 @@ const (
 type RenewRegistry interface {
 	Get(ctx context.Context, name string) (servers.Server, error)
 	List(ctx context.Context) ([]servers.Server, error)
-	IssueNext(ctx context.Context, name string, csrDER []byte, actorKind, actorID string) (servers.Issued, error)
+	IssueNext(ctx context.Context, name string, csrDER []byte, baseSerial, actorKind, actorID string) (servers.Issued, error)
 	FinishRenew(ctx context.Context, name, actorKind, actorID string, intent int64, err error)
 	ExpireNext(ctx context.Context) ([]string, error)
 	Paused(s servers.Server) (servers.Pause, bool)
@@ -51,24 +51,52 @@ type RenewState struct {
 	Done    bool   // the certificate was renewed and the session closed so that it dials with it
 	Failed  string // the cleaned reason an attempt failed
 	Skipped string // why the daily run did not renew, "skipped today: ..."
+	Retried bool   // the end of a job already tried a skipped renewal once; no more until the next daily run
 }
 
 // RenewMode says who asks and whether the 120-day threshold is waived ("Renew now").
 type RenewMode struct {
 	ActorKind, ActorID string
 	Waive              bool
+	afterJob           bool // the end-of-job retry: it never restarts the 24 h window of the skip it retries
 }
 
 // SystemRenew is the mode of the daily run, the sync and the end of a job.
 var SystemRenew = RenewMode{ActorKind: "system", ActorID: "system"}
 
-func (ss *ServerSync) setRenewal(name string, st RenewState) {
+// setRenewal records what an attempt did. A refusal never replaces a recorded failure with a
+// weaker "skipped" (the failure is what the operator needs to see), and the end-of-job retry keeps
+// the time of the skip it retries and marks it as used.
+func (ss *ServerSync) setRenewal(name string, st RenewState, afterJob bool) {
 	ss.mu.Lock()
+	defer ss.mu.Unlock()
 	if ss.renewal == nil {
 		ss.renewal = map[string]RenewState{}
 	}
-	ss.renewal[strings.ToLower(name)] = st
-	ss.mu.Unlock()
+	k := strings.ToLower(name)
+	prev, had := ss.renewal[k]
+	if had && st.Skipped != "" && prev.Failed != "" {
+		return
+	}
+	if afterJob && had && !st.Done {
+		st.At, st.Retried = prev.At, true
+	}
+	ss.renewal[k] = st
+}
+
+// startRenewing marks the exchange of a server as running; the false return means one already is.
+func (ss *ServerSync) startRenewing(name string) (stop func(), ok bool) {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.renewing == nil {
+		ss.renewing = map[string]bool{}
+	}
+	k := strings.ToLower(name)
+	if ss.renewing[k] {
+		return nil, false
+	}
+	ss.renewing[k] = true
+	return func() { ss.mu.Lock(); delete(ss.renewing, k); ss.mu.Unlock() }, true
 }
 
 // Renewal returns what the last renewal attempt of the server did (ok false: none since the start).
@@ -117,7 +145,7 @@ func (ss *ServerSync) RenewIfDue(ctx context.Context, s *hub.Session, m RenewMod
 		default:
 			st.Failed = agent.CleanText(err.Error(), 200)
 		}
-		ss.setRenewal(name, st)
+		ss.setRenewal(name, st, m.afterJob)
 	}()
 	now := ss.cfg.Now()
 	row, err := ss.cfg.Renew.Get(ctx, name)
@@ -168,6 +196,11 @@ func (ss *ServerSync) RenewIfDue(ctx context.Context, s *hub.Session, m RenewMod
 	}
 	// The gate, taken exclusively: no job starts on this server until the exchange is over, and the
 	// session is closed before the gate is given back, so open log streams end with it.
+	stop, mine := ss.startRenewing(name)
+	if !mine {
+		return false, refusef("a renewal of %s is already running", name)
+	}
+	defer stop()
 	release, ok := ss.cfg.Resolver.TryExclusive(name)
 	if !ok {
 		return false, refusef("a deploy is running on %s", name)
@@ -198,15 +231,26 @@ func (ss *ServerSync) exchange(ctx context.Context, s *hub.Session, ops *agentop
 	if blk == nil || blk.Type != "CERTIFICATE REQUEST" || len(strings.TrimSpace(string(rest))) != 0 {
 		return fmt.Errorf("the agent of %s sent no usable certificate request", name)
 	}
-	iss, err := ss.cfg.Renew.IssueNext(ctx, name, blk.Bytes, m.ActorKind, m.ActorID)
+	iss, err := ss.cfg.Renew.IssueNext(ctx, name, blk.Bytes, s.Serial(), m.ActorKind, m.ActorID)
 	switch {
 	case errors.Is(err, servers.ErrRenewalPending):
 		return refusef("a renewal was issued less than a day ago; it completes when %s reconnects", name)
+	case errors.Is(err, servers.ErrRenewalPaused):
+		return refusef("renewal is paused: a second connection or a replaced certificate of %s was seen (see Needs attention)", name)
 	case errors.Is(err, servers.ErrNotEnrolled):
 		return refusef("%s is offline", name)
 	case err != nil:
 		return fmt.Errorf("issuing the certificate: %s", cleanOpErr(err))
 	}
+	// A next certificate is stored: from here the session ends whatever the install answered, and
+	// it is this session that ends, not whichever one the name has by then. Disconnected, never
+	// revoked: the agent dials again within seconds, with the new certificate if it took it and
+	// with the old one if not.
+	defer func() {
+		if ss.cfg.Disconnect != nil {
+			ss.cfg.Disconnect(s, "renewed")
+		}
+	}()
 	caPEM := ""
 	if ss.cfg.CAPEM != nil {
 		caPEM = string(ss.cfg.CAPEM())
@@ -214,16 +258,18 @@ func (ss *ServerSync) exchange(ctx context.Context, s *hub.Session, ops *agentop
 	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: iss.Cert.DER}))
 	if err := ops.IdentityInstall(ctx, certPEM, caPEM); err != nil {
 		// The next stays registered (the agent may have it); it expires after 7 days, or the next
-		// attempt replaces it.
-		ierr := fmt.Errorf("the agent of %s did not take the new certificate: %s", name, cleanOpErr(err))
+		// attempt replaces it. Only an answer from the agent is a refusal; a timeout or a broken
+		// connection leaves it unknown whether the certificate was written.
+		var oe *agent.OpError
+		msg := "did not take"
+		if !errors.As(err, &oe) {
+			msg = "may not have taken"
+		}
+		ierr := fmt.Errorf("the agent of %s %s the new certificate: %s", name, msg, cleanOpErr(err))
 		ss.cfg.Renew.FinishRenew(ctx, name, m.ActorKind, m.ActorID, iss.Intent, ierr)
 		return ierr
 	}
 	ss.cfg.Renew.FinishRenew(ctx, name, m.ActorKind, m.ActorID, iss.Intent, nil)
-	// Disconnected, never revoked: the agent dials again with the new certificate within seconds.
-	if ss.cfg.Disconnect != nil {
-		ss.cfg.Disconnect(name, "renewed")
-	}
 	ss.cfg.Log.Info("a server's certificate was renewed; its session was closed so that it connects with the new one", "server", name, "serial", iss.Cert.Serial)
 	return nil
 }
@@ -242,42 +288,24 @@ func (ss *ServerSync) dueSoon(row servers.Server) bool {
 	return err == nil && row.State == servers.StateEnrolled && t.Sub(ss.cfg.Now()) <= RenewWithin
 }
 
-// renewInSync is the last step of a sync (before the session is marked synced): a renewal that is
-// due and whose conditions hold. The sync turns its own hold on the gate into the exclusive one,
-// which works only when it is the only holder. A refusal is normal (a young session never renews
-// here); a failure is logged and never fails the sync.
-func (ss *ServerSync) renewInSync(ctx context.Context, s *hub.Session, lease *Lease) {
-	if !ss.renewEnabled() {
-		return
-	}
-	row, err := ss.cfg.Renew.Get(ctx, s.ID)
-	if err != nil || !ss.dueSoon(row) {
-		return
-	}
-	lease.Release()
-	if _, err := ss.RenewIfDue(ctx, s, SystemRenew); err != nil {
-		var ref *servers.RenewRefusal
-		if !errors.As(err, &ref) {
-			ss.cfg.Log.Warn("a server's certificate could not be renewed", "server", s.ID, "err", agent.CleanText(err.Error(), 200))
-		}
-	}
-}
-
 // RenewAfterJob is the end of a remote job: when a renewal is due and was skipped today (the server
-// was busy at the daily run), it is tried once now. The job no longer holds the gate.
+// was busy at the daily run), it is tried once now. The job no longer holds the gate. The one try
+// is all there is until the next daily run: a lasting refusal costs no server_info after every job.
 func (ss *ServerSync) RenewAfterJob(ctx context.Context, server string) {
 	if !ss.renewEnabled() {
 		return
 	}
 	st, ok := ss.Renewal(server)
-	if !ok || st.Skipped == "" || ss.cfg.Now().Sub(st.At) > 24*time.Hour {
+	if !ok || st.Skipped == "" || st.Retried || ss.cfg.Now().Sub(st.At) > 24*time.Hour {
 		return
 	}
 	s, ok := ss.cfg.Resolver.CurrentSynced(ctx, RemoteServer(server))
 	if !ok {
 		return
 	}
-	if _, err := ss.RenewIfDue(ctx, s, SystemRenew); err != nil {
+	m := SystemRenew
+	m.afterJob = true
+	if _, err := ss.RenewIfDue(ctx, s, m); err != nil {
 		var ref *servers.RenewRefusal
 		if !errors.As(err, &ref) {
 			ss.cfg.Log.Warn("a server's certificate could not be renewed", "server", server, "err", agent.CleanText(err.Error(), 200))
@@ -333,16 +361,23 @@ func (ss *ServerSync) DailyServerCerts(ctx context.Context) string {
 			ss.resolve("server_cert_expiring:" + strings.ToLower(row.Name))
 			continue
 		}
+		justRenewed := false
 		if ss.dueSoon(row) {
 			switch msg := ss.dailyRenew(ctx, row); {
 			case msg == "":
 				renewed = append(renewed, row.Name)
+				justRenewed = true
 			default:
 				skipped = append(skipped, row.Name+" ("+msg+")")
 			}
 		}
-		if cur, err := ss.cfg.Renew.Get(ctx, row.Name); err == nil {
-			ss.warnExpiry(cur)
+		// The warning does not depend on the run's own bound: the row is read again (a renewal
+		// just changed it) under a short bound of its own, even when ctx has ended.
+		wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		cur, gerr := ss.cfg.Renew.Get(wctx, row.Name)
+		wcancel()
+		if gerr == nil {
+			ss.warnExpiry(cur, justRenewed)
 		}
 	}
 	var parts []string
@@ -359,7 +394,7 @@ func (ss *ServerSync) DailyServerCerts(ctx context.Context) string {
 // server that is not connected and synced, or that the task bound ended before it, is recorded.
 func (ss *ServerSync) dailyRenew(ctx context.Context, row servers.Server) string {
 	record := func(msg string) string {
-		ss.setRenewal(row.Name, RenewState{At: ss.cfg.Now(), Skipped: msg})
+		ss.setRenewal(row.Name, RenewState{At: ss.cfg.Now(), Skipped: msg}, false)
 		return msg
 	}
 	if ctx.Err() != nil {
@@ -387,7 +422,14 @@ func (ss *ServerSync) dailyRenew(ctx context.Context, row servers.Server) string
 
 // warnExpiry raises (or closes) the 30- and 7-day warning of one server. An active pause is named,
 // with its reason and when it ends.
-func (ss *ServerSync) warnExpiry(row servers.Server) {
+//
+// Nothing is said (raised or closed) while a renewal is in flight: an issued next certificate that
+// is not used yet, or one the run itself just installed. A warning that "it was not renewed" would
+// be false then.
+func (ss *ServerSync) warnExpiry(row servers.Server, justRenewed bool) {
+	if justRenewed || row.NextIssuedAt != "" {
+		return
+	}
 	key := "server_cert_expiring:" + strings.ToLower(row.Name)
 	t, err := time.Parse(time.RFC3339, row.CertNotAfter)
 	if err != nil || row.State != servers.StateEnrolled {

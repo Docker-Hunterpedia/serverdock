@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,7 +49,7 @@ func newRenewRig(t *testing.T) *renewRig {
 	g.ss = NewServerSync(SyncConfig{DB: g.DB, Servers: g.Reg, Resolver: g.res, Locks: &ServiceLocks{}, Slot: g.Hub.SyncSlot, Now: g.now,
 		Raise:   func(a alerts.Alert) { g.mu.Lock(); g.raised = append(g.raised, a); g.mu.Unlock() },
 		Resolve: func(k string) { g.mu.Lock(); g.resolved = append(g.resolved, k); g.mu.Unlock() },
-		Renew:   g.Reg, CAPEM: g.PKI.CAPEM, Disconnect: g.Hub.DisconnectFor, RenewBound: 5 * time.Second,
+		Renew:   g.Reg, CAPEM: g.PKI.CAPEM, Disconnect: g.Hub.CloseSession, RenewBound: 5 * time.Second,
 		QueueOffline: func(context.Context, string) error { return nil }})
 	ss.Store(g.ss)
 	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapIdentity}
@@ -301,12 +302,24 @@ func TestDailyRenewalPerServerAndTotalBounds(t *testing.T) {
 	g2.EnrolledAgent(t, "web2", g2.box.handlers(), nil)
 	s2 := g2.WaitSession(t, "web2", 0)
 	<-s2.Synced()
-	g2.ahead(250)
+	g2.ahead(340) // 25 days left: the 30-day warning is due
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	summary = g2.ss.DailyServerCerts(ctx)
 	if !strings.Contains(summary, "web2 (not reached before the daily task's time was up)") {
 		t.Fatalf("summary %q", summary)
+	}
+	// The warning of the server the run did not reach is raised although the run's own time is up.
+	g2.mu.Lock()
+	var warned []string
+	for _, a := range g2.raised {
+		if a.Kind == alerts.KindServerCertExpiring {
+			warned = append(warned, a.Key)
+		}
+	}
+	g2.mu.Unlock()
+	if !slices.Contains(warned, "server_cert_expiring:web2") {
+		t.Fatalf("no expiry warning for web2 after the run's bound: %v", warned)
 	}
 }
 
@@ -426,14 +439,36 @@ func TestEachD6RowLeavesTheStatedState(t *testing.T) {
 		if string(before) != string(after) {
 			t.Fatal("the current certificate changed")
 		}
-		if isClosed(s.Closed()) {
-			t.Fatal("the session was closed although the agent never got the certificate")
+		select {
+		case <-s.Closed():
+		case <-time.After(5 * time.Second):
+			t.Fatal("the session was not closed after an issue whose install failed")
 		}
 		row := g.row(t, "web1")
 		if row.NextSerial == "" {
 			t.Fatal("the issued next was not kept (it expires after 7 days)")
 		}
 		if st, _ := g.ss.Renewal("web1"); !strings.Contains(st.Failed, "did not take the new certificate") || st.Done {
+			t.Fatalf("state %+v", st)
+		}
+	})
+	t.Run("install times out: the session is closed and the text says it may not have taken", func(t *testing.T) {
+		g := newRenewRig(t)
+		g.ss.cfg.RenewBound = 500 * time.Millisecond
+		g.box.installBlock = make(chan struct{})
+		t.Cleanup(func() { close(g.box.installBlock) })
+		s := g.startRenewing(t, "web1", false)
+		g.ahead(250)
+		_, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew)
+		if err == nil || !strings.Contains(err.Error(), "may not have taken the new certificate") {
+			t.Fatalf("err %v", err)
+		}
+		select {
+		case <-s.Closed():
+		case <-time.After(5 * time.Second):
+			t.Fatal("the session was not closed after an install that timed out")
+		}
+		if st, _ := g.ss.Renewal("web1"); !strings.Contains(st.Failed, "may not have taken") {
 			t.Fatalf("state %+v", st)
 		}
 	})
@@ -457,5 +492,82 @@ func isClosed(c <-chan struct{}) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// While a renewal is in flight (an issued next that is not used yet) the expiry warning does not
+// say "not renewed": nothing is raised.
+func TestNoNotRenewedWarningWhileANextIsPending(t *testing.T) {
+	g := newRenewRig(t)
+	s := g.startRenewing(t, "web1", false) // an agent that never uses the next certificate
+	g.ahead(340)
+	time.Sleep(1100 * time.Millisecond)
+	if done, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew); err != nil || !done {
+		t.Fatalf("renewal: %v %v", done, err)
+	}
+	_ = g.ss.DailyServerCerts(context.Background())
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, a := range g.raised {
+		if a.Kind == alerts.KindServerCertExpiring {
+			t.Fatalf("a warning while a renewal was pending: %+v", a)
+		}
+	}
+}
+
+// A refusal after a failure does not overwrite the recorded failure.
+func TestRefusalKeepsARecordedFailure(t *testing.T) {
+	g := newRenewRig(t)
+	s := g.startRenewing(t, "web1", false)
+	g.box.installErr = errors.New("no space left on device")
+	g.ahead(250)
+	if _, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew); err == nil {
+		t.Fatal("the failed install reported success")
+	}
+	s2 := g.WaitSession(t, "web1", s.Seq)
+	if _, err := g.ss.RenewIfDue(context.Background(), s2, SystemRenew); err == nil {
+		t.Fatal("a second attempt inside the gap was not refused")
+	}
+	if st, _ := g.ss.Renewal("web1"); st.Failed == "" || st.Skipped != "" {
+		t.Fatalf("the failure was overwritten: %+v", st)
+	}
+}
+
+// The end of a job tries a skipped renewal once; a lasting refusal does not cost a server_info
+// after every job.
+func TestRenewAfterJobTriesOnlyOnce(t *testing.T) {
+	g := newRenewRig(t)
+	g.startRenewing(t, "web1", true)
+	g.ahead(250)
+	time.Sleep(1100 * time.Millisecond)
+	lease, err := g.res.For(context.Background(), RemoteServer("web1"), agent.CapDeploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	_ = g.ss.DailyServerCerts(context.Background()) // skipped: busy
+	// The job's own lease is still held (a second job): the retry is refused again.
+	g.ss.RenewAfterJob(context.Background(), "web1")
+	n := countOps(g.box.ops(), "server_info")
+	g.ss.RenewAfterJob(context.Background(), "web1")
+	g.ss.RenewAfterJob(context.Background(), "web1")
+	if m := countOps(g.box.ops(), "server_info"); m != n {
+		t.Fatalf("server_info was asked %d more times after the one retry", m-n)
+	}
+	if st, _ := g.ss.Renewal("web1"); st.Skipped == "" || !st.Retried {
+		t.Fatalf("state %+v", st)
+	}
+}
+
+// Two renewals of one server do not both run: the second says so, not "a deploy is running".
+func TestConcurrentRenewalIsNamed(t *testing.T) {
+	g := newRenewRig(t)
+	stop, ok := g.ss.startRenewing("web1")
+	if !ok {
+		t.Fatal("first start refused")
+	}
+	defer stop()
+	if _, ok := g.ss.startRenewing("WEB1"); ok {
+		t.Fatal("a second renewal of the same server started")
 	}
 }

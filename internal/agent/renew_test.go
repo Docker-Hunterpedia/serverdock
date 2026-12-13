@@ -3,6 +3,7 @@ package agent
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -262,5 +263,38 @@ func TestDialStateChoosesNextThenCurrentThenAlternates(t *testing.T) {
 	}
 	if st.choose(false); st.nextRefused || st.both {
 		t.Fatal("a vanished pair did not reset the state")
+	}
+}
+
+// A complete .next pair may be the one the running session authenticated with: a new request is
+// refused and the pair stays; an unfinished key alone is replaced as before.
+func TestNewCSRNeverDeletesACompletePair(t *testing.T) {
+	g := newRenewRig(t, "web-1")
+	csr, err := g.r.NewCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A key without its certificate is an unfinished renewal: replaced.
+	if _, err := g.r.NewCSR(); err != nil {
+		t.Fatalf("an unfinished pair blocked a new request: %v", err)
+	}
+	csr, err = g.r.NewCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM, caPEM := g.issue(csr, "web-1")
+	if err := g.r.Install(certPEM, caPEM); err != nil {
+		t.Fatal(err)
+	}
+	keyBefore, _ := os.ReadFile(filepath.Join(g.dir, identityKey+".next"))
+	if _, err := g.r.NewCSR(); !errors.Is(err, ErrRenewalInProgress) {
+		t.Fatalf("a second request with a complete pair: %v", err)
+	}
+	keyAfter, _ := os.ReadFile(filepath.Join(g.dir, identityKey+".next"))
+	if string(keyBefore) != string(keyAfter) || !g.exists(identityCert+".next") {
+		t.Fatal("the complete pair was changed or deleted")
+	}
+	if LoadNext(g.data, os.Geteuid(), time.Now(), "web-1") == nil {
+		t.Fatal("the pair no longer loads")
 	}
 }
