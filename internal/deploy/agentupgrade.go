@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -55,30 +57,58 @@ func (u *AgentUpgrader) Upgrade(ctx context.Context, name string) (servers.Upgra
 	} else if c <= 0 {
 		return servers.UpgradeOut{}, refuse("the agent on %s runs %s, which is not older than this hub (%s). The hub is upgraded first, then the agents", row.Name, cur, u.HubVersion)
 	}
-	release, ok := r.TryExclusive(row.Name)
+	unlock, ok := r.TryExclusive(row.Name)
 	if !ok {
 		return servers.UpgradeOut{}, refuse("a deploy or another operation is running on %s; try again when it has finished", row.Name)
 	}
-	defer release()
+	defer unlock()
+	// Mark BEFORE the op, under the gate: the agent may swap, end its session and be away before it
+	// answers, and a job that sees the session end must already see "upgrading". Only a definite
+	// answer from the agent clears the mark again.
+	until := r.MarkUpgrading(row.Name, s.Seq)
+	untilText := until.UTC().Format("2006-01-02T15:04:05Z")
+	// The call is not the browser's: a closed tab must not cancel a download half way. It is bounded
+	// by the op's own timeout.
+	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agent.AgentUpgradeTimeout)
+	defer cancel()
 	ops := agentops.NewClient(&boundCaller{r: r, s: s, name: row.Name})
-	res, err := ops.AgentUpgrade(ctx, u.HubVersion)
+	res, err := ops.AgentUpgrade(callCtx, u.HubVersion)
 	if err != nil {
 		var oe *agent.OpError
-		if errors.As(err, &oe) && oe.Code == agent.CodeConflict {
+		if !errors.As(err, &oe) {
+			// The request went out and no answer came back (the agent ended the session, or it hung):
+			// it may have swapped and may still be restarting. Say so; the mark stays until a new
+			// session has been checked, or the window ends.
+			if u.Disconnect != nil {
+				u.Disconnect(row.Name)
+			}
+			return servers.UpgradeOut{Name: row.Name, From: cur, To: u.HubVersion, Accepted: false, UpgradingUntil: untilText,
+				Note: "The request was sent, but the agent did not answer, so it is not known yet whether it upgraded. " +
+					"The server stays marked as upgrading until it reconnects or " + UpgradeWindow.String() + " pass; Refresh shows what happened."}, nil
+		}
+		r.clearUpgrading(row.Name, until)
+		if oe.Code == agent.CodeConflict {
 			return servers.UpgradeOut{}, refuse("the agent on %s refused: %s", row.Name, oe.Msg)
 		}
-		if errors.As(err, &oe) {
-			return servers.UpgradeOut{}, refuse("the agent on %s could not upgrade: %s", row.Name, oe.Msg)
-		}
-		return servers.UpgradeOut{}, err
+		return servers.UpgradeOut{}, refuse("the agent on %s could not upgrade: %s", row.Name, oe.Msg)
 	}
 	if !res.Accepted {
+		r.clearUpgrading(row.Name, until)
 		return servers.UpgradeOut{}, refuse("the agent on %s did not accept the upgrade", row.Name)
 	}
-	// Mark first, then close: a job that sees the session end must already see "upgrading".
-	until := r.MarkUpgrading(row.Name, s.Seq)
 	if u.Disconnect != nil {
 		u.Disconnect(row.Name)
 	}
-	return servers.UpgradeOut{Name: row.Name, From: res.From, To: res.To, UpgradingUntil: until.UTC().Format("2006-01-02T15:04:05Z")}, nil
+	return servers.UpgradeOut{Name: row.Name, From: res.From, To: res.To, Accepted: true, UpgradingUntil: untilText}, nil
+}
+
+// clearUpgrading ends the mark made for one upgrade, and only that one: a mark of a later upgrade
+// stays.
+func (r *Resolver) clearUpgrading(name string, until time.Time) {
+	k := strings.ToLower(name)
+	r.mu.Lock()
+	if m, ok := r.upgrading[k]; ok && m.until.Equal(until) {
+		delete(r.upgrading, k)
+	}
+	r.mu.Unlock()
 }

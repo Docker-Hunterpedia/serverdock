@@ -8946,11 +8946,19 @@
       "ServersUpgradeAgentOutput": {
         "additionalProperties": false,
         "properties": {
+          "accepted": {
+            "description": "true when the agent said it accepted the upgrade; false when the request was sent and no answer came back, so the outcome is not known yet",
+            "type": "boolean"
+          },
           "from": {
             "description": "the agent's version before the upgrade",
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "note": {
+            "description": "set when accepted is false: what is known and what to do",
             "type": "string"
           },
           "to": {
@@ -8966,7 +8974,8 @@
           "name",
           "from",
           "to",
-          "upgrading_until"
+          "upgrading_until",
+          "accepted"
         ],
         "type": "object"
       },

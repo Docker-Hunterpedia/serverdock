@@ -19,6 +19,8 @@ type upRig struct {
 	args atomic.Value // the raw agent_upgrade request
 	up   *AgentUpgrader
 	now  atomic.Pointer[time.Time]
+	// upHandler, when set, answers agent_upgrade in place of the default "accepted".
+	upHandler atomic.Pointer[func(ctx context.Context, raw json.RawMessage) (any, error)]
 }
 
 func newUpRig(t *testing.T, agentVersion string, caps ...string) (*upRig, *hub.Session) {
@@ -29,8 +31,11 @@ func newUpRig(t *testing.T, agentVersion string, caps ...string) (*upRig, *hub.S
 	r.res.cfg.Now = func() time.Time { return *r.now.Load() }
 	ops := listOps(nil, "", caps...)
 	ops[agent.OpServerInfo] = infoFor(caps...)
-	ops[agent.OpAgentUpgrade] = func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	ops[agent.OpAgentUpgrade] = func(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 		r.args.Store(string(raw))
+		if h := r.upHandler.Load(); h != nil {
+			return (*h)(ctx, raw)
+		}
 		return agent.UpgradeResult{Accepted: true, From: agentVersion, To: "0.2.0"}, nil
 	}
 	a := r.EnrolledAgent(t, "web1", ops, func(c *agent.ClientConfig) { c.Version = agentVersion })
@@ -64,7 +69,7 @@ func TestUpgradeAgentSendsOnlyHubVersionAndMarksUpgrading(t *testing.T) {
 	if got := r.args.Load(); got != `{"version":"0.2.0"}` {
 		t.Errorf("the agent was sent %v", got)
 	}
-	if out.From != "0.1.0" || out.To != "0.2.0" || out.UpgradingUntil == "" {
+	if out.From != "0.1.0" || out.To != "0.2.0" || out.UpgradingUntil == "" || !out.Accepted || out.Note != "" {
 		t.Errorf("%+v", out)
 	}
 	select {
@@ -169,5 +174,88 @@ func TestUpgradeRefusals(t *testing.T) {
 	// Offline / unknown.
 	if _, err := r.up.Upgrade(context.Background(), "ghost"); err == nil {
 		t.Error("an unknown server")
+	}
+}
+
+// Q4/W2: an agent that closes the session instead of answering has an outcome the hub does not know.
+// It says so (200, accepted false, a note), keeps the server marked upgrading, and does not claim
+// the upgrade happened or that it was refused.
+func TestUpgradeUnknownOutcomeIsReportedHonestly(t *testing.T) {
+	r, s := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	h := func(ctx context.Context, _ json.RawMessage) (any, error) {
+		r.Hub.Disconnect("web1") // the agent's session ends with no answer
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	r.upHandler.Store(&h)
+	out, err := r.up.Upgrade(context.Background(), "web1")
+	if err != nil {
+		t.Fatalf("an unknown outcome is not an error: %v", err)
+	}
+	if out.Accepted || !strings.Contains(out.Note, "not known") || out.UpgradingUntil == "" || out.From != "0.1.0" {
+		t.Errorf("%+v", out)
+	}
+	if _, ok := r.res.Upgrading("web1"); !ok {
+		t.Error("the mark was cleared although the outcome is unknown")
+	}
+	select {
+	case <-s.Closed():
+	default:
+		t.Error("the session is still open")
+	}
+}
+
+// Q4: the mark is made before the op (the agent may be gone before it answers), under the gate, and a
+// definite refusal clears it again.
+func TestUpgradeMarksBeforeTheOpAndClearsOnADefiniteRefusal(t *testing.T) {
+	r, _ := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	var markedDuring atomic.Bool
+	h := func(context.Context, json.RawMessage) (any, error) {
+		_, ok := r.res.Upgrading("web1")
+		markedDuring.Store(ok)
+		return nil, &agent.OpError{Code: agent.CodeConflict, Msg: "x is below this agent's security floor"}
+	}
+	r.upHandler.Store(&h)
+	_, err := r.up.Upgrade(context.Background(), "web1")
+	var ref *servers.UpgradeRefusal
+	if !errors.As(err, &ref) || !strings.Contains(ref.Msg, "security floor") {
+		t.Fatalf("%v", err)
+	}
+	if !markedDuring.Load() {
+		t.Error("the server was not marked upgrading while the op ran")
+	}
+	if _, ok := r.res.Upgrading("web1"); ok {
+		t.Error("a definite refusal left the server marked upgrading")
+	}
+	// Not accepted, no error: the same.
+	h2 := func(context.Context, json.RawMessage) (any, error) { return agent.UpgradeResult{Accepted: false}, nil }
+	r.upHandler.Store(&h2)
+	if _, err := r.up.Upgrade(context.Background(), "web1"); !errors.As(err, &ref) {
+		t.Fatalf("%v", err)
+	}
+	if _, ok := r.res.Upgrading("web1"); ok {
+		t.Error("not accepted left the mark")
+	}
+}
+
+// Q4: the call does not die with the caller's context (a closed browser tab): it runs to its own
+// bound.
+func TestUpgradeCallSurvivesTheCallersContext(t *testing.T) {
+	r, _ := newUpRig(t, "0.1.0", agent.CapDeploy, agent.CapUpgrade)
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	h := func(hctx context.Context, _ json.RawMessage) (any, error) {
+		close(started)
+		time.Sleep(200 * time.Millisecond)
+		if hctx.Err() != nil {
+			return nil, hctx.Err()
+		}
+		return agent.UpgradeResult{Accepted: true, From: "0.1.0", To: "0.2.0"}, nil
+	}
+	r.upHandler.Store(&h)
+	go func() { <-started; cancel() }()
+	out, err := r.up.Upgrade(ctx, "web1")
+	if err != nil || !out.Accepted {
+		t.Fatalf("%+v %v", out, err)
 	}
 }

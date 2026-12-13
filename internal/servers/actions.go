@@ -383,6 +383,8 @@ type UpgradeOut struct {
 	From           string `json:"from" doc:"the agent's version before the upgrade"`
 	To             string `json:"to" doc:"the version it was asked to install: this hub's own"`
 	UpgradingUntil string `json:"upgrading_until" doc:"until when the server counts as upgrading; it is back sooner, once its new session has been checked"`
+	Accepted       bool   `json:"accepted" doc:"true when the agent said it accepted the upgrade; false when the request was sent and no answer came back, so the outcome is not known yet"`
+	Note           string `json:"note,omitempty" doc:"set when accepted is false: what is known and what to do"`
 }
 
 func registerUpgrade(r *actions.Registry, d Deps) {
