@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -217,5 +219,47 @@ func TestBothRefusedAlternates(t *testing.T) {
 	}
 	if !a.has("agent.key.next") || !a.has("agent.crt.next") || !a.has("agent.key") {
 		t.Fatal("a refused renewal pair or the current identity was deleted")
+	}
+}
+
+// PromoteNext keeps failing (a file that cannot be replaced) and the old agent.crt expires: the
+// dial loop goes on with the renewal pair, which is the hub's current certificate, instead of
+// ending the client.
+func TestExpiredCurrentFilesDoNotEndTheClientWhileANextPairIsValid(t *testing.T) {
+	e := newEnrollEnv(t)
+	a := newRenewAgent(t, e, "web1")
+	row := a.exchange(t)
+	cert, name, err := agent.LoadIdentity(a.data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var promoteTried atomic.Int32
+	a.stop = startAgent(t, e.url, name, newFakeLogs(), func(c *agent.ClientConfig) {
+		c.CAFingerprint, c.Cert = e.fp, cert
+		c.Sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(min(d, 50*time.Millisecond))
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
+		// The files on disk have expired, as far as the dial loop can tell.
+		c.Reload = func() (*tls.Certificate, string, error) {
+			return nil, "", fmt.Errorf("%w on 2020-01-01: re-enroll", agent.ErrCertExpired)
+		}
+		c.ReloadNext = func() *tls.Certificate { return agent.LoadNext(a.data, os.Geteuid(), time.Now(), name) }
+		c.PromoteNext = func() error { promoteTried.Add(1); return errors.New("operation not permitted") }
+		c.DropNext = func() { agent.DropNext(a.data, os.Geteuid()) }
+	})
+	s := waitSession(t, e.hub, "web1", 0)
+	if s.Serial() != row.NextSerial {
+		t.Fatalf("the agent dialled with %s, want the renewal pair %s", s.Serial(), row.NextSerial)
+	}
+	eventually(t, "the move to be tried", func() bool { return promoteTried.Load() > 0 })
+	if !a.has("agent.crt.next") {
+		t.Fatal("the pair in use was deleted")
 	}
 }

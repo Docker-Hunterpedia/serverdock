@@ -64,6 +64,7 @@ type Renewer struct {
 	CAFingerprint string
 	Now           func() time.Time
 	mu            sync.Mutex
+	promote       func(data string, euid int) error // tests: replaces PromoteNext
 }
 
 func (r *Renewer) now() time.Time {
@@ -76,7 +77,7 @@ func (r *Renewer) now() time.Time {
 // ErrRenewalInProgress: a complete renewal pair is on disk. It may be the pair the running session
 // authenticated with (the dial loop moves it over the current one once `hello` shows the hub
 // promoted it), so it is never replaced or deleted here.
-var ErrRenewalInProgress = errors.New("a renewal is already in progress on this server; it finishes when the agent next connects")
+var ErrRenewalInProgress = errors.New("a renewed certificate is on disk in agent.crt.next and is not in use yet")
 
 // NewCSR makes a new P-256 key in identity/agent.key.next and returns the PEM certificate request
 // for it. An unfinished older pair (a key without its certificate) is removed first; a complete
@@ -92,8 +93,21 @@ func (r *Renewer) NewCSR() (string, error) {
 	if err != nil {
 		return "", err // no usable current identity: nothing to renew
 	}
-	if LoadNext(r.Data, r.Euid, r.now(), name) != nil {
-		return "", ErrRenewalInProgress
+	if next := LoadNext(r.Data, r.Euid, r.now(), name); next != nil {
+		// A complete pair that expires later than the current certificate is a renewal whose move
+		// into place failed (the dial loop moves it once the hub has promoted it): try the move
+		// once more. Anything else is left alone: the pair may be the one the session uses.
+		cur, _, cerr := LoadIdentity(r.Data, r.Euid, r.now())
+		if cerr != nil || !next.Leaf.NotAfter.After(cur.Leaf.NotAfter) {
+			return "", ErrRenewalInProgress
+		}
+		promote := r.promote
+		if promote == nil {
+			promote = PromoteNext
+		}
+		if err := promote(r.Data, r.Euid); err != nil {
+			return "", fmt.Errorf("%w: it could not be moved over agent.crt (%v); fix the files' permissions or remove agent.crt.next and agent.key.next", ErrRenewalInProgress, err)
+		}
 	}
 	_, keyPEM, csrDER, err := pki.NewAgentKey("")
 	if err != nil {

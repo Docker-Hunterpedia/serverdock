@@ -64,7 +64,7 @@ type RenewMode struct {
 // SystemRenew is the mode of the daily run, the sync and the end of a job.
 var SystemRenew = RenewMode{ActorKind: "system", ActorID: "system"}
 
-// setRenewal records what an attempt did. A refusal never replaces a recorded failure with a
+// setRenewal records what an attempt did. A refusal does not replace a failure recorded in the last 24 hours with a
 // weaker "skipped" (the failure is what the operator needs to see), and the end-of-job retry keeps
 // the time of the skip it retries and marks it as used.
 func (ss *ServerSync) setRenewal(name string, st RenewState, afterJob bool) {
@@ -75,8 +75,8 @@ func (ss *ServerSync) setRenewal(name string, st RenewState, afterJob bool) {
 	}
 	k := strings.ToLower(name)
 	prev, had := ss.renewal[k]
-	if had && st.Skipped != "" && prev.Failed != "" {
-		return
+	if had && st.Skipped != "" && prev.Failed != "" && st.At.Sub(prev.At) < 24*time.Hour {
+		return // a newer skip does not hide a failure from today; one older than a day is replaced
 	}
 	if afterJob && had && !st.Done {
 		st.At, st.Retried = prev.At, true
@@ -423,11 +423,11 @@ func (ss *ServerSync) dailyRenew(ctx context.Context, row servers.Server) string
 // warnExpiry raises (or closes) the 30- and 7-day warning of one server. An active pause is named,
 // with its reason and when it ends.
 //
-// Nothing is said (raised or closed) while a renewal is in flight: an issued next certificate that
-// is not used yet, or one the run itself just installed. A warning that "it was not renewed" would
-// be false then.
+// Nothing is said (raised or closed) in the run that just installed a new certificate. A pending
+// next that is not used yet does not silence the alert: when installs fail every day the daily run
+// issues again, so a pending next is always there, and the alert must go on.
 func (ss *ServerSync) warnExpiry(row servers.Server, justRenewed bool) {
-	if justRenewed || row.NextIssuedAt != "" {
+	if justRenewed {
 		return
 	}
 	key := "server_cert_expiring:" + strings.ToLower(row.Name)
@@ -451,8 +451,12 @@ func (ss *ServerSync) warnExpiry(row servers.Server, justRenewed bool) {
 	default:
 		if p, paused := ss.cfg.Renew.Paused(row); paused {
 			detail = "Renewal is paused since " + p.Since.UTC().Format("2006-01-02 15:04 UTC") + ": " + p.Text(row.Name) + ". Revoke and re-enroll it, or wait until " + p.Until.UTC().Format("2006-01-02 15:04 UTC") + "."
-		} else if st, ok := ss.Renewal(row.Name); ok && (st.Skipped != "" || st.Failed != "") {
-			detail = "It was not renewed: " + cmpStr(st.Failed, st.Skipped) + ". Use Renew now, or re-enroll it before it expires."
+		} else if st, ok := ss.Renewal(row.Name); ok && st.Failed != "" {
+			detail = "It was not renewed: " + st.Failed + ". Use Renew now, or re-enroll it before it expires."
+		} else if row.NextIssuedAt != "" {
+			detail = "A new certificate was issued on " + issuedDate(row.NextIssuedAt) + " and is not in use yet. Use Renew now, or re-enroll it before it expires."
+		} else if ok && st.Skipped != "" {
+			detail = "It was not renewed: " + st.Skipped + ". Use Renew now, or re-enroll it before it expires."
 		} else {
 			detail = "It has not been renewed yet. Use Renew now, or re-enroll it before it expires."
 		}
@@ -460,11 +464,11 @@ func (ss *ServerSync) warnExpiry(row servers.Server, justRenewed bool) {
 	ss.raise(alerts.Alert{Key: key, Kind: alerts.KindServerCertExpiring, Title: title, Detail: detail})
 }
 
-func cmpStr(a, b string) string {
-	if a != "" {
-		return a
+func issuedDate(stamp string) string {
+	if t, err := time.Parse(time.RFC3339, stamp); err == nil {
+		return t.UTC().Format(time.DateOnly)
 	}
-	return b
+	return stamp
 }
 
 // SignalAlert turns a hub signal into an alert (loud for the two takeover signals) or nothing.

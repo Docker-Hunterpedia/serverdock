@@ -380,3 +380,32 @@ func TestIssueNextRefusesAPausedServer(t *testing.T) {
 		t.Fatalf("issue after the pause: %v", err)
 	}
 }
+
+// A signer stub that records a takeover signal after the pre-sign check passed and before the
+// transaction: only the check inside the transaction can still refuse.
+type signalingSigner struct {
+	Signer
+	onSign func()
+}
+
+func (s signalingSigner) SignAgent(csr []byte, name string) (pki.AgentCert, error) {
+	c, err := s.Signer.SignAgent(csr, name)
+	s.onSign()
+	return c, err
+}
+
+func TestIssueNextChecksThePauseInsideTheTransaction(t *testing.T) {
+	f, e := enrolledFixture(t)
+	f.reg.Signer = signalingSigner{Signer: f.reg.Signer, onSign: func() {
+		if err := f.reg.NoteTakeover(ctx, "web-1"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := f.reg.IssueNext(ctx, "web-1", csr(t), e.Cert.Serial, "system", "system"); !errors.Is(err, ErrRenewalPaused) {
+		t.Fatalf("issue after a takeover recorded during the signing: %v", err)
+	}
+	row, _ := f.reg.Get(ctx, "web-1")
+	if row.NextSerial != "" {
+		t.Fatalf("a next was stored: %+v", row)
+	}
+}

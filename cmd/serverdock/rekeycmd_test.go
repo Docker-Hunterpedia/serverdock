@@ -302,7 +302,20 @@ func TestAdminRekeyFailureAfterCommitNamesTheKeyFile(t *testing.T) {
 	rekeyHook = nil
 	out.Reset()
 	errb.Reset()
-	if code := adminRekey([]string{"--data", data, "--yes"}, strings.NewReader(""), false, os.Geteuid(), &out, &errb); code != 1 || !strings.Contains(errb.String(), "has now been finished") {
+	if code := adminRekey([]string{"--data", data, "--yes"}, strings.NewReader(""), false, os.Geteuid(), &out, &errb); code != 0 || !strings.Contains(out.String(), "has now been finished") {
 		t.Fatalf("rerun: %d %s %s", code, out.String(), errb.String())
+	}
+	// Audited as done, with the ids, not as an error.
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var result, args string
+	if err := st.R.QueryRow(`SELECT result, args_json FROM audit_log WHERE action = ? AND phase = 'outcome' ORDER BY id DESC LIMIT 1`, actRekeyMaster).Scan(&result, &args); err != nil {
+		t.Fatal(err)
+	}
+	if result != "ok" || !strings.Contains(args, "finished_earlier_rekey") || !strings.Contains(args, "old_key_id") || !strings.Contains(args, "new_key_id") {
+		t.Fatalf("outcome %s %s", result, args)
 	}
 }

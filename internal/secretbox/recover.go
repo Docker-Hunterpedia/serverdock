@@ -26,6 +26,9 @@ type Recovery struct {
 	Row int
 	// Retired is the retired key's id that the database names (row 5).
 	Retired string
+	// OldID and NewID are the key ids of a re-key that row 3 finished ("" otherwise; OldID is also
+	// "" when master.key was unreadable).
+	OldID, NewID string
 	// Note is a sentence for the log or the console; it never holds key bytes.
 	Note string
 }
@@ -109,7 +112,7 @@ func Recover(dataDir, metaID string, haveMeta, apply bool) (Recovery, error) {
 		return rec, syncDir(filepath.Dir(master))
 	case haveNext && haveMeta && metaID == nextID:
 		// Row 3: the transaction committed; finish the rename.
-		rec := Recovery{Row: 3, Note: "an interrupted master key re-key was finished (the database already uses the new key)"}
+		rec := Recovery{Row: 3, OldID: masterID, NewID: nextID, Note: "an interrupted master key re-key was finished (the database already uses the new key)"}
 		if !apply {
 			rec.Note = "a master key re-key committed but its last rename did not run; the server start finishes it"
 			return rec, nil

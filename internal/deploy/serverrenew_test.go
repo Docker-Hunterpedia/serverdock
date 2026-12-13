@@ -495,9 +495,8 @@ func isClosed(c <-chan struct{}) bool {
 	}
 }
 
-// While a renewal is in flight (an issued next that is not used yet) the expiry warning does not
-// say "not renewed": nothing is raised.
-func TestNoNotRenewedWarningWhileANextIsPending(t *testing.T) {
+// A pending next that is not used yet says so in the alert, and does not silence it.
+func TestExpiryAlertNamesAPendingNext(t *testing.T) {
 	g := newRenewRig(t)
 	s := g.startRenewing(t, "web1", false) // an agent that never uses the next certificate
 	g.ahead(340)
@@ -508,9 +507,45 @@ func TestNoNotRenewedWarningWhileANextIsPending(t *testing.T) {
 	_ = g.ss.DailyServerCerts(context.Background())
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, a := range g.raised {
-		if a.Kind == alerts.KindServerCertExpiring {
-			t.Fatalf("a warning while a renewal was pending: %+v", a)
+	var found *alerts.Alert
+	for i := range g.raised {
+		if g.raised[i].Kind == alerts.KindServerCertExpiring {
+			found = &g.raised[i]
+		}
+	}
+	if found == nil || !strings.Contains(found.Detail, "A new certificate was issued on") || !strings.Contains(found.Detail, "is not in use yet") {
+		t.Fatalf("alert %+v", found)
+	}
+}
+
+// When the install is refused on every daily run, the daily run issues again each time, so a next
+// is always pending: the expiry alert must be raised on every run, with the failure text while it
+// is recorded.
+func TestExpiryAlertGoesOnWhenInstallsFailEveryDay(t *testing.T) {
+	g := newRenewRig(t)
+	g.startRenewing(t, "web1", false)
+	g.box.installErr = errors.New("no space left on device")
+	g.ahead(340) // 25 days left
+	time.Sleep(1100 * time.Millisecond)
+	count := func() (n int, last string) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for _, a := range g.raised {
+			if a.Kind == alerts.KindServerCertExpiring {
+				n, last = n+1, a.Detail
+			}
+		}
+		return
+	}
+	_ = g.ss.DailyServerCerts(context.Background())
+	if n, d := count(); n != 1 || !strings.Contains(d, "no space left on device") {
+		t.Fatalf("first run: %d %q", n, d)
+	}
+	for day := 1; day <= 3; day++ {
+		g.ahead(340 + day)
+		_ = g.ss.DailyServerCerts(context.Background())
+		if n, d := count(); n != 1+day || d == "" {
+			t.Fatalf("run %d: %d alerts, last %q", day+1, n, d)
 		}
 	}
 }
@@ -530,6 +565,17 @@ func TestRefusalKeepsARecordedFailure(t *testing.T) {
 	}
 	if st, _ := g.ss.Renewal("web1"); st.Failed == "" || st.Skipped != "" {
 		t.Fatalf("the failure was overwritten: %+v", st)
+	}
+	// A skip a day later replaces the old failure: it must not stick for months.
+	g.ahead(251)
+	if err := g.Reg.NoteTakeover(context.Background(), "web1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.ss.RenewIfDue(context.Background(), s2, SystemRenew); err == nil {
+		t.Fatal("a paused renewal was not refused")
+	}
+	if st, _ := g.ss.Renewal("web1"); st.Failed != "" || !strings.Contains(st.Skipped, "paused") {
+		t.Fatalf("an old failure stayed: %+v", st)
 	}
 }
 

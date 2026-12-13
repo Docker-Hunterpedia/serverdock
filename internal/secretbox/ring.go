@@ -123,21 +123,34 @@ func RetireReplacedKeys(dataDir, keptKeys string) ([]string, error) {
 	cur, _, _ := keyFileID(KeyPath(dataDir))
 	var copied []string
 	try := func(src string) error {
-		id, exists, err := keyFileID(src)
-		if err != nil || !exists || id == cur {
-			return nil // an unreadable or missing file is not retired
+		// One read: the id and the copied bytes come from the same buffer.
+		st, err := os.Lstat(src)
+		if err != nil || !st.Mode().IsRegular() {
+			return nil // a missing or odd file is not retired
 		}
-		dst, err := RetiredPath(dataDir, id)
+		key, err := os.ReadFile(src)
+		if err != nil {
+			return nil
+		}
+		defer clear(key)
+		b, err := New(key)
+		if err != nil || b.KeyID() == cur {
+			return nil // not a key, or the current one
+		}
+		dst, err := RetiredPath(dataDir, b.KeyID())
 		if err != nil {
 			return err
 		}
 		if _, err := os.Lstat(dst); err == nil {
 			return nil
 		}
-		if err := copyKey(src, dst); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return fmt.Errorf("secretbox: retiring a replaced key: %w", err)
 		}
-		copied = append(copied, id)
+		if err := writeKeyFile(dst, key); err != nil {
+			return fmt.Errorf("secretbox: retiring a replaced key: %w", err)
+		}
+		copied = append(copied, b.KeyID())
 		return nil
 	}
 	if err := try(filepath.Join(keptKeys, keyFile)); err != nil {

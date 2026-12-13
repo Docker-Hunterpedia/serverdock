@@ -287,7 +287,8 @@ func TestNewCSRNeverDeletesACompletePair(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyBefore, _ := os.ReadFile(filepath.Join(g.dir, identityKey+".next"))
-	if _, err := g.r.NewCSR(); !errors.Is(err, ErrRenewalInProgress) {
+	g.r.promote = func(string, int) error { return errors.New("operation not permitted") } // the move keeps failing
+	if _, err := g.r.NewCSR(); !errors.Is(err, ErrRenewalInProgress) || !strings.Contains(err.Error(), "could not be moved over agent.crt") {
 		t.Fatalf("a second request with a complete pair: %v", err)
 	}
 	keyAfter, _ := os.ReadFile(filepath.Join(g.dir, identityKey+".next"))
@@ -296,5 +297,31 @@ func TestNewCSRNeverDeletesACompletePair(t *testing.T) {
 	}
 	if LoadNext(g.data, os.Geteuid(), time.Now(), "web-1") == nil {
 		t.Fatal("the pair no longer loads")
+	}
+}
+
+// A complete pair that expires later than the current certificate is a renewal whose move failed:
+// a new request tries the move once, and goes on when it works.
+func TestNewCSRTriesToMoveALaterPairOnce(t *testing.T) {
+	g := newRenewRig(t, "web-1")
+	csr, _ := g.r.NewCSR()
+	certPEM, caPEM := g.issue(csr, "web-1")
+	if err := g.r.Install(certPEM, caPEM); err != nil {
+		t.Fatal(err)
+	}
+	moves := 0
+	g.r.promote = func(data string, euid int) error { moves++; return PromoteNext(data, euid) }
+	if _, err := g.r.NewCSR(); err != nil {
+		t.Fatalf("a movable later pair blocked a new request: %v", err)
+	}
+	if moves != 1 {
+		t.Fatalf("the move was tried %d times", moves)
+	}
+	got, _ := os.ReadFile(filepath.Join(g.dir, identityCert))
+	if string(got) != certPEM {
+		t.Fatal("the renewed certificate is not agent.crt after the move")
+	}
+	if !g.exists(identityKey+".next") || g.exists(identityCert+".next") {
+		t.Fatal("the new request did not leave a fresh key only")
 	}
 }

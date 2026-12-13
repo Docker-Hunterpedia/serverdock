@@ -308,3 +308,32 @@ func TestWriteTxDurableSetsFullForTheTransactionAndRestoresIt(t *testing.T) {
 		t.Fatal("a rolled-back write is visible")
 	}
 }
+
+// A restore of the pragma that fails after the commit does not turn the commit into an error, and
+// the connection that is still at FULL is not reused.
+func TestWriteTxDurableRestoreFailureKeepsTheCommitAndDropsTheConnection(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	durableRestoreFault = func() error { return errors.New("injected") }
+	defer func() { durableRestoreFault = nil }()
+	err := s.WriteTxDurable(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('durable-fault', '1')`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("a restore failure became an error: %v", err)
+	}
+	durableRestoreFault = nil
+	var v string
+	if err := s.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='durable-fault'`).Scan(&v); err != nil || v != "1" {
+		t.Fatalf("the commit is lost: %q %v", v, err)
+	}
+	wc, err := s.W.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wc.Close()
+	if got := pragma(t, wc, "synchronous"); got != "1" {
+		t.Fatalf("the writer connection is still at synchronous=%s", got)
+	}
+}

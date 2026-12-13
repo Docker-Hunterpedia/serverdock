@@ -154,6 +154,9 @@ func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, 
 	switch {
 	case errors.Is(err, secretbox.ErrNothingToResume):
 		outcome.ArgsJSON = `{"nothing_to_resume":true}`
+	case errors.Is(err, secretbox.ErrFinishedEarlier):
+		out, _ := json.Marshal(map[string]any{"finished_earlier_rekey": true, "old_key_id": result.OldID, "new_key_id": result.NewID})
+		outcome.ArgsJSON = string(out)
 	case err != nil:
 		outcome.Result, outcome.Error = audit.ResultError, strings.Join(strings.Fields(err.Error()), " ")
 		if len(outcome.Error) > 300 {
@@ -166,6 +169,10 @@ func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, 
 	_, werr := auditLog.Append(context.WithoutCancel(ctx), outcome)
 	if errors.Is(err, secretbox.ErrNothingToResume) {
 		fmt.Fprintln(stdout, "Nothing to resume: this database already uses the current master key.")
+		return 0
+	}
+	if errors.Is(err, secretbox.ErrFinishedEarlier) {
+		fmt.Fprintf(stdout, "An earlier re-key had committed but not finished (old key %s, new key %s); it has now been finished and the database uses the new master key. Nothing else was changed. Run the command again only to re-key once more. Audit row %d.\n", result.OldID, result.NewID, intentID)
 		return 0
 	}
 	if err != nil {

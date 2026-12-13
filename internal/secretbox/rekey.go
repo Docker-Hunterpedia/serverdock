@@ -22,6 +22,11 @@ import (
 // ErrNothingToResume is returned by a --resume on a database that uses the current key.
 var ErrNothingToResume = errors.New("secretbox: nothing to resume: the database already uses the current master key")
 
+// ErrFinishedEarlier is returned when the command found a committed re-key whose last rename had
+// not run, and finished it. It is the outcome the operator wanted, not a failure: the result holds
+// the ids, and nothing else was changed.
+var ErrFinishedEarlier = errors.New("an earlier re-key had committed and has now been finished: the database uses the new master key. Nothing else was changed; run the command again only to re-key once more")
+
 // RekeyConfig is the input of Rekey.
 type RekeyConfig struct {
 	DataDir string
@@ -232,7 +237,8 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 	case cfg.Resume:
 		return res, refuse("--resume needs a database sealed with a retired key; the key files are in another state (row %d). See docs/install.md#master-key-recovery", rec.Row)
 	case rec.Row == 3:
-		return res, refuse("an earlier re-key had committed and has now been finished: the database uses the new master key. Nothing else was changed; run the command again only to re-key once more")
+		res.OldID, res.NewID = rec.OldID, rec.NewID
+		return res, ErrFinishedEarlier
 	case rec.Row != 1:
 		if rec.Note != "" {
 			return res, refuse("the master key files were not in their normal state: %s. Run the command again", rec.Note)

@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -242,8 +243,18 @@ func (s *Store) WriteTxDurable(ctx context.Context, fn func(*sql.Tx) error) (err
 		return err
 	}
 	defer func() {
-		if _, rerr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA synchronous=%d", prev)); rerr != nil && err == nil {
-			err = rerr
+		// A failed restore never turns a commit into an error. The connection must not go back to the
+		// pool at FULL, so it is discarded (the next write opens a fresh one at NORMAL).
+		rerr := error(nil)
+		if durableRestoreFault != nil {
+			rerr = durableRestoreFault()
+		}
+		if rerr == nil {
+			_, rerr = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA synchronous=%d", prev))
+		}
+		if rerr != nil {
+			slog.Error("store: the writer's synchronous setting could not be restored; the connection is discarded", "err", rerr.Error())
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
 	tx, err := conn.BeginTx(ctx, nil) // _txlock=immediate
@@ -262,6 +273,9 @@ func (s *Store) WriteTxDurable(ctx context.Context, fn func(*sql.Tx) error) (err
 	}
 	return tx.Commit()
 }
+
+// durableRestoreFault, set by tests, makes the restore after WriteTxDurable fail.
+var durableRestoreFault func() error
 
 // CloseWait bounds how long Close waits for connections still in use.
 var CloseWait = 5 * time.Second

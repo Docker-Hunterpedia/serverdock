@@ -253,6 +253,9 @@ func rollForwardSuffix(dir, suffix string) {
 
 // LoadIdentity reads the enrolled identity. It refuses a symlinked or loose
 // directory, a key readable by others or owned by another user, a key that does
+// ErrCertExpired: the current certificate on disk has expired (a valid renewal pair may still exist).
+var ErrCertExpired = errors.New("this server's certificate expired")
+
 // not match the certificate, and an expired certificate, each with the fix.
 func LoadIdentity(data string, euid int, now time.Time) (*tls.Certificate, string, error) {
 	dir, err := identityDir(data, euid, false)
@@ -277,7 +280,7 @@ func LoadIdentity(data string, euid int, now time.Time) (*tls.Certificate, strin
 		return nil, "", fmt.Errorf("%s is not a ServerDock agent certificate", filepath.Join(dir, identityCert))
 	}
 	if !now.Before(leaf.NotAfter) {
-		return nil, "", fmt.Errorf("this server's certificate expired on %s: ask the hub admin for a token (servers add %s --reenroll) and run serverdock agent enroll --force", leaf.NotAfter.UTC().Format(time.DateOnly), name)
+		return nil, "", fmt.Errorf("%w on %s: ask the hub admin for a token (servers add %s --reenroll) and run serverdock agent enroll --force", ErrCertExpired, leaf.NotAfter.UTC().Format(time.DateOnly), name)
 	}
 	pair.Leaf = leaf
 	return &pair, name, nil

@@ -708,14 +708,38 @@ func TestRekeyFailureAfterCommitNamesTheKeyFile(t *testing.T) {
 			}
 			// Running it again finishes the earlier re-key and says so.
 			cfg2 := r.cfg()
-			_, err = Rekey(context.Background(), cfg2)
-			var ref *RekeyRefusal
-			if !errors.As(err, &ref) || !strings.Contains(ref.Msg, "has now been finished") {
-				t.Fatalf("rerun: %v", err)
+			res2, err := Rekey(context.Background(), cfg2)
+			if !errors.Is(err, ErrFinishedEarlier) || !strings.Contains(err.Error(), "has now been finished") || res2.NewID != res.NewID || res2.OldID == "" {
+				t.Fatalf("rerun: %v (%+v, first %+v)", err, res2, res)
 			}
 			if _, serr := os.Stat(KeyPath(r.dir) + nextSuffix); serr == nil {
 				t.Error("master.key.next is left after the rerun")
 			}
 		})
+	}
+}
+
+// RetireReplacedKeys copies a replaced key once, skips the current key and a retired file that is
+// already there, and never overwrites one.
+func TestRetireReplacedKeys(t *testing.T) {
+	data, kept := t.TempDir(), t.TempDir()
+	cur, old := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+	os.MkdirAll(filepath.Join(data, "keys"), 0o700)
+	os.WriteFile(KeyPath(data), cur, 0o600)
+	os.WriteFile(filepath.Join(kept, "master.key"), old, 0o600)
+	os.MkdirAll(filepath.Join(kept, "retired"), 0o700)
+	curBox, _ := New(cur)
+	os.WriteFile(filepath.Join(kept, "retired", curBox.KeyID()+".key"), cur, 0o600) // the current key: skipped
+	ids, err := RetireReplacedKeys(data, kept)
+	oldBox, _ := New(old)
+	if err != nil || len(ids) != 1 || ids[0] != oldBox.KeyID() {
+		t.Fatalf("%v %v", ids, err)
+	}
+	p, _ := RetiredPath(data, oldBox.KeyID())
+	if b, _ := os.ReadFile(p); !bytes.Equal(b, old) {
+		t.Fatal("the copied bytes differ")
+	}
+	if ids, err := RetireReplacedKeys(data, kept); err != nil || len(ids) != 0 {
+		t.Fatalf("a second run copied again: %v %v", ids, err)
 	}
 }
