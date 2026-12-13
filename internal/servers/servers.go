@@ -224,6 +224,20 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return ErrBadToken
 		}
+		// A consumed token starts this name over (plan 0031 D5, X0031-2): the instance and
+		// app subnet the agent reported, its projects' subnets and the registry credentials it
+		// was allowed. A new machine under an old name never inherits them, and on the same
+		// machine the agent's kept instance id and existing networks give the same values back.
+		// It is the transaction that records the new certificate, so there is no gap.
+		for _, q := range []string{
+			`UPDATE servers SET instance_id = NULL, app_subnet = NULL, info_json = NULL WHERE name = ?`,
+			`UPDATE projects SET subnet = NULL WHERE server_name = ?`,
+			`DELETE FROM registry_servers WHERE server_name = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, q, name); err != nil {
+				return err
+			}
+		}
 		out = Enrolled{Name: name, Cert: cert}
 		return nil
 	})
@@ -312,6 +326,11 @@ type Server struct {
 	EnrolledAt     string
 	EnrolledFrom   string
 	CreatedAt      string
+	// InstanceID, AppSubnet and LastSeenAt are what the hub recorded from the agent (plan 0031):
+	// "" until the first sync after (re-)enrollment.
+	InstanceID string
+	AppSubnet  string
+	LastSeenAt string
 }
 
 // List returns every server, by name.
@@ -329,7 +348,8 @@ func CountEnrolled(ctx context.Context, db *sql.DB) (int, error) {
 
 func ListDB(ctx context.Context, db *sql.DB) ([]Server, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name, state, COALESCE(enroll_expires_at, ''), COALESCE(cert_serial, ''), COALESCE(cert_sha256, ''),
-		COALESCE(cert_not_after, ''), COALESCE(enrolled_at, ''), COALESCE(enrolled_from, ''), created_at FROM servers ORDER BY name`)
+		COALESCE(cert_not_after, ''), COALESCE(enrolled_at, ''), COALESCE(enrolled_from, ''), created_at,
+		COALESCE(instance_id, ''), COALESCE(app_subnet, ''), COALESCE(last_seen_at, '') FROM servers ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +357,7 @@ func ListDB(ctx context.Context, db *sql.DB) ([]Server, error) {
 	out := []Server{}
 	for rows.Next() {
 		var s Server
-		if err := rows.Scan(&s.Name, &s.State, &s.TokenExpiresAt, &s.CertSerial, &s.CertSHA256, &s.CertNotAfter, &s.EnrolledAt, &s.EnrolledFrom, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.Name, &s.State, &s.TokenExpiresAt, &s.CertSerial, &s.CertSHA256, &s.CertNotAfter, &s.EnrolledAt, &s.EnrolledFrom, &s.CreatedAt, &s.InstanceID, &s.AppSubnet, &s.LastSeenAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
