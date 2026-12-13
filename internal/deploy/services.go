@@ -118,8 +118,11 @@ type ServiceDeps struct {
 	// delete of a service on a server that is offline, revoked, pending, too old, changed or
 	// still being checked answers 409 with the reason. Nil: a service on another server is refused.
 	Gate ServerGate
-	Now  func() time.Time
-	Log  *slog.Logger
+	// Servers is where a domain of a service on another server is applied and read
+	// (*ServerSync). Nil: a domain of such a service is refused.
+	Servers DomainServers
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 type svcDeps struct {

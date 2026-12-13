@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -54,6 +55,11 @@ type SyncConfig struct {
 	// the target). Nil writes none (tests).
 	Audit          audit.Appender
 	ServiceSecrets ServiceSecretsFunc
+	// Domains turns the domain part on in each server's routes (nil: a server serves none). ACME
+	// is the install's certificate-authority settings (the contact e-mail is the only part sent).
+	Domains    *domainstore.Store
+	ACME       func(ctx context.Context) (agentops.ACMESpec, error)
+	PanelHosts func() []string
 	// Logs keeps the deploy logs; a remote server's tails are read through its own session.
 	Logs *DeployLogs
 	// Registries is the install's registry resolver; a remote pull asks it through the
@@ -142,6 +148,9 @@ func (ss *ServerSync) Bundle(name string) *serverBundle {
 	if b == nil {
 		b = &serverBundle{name: name}
 		b.routes = NewServerRoutes(ss.cfg.DB, serverApplier{res: ss.cfg.Resolver, srv: RemoteServer(name)}, ss.cfg.Log, name)
+		if ss.cfg.Domains != nil {
+			ss.enableDomains(b)
+		}
 		ss.bundles[k] = b
 	}
 	return b
@@ -188,6 +197,21 @@ func WithLease(ctx context.Context, l *Lease) context.Context {
 type serverApplier struct {
 	res *Resolver
 	srv Server
+}
+
+// ProxyApplyArgs sends the full state with the domain part, under the caller's lease only.
+func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyArgs) (agentops.ApplyResult, error) {
+	l, ok := ctx.Value(leaseKey{}).(*Lease)
+	if !ok || l == nil {
+		return agentops.ApplyResult{}, serr(a.srv.Name, ErrNoLease)
+	}
+	if !l.HasCap(agent.CapProxy) {
+		if len(args.Routes) == 0 && len(args.Domains) == 0 {
+			return agentops.ApplyResult{}, nil // nothing to serve: counts as applied
+		}
+		return agentops.ApplyResult{}, serr(a.srv.Name, ErrAgentTooOld)
+	}
+	return l.Ops.ProxyApplyArgs(ctx, args)
 }
 
 func (a serverApplier) ProxyApply(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
@@ -519,4 +543,28 @@ func (a *serverActs) Invoke(ctx context.Context, name string, raw json.RawMessag
 		}
 	}
 	return res, rerr
+}
+
+// enableDomains gives a server's routes the domain part: ACME names only, no panel, no uploads,
+// cert_status read from that server (an error when it is offline: the reads say "unknown").
+func (ss *ServerSync) enableDomains(b *serverBundle) {
+	name := b.name
+	acme := ss.cfg.ACME
+	_ = b.routes.SetDomains(DomainConfig{
+		Store: ss.cfg.Domains, PanelHosts: ss.cfg.PanelHosts,
+		ACME: func(ctx context.Context) (agentops.ACMESpec, error) {
+			if acme == nil {
+				return agentops.ACMESpec{}, nil
+			}
+			a, err := acme(ctx)
+			// Only the contact e-mail and the directory are sent to another server: never a CA
+			// root file or an issuer of this install.
+			return agentops.ACMESpec{Directory: a.Directory, Email: a.Email}, err
+		},
+		KeepIP: func(context.Context) bool { return false },
+		Status: func(ctx context.Context, names []string) ([]agentops.HostCertStatus, error) {
+			return ss.CertStatus(ctx, name, names)
+		},
+		NoRoots: func() bool { return false },
+	})
 }

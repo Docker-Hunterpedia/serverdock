@@ -262,6 +262,26 @@ func (d *svcDeps) needDomains() error {
 	return nil
 }
 
+// serviceServers maps each service on another server to that server's name (this server's
+// services are absent).
+func (d *svcDeps) serviceServers(ctx context.Context) (map[int64]string, error) {
+	rs, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	out := map[int64]string{}
+	for rs.Next() {
+		var id int64
+		var n string
+		if err := rs.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rs.Err()
+}
+
 func (d *svcDeps) serviceNames(ctx context.Context) (map[int64]string, error) {
 	rs, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id`)
 	if err != nil {
@@ -300,23 +320,46 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		return nil, err
 	}
 	dom := d.Routes.dom
-	var names []string
+	srvOf, err := d.serviceServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The automatic names by server ("" is this one): each server is asked for its own.
+	byServer := map[string][]string{}
 	for _, r := range rows {
 		if r.CertSource == domainstore.SourceACME {
-			names = append(names, r.Name)
+			byServer[srvOf[r.ServiceID]] = append(byServer[srvOf[r.ServiceID]], r.Name)
 		}
 	}
 	statuses := map[string]agentops.HostCertStatus{}
-	known := false
-	if dom != nil && dom.cfg.Status != nil && len(names) > 0 {
+	knownBy := map[string]bool{}
+	for server, names := range byServer {
+		if len(names) == 0 {
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		if sts, err := dom.cfg.Status(cctx, names); err == nil {
-			known = true
-			for _, s := range sts {
-				statuses[s.Host] = s
+		var sts []agentops.HostCertStatus
+		var err error
+		switch {
+		case server != "":
+			// Another server's certificates: cert_status there, or "unknown" (never "valid").
+			if d.Servers == nil {
+				err = errors.New("no servers")
+			} else {
+				sts, err = d.Servers.CertStatus(cctx, server, names)
 			}
+		case dom != nil && dom.cfg.Status != nil:
+			sts, err = dom.cfg.Status(cctx, names)
+		default:
+			err = errors.New("no status")
 		}
 		cancel()
+		if err == nil {
+			knownBy[server] = true
+			for _, s := range sts {
+				statuses[server+"\x00"+s.Host] = s
+			}
+		}
 	}
 	noRoots := false
 	if dom != nil && dom.cfg.NoRoots != nil {
@@ -324,7 +367,20 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	} else {
 		noRoots = noSystemRoots()
 	}
-	stat := d.Routes.DomainStatus()
+	stats := map[string]DomainStatus{"": d.Routes.DomainStatus()}
+	statOf := func(server string) DomainStatus {
+		if st, ok := stats[server]; ok {
+			return st
+		}
+		st := DomainStatus{}
+		if d.Servers != nil {
+			if r := d.Servers.Routes(server); r != nil {
+				st = r.DomainStatus()
+			}
+		}
+		stats[server] = st
+		return st
+	}
 	now := d.Now().UTC()
 	primary := map[int64]string{}
 	for _, r := range rows {
@@ -334,6 +390,8 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	}
 	out := make([]DomainOut, 0, len(rows))
 	for _, r := range rows {
+		server := srvOf[r.ServiceID]
+		stat := statOf(server)
 		o := DomainOut{Name: r.Name, Service: svc[r.ServiceID], Source: "automatic", Test: r.TestCerts, Detail: r.CertErrorDetail,
 			ObtainedAt: r.CertObtainedAt, RouteError: r.RouteError, Primary: primary[r.ServiceID] == r.Name}
 		if n, err := domains.ParseName(r.Name); err == nil && n.Differs() {
@@ -351,7 +409,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 				o.CertificateID, o.CertificateName = u.CertID, u.CertName
 				o.NotAfter = u.NotAfter.Format(time.RFC3339)
 			}
-		} else if st, ok := statuses[r.Name]; ok && known {
+		} else if st, ok := statuses[server+"\x00"+r.Name]; ok && knownBy[server] {
 			f.AgentKnown, f.Present, f.Trusted = true, st.Present, st.Trusted
 			if t, err := time.Parse(time.RFC3339, st.NotBefore); err == nil {
 				f.NotBefore = t
@@ -454,28 +512,43 @@ func (d *svcDeps) applyDomainChange(ctx context.Context, mutate func() error, st
 // applyDomainChangeSend is applyDomainChange that also says whether the apply itself
 // failed (an error from the proxy after the change was saved).
 func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error, staged string) (applied bool, notice string, sendErr error, err error) {
-	if err := d.needProxy(); err != nil {
-		return false, "", nil, err
+	routes := d.Routes
+	if server := domainServerOf(ctx); server != "" {
+		// A domain of a service on another server goes into THAT server's route list, applied
+		// through its own proxy_apply under a lease bound to its session (plan 0031 D9).
+		if d.Servers == nil {
+			return false, "", nil, actions.Conflict("domains of services on %s are not available here", agent.CleanText(server, 64))
+		}
+		r2, lease, err := d.Servers.DomainRoutes(ctx, server)
+		if err != nil {
+			return false, "", nil, domainGateConflict(err, server)
+		}
+		defer lease.Release()
+		routes, ctx = r2, WithLease(ctx, lease)
+	} else {
+		if err := d.needProxy(); err != nil {
+			return false, "", nil, err
+		}
+		d.ensureRoutes(ctx)
 	}
-	d.ensureRoutes(ctx)
 	var routeErr error
 	if staged != "" {
-		routeErr = d.Routes.ApplyRoutesStaged(ctx, mutate, staged)
+		routeErr = routes.ApplyRoutesStaged(ctx, mutate, staged)
 	} else {
-		routeErr = d.Routes.ApplyRoutesNoRetry(ctx, mutate)
+		routeErr = routes.ApplyRoutesNoRetry(ctx, mutate)
 	}
 	var me *MutateError
 	if errors.As(routeErr, &me) {
 		return false, "", nil, mapDomainErr(me.Err)
 	}
 	switch {
-	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !d.Routes.Ready()):
+	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !routes.Ready()):
 		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil
 	case routeErr != nil:
 		d.Log.Warn("applying the domain change failed", "err", routeErr.Error())
 		return false, "Saved, but the proxy could not apply the change; the previous configuration keeps running. Use Try again.", routeErr, nil
 	}
-	if reason := d.Routes.DomainStatus().ConfigError; reason != "" {
+	if reason := routes.DomainStatus().ConfigError; reason != "" {
 		return false, ConfigErrorMessage(reason), nil, nil
 	}
 	return true, "", nil, nil
@@ -539,6 +612,23 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if in.Source == "upload" {
 				src = domainstore.SourceUpload
 			}
+			server, err := d.serverOfServiceID(ctx, sv.id)
+			if err != nil {
+				return DomainChangeOut{}, err
+			}
+			if server != "" {
+				if src == domainstore.SourceUpload {
+					return DomainChangeOut{}, actions.Conflict("an uploaded certificate cannot be used for an app on %s: its private key would have to be sent there. Use an automatic certificate", agent.CleanText(server, 64))
+				}
+				// The server must be able to serve it before the row exists (plan 0031 D9).
+				if d.Gate == nil {
+					return DomainChangeOut{}, actions.Conflict("domains of services on %s are not available here", agent.CleanText(server, 64))
+				}
+				if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy); err != nil {
+					return DomainChangeOut{}, domainGateConflict(err, server)
+				}
+				ctx = withDomainServer(ctx, server)
+			}
 			var row domainstore.Domain
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				var e error
@@ -568,6 +658,11 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			before, err := d.oneDomainOut(ctx, in.Name)
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
+			}
+			if server, err := d.serverOfDomain(ctx, in.Name); err != nil {
+				return DomainChangeOut{}, err
+			} else if server != "" {
+				ctx = withDomainServer(ctx, server)
 			}
 			var usedCert int64
 			if row, gerr := d.DomainStore.Get(ctx, in.Name); gerr == nil {
@@ -602,12 +697,20 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
+			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
+				return DomainChangeOut{}, err
+			}
 			sv, err := d.serviceID(ctx, in.Service)
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
 			if !sv.containerPort.Valid {
 				return DomainChangeOut{}, actions.InvalidInput("that service has no container port, so a domain has nothing to send visitors to")
+			}
+			if server, err := d.serverOfServiceID(ctx, sv.id); err != nil {
+				return DomainChangeOut{}, err
+			} else if server != "" {
+				return DomainChangeOut{}, actions.Conflict("a domain cannot be moved to a service on another server (%s)", agent.CleanText(server, 64))
 			}
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.MoveTx(ctx, tx, in.Name, sv.id) })
@@ -624,6 +727,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainTestIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in DomainTestIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
+				return DomainChangeOut{}, err
+			}
+			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
 				return DomainChangeOut{}, err
 			}
 			cur, err := d.DomainStore.Get(ctx, in.Name)
@@ -669,6 +775,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: nameTarget,
 		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
+				return DomainChangeOut{}, err
+			}
+			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
 				return DomainChangeOut{}, err
 			}
 			cur, err := d.DomainStore.Get(ctx, in.Name)

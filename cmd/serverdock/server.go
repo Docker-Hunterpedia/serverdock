@@ -904,7 +904,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver,
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync},
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
@@ -989,7 +989,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
 	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
-		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
+		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"strconv"
 	"strings"
 	"time"
@@ -422,6 +423,11 @@ func registerCertificateActions(r *actions.Registry, d *svcDeps) {
 func (d *svcDeps) useCertificate(ctx context.Context, in DomainUseCertIn) (DomainChangeOut, error) {
 	if err := d.needDomains(); err != nil {
 		return DomainChangeOut{}, err
+	}
+	if server, err := d.serverOfDomain(ctx, in.Name); err != nil {
+		return DomainChangeOut{}, err
+	} else if server != "" {
+		return DomainChangeOut{}, actions.Conflict("a stored certificate cannot be used for a domain on %s: its private key would have to be sent there", agent.CleanText(server, 64))
 	}
 	cur, err := d.DomainStore.Get(ctx, in.Name)
 	if err != nil {

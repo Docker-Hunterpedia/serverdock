@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -28,15 +29,22 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 	return deploy.DomainConfig{
 		Store: ds, Certs: client, Jobs: sched,
 		PanelHosts: func() []string { return cfg.PanelHosts },
-		ACME: func(ctx context.Context) (agentops.ACMESpec, error) {
-			var email sql.NullString
-			if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'acme_email'`).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return cfg.ACME.spec(""), err // an unknown e-mail must not be sent as "none"
-			}
-			return cfg.ACME.spec(email.String), nil
-		},
+		ACME:       domainACME(st, cfg),
 		Status:     client.CertStatus,
 		KeepIPFlag: cfg.PanelKeepIP,
+	}
+}
+
+// domainACME is the certificate-authority settings the domain part sends: the saved contact
+// e-mail and the install's directory flags. (A server's own routes keep only the e-mail and the
+// directory of it.)
+func domainACME(st *store.Store, cfg serverConfig) func(ctx context.Context) (agentops.ACMESpec, error) {
+	return func(ctx context.Context) (agentops.ACMESpec, error) {
+		var email sql.NullString
+		if err := st.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'acme_email'`).Scan(&email); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return cfg.ACME.spec(""), err // an unknown e-mail must not be sent as "none"
+		}
+		return cfg.ACME.spec(email.String), nil
 	}
 }
 
@@ -196,4 +204,33 @@ func moveLegacyCertificates(ctx context.Context, ds *domainstore.Store, aud audi
 		}
 	}
 	return nil
+}
+
+// lateServers is the domain actions' view of the enrolled servers before the sync exists (it is
+// built after them: it needs the runner's locks); a call before then is refused.
+type lateServers struct {
+	p *atomic.Pointer[deploy.ServerSync]
+}
+
+var errServersStarting = errors.New("the servers are still starting")
+
+func (l lateServers) DomainRoutes(ctx context.Context, server string) (*deploy.Routes, *deploy.Lease, error) {
+	if ss := l.p.Load(); ss != nil {
+		return ss.DomainRoutes(ctx, server)
+	}
+	return nil, nil, errServersStarting
+}
+
+func (l lateServers) Routes(name string) *deploy.Routes {
+	if ss := l.p.Load(); ss != nil {
+		return ss.Routes(name)
+	}
+	return nil
+}
+
+func (l lateServers) CertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	if ss := l.p.Load(); ss != nil {
+		return ss.CertStatus(ctx, server, hosts)
+	}
+	return nil, errServersStarting
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"strings"
 	"sync"
 
@@ -110,6 +111,14 @@ func registerDomainCheck(r *actions.Registry, d *svcDeps) {
 			key, err := domains.ParseName(in.Name)
 			if err != nil {
 				return DomainCheckOut{}, actions.InvalidInput("the domain name isn't valid")
+			}
+			// A domain of a service on another server would be compared with THIS server's addresses
+			// and probed here, which says nothing true about it (plan 0031 D9 asks for the DNS part
+			// against the server's own address; that comes with the probe, in a later plan).
+			if server, serr := d.serverOfDomain(ctx, key.ASCII); serr != nil {
+				return DomainCheckOut{}, serr
+			} else if server != "" {
+				return DomainCheckOut{}, actions.Conflict("checking a domain of a service on %s is not available yet: the check compares DNS with this server and probes it", agent.CleanText(server, 64))
 			}
 			ci := domaincheck.Input{Name: key.ASCII}
 			if ups, uerr := d.DomainStore.Uploads(ctx); uerr == nil {

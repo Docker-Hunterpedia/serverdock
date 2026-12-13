@@ -37,6 +37,7 @@ type fakeBox struct {
 	listing    atomic.Int32
 	applyCount int
 	failList   error // container_list answers this, when set
+	applies    []agentops.ApplyArgs
 }
 
 type fakeCtr struct {
@@ -159,10 +160,13 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			b.mu.Unlock()
 			return agentops.Empty{}, nil
 		},
-		agent.OpProxyApply: func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+		agent.OpProxyApply: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 			b.note("proxy_apply")
+			var a agentops.ApplyArgs
+			_ = json.Unmarshal(raw, &a)
 			b.mu.Lock()
 			b.applyCount++
+			b.applies = append(b.applies, a)
 			b.mu.Unlock()
 			return agentops.ApplyResult{Applied: true}, nil
 		},

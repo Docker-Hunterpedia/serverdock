@@ -248,12 +248,13 @@ type domainRow struct {
 // domainRows reads the app domains of this server's projects only (the panel domain is always
 // this server's); a remote project's domains go to its server's own route list (plan 0031 D6).
 func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
+	// This server's routes read the projects with no server; a server's own routes read its own.
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT dm.name, dm.cert_source, dm.test_certs, dm.acme_paused, dm.service_id,
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, '')
 		FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE dm.kind = 'app' AND p.server_name IS NULL ORDER BY dm.id`)
+		WHERE dm.kind = 'app' AND ifnull(p.server_name, '') = ? COLLATE NOCASE ORDER BY dm.id`, r.server)
 	if err != nil {
 		return nil, err
 	}
@@ -312,6 +313,9 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		if reason != "" {
 			continue
 		}
+		if r.server != "" && x.source != domainstore.SourceACME {
+			continue // never send a stored certificate's key to another server
+		}
 		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME}
 		if !boot {
 			spec.Upstream, spec.Page = r.domainTarget(containers, x)
@@ -332,6 +336,12 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		acme = a
 	}
 	p.acme = &acme
+	if r.server != "" {
+		// The panel domain is always this server's: an enrolled server's route list never has it,
+		// nor an uploaded certificate (an upload is refused for its domains).
+		p.uploaded = nil
+		return p, nil
+	}
 	prow, hasPanel, err := d.cfg.Store.GetPanel(ctx)
 	if err != nil {
 		return domainPart{}, err

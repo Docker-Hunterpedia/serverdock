@@ -346,3 +346,89 @@ func (ss *ServerSync) InspectOn(ctx context.Context, server, id string) (agentop
 	defer lease.Release()
 	return lease.Ops.ContainerInspect(ctx, id)
 }
+
+// ---- domains on an enrolled server (D9) ----
+
+// DomainServers is *ServerSync as the domain actions use it.
+type DomainServers interface {
+	// DomainRoutes returns the server's route list and a lease on its session for the apply. It
+	// fails with the resolver's refusal, and with ErrAgentTooOld when the server has no proxy/1
+	// (its agent runs without --proxy).
+	DomainRoutes(ctx context.Context, server string) (*Routes, *Lease, error)
+	Routes(name string) *Routes
+	// CertStatus is cert_status on that server (an error when it is not connected).
+	CertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error)
+}
+
+type domainServerKey struct{}
+
+// withDomainServer marks the context of a domain action for a service on server.
+func withDomainServer(ctx context.Context, server string) context.Context {
+	return context.WithValue(ctx, domainServerKey{}, server)
+}
+
+func domainServerOf(ctx context.Context) string {
+	s, _ := ctx.Value(domainServerKey{}).(string)
+	return s
+}
+
+// DomainRoutes implements DomainServers.
+func (ss *ServerSync) DomainRoutes(ctx context.Context, server string) (*Routes, *Lease, error) {
+	lease, err := ss.cfg.Resolver.For(ctx, RemoteServer(server), agent.CapProxy)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ss.Routes(server), lease, nil
+}
+
+// CertStatus implements DomainServers.
+func (ss *ServerSync) CertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	lease, err := ss.cfg.Resolver.ForRead(ctx, RemoteServer(server), agent.CapProxy)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Release()
+	return lease.Ops.CertStatus(ctx, hosts)
+}
+
+// domainGateConflict words a refusal of a server's route list as a 409.
+func domainGateConflict(err error, server string) error {
+	if errors.Is(err, ErrAgentTooOld) {
+		return actions.ConflictCode("server_no_proxy", "%s cannot serve domains: its agent runs without --proxy (or needs an upgrade). Restart it with serverdock agent --proxy, then add the domain", agent.CleanText(server, 64))
+	}
+	return gateConflict(err)
+}
+
+// serverOfServiceID is the server a service runs on ("" for this server).
+func (d *svcDeps) serverOfServiceID(ctx context.Context, service int64) (string, error) {
+	var n sql.NullString
+	err := d.DB.R.QueryRowContext(ctx, `SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return n.String, err
+}
+
+// serverOfDomain is the server of the service a domain belongs to ("" for this server or for a
+// name that has no row: the caller's own lookup reports that).
+func (d *svcDeps) serverOfDomain(ctx context.Context, name string) (string, error) {
+	var n sql.NullString
+	err := d.DB.R.QueryRowContext(ctx, `SELECT p.server_name FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id WHERE dm.name = ?`, name).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return n.String, err
+}
+
+// refuseRemoteDomain refuses a change that is not available yet for a domain of a service on
+// another server (only add and remove are).
+func (d *svcDeps) refuseRemoteDomain(ctx context.Context, name string) error {
+	server, err := d.serverOfDomain(ctx, name)
+	if err != nil {
+		return err
+	}
+	if server != "" {
+		return actions.Conflict("this change is not available for domains on other servers yet (%s)", agent.CleanText(server, 64))
+	}
+	return nil
+}
