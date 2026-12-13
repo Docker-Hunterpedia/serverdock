@@ -804,3 +804,76 @@ func TestNoGoroutinePerServerBeyondSession(t *testing.T) {
 		}
 	}
 }
+
+// The real View: Synced only for the current session's own recorded sync, and AsOf is when the
+// containers were last read in full, which a failed Check now does not move.
+func TestServerSyncViewOnTheRealSync(t *testing.T) {
+	g := newSyncRig(t)
+	var cmu sync.Mutex
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	g.ss.cfg.Now = func() time.Time { cmu.Lock(); defer cmu.Unlock(); return now }
+	tick := func(d time.Duration) { cmu.Lock(); now = now.Add(d); cmu.Unlock() }
+	view := func() ServerView { return g.ss.View(context.Background(), "web1") }
+	first := now
+	s := g.start(t, "web1")
+
+	// The current session synced and its status has its Seq.
+	if v := view(); !v.Synced || !v.AsOf.Equal(first) || v.Routes == nil {
+		t.Fatalf("after the sync: %+v", v)
+	}
+	if cur, ok := g.res.CurrentSynced(context.Background(), RemoteServer("web1")); !ok || cur.Seq != s.Seq {
+		t.Fatalf("CurrentSynced %v %v", cur, ok)
+	}
+
+	// Synced, then Check now fails: the session stays synced, At moves, ReadAt does not.
+	tick(time.Minute)
+	g.box.mu.Lock()
+	g.box.failList = errors.New("docker is down")
+	g.box.mu.Unlock()
+	if _, err := g.ss.CheckNow(context.Background(), "web1"); err == nil {
+		t.Fatal("the check should have failed")
+	}
+	st, _ := g.ss.Status("web1")
+	if st.Synced || st.Err == "" || st.Seq != s.Seq || !st.At.Equal(first.Add(time.Minute)) {
+		t.Fatalf("status %+v", st)
+	}
+	if v := view(); !v.Synced || !v.AsOf.Equal(first) {
+		t.Fatalf("after a failed check: %+v", v)
+	}
+
+	// A later good check moves AsOf.
+	tick(time.Minute)
+	g.box.mu.Lock()
+	g.box.failList = nil
+	g.box.mu.Unlock()
+	if _, err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
+		t.Fatal(err)
+	}
+	if v := view(); !v.Synced || !v.AsOf.Equal(first.Add(2*time.Minute)) {
+		t.Fatalf("after a good check: %+v", v)
+	}
+
+	// A status left over from an older session does not count.
+	old := *func() *SyncStatus { x, _ := g.ss.Status("web1"); return &x }()
+	old.Seq = s.Seq + 100
+	g.ss.setStatus("web1", &old)
+	if v := view(); v.Synced {
+		t.Fatalf("a status of another session counted: %+v", v)
+	}
+	g.ss.setStatus("web1", func() *SyncStatus { x := old; x.Seq = s.Seq; return &x }())
+
+	// A newer session that is still syncing: not synced, whatever the old session recorded.
+	block := make(chan struct{})
+	g.box.mu.Lock()
+	g.box.listBlock = block
+	g.box.mu.Unlock()
+	defer close(block)
+	g.Reconnect(t, "web1", g.box.handlers())
+	s2 := g.WaitSession(t, "web1", s.Seq)
+	if s2.Seq == s.Seq {
+		t.Fatal("no new session")
+	}
+	if v := view(); v.Synced {
+		t.Fatalf("a session that is still syncing counted: %+v", v)
+	}
+}

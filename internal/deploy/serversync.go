@@ -85,8 +85,11 @@ type SyncConfig struct {
 // SyncStatus is what the last sync of a server learned, kept in memory only: the Servers page
 // reads it with the registry row. A server that has not synced since this process started has none.
 type SyncStatus struct {
-	Seq      uint64
-	At       time.Time
+	Seq uint64
+	At  time.Time
+	// ReadAt is when the server's containers were last read in full (zero: never since the start).
+	// A failed attempt keeps the earlier value; At is only the start of the last attempt.
+	ReadAt   time.Time
 	Synced   bool   // the sync reached its end
 	Err      string // why it did not (cleaned)
 	Reason   string // the attention reason of the server, "" for none
@@ -316,6 +319,9 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	defer lease.Release()
 	ctx = WithLease(ctx, lease)
 	st := &SyncStatus{Seq: s.Seq, At: ss.cfg.Now()}
+	if prev, ok := ss.Status(s.ID); ok {
+		st.ReadAt = prev.ReadAt
+	}
 	err = ss.sync(ctx, s, lease, st)
 	st.Synced = err == nil
 	if err != nil {
@@ -369,6 +375,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 		if _, err := rc.serverSync(ctx, true); err != nil {
 			return fmt.Errorf("reading the containers: %w", err)
 		}
+		st.ReadAt = ss.cfg.Now()
 		ss.seen(ctx, name)
 		s.MarkSynced()
 		return nil
@@ -408,6 +415,7 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	if err != nil {
 		return fmt.Errorf("settling the containers: %w", err)
 	}
+	st.ReadAt = ss.cfg.Now()
 	st.Applied = applied
 	if !applied && st.Reason == "" {
 		st.Reason = "the routes could not be applied; nothing was removed or started"

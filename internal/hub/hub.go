@@ -287,6 +287,15 @@ func (h *Hub) SyncSlot(ctx context.Context) (release func(), err error) {
 	}
 }
 
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
 // Info describes a session for the debug listing.
 type Info struct {
 	ID    string    `json:"id"`
@@ -296,6 +305,8 @@ type Info struct {
 	// local agent), so a list can show "connected" only for the current certificate.
 	Serial       string `json:"serial,omitempty"`
 	AgentVersion string `json:"agent_version,omitempty"`
+	// Synced: this session's sync has finished.
+	Synced bool `json:"synced,omitempty"`
 }
 
 // reserve claims a session slot for id. Reconnecting under an id that already
@@ -587,7 +598,7 @@ func (h *Hub) List() []Info {
 	defer h.mu.Unlock()
 	out := make([]Info, 0, len(h.sessions))
 	for _, s := range h.sessions {
-		out = append(out, Info{ID: s.ID, Seq: s.Seq, Since: s.Since, Serial: s.cred.serial, AgentVersion: s.AgentVersion()})
+		out = append(out, Info{ID: s.ID, Seq: s.Seq, Since: s.Since, Serial: s.cred.serial, AgentVersion: s.AgentVersion(), Synced: isClosed(s.synced)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out

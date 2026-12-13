@@ -287,3 +287,29 @@ func TestServerStatusUsesTheCurrentSessionsSync(t *testing.T) {
 		t.Fatalf("a finished check: %+v", r)
 	}
 }
+
+// A session that synced stays connected when a later Check now fails: deploys still run, so the
+// row says so and carries the reason in attention; a session that never synced is sync_failed.
+func TestSyncedSessionStaysConnectedAfterAFailedCheck(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	a, _ := e.fixture.reg.Add(ctx, "web-1", 0, false)
+	en, _ := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "203.0.113.9")
+	e.sessions = []Session{{Name: "web-1", Serial: en.Cert.Serial, Since: e.clk.Now(), Seq: 3, Synced: true}}
+	failed := Live{Failed: true, Err: "asking the server for its facts: timed out"}
+	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
+	Register(e.reg, Deps{Registry: e.fixture.reg, Sessions: func() []Session { return e.sessions },
+		Live: func(string, uint64) (Live, bool) { return failed, true }})
+	tok := actions.TokenActor("t", actions.ScopeRead)
+	out, err := e.run(tok, "servers.list", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := out.(ListOut).Servers[1]; r.Status != "connected" || !strings.Contains(r.Attention, "the last check did not finish: asking the server") {
+		t.Fatalf("synced, then a failed check: %+v", r)
+	}
+	e.sessions[0].Synced = false
+	out, _ = e.run(tok, "servers.list", `{}`)
+	if r := out.(ListOut).Servers[1]; r.Status != "sync_failed" {
+		t.Fatalf("never synced: %+v", r)
+	}
+}

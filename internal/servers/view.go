@@ -22,7 +22,7 @@ type Live struct {
 }
 
 // status words the D6 table names.
-func statusOf(s Server, connected bool, l Live, known bool) string {
+func statusOf(s Server, connected bool, l Live, known, sessionSynced bool) string {
 	switch {
 	case s.State == StatePending:
 		return "pending"
@@ -32,8 +32,8 @@ func statusOf(s Server, connected bool, l Live, known bool) string {
 		return "offline"
 	case !known || (!l.Synced && !l.Failed):
 		return "syncing"
-	case l.Failed:
-		return "sync_failed"
+	case l.Failed && !sessionSynced:
+		return "sync_failed" // never synced: deploys are refused. A synced session stays usable after a failed Check now
 	case l.TooOld:
 		return "too_old"
 	case l.Changed:
@@ -87,10 +87,13 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 	if d.Live != nil {
 		l, known = d.Live(s.Name, o.seq)
 	}
-	o.Status = statusOf(s, o.Connected, l, known)
+	o.Status = statusOf(s, o.Connected, l, known, o.synced)
 	o.Attention, o.LastSeenAt, o.HubVersion = l.Reason, s.LastSeenAt, d.HubVersion
 	if l.Failed {
 		o.Attention = l.Err // the check did not finish: its reason
+		if o.synced {
+			o.Attention = "the last check did not finish: " + l.Err
+		}
 	}
 	if known && o.Connected {
 		off := l.OffsetS

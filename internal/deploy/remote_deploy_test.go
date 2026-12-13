@@ -816,7 +816,7 @@ func TestRemoteJobWithoutItsCredentialGateFailsClosed(t *testing.T) {
 	if local.asked.Load() != 0 || fs.ops.count("pull") != 0 {
 		t.Errorf("the local gate was asked %d times, %d pulls", local.asked.Load(), fs.ops.count("pull"))
 	}
-	if r := g.row(d); !strings.Contains(r.reason, "credential gate") {
+	if r := g.row(d); !strings.Contains(r.reason, "credential gate") || r.code != CodePolicy {
 		t.Errorf("%+v", r)
 	}
 	fs.mu.Lock()

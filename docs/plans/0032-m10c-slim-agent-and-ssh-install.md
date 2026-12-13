@@ -199,6 +199,7 @@ rm -f "$T"
 - **mutate, admin scope, SessionOnly** (the outage choice below), audited.
 - The summary and the dialog say: "Upgrades the agent on web1 to <hub version>. Its session drops for a few seconds; **on an edge server its sites are unreachable for those seconds**".
 - The hub sends only its own version, and refuses with 409 while plan 0031's **ops-in-use gate** is busy ("a deploy is running on web1"). It takes the gate exclusively for the call.
+- Whoever takes the gate exclusively must close the session (the hub's `Disconnect`) so that open `ForStream` log streams end: they hold a gate slot and would otherwise outlive the upgrade.
 - **The server stays "upgrading" after the call (R0032-2).** When the agent accepts, the hub marks the server's bundle `upgrading_until = now + 8 min` (in memory; Y3: 3 × (`TimeoutStartSec` 120 s + `RestartSec` 2 s) + 2 min for the slowest rollback and its sync). Until a **new** session of that server has finished its sync, or that time passes:
   - plan 0031's resolver `For` fails **`ErrServerBusy`** ("web1 is upgrading its agent; retried");
   - no job starts an op against the old or the restarting agent, and none sees a misleading "offline".

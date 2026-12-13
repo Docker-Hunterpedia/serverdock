@@ -52,7 +52,7 @@ export function reasonLines(name: string, r: Pick<ServerRow, 'status' | 'attenti
 			out.push(`ServerDock is checking ${name} now. Deploys wait for it to finish. Use Check now to see the result.`);
 			break;
 		case 'sync_failed':
-			out.push(`The last check of ${name} did not finish, so its state is not known. Deploys and changes are refused until a check finishes. ServerDock tries again; you can use Check now.`);
+			out.push(`The last check of ${name} did not finish, so its state is not known. Deploys and changes are refused until a check finishes. Use Check now to try again.`);
 			break;
 		case 'revoked':
 			out.push(`${name} was revoked: its certificate is refused. Its apps keep running there unmanaged. To manage it again, add it again with a new token.`);

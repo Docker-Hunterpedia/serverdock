@@ -62,6 +62,7 @@
   3. the exchange of D2.
 
   It is **bounded at 60 s per server**. It never lists containers or applies routes, so it is far cheaper than a full sync.
+  Whoever takes the gate exclusively must close the session so that open `ForStream` log streams end (plan 0032 D5); renewal does this with its disconnect (D3).
 - **Plan 0031's sync calls it as its last step** (plan 0031 D6 item 4, step 6), before the session is marked synced. There, the sync turns its own hold on the gate into the exclusive one, which succeeds only when it is the only holder.
 - **Conditions** (all must hold; otherwise it is skipped and the reason recorded):
   1. The threshold is reached.

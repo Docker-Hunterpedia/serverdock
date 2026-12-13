@@ -22,6 +22,8 @@ type Session struct {
 	Since        time.Time
 	// Seq identifies the session; a sync's status counts only for the session it ran on.
 	Seq uint64
+	// Synced: this session's own sync has finished, whatever a later check found.
+	Synced bool
 }
 
 // Deps wires the actions.
@@ -79,6 +81,7 @@ type SyncOut struct {
 
 // ServerOut is one server as servers.list shows it.
 type ServerOut struct {
+	synced         bool   // the connected session has synced (a later failed check does not undo it)
 	seq            uint64 // the connected session's id, for the sync status lookup
 	Name           string `json:"name"`
 	State          string `json:"state" doc:"pending (a token was issued, not used yet), enrolled or revoked"`
@@ -310,7 +313,7 @@ func (d Deps) row(_ context.Context, s Server) ServerOut {
 	if d.Sessions != nil {
 		for _, l := range d.Sessions() {
 			if key(l.Name) == key(s.Name) && s.State == StateEnrolled && l.Serial != "" && l.Serial == s.CertSerial {
-				o.Connected, o.ConnectedSince, o.AgentVersion, o.seq = true, stamp(l.Since), l.AgentVersion, l.Seq
+				o.Connected, o.ConnectedSince, o.AgentVersion, o.seq, o.synced = true, stamp(l.Since), l.AgentVersion, l.Seq, l.Synced
 			}
 		}
 	}

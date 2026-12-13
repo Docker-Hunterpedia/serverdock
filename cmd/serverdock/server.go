@@ -1049,7 +1049,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		var out []servers.Session
 		for _, i := range h.List() {
 			if i.ID != hub.LocalID {
-				out = append(out, servers.Session{Name: i.ID, Serial: i.Serial, AgentVersion: i.AgentVersion, Since: i.Since, Seq: i.Seq})
+				out = append(out, servers.Session{Name: i.ID, Serial: i.Serial, AgentVersion: i.AgentVersion, Since: i.Since, Seq: i.Seq, Synced: i.Synced})
 			}
 		}
 		return out

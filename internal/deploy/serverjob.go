@@ -377,7 +377,7 @@ func (ss *ServerSync) View(ctx context.Context, server string) ServerView {
 	v := ServerView{Routes: ss.Routes(server)}
 	st, ok := ss.Status(server)
 	if ok {
-		v.AsOf = st.At
+		v.AsOf = st.ReadAt
 	}
 	if s, cur := ss.cfg.Resolver.CurrentSynced(ctx, RemoteServer(server)); cur && ok && st.Seq == s.Seq {
 		v.Synced = true

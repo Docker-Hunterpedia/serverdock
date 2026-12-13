@@ -615,6 +615,8 @@ func serverErrCode(err error) string {
 		return CodeServerSyncing
 	case errors.Is(err, ErrServerPending):
 		return CodeServerOffline
+	case errors.Is(err, errNoCredentialGate):
+		return CodePolicy
 	case errors.Is(err, ErrAgentTooOld):
 		return CodeAgentTooOld
 	case errors.Is(err, ErrInstanceChanged):

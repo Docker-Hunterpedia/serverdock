@@ -170,6 +170,9 @@ type Runner struct {
 // never close; a deploy that would be the 17th is simply not tracked.
 const maxProgress = 16
 
+// errNoCredentialGate fails a remote job closed (code policy, not server_offline: the server is fine).
+var errNoCredentialGate = errors.New("the registry credential gate for this server is not available, so nothing was pulled")
+
 func (r *Runner) setProgress(deploy int64, p agentops.PullProgress) {
 	r.progMu.Lock()
 	defer r.progMu.Unlock()
@@ -215,7 +218,7 @@ func (r *Runner) pick(ctx context.Context, srv Server) (rr *Runner, release func
 	// kept for a remote job: a bundle without a gate while this runner has one fails closed.
 	if b.Registries == nil && r.cfg.Registries != nil {
 		b.Release()
-		cp.lease, cp.pickErr = nil, errors.New("the registry credential gate for this server is not available, so nothing was pulled")
+		cp.lease, cp.pickErr = nil, errNoCredentialGate
 		return &cp, func() {}
 	}
 	c.Registries = b.Registries
