@@ -50,6 +50,7 @@ type RunnerConfig struct {
 	// Tunables (zero means the default; tests shorten them).
 	Now                  func() time.Time
 	HealthInterval       time.Duration // 1 s between health checks
+	OOMEventWait         time.Duration // how long a restart waits for its oom event: 3 s
 	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
 	PreSwitchBound       time.Duration // pull + check + start: 10 min
 	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
@@ -303,6 +304,9 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	}
 	if cfg.HealthInterval == 0 {
 		cfg.HealthInterval = time.Second
+	}
+	if cfg.OOMEventWait == 0 {
+		cfg.OOMEventWait = 3 * time.Second
 	}
 	if cfg.PreSwitchBound == 0 {
 		cfg.PreSwitchBound = 10 * time.Minute

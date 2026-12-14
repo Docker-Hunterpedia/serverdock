@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -305,12 +306,15 @@ func TestSetResourcesNeedsAdminAndIsAudited(t *testing.T) {
 // ---- the health gate ----
 
 // oomRig is a runner rig with a tracker and a host of 1 GiB.
-func oomRig(t *testing.T) (*rrig, *OOMTracker) {
+func oomRig(t *testing.T, mods ...rigOpt) (*rrig, *OOMTracker) {
 	t.Helper()
 	tr := NewOOMTracker(nil)
 	g := newRRig(t, func(c *RunnerConfig) {
 		c.OOM = tr
 		c.Host = &fakeFacts{facts: dockerapi.HostFacts{MemTotal: 1 << 30, NCPU: 2}}
+		for _, m := range mods {
+			m(c)
+		}
 	})
 	g.live(g.svc, 1, "10.250.0.2")
 	g.ops.healthFn = func(ctx context.Context, _ agentops.HealthArgs) (agentops.HealthResult, error) {
@@ -355,6 +359,20 @@ func TestOOMDuringTheHealthGateNamesTheLimit(t *testing.T) {
 		}
 		if g.containerOf(d) != nil {
 			t.Error("the failed candidate was left behind")
+		}
+	})
+	t.Run("an oom event that arrives many intervals after the restart still names the limit", func(t *testing.T) {
+		// The events stream can lag the restart on a loaded host (CI saw a crash reported
+		// for a real oom kill): the gate waits OOMEventWait, not one interval.
+		g, tr := oomRig(t, func(c *RunnerConfig) { c.OOMEventWait = 10 * time.Second })
+		restartAtThirdInspect(g, func(id string) {
+			time.AfterFunc(150*time.Millisecond, func() { tr.Note(agentops.Event{Action: "oom", ID: id, Service: "1"}) })
+		})
+		g.start(false)
+		d, job := g.deploy(g.svc, func(s *Snapshot) { s.V, s.MemoryMB, s.Health.TimeoutS = SnapshotVersion, 256, 600 })
+		g.wait(job)
+		if r := g.row(d); r.code != CodeOOM || !strings.Contains(r.reason, "256 MB") {
+			t.Fatalf("%+v", r)
 		}
 	})
 	t.Run("a restart with no oom event is a crash, never oom", func(t *testing.T) {
@@ -484,8 +502,8 @@ func TestRestartBetweenConfirmAndTheFirstGateLookCounts(t *testing.T) {
 }
 
 // The restart is seen by the gate before the oom event has crossed the pipe: the gate
-// waits one interval and decides on the next look, so a slow event is still an oom, and
-// one that never comes is a crash.
+// keeps looking for up to OOMEventWait before it decides, so a slow event is still an
+// oom, and one that never comes is a crash.
 func TestOOMEventArrivingAfterTheRestartIsSeenStillCountsAsOOM(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

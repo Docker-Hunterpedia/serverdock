@@ -625,7 +625,7 @@ func newRRig(t *testing.T, opts ...rigOpt) *rrig {
 	cfg := RunnerConfig{DB: st, Jobs: g.js, Inv: g.reg.SystemInvoker(), Refresh: g.refresh, Locks: &ServiceLocks{}, Log: log,
 		Ops: g.ops, Alloc: NewAllocator(st, g.ops, fixedSubnet{netip.MustParsePrefix("10.250.0.0/24")}), Tracker: g.routes, Net: g.net,
 		AppNet: fixedSubnet{netip.MustParsePrefix("10.250.0.0/24")}, Instance: instance, Routes: g.routes,
-		HealthInterval: 3 * time.Millisecond, CleanupBound: 5 * time.Second, ShutdownCleanupBound: 5 * time.Second, DrainUnit: time.Millisecond,
+		HealthInterval: 3 * time.Millisecond, OOMEventWait: 30 * time.Millisecond, CleanupBound: 5 * time.Second, ShutdownCleanupBound: 5 * time.Second, DrainUnit: time.Millisecond,
 		Stopping: func() <-chan struct{} {
 			if g.sched == nil {
 				return nil
