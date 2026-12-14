@@ -427,6 +427,8 @@ func TestPreflightHasAnUpgradeLeg(t *testing.T) {
 		"trap 'rm -rf \"$sd\"' EXIT",
 		"sudo rm -f /var/lib/serverdock/setup-token",
 		"the update job failed",
+		"http.client.HTTPException",
+		"strict=False",
 		"the self-update rolled back",
 		"is not listening on TCP $want",
 		"serverdock holds a UDP socket",

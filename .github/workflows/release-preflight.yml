@@ -160,7 +160,7 @@ jobs:
           fi
           install -d -m 0700 "$sd"
           sudo cat /var/lib/serverdock/setup-token | (umask 077; cat >"$sd/setup-token")
-          SD_TOKEN_FILE="$sd/setup-token" SD_VERSION="$version" python3 -I - <<'PY'
+          SD_TOKEN_FILE="$sd/setup-token" SD_VERSION="$version" python3 -I - <<'PY' || { sudo journalctl -u serverdock --no-pager -n 200 >&2 || true; exit 1; }
           import base64, hashlib, hmac, http.client, json, os, ssl, struct, sys, time
 
           ctx = ssl.create_default_context()
@@ -175,7 +175,11 @@ jobs:
               sys.exit(1)
 
 
-          def post(path, body):
+          class Refused(Exception):
+              pass
+
+
+          def post(path, body, strict=True):
               hdr = {"Content-Type": "application/json", "Origin": "https://127.0.0.1"}
               if sess["csrf"]:
                   hdr["X-SD-CSRF"] = sess["csrf"]
@@ -198,7 +202,10 @@ jobs:
                   # Only the API's error code and message are printed, never other body content.
                   err = doc.get("error") if isinstance(doc, dict) else None
                   err = err if isinstance(err, dict) else {}
-                  die("%s: %d %s: %s" % (path, status, err.get("code", ""), err.get("message", "")))
+                  msg = "%s: %d %s: %s" % (path, status, err.get("code", ""), err.get("message", ""))
+                  if strict:
+                      die(msg)
+                  raise Refused(msg)
               if cookies:
                   sess["cookie"] = "; ".join(cookies)
               if path.startswith("/api/v1/actions/") and isinstance(doc, dict) and "data" in doc:
@@ -238,13 +245,16 @@ jobs:
           # The job may refuse (download, signature, version, floor) without writing any update state, so read the
           # job through system.maintenance until it leaves queued/running or the server goes away (the restart
           # into the trial). Both v0.1.0 and v0.1.1-rc.1 answer update.job {id, state, error}.
+          # Not strict: while the server restarts the panel can answer 502/503 or 401, or drop the connection
+          # half way (HTTPException); none of that is a failure. Only a job read as "failed" is. Running out of
+          # the 300 s here is not a failure either: the poll ends and the 600 s shell loop below decides.
           end = time.time() + 300
           while time.time() < end:
               time.sleep(3)
               try:
-                  job = (post("/api/v1/actions/system.maintenance", {}).get("update") or {}).get("job") or {}
-              except OSError:
-                  print("the server restarted")
+                  job = (post("/api/v1/actions/system.maintenance", {}, strict=False).get("update") or {}).get("job") or {}
+              except (OSError, http.client.HTTPException, Refused):
+                  print("the panel went away (restart)")
                   break
               if job.get("id") != jid:
                   continue
