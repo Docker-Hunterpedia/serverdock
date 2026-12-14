@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## v0.1.1-rc.1 — 2026-12-14
+
+Release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. It is also the first release with agent files, so the agent upgrade legs of `v0.1.1` start from it.
+
 ## v0.1.1 — 2026-12-14
 
 The first multi-server release (Phase 2, M10a–M10d): one panel now manages more than one server.
