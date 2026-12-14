@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## v0.1.1-rc.2 — 2026-12-14
+
+Second release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.1: the Docker Images, Volumes and Networks pages no longer crash when an object is not used by any container.
+
 ## v0.1.1-rc.1 — 2026-12-14
 
 Release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. It is also the first release with agent files, so the agent upgrade legs of `v0.1.1` start from it.
@@ -22,6 +26,9 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 - **`serverdock admin rekey-master [--resume]`** re-seals every secret with a new master key; the old key is kept in `DATA/keys/retired/`. `Seal` now refuses an AAD that no registered column describes (class and column shape). A database restored from before a re-key makes the server refuse to start until `admin rekey-master --resume` has run; `state restore` prints that command and keeps the master key it replaces in `DATA/keys/retired/`. See `docs/install.md#master-key-recovery`.
 - **Migration 0020** adds the renewal columns of `servers`.
 - **Footprint:** main binary 23,089,228 B gzip from a local build (ceiling 23,500,000 B, about 410 KB under it). Over the whole M10c and M10d window (f324ef1..01fe4dc) it grew by 95,823 B: about 81 KB is M10d (re-key and recovery tooling 29 KB, renewal 33 KB) and about 15 KB is the M10c fixes. That is more than plan 0033's +30 KB because the re-key and recovery tooling is admin-only code that lives in the hub binary. The slim agent grew from 3,894,589 to 3,918,648 B (+24,059 B; the plan said at most +8 KB) for the CSR, identity install and the renewal dial loop. Its idle memory was not measured (it needs an enrolled host) and is a release check. Panel JS 345.5 KB of 350 KB (+1.1 KB). No new background loop: the renewal runs in the daily certificates task and after a server sync.
+
+### Fixes
+- **Docker › Images, Volumes and Networks no longer crash** ("Something went wrong") when an object is not used by any container. The server sent `used_by.names` as `null` for an unused object and the page read its length; it now sends `[]`, and the page treats `null` as "Not used". The bug was in v0.1.0 too.
 
 ### Breaking changes
 - **The shared agent token is removed (plan 0031, D13).** `SD_AGENT_TOKEN`, `DATA/agent.token` and the agent's `--agent-token-file` no longer work. The hub answers any agent connection without a client certificate with 401 "the shared agent token was removed in ServerDock <version>: enroll this server" (counted on the failure limiter). An agent with no `DATA/identity` exits 78: "this server is not enrolled: run serverdock agent enroll".

@@ -256,7 +256,8 @@ func (s *snapshot) usersOf(m map[string][]string, key string) UsersOut {
 	if s.usersUnknown {
 		return UsersOut{Known: false, Names: []string{}}
 	}
-	names := append([]string(nil), m[key]...)
+	// Never nil: an unused object must encode as "names": [] (null crashed the Docker pages).
+	names := append([]string{}, m[key]...)
 	sort.Strings(names)
 	u := UsersOut{Known: true, Names: names}
 	if len(names) > 5 {
