@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -28,6 +29,19 @@ func TestLocalOnlyOpRefusedOnRemoteAllowedOnLocal(t *testing.T) {
 
 	e.startAgent(t, "remote1", newFakeLogs(), nil)
 	remote := waitSession(t, e.hub, "remote1", 0)
+	// The hub's own hello stream opens right after the session is visible: let it finish first, so
+	// the count below is about the refused op only.
+	select {
+	case <-remote.helloDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hello did not finish")
+	}
+	for deadline := time.Now().Add(5 * time.Second); remote.ys.NumStreams() != 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := remote.ys.NumStreams(); n != 0 {
+		t.Fatalf("streams still open after hello: %d", n)
+	}
 
 	if st, err := remote.open("test-write-op"); !errors.Is(err, ErrLocalOnly) || st != nil {
 		t.Fatalf("remote local-only op: stream=%v err=%v", st, err)
