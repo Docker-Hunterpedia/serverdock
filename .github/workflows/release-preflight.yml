@@ -2,9 +2,10 @@
 # the signature to the draft: Actions -> release-preflight -> Run workflow, with the tag. It downloads the
 # draft's assets, serves them on loopback and, on fresh amd64 and arm64 runners, runs two legs:
 #   fresh    the draft's own install.sh against them (--base-url);
-#   upgrade  the newest published release installed with its own install.sh, then `serverdock upgrade` to
-#            the draft (--base-url, the same loopback server). With no earlier release the leg says so
-#            and passes: there is nothing to upgrade from.
+#   upgrade  the newest published release installed with its own install.sh, then asked to update itself to
+#            the draft through the panel's system.update action (the same as Settings > Updates > Update now),
+#            with --release-base-url on the same loopback server. The leg fails when that release cannot
+#            update itself. With no earlier release the leg says so and passes: there is nothing to upgrade from.
 # It also runs the agent legs (plan 0034, .github/scripts/agent-legs.sh): the worker and the edge agent, fresh and
 # upgraded from the previous release (with both rollbacks), on both architectures, from the same loopback server.
 # With no earlier release that has agent files, an upgrade leg says so and passes; a skipped leg closes no blocker.
@@ -124,14 +125,160 @@ jobs:
           [ "$(systemctl is-active serverdock)" = active ] || { echo "the earlier release is not active" >&2; exit 1; }
           sudo serverdock version --json | grep -q "\"version\": *\"${PREV#v}\"" || { echo "the installed version is not ${PREV#v}" >&2; exit 1; }
           echo "installed the earlier release ${PREV#v}"
-      - name: upgrade leg, serverdock upgrade to the draft
+      # The newest published release can update itself and cannot be updated by `serverdock upgrade` (it refuses
+      # on purpose, plan 0035). So this leg does what a user does: it signs in and calls system.update, the
+      # action behind Settings > Updates > Update now, with --release-base-url pointing at the loopback server.
+      # The setup token, the TOTP secret, the throwaway password and the session cookie belong to a server that
+      # lives for minutes on an ephemeral runner (throwaway runner only); none is printed.
+      - name: upgrade leg, update the earlier release from the panel's action to the draft
         if: matrix.leg == 'upgrade' && steps.prev.outputs.tag != ''
         env:
           TAG: ${{ inputs.tag }}
+          PREV: ${{ steps.prev.outputs.tag }}
         run: |
           set -eu
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "not a release tag: $TAG" >&2; exit 1; }
           version=${TAG#v}
-          sudo serverdock upgrade --version "$version" --base-url http://127.0.0.1:18999 --yes
+          prev=${PREV#v}
+          sd="$RUNNER_TEMP/sd"
+          trap 'rm -rf "$sd"' EXIT
+          caps=$(sudo serverdock version --json)
+          printf '%s\n' "$caps" | grep -q '"self-update"' || { echo "the newest published release cannot update itself; this leg only covers the self-update path" >&2; exit 1; }
+          # Point the self-update at loopback (the documented way to set server flags) and start with a new setup
+          # token: the server writes DATA/setup-token at every start while no admin exists, and the file left by
+          # the install is stale.
+          printf 'SERVERDOCK_FLAGS=--release-base-url http://127.0.0.1:18999\n' | sudo tee /etc/serverdock/server.env >/dev/null
+          sudo rm -f /var/lib/serverdock/setup-token
+          sudo systemctl restart serverdock
+          for _ in $(seq 1 60); do
+            if [ "$(systemctl is-active serverdock)" = active ] && sudo test -s /var/lib/serverdock/setup-token; then break; fi
+            sleep 1
+          done
+          if [ "$(systemctl is-active serverdock)" != active ] || ! sudo test -s /var/lib/serverdock/setup-token; then
+            echo "serverdock did not restart with a new token file" >&2
+            exit 1
+          fi
+          install -d -m 0700 "$sd"
+          sudo cat /var/lib/serverdock/setup-token | (umask 077; cat >"$sd/setup-token")
+          SD_TOKEN_FILE="$sd/setup-token" SD_VERSION="$version" python3 -I - <<'PY'
+          import base64, hashlib, hmac, http.client, json, os, ssl, struct, sys, time
+
+          ctx = ssl.create_default_context()
+          ctx.check_hostname = False
+          ctx.verify_mode = ssl.CERT_NONE  # loopback, self-signed leaf
+          sess = {"csrf": "", "cookie": ""}
+          USER, PASS = "preflight", "preflight-throwaway-Pw-0035"
+
+
+          def die(msg):
+              print(msg, file=sys.stderr)
+              sys.exit(1)
+
+
+          def post(path, body):
+              hdr = {"Content-Type": "application/json", "Origin": "https://127.0.0.1"}
+              if sess["csrf"]:
+                  hdr["X-SD-CSRF"] = sess["csrf"]
+              if sess["cookie"]:
+                  hdr["Cookie"] = sess["cookie"]
+              c = http.client.HTTPSConnection("127.0.0.1", 443, context=ctx, timeout=15)
+              try:
+                  c.request("POST", path, json.dumps(body), hdr)
+                  r = c.getresponse()
+                  raw = r.read(4 << 20)
+                  status = r.status
+                  cookies = [v.split(";", 1)[0] for k, v in r.getheaders() if k.lower() == "set-cookie"]
+              finally:
+                  c.close()
+              try:
+                  doc = json.loads(raw)
+              except ValueError:
+                  doc = None
+              if status // 100 != 2:
+                  # Only the API's error code and message are printed, never other body content.
+                  err = doc.get("error") if isinstance(doc, dict) else None
+                  err = err if isinstance(err, dict) else {}
+                  die("%s: %d %s: %s" % (path, status, err.get("code", ""), err.get("message", "")))
+              if cookies:
+                  sess["cookie"] = "; ".join(cookies)
+              if path.startswith("/api/v1/actions/") and isinstance(doc, dict) and "data" in doc:
+                  doc = doc["data"]
+              return doc if isinstance(doc, dict) else {}
+
+
+          def totp(secret):
+              s = secret.upper().rstrip("=")
+              key = base64.b32decode(s + "=" * (-len(s) % 8))
+              mac = hmac.new(key, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+              o = mac[-1] & 15
+              return "%06d" % ((struct.unpack(">I", mac[o:o + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+          token = open(os.environ["SD_TOKEN_FILE"]).read().strip()
+          # The first connect: the service was just restarted, so allow ~30 s for the panel to listen.
+          deadline = time.time() + 30
+          while True:
+              try:
+                  en = post("/api/v1/setup/enroll", {"token": token, "username": USER})
+                  break
+              except OSError as e:
+                  if time.time() > deadline:
+                      die("the panel did not answer on https://127.0.0.1 (%s)" % type(e).__name__)
+                  time.sleep(1)
+          done = post("/api/v1/setup/complete", {"token": token, "enrollment_id": en.get("enrollment_id"),
+                                                 "username": USER, "password": PASS, "code": totp(en.get("secret", ""))})
+          if not done.get("csrf") or not sess["cookie"]:
+              die("setup/complete returned no session")
+          sess["csrf"] = done["csrf"]
+          # auth.RefreshJobActor fails closed when a credential and a job share a second (the wait bench/drive has).
+          time.sleep(2)
+          q = post("/api/v1/actions/system.update", {"version": os.environ["SD_VERSION"]})
+          jid = q.get("job_id")
+          print("queued update to %s: job %s" % (os.environ["SD_VERSION"], jid))
+          # The job may refuse (download, signature, version, floor) without writing any update state, so read the
+          # job through system.maintenance until it leaves queued/running or the server goes away (the restart
+          # into the trial). Both v0.1.0 and v0.1.1-rc.1 answer update.job {id, state, error}.
+          end = time.time() + 300
+          while time.time() < end:
+              time.sleep(3)
+              try:
+                  job = (post("/api/v1/actions/system.maintenance", {}).get("update") or {}).get("job") or {}
+              except OSError:
+                  print("the server restarted")
+                  break
+              if job.get("id") != jid:
+                  continue
+              if job.get("state") == "failed":
+                  die("the update job failed: %s" % job.get("error", ""))
+              if job.get("state") not in ("queued", "running"):
+                  break
+          PY
+          rm -rf "$sd"
+          # The trial: the service restarts on the new program, and the update ends done, or rolls back.
+          deadline=$(( $(date +%s) + 600 ))
+          while :; do
+            state=$(systemctl is-active serverdock || true)
+            report=$(sudo serverdock update 2>&1 || true)
+            have=$(sudo serverdock version --json 2>/dev/null || true)
+            if printf '%s\n' "$report" | grep -Eq "$prev to $version, rolled_back|\($prev to $version\) ended rolled_back"; then
+              echo "the self-update rolled back" >&2
+              echo "$report" >&2
+              sudo journalctl -u serverdock --no-pager -n 200 >&2 || true
+              exit 1
+            fi
+            if [ "$state" = active ] && printf '%s\n' "$have" | grep -Eq "\"version\": *\"$version\"" && printf '%s\n' "$report" | grep -Eq "$prev to $version, done\.|\($prev to $version\) ended done"; then
+              echo "$report"
+              break
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "the self-update did not finish in 10 minutes" >&2
+              echo "$report" >&2
+              sudo journalctl -u serverdock --no-pager -n 200 >&2 || true
+              exit 1
+            fi
+            sleep 5
+          done
+          sudo serverdock status | grep "Server updates from the panel" || true
       - name: the service is up on the draft's version and holds only TCP 80 and 443
         if: matrix.leg == 'fresh' || steps.prev.outputs.tag != ''
         env:
