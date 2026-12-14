@@ -118,8 +118,19 @@ export const test = base.extend<Fixtures>({
 					console.error('CSP violation: ' + e.violatedDirective + ' ' + e.blockedURI);
 				});
 			});
+			// WebKit reports a fetch that a navigation cancels as a page error ("TypeError: Load failed", or
+			// "<url> due to access control checks."), even though the app catches the rejection. Such a line is not a
+			// problem in the 3 s after a main-frame navigation began (a test's page.goto while the old page still asks
+			// the API); any other page error, or the same line at another time, still fails the test.
+			let lastNav = 0;
+			page.on('request', (r) => {
+				if (r.isNavigationRequest() && r.frame() === page.mainFrame()) lastNav = Date.now();
+			});
+			const cancelledByNavigation = (msg: string) =>
+				Date.now() - lastNav < 3000 && (msg === 'TypeError: Load failed' || msg === 'Load failed' || / due to access control checks\.$/.test(msg));
 			page.on('pageerror', (e) => {
-				if (!stopping.value) problems.push('pageerror: ' + e.message);
+				if (stopping.value || cancelledByNavigation(e.message)) return;
+				problems.push('pageerror: ' + e.message);
 			});
 			page.on('console', (m) => {
 				if (m.type() !== 'error' || stopping.value) return;
