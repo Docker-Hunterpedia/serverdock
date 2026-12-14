@@ -2,7 +2,15 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## Unreleased
+## v0.1.1 — 2026-12-14
+
+The first multi-server release (Phase 2, M10a–M10d): one panel now manages more than one server.
+
+**What you get.** Add a server from Settings › Servers and run the printed command on it (or `serverdock servers install --ssh`); each server gets its own certificate, which renews by itself. Remote servers run their own apps through the slim `serverdock-agent`, or the full binary as `serverdock agent --proxy` on an edge server, and upgrade from the panel with a signed manifest. Linux package updates can be checked and installed from Settings › Updates. `serverdock admin rekey-master` re-seals every stored secret with a new master key.
+
+**Breaking changes.** The shared agent token is removed: a server that used `SD_AGENT_TOKEN` or `agent.token` must be enrolled before it connects again. The steps are under "Breaking changes" below. An install of `v0.1.0` upgrades with `sudo serverdock upgrade`; a server running only ServerDock's own local agent needs nothing else.
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
 ### Certificate renewal and master key re-key (M10d, plan 0033)
 - **Agent certificates renew by themselves** from 120 days before expiry: the hub asks a connected agent for a new key pair (`identity_csr`, the key never leaves the server), signs it and installs it (`identity_install`). The agent tries the new certificate first and keeps the old one until the hub has seen it. An expired certificate is never renewed. **Renew certificate** on the server page does it at once and names the reason when it cannot. Renewals pause for 24 hours on a takeover signal (new alerts `server_session_takeover`, `server_old_cert_in_use`; `server_cert_expiring` at 30 days, as a warning that renewal has not happened).
