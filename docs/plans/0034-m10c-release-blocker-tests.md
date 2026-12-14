@@ -312,3 +312,19 @@ Batched for one combined review; each step can be tested on its own.
 | S3 | security | No raw-file fallback; `contents: read` for the `agent` jobs only, if needed | D3 |
 | S4 | security | `umask 077`; explicit `--work-dir` and `--summary`; mask before printing; `EXIT` trap; drop-in under `/run`, `+` on a fixed root-owned script | D1, D2 |
 | S5 | security | Skip only below `FIRST_AGENT=0.1.1-rc.1` (selftest), else fail; env-only expressions; the tag regex in every job; `install.sh` wording | D1, D2, D3 |
+
+## Implementation notes: the agent legs (steps 2 to 4, 2026-12-14)
+
+Files: `.github/scripts/agent-legs.sh`, `.github/scripts/agent-legs_test.sh`, the `agent` jobs of `release-preflight.yml` and `release-check.yml`, the `lint-test` line of `ci.yml`, `TestAgentLegJobsAreWiredSafely` in `internal/release/workflows_test.go`, `RELEASING.md`, and the two rows of plan 0032's blocker table. Everything in "Review round 1" for these steps is in. No install has run; the first real run is the `v0.1.1-rc.1` draft's preflight.
+
+Where the code differs from the plan's wording, or fills a gap:
+
+| What | Detail |
+|---|---|
+| Previous release has no agent files | The check is an anonymous `curl -r 0-0 -w '%{http_code}'` GET of the asset URL, not `-fsIL`: GitHub redirects to a signed storage URL that may refuse HEAD. 200 or 206 is "has them", 404 is "has none" (then the `FIRST_AGENT` rule), anything else fails the leg. |
+| No earlier release at all | The leg skips with the same notice and summary (nothing to upgrade from), as the server upgrade leg does. The plan named only the "older than FIRST_AGENT" case. |
+| Floor of the expected hub-timeout state | Read from `upgrade.json`'s `floor` after the by-hand upgrade: the upgrader writes it from the manifest it has just verified, so the script does not parse the manifest itself. |
+| `gh` under `sudo` | The script lists releases itself (it needs `--repo`), so the workflow runs `sudo --preserve-env=GH_TOKEN`: the default token is kept, nothing else is, and it is never on a command line. |
+| Static checks | `agent-legs_test.sh` also runs `shellcheck -s sh` and `dash -n` on both files when the tools exist (a missing tool fails when `SERVERDOCK_SCRIPT_TOOLS` is set). The Go script tests of `cmd/serverdock` are not touched. |
+| `permissions` | Both `agent` jobs are `permissions: {}`; the test accepts nothing else yet. If checkout fails under it on the first run, change the job to `contents: read` and the test to allow exactly that line in the `agent` jobs. |
+

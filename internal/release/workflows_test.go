@@ -433,6 +433,104 @@ func TestPreflightHasAnUpgradeLeg(t *testing.T) {
 	}
 }
 
+// The agent legs (plan 0034 D3) run repository code as root on a throwaway runner, so their wiring is checked
+// as text: no permission beyond `permissions: {}`, a checkout of a validated tag or the release commit with no
+// stored credentials, every expression reaching a script only through env:, the tag regex in every step that
+// uses a tag, both shapes and both legs on both runners, no new dispatch input, and the fetch job unchanged.
+func TestAgentLegJobsAreWiredSafely(t *testing.T) {
+	const tagRegex = `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`
+	for _, tc := range []struct{ file, ref, tagExpr string }{
+		{"release-preflight.yml", "ref: ${{ steps.tag.outputs.ref }}", "${{ inputs.tag }}"},
+		{"release-check.yml", "ref: ${{ github.sha }}", "${{ github.event.release.tag_name }}"},
+	} {
+		text := wfText(t, tc.file)
+		b := jobBlock(t, text, "agent")
+		// Permissions: none (if checkout ever needs it, exactly `contents: read` may replace this, in the agent jobs only).
+		if !strings.Contains(b, "    permissions: {}\n") {
+			t.Errorf("%s: the agent job must be `permissions: {}`", tc.file)
+		}
+		if writeRE.MatchString(b) || strings.Contains(b, "id-token") || strings.Contains(b, "secrets.") {
+			t.Errorf("%s: the agent job holds a write permission or a secret", tc.file)
+		}
+		// Checkout: the workflow's only one, a validated tag or the release commit, no stored credentials.
+		if strings.Count(text, "actions/checkout@") != 1 || strings.Count(b, "actions/checkout@") != 1 {
+			t.Errorf("%s: the agent job must hold the workflow's only checkout", tc.file)
+		}
+		step := b[strings.Index(b, "actions/checkout@"):]
+		if j := strings.Index(step, "\n      - "); j >= 0 {
+			step = step[:j]
+		}
+		if !strings.Contains(step, tc.ref) || !strings.Contains(step, "persist-credentials: false") {
+			t.Errorf("%s: the checkout must use %q and persist-credentials: false:\n%s", tc.file, tc.ref, step)
+		}
+		if tc.file == "release-preflight.yml" {
+			w := strings.Index(b, `echo "ref=refs/tags/$TAG" >>"$GITHUB_OUTPUT"`)
+			if w < 0 || w > strings.Index(b, "actions/checkout@") || !strings.Contains(b[:w], tagRegex) {
+				t.Error("the preflight checkout ref must be refs/tags/<tag>, written by a step that checks the tag first")
+			}
+		}
+		for _, bad := range []string{"raw.githubusercontent.com", "git fetch", "git clone", "/archive/", "head_ref", "pull_request"} {
+			if strings.Contains(b, bad) {
+				t.Errorf("%s: the agent job has another source for the script (%q)", tc.file, bad)
+			}
+		}
+		// Expressions: the tag only in env:, and every step that uses the tag checks it first.
+		for _, line := range strings.Split(b, "\n") {
+			if strings.Contains(line, tc.tagExpr) && strings.TrimSpace(line) != "TAG: "+tc.tagExpr {
+				t.Errorf("%s: the tag expression is used outside env: %q", tc.file, line)
+			}
+		}
+		for _, rb := range runBlocks(b) {
+			if strings.Contains(rb, "${{") {
+				t.Errorf("%s: an expression inside a run: script", tc.file)
+			}
+			if strings.Contains(rb, "$TAG") && !strings.Contains(rb, tagRegex) {
+				t.Errorf("%s: a step uses $TAG without checking it with the tag regex:\n%s", tc.file, rb)
+			}
+		}
+		// The matrix and the call.
+		for _, want := range []string{"runner: [ubuntu-24.04, ubuntu-24.04-arm]", "shape: [worker, edge]", "leg: [fresh, upgrade]", "timeout-minutes: 30", "fail-fast: false"} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s: the agent job lacks %q", tc.file, want)
+			}
+		}
+		for _, want := range []string{
+			`sh .github/scripts/agent-legs.sh "$LEG" --shape "$SHAPE" --tag "$TAG"`,
+			`--work-dir "$RUNNER_TEMP"`, `--summary "$GITHUB_STEP_SUMMARY"`, `--repo "$REPO"`, "--install-sh", "--base ",
+			"LEG: ${{ matrix.leg }}", "SHAPE: ${{ matrix.shape }}",
+		} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s: the agent call lacks %q", tc.file, want)
+			}
+		}
+		if strings.Contains(b, "set -x") || strings.Contains(b, "xtrace") {
+			t.Errorf("%s: no tracing in the agent job", tc.file)
+		}
+	}
+	// The script is the one in the repository: POSIX sh, umask first, no tracing, the first-agent constant.
+	sc := repoFile(t, ".github/scripts/agent-legs.sh")
+	if !strings.HasPrefix(sc, "#!/bin/sh\n") || strings.Contains(sc, "set -x") || !regexp.MustCompile(`(?m)^umask 077\nset -eu$`).MatchString(sc) || !strings.Contains(sc, "\nFIRST_AGENT=0.1.1-rc.1 ") {
+		t.Error("agent-legs.sh must be POSIX sh, start with umask 077, never trace, and set FIRST_AGENT=0.1.1-rc.1")
+	}
+	// The preflight's fetch job is the one with contents: write, checks out nothing, and stays small.
+	pre := wfText(t, "release-preflight.yml")
+	f := jobBlock(t, pre, "fetch")
+	if strings.Contains(f, "actions/checkout") || strings.Count(f, "uses:") != 1 || !strings.Contains(f, "contents: write") || strings.Count(f, ": write") != 1 {
+		t.Error("the fetch job must stay: contents: write, no checkout, one upload step")
+	}
+	if !strings.Contains(jobBlock(t, pre, "agent"), "    needs: fetch\n") {
+		t.Error("the preflight's agent job must need fetch")
+	}
+	// The release check has no way to start it by hand with another tag: no dispatch trigger, no input.
+	chk := wfText(t, "release-check.yml")
+	if strings.Contains(chk, "workflow_dispatch") || strings.Contains(chk, "inputs.") || strings.Contains(chk, "workflow_call") {
+		t.Error("release-check.yml must have no workflow_dispatch input")
+	}
+	if !strings.Contains(chk, "on:\n  release:\n    types: [published]\n") {
+		t.Error("release-check.yml must run only for a published release")
+	}
+}
+
 // The release signer list is committed, holds no fingerprint until the maintainer adds one (so release-verify
 // refuses), and every line of it is a comment or a fingerprint.
 func TestReleaseSignersFileIsCommittedAndWellFormed(t *testing.T) {
