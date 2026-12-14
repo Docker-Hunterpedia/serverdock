@@ -213,6 +213,11 @@ on_exit() {
 
 dump_state() {
 	say "---- state after a failure ----"
+	say "---- the agent's root key set, and what the agent user can read of it"
+	namei -l /etc/serverdock-agent/keys/retired 2>&1 || true
+	ls -la /etc/serverdock-agent /etc/serverdock-agent/keys 2>&1 || true
+	id "$AGENT_USER" 2>&1 || true
+	runuser -u "$AGENT_USER" -- ls -la /etc/serverdock-agent/keys 2>&1 || true
 	for u in $HUB_UNIT $AGENT_UNIT; do
 		say "---- systemctl status $u"
 		systemctl status "$u" --no-pager -l 2>&1 | head -n 60
