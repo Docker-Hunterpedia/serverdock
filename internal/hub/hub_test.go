@@ -158,6 +158,10 @@ func TestForcedDisconnectReconnects(t *testing.T) {
 	s1 := waitSession(t, e.hub, "a1", 0)
 	s1.ys.Close() // server forces the session down
 	s2 := waitSession(t, e.hub, "a1", s1.Seq)
+	// The hub can register the session before the agent's Dial returns and calls OnConnect.
+	for deadline := time.Now().Add(5 * time.Second); connects.Load() < 2 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if connects.Load() < 2 {
 		t.Fatalf("connects = %d", connects.Load())
 	}
