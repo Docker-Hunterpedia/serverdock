@@ -1,6 +1,7 @@
 package dockerview
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -320,6 +321,14 @@ func TestStoppedContainersCountAsUsers(t *testing.T) {
 	}
 	if u := out.Networks[0].UsedBy; len(u.Names) != 1 {
 		t.Errorf("network used by %+v", u)
+	}
+	// An unused object says "names": [] on the wire, never null (the page reads its length).
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"names":null`)) {
+		t.Errorf("an unused object encodes names as null: %s", raw)
 	}
 	// One unused image, one unused volume, one unused network.
 	c := out.Cleanup
