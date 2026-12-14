@@ -19,6 +19,9 @@ type upRig struct {
 	args atomic.Value // the raw agent_upgrade request
 	up   *AgentUpgrader
 	now  atomic.Pointer[time.Time]
+	// agent is the first client for web1 (Stop it before Reconnect, or it redials and the two
+	// replace each other's session).
+	agent interface{ Stop() }
 	// upHandler, when set, answers agent_upgrade in place of the default "accepted".
 	upHandler atomic.Pointer[func(ctx context.Context, raw json.RawMessage) (any, error)]
 }
@@ -38,8 +41,7 @@ func newUpRig(t *testing.T, agentVersion string, caps ...string) (*upRig, *hub.S
 		}
 		return agent.UpgradeResult{Accepted: true, From: agentVersion, To: "0.2.0"}, nil
 	}
-	a := r.EnrolledAgent(t, "web1", ops, func(c *agent.ClientConfig) { c.Version = agentVersion })
-	_ = a
+	r.agent = r.EnrolledAgent(t, "web1", ops, func(c *agent.ClientConfig) { c.Version = agentVersion })
 	s := r.WaitSession(t, "web1", 0)
 	<-s.HelloDone()
 	f := goodFacts()
@@ -108,7 +110,9 @@ func TestServerBusyUntilNewSessionSyncedOrEightMinutes(t *testing.T) {
 	if _, ok := r.res.Upgrading("web1"); !ok {
 		t.Error("the old session ended the mark")
 	}
-	// A new session that has not finished its sync does not either.
+	// A new session that has not finished its sync does not either. The first agent is stopped,
+	// so the reconnected one is the only client and its session stays the hub's current one.
+	r.agent.Stop()
 	r.Hub.Disconnect("web1")
 	<-s.Closed()
 	ops := listOps(nil, "", agent.CapDeploy, agent.CapUpgrade)
