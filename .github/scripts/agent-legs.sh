@@ -341,6 +341,10 @@ leg_fresh() {
 	hub_setup "$TOKFILE"
 	say "installing the $SHAPE agent $VERSION with the candidate's install.sh"
 	agent_install "$INSTALL_SH" "$VERSION" --base-url "$BASE"
+	# Installed under this script's umask 077: the key directories must still be 0755 for the agent user.
+	for d in /etc/serverdock-agent /etc/serverdock-agent/keys; do
+		[ "$(stat -c %a "$d")" = 755 ] || die "$d is $(stat -c %a "$d") after an install under umask 077, expected 755"
+	done
 	wait_for 90 unit_active || die "$AGENT_UNIT is not active after the install"
 	wait_for 90 connected_now || die "no \"connected to hub\" line after the install"
 	check_running "$VERSION"
@@ -402,7 +406,9 @@ leg_upgrade() {
 	TOKFILE=$WORK/sd-token
 	hub_setup "$TOKFILE"
 	curl --proto '=https' --tlsv1.2 -fsSL -o "$WORK/sd-prev-install.sh" "https://github.com/$REPO/releases/download/$PREV/install.sh" || die "could not download $PREV's install.sh"
-	agent_install "$WORK/sd-prev-install.sh" "$PREV_VER" --base-url "https://github.com/$REPO/releases"
+	# A plain admin's umask (022): installers up to 0.1.1-rc.2 left /etc/serverdock-agent at 0700 under a
+	# stricter one and their agent could not upgrade itself. The fresh leg keeps 077 and checks the fix.
+	(umask 022 && agent_install "$WORK/sd-prev-install.sh" "$PREV_VER" --base-url "https://github.com/$REPO/releases")
 	rm -f "$WORK/sd-prev-install.sh"
 	wait_for 90 unit_active || die "the previous agent is not active"
 	wait_for 90 connected_now || die "the previous agent did not connect"

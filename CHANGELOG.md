@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## v0.1.1-rc.3 — 2026-12-15
+
+Third release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.2: the agent installer makes its key directories readable whatever root's umask is, so the agent can upgrade itself on hardened hosts. rc.2 was not published.
+
 ## v0.1.1-rc.2 — 2026-12-14
 
 Second release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.1: the Docker Images, Volumes and Networks pages no longer crash when an object is not used by any container.
@@ -28,6 +32,7 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 - **Footprint:** main binary 23,089,228 B gzip from a local build (ceiling 23,500,000 B, about 410 KB under it). Over the whole M10c and M10d window (f324ef1..01fe4dc) it grew by 95,823 B: about 81 KB is M10d (re-key and recovery tooling 29 KB, renewal 33 KB) and about 15 KB is the M10c fixes. That is more than plan 0033's +30 KB because the re-key and recovery tooling is admin-only code that lives in the hub binary. The slim agent grew from 3,894,589 to 3,918,648 B (+24,059 B; the plan said at most +8 KB) for the CSR, identity install and the renewal dial loop. Its idle memory was not measured (it needs an enrolled host) and is a release check. Panel JS 345.5 KB of 350 KB (+1.1 KB). No new background loop: the renewal runs in the daily certificates task and after a server sync.
 
 ### Fixes
+- **An agent installed under a strict root umask (027 or 077, common on hardened hosts) could not upgrade itself:** the installer created `/etc/serverdock-agent` and its `keys/` with the umask's mode, so the agent user could not read its key set and every upgrade stopped with "permission denied" (nothing was changed). The installer now sets both to 0755. An agent installed by 0.1.1-rc.1 on such a host: run `install.sh --agent` again once (it repairs the directories).
 - **Docker › Images, Volumes and Networks no longer crash** ("Something went wrong") when an object is not used by any container. The server sent `used_by.names` as `null` for an unused object and the page read its length; it now sends `[]`, and the page treats `null` as "Not used". The bug was in v0.1.0 too.
 
 ### Breaking changes

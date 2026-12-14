@@ -600,11 +600,22 @@ func (h *Host) settleUpgrade(shape Shape) error {
 // agent's own upgrades check a signing key against. A key id on keys/retired is never added and its
 // file is removed: a re-run by an older binary that still embeds a retired key does not bring it back.
 func (h *Host) ensureKeys() error {
-	if err := os.MkdirAll(h.path(KeysDir), 0o755); err != nil {
-		return err
-	}
-	if st, err := os.Lstat(h.path(KeysDir)); err != nil || !st.IsDir() {
-		return fmt.Errorf("%s is not a real directory", KeysDir)
+	// Both directories are 0755 whatever root's umask is: MkdirAll's mode is narrowed by the umask, and
+	// with 027 or 077 (hardened hosts) the agent user could not reach keys/ and every upgrade it ran
+	// would fail on "permission denied" (found by the release preflight). A re-run repairs an old install.
+	for _, d := range []string{EtcDir, KeysDir} {
+		if err := os.MkdirAll(h.path(d), 0o755); err != nil {
+			return err
+		}
+		st, err := os.Lstat(h.path(d))
+		if err != nil || !st.IsDir() {
+			return fmt.Errorf("%s is not a real directory", d)
+		}
+		if st.Mode().Perm() != 0o755 {
+			if err := os.Chmod(h.path(d), 0o755); err != nil {
+				return fmt.Errorf("%s could not be made readable for the agent: %w", d, err)
+			}
+		}
 	}
 	retired, err := agentupgrade.ReadRetired(h.path(KeysDir + "/" + agentupgrade.RetiredName))
 	if err != nil {
