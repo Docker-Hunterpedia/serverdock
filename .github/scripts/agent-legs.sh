@@ -7,8 +7,10 @@
 #
 # --base is where the CANDIDATE's files are: https://github.com/OWNER/NAME/releases, or http://127.0.0.1:PORT
 # (the loopback server of the preflight). The legs install a throwaway hub, a real agent and (upgrade) the previous
-# release's agent on real systemd, and remove nothing they did not make except the test drop-in. Run it only on a
-# throwaway Debian or Ubuntu VM with Docker: it installs and removes services. Never on a production host.
+# release's agent on real systemd, and remove nothing they did not make except the test drop-in. It is for
+# throwaway machines and CI runners only: it installs and removes services, never run it on a production host.
+# It runs DATA/bin/serverdock (the hub and the agent programs) directly as root, bypassing the root wrapper, on
+# purpose: that is only acceptable because the machine is thrown away.
 #
 # Hygiene: umask 077; never traces the shell; the hub's enrollment token is masked before anything could print
 # it, kept in a 0600 file in the work dir and removed by the EXIT trap.
@@ -29,6 +31,7 @@ CI_DIR=/run/serverdock-ci
 DROPIN_DIR=/run/systemd/system/$AGENT_UNIT.service.d
 DROPIN=$DROPIN_DIR/ci-crash.conf
 
+GHT=''
 SHAPE='' TAG='' BASE='' INSTALL_SH='' WORK='' SUMMARY='' REPO='' VERSION=''
 PROXY_FLAG='' AGENT_BIN='' AGENT_SUB=''
 
@@ -78,6 +81,10 @@ ver_cmp() {
 # skip_prev VERSION: true when the previous release is older than the first one with agent files.
 skip_prev() { [ "$(ver_cmp "$1" "$FIRST_AGENT")" = -1 ]; }
 
+# may_skip CANDIDATE_VERSION: the upgrade leg may skip for want of an earlier agent release only when the
+# candidate is exactly the first agent release. Past it, a missing earlier agent release is a failure.
+may_skip() { [ "$(ver_cmp "$1" "$FIRST_AGENT")" = 0 ]; }
+
 # expect_phase FLOOR PREV: the end state of the hub-timeout leg (plan 0032 D5, the floor rule). A previous
 # version below the candidate's floor is kept (rolling back would run a version the floor refuses).
 expect_phase() {
@@ -124,6 +131,10 @@ selftest() {
 	isno skip_prev 0.1.1-rc.2
 	isno skip_prev 0.1.1
 	isno skip_prev 0.2.0
+	isyes may_skip 0.1.1-rc.1
+	isno may_skip 0.1.1-rc.2
+	isno may_skip 0.1.1
+	isno may_skip 0.1.0
 	eq "FIRST_AGENT is the constant of the plan" 0.1.1-rc.1 "$FIRST_AGENT"
 
 	eq "floor below the previous version" rolled_back "$(expect_phase 0.1.0 0.1.1-rc.1)"
@@ -223,15 +234,13 @@ need_host() {
 	done
 }
 
-# cursor prints the journal cursor "now". A "connected" check reads only the lines after it, so an earlier
-# "connected to hub" line never satisfies a later check.
-cursor() {
-	c=$(journalctl --no-pager --show-cursor -n 0 2>/dev/null | sed -n 's/^-- cursor: //p' | tail -n 1)
-	[ -n "$c" ] || die "could not read a journal cursor"
-	printf '%s' "$c"
+# connected_now: the CURRENT invocation of the agent unit has logged "connected to hub". An earlier
+# invocation's line (before a restart) never satisfies it.
+connected_now() {
+	c_id=$(systemctl show -p InvocationID --value "$AGENT_UNIT" 2>/dev/null)
+	[ -n "$c_id" ] || return 1
+	journalctl "_SYSTEMD_INVOCATION_ID=$c_id" --no-pager -o cat 2>/dev/null | grep -qF 'connected to hub'
 }
-
-connected_after() { journalctl -u "$AGENT_UNIT" --after-cursor="$1" --no-pager -o cat 2>/dev/null | grep -qF 'connected to hub'; }
 
 wait_for() { # SECONDS COMMAND...
 	w_t=$1
@@ -247,6 +256,12 @@ wait_for() { # SECONDS COMMAND...
 unit_active() { [ "$(systemctl is-active "$AGENT_UNIT" 2>/dev/null)" = active ]; }
 state_phase() { json_field phase <"$AGENT_DATA/upgrade.json" 2>/dev/null; }
 phase_is() { [ "$(state_phase)" = "$1" ]; }
+state_reason() { json_field reason <"$AGENT_DATA/upgrade.json" 2>/dev/null; }
+prev_gone() { [ ! -e "$AGENT_BIN.prev" ] && [ ! -e "$AGENT_DATA/proxy-state.prev.json" ]; }
+# gh_list: the one call that gets the token (the rest of the script has none in its environment).
+gh_list() {
+	if [ -n "$GHT" ]; then GH_TOKEN=$GHT gh release list --repo "$REPO" --exclude-drafts --limit 30 --json tagName; else gh release list --repo "$REPO" --exclude-drafts --limit 30 --json tagName; fi
+}
 prog_version() { "$AGENT_BIN" version --json 2>/dev/null | json_field version; }
 hub_listening() { [ -n "$(ss -H -ltn 'sport = :7443' 2>/dev/null)" ]; }
 ca_ready() { [ -s "$HUB_DATA/pki/ca.fingerprint" ]; }
@@ -324,10 +339,10 @@ edge_ports() {
 leg_fresh() {
 	TOKFILE=$WORK/sd-token
 	hub_setup "$TOKFILE"
-	cur=$(cursor)
 	say "installing the $SHAPE agent $VERSION with the candidate's install.sh"
 	agent_install "$INSTALL_SH" "$VERSION" --base-url "$BASE"
-	wait_for 90 connected_after "$cur" || die "no \"connected to hub\" line after the install"
+	wait_for 90 unit_active || die "$AGENT_UNIT is not active after the install"
+	wait_for 90 connected_now || die "no \"connected to hub\" line after the install"
 	check_running "$VERSION"
 	[ ! -e "$TOKFILE" ] || die "the token file is still there after the install"
 	if [ "$SHAPE" = edge ]; then edge_ports; fi
@@ -347,9 +362,10 @@ leg_fresh() {
 # resolve_prev prints the previous tag, or says why the leg skips (and returns 3).
 resolve_prev() {
 	command -v gh >/dev/null 2>&1 || die "gh is needed to find the previous release"
-	json=$(gh release list --repo "$REPO" --exclude-drafts --limit 30 --json tagName) || die "could not list the releases of $REPO"
+	json=$(gh_list) || die "could not list the releases of $REPO"
 	PREV=$(printf '%s' "$json" | pick_prev "$TAG")
 	if [ -z "$PREV" ]; then
+		may_skip "$VERSION" || die "the candidate is past $FIRST_AGENT but no earlier agent release was found"
 		skip_leg "there is no earlier release; nothing to upgrade from."
 		return 3
 	fi
@@ -361,6 +377,7 @@ resolve_prev() {
 	200 | 206) return 0 ;;
 	404)
 		if skip_prev "$PREV_VER"; then
+			may_skip "$VERSION" || die "the candidate is past $FIRST_AGENT but no earlier agent release was found ($PREV is older than $FIRST_AGENT)"
 			skip_leg "$PREV_VER is older than the first release with agents ($FIRST_AGENT); nothing to upgrade from."
 			return 3
 		fi
@@ -385,10 +402,10 @@ leg_upgrade() {
 	TOKFILE=$WORK/sd-token
 	hub_setup "$TOKFILE"
 	curl --proto '=https' --tlsv1.2 -fsSL -o "$WORK/sd-prev-install.sh" "https://github.com/$REPO/releases/download/$PREV/install.sh" || die "could not download $PREV's install.sh"
-	cur=$(cursor)
 	agent_install "$WORK/sd-prev-install.sh" "$PREV_VER" --base-url "https://github.com/$REPO/releases"
 	rm -f "$WORK/sd-prev-install.sh"
-	wait_for 90 connected_after "$cur" || die "the previous agent did not connect"
+	wait_for 90 unit_active || die "the previous agent is not active"
+	wait_for 90 connected_now || die "the previous agent did not connect"
 	check_running "$PREV_VER"
 	say "the previous agent $PREV_VER is installed and connected"
 
@@ -416,19 +433,27 @@ exit 0
 EOF
 	chmod 0755 "$CI_DIR/fail-if-candidate"
 	mkdir -p "$DROPIN_DIR"
-	printf '[Service]\nExecStartPre=+%s/fail-if-candidate\n' "$CI_DIR" >"$DROPIN"
+	printf '[Service]\nExecStartPre=+/bin/sh %s/fail-if-candidate\n' "$CI_DIR" >"$DROPIN"
 	chmod 0644 "$DROPIN"
 	systemctl daemon-reload
-	cur=$(cursor)
+	t_crash=$(date +%s)
 	by_hand_upgrade --version "$VERSION" --base-url "$BASE"
+	systemctl reset-failed "$AGENT_UNIT" 2>/dev/null || true
 	systemctl restart "$AGENT_UNIT" || true
 	wait_for 180 phase_is rolled_back || die "the guard did not roll back (phase [$(state_phase)])"
 	wait_for 90 unit_active || die "$AGENT_UNIT did not come back after the rollback"
 	check_running "$PREV_VER"
-	wait_for 90 connected_after "$cur" || die "no \"connected to hub\" line after the rollback"
+	reason=$(state_reason)
+	case $reason in
+	*'failed to start 3 times'*) ;;
+	*) die "the rollback reason is [$reason], expected it to say the new program failed to start 3 times" ;;
+	esac
+	tr -d ' \n\t' <"$AGENT_DATA/upgrade.json" | grep -qF '"attempts":3' || die "upgrade.json does not record attempts 3"
+	wait_for 90 connected_now || die "no \"connected to hub\" line after the rollback"
+	if [ "$SHAPE" = edge ]; then edge_ports; fi
 	n=$(systemctl show -p NRestarts --value "$AGENT_UNIT")
 	[ "$n" = 3 ] || die "NRestarts is [$n], expected exactly 3 (three failed starts, the guard acts at the fourth)"
-	if journalctl -u "$AGENT_UNIT" --after-cursor="$cur" --no-pager 2>/dev/null | grep -qi 'start-limit-hit\|Start request repeated too quickly'; then die "the unit hit its start limit"; fi
+	if journalctl -u "$AGENT_UNIT" --since "@$t_crash" --no-pager 2>/dev/null | grep -qi 'start-limit-hit\|Start request repeated too quickly'; then die "the unit hit its start limit"; fi
 	rm -f "$DROPIN" "$CI_DIR/fail-if-candidate"
 	rmdir "$DROPIN_DIR" "$CI_DIR" 2>/dev/null || true
 	systemctl daemon-reload
@@ -444,13 +469,27 @@ timeout_rollback() {
 	[ -n "$floor" ] || die "upgrade.json holds no floor"
 	EXPECT=$(expect_phase "$floor" "$PREV_VER")
 	say "the candidate's floor is $floor and the previous version is $PREV_VER: expecting $EXPECT"
+	systemctl reset-failed "$AGENT_UNIT" 2>/dev/null || true
+	t_trial=$(date +%s)
 	systemctl restart "$AGENT_UNIT" || true
 	wait_for 540 phase_is "$EXPECT" || die "expected phase $EXPECT, found [$(state_phase)]"
+	waited=$(($(date +%s) - t_trial))
+	[ "$waited" -ge 300 ] || die "the phase changed to $EXPECT after $waited s; the trial must last the full 300 s"
+	reason=$(state_reason)
+	if [ "$EXPECT" = rolled_back ]; then want='did not answer within five minutes'; else want='kept, because'; fi
+	case $reason in
+	*"$want"*) ;;
+	*) die "the reason is [$reason], expected it to contain [$want]" ;;
+	esac
 	wait_for 60 unit_active || die "$AGENT_UNIT is not active after the trial"
 	if [ "$EXPECT" = rolled_back ]; then check_running "$PREV_VER"; else check_running "$VERSION"; fi
-	cur=$(cursor)
 	hub_start
-	wait_for 180 connected_after "$cur" || die "no \"connected to hub\" line after the hub came back"
+	wait_for 180 unit_active || die "$AGENT_UNIT is not active after the hub came back"
+	wait_for 180 connected_now || die "no \"connected to hub\" line after the hub came back"
+	if [ "$EXPECT" != rolled_back ]; then
+		wait_for 120 phase_is 'done' || die "kept path: expected phase done after the hub came back, found [$(state_phase)]"
+		wait_for 10 prev_gone || die "kept path: a .prev file is still there after phase done"
+	fi
 	say "hub-timeout ok: $EXPECT"
 }
 
@@ -460,20 +499,22 @@ success_upgrade() {
 		say "the candidate is already running (kept below the floor); no separate success upgrade"
 		return 0
 	fi
-	cur=$(cursor)
 	by_hand_upgrade --version "$VERSION" --base-url "$BASE"
 	systemctl restart "$AGENT_UNIT"
 	wait_for 120 phase_is 'done' || die "expected phase done, found [$(state_phase)]"
 	check_running "$VERSION"
-	[ ! -e "$AGENT_BIN.prev" ] || die "$AGENT_BIN.prev is still there after a successful upgrade"
-	[ ! -e "$AGENT_DATA/proxy-state.prev.json" ] || die "proxy-state.prev.json is still there after a successful upgrade"
-	wait_for 90 connected_after "$cur" || die "no \"connected to hub\" line after the upgrade"
+	wait_for 10 prev_gone || die "a .prev file or proxy-state.prev.json is still there after a successful upgrade"
+	wait_for 90 unit_active || die "$AGENT_UNIT is not active after the upgrade"
+	wait_for 90 connected_now || die "no \"connected to hub\" line after the upgrade"
+	if [ "$SHAPE" = edge ]; then edge_ports; fi
 	say "successful upgrade ok: done, $VERSION running"
 }
 
 # ---- command line ----
 
 main() {
+	GHT=${GH_TOKEN:-}
+	unset GH_TOKEN
 	[ $# -ge 1 ] || usage_die "a command is needed"
 	mode=$1
 	shift

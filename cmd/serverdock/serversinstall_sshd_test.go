@@ -283,9 +283,15 @@ func (h *sshdHost) runInstall(t *testing.T, user string, installerExit int, extr
 		}
 	}
 	// Neither the token nor the sudo password may reach the command's output.
-	for _, secret := range []string{siToken, h.adminSecret} {
-		if strings.Contains(r.stdout+r.stderr, secret) {
+	// Then both are blanked, so a later Fatalf that prints the output cannot show them.
+	for _, sec := range []struct{ value, label string }{{siToken, "<token>"}, {h.adminSecret, "<password>"}} {
+		if sec.value == "" {
+			continue
+		}
+		if strings.Contains(r.stdout+r.stderr, sec.value) {
 			t.Error("a secret (the token or the sudo password) reached the command's output")
+			r.stdout = strings.ReplaceAll(r.stdout, sec.value, sec.label)
+			r.stderr = strings.ReplaceAll(r.stderr, sec.value, sec.label)
 		}
 	}
 	return r
@@ -339,8 +345,8 @@ func TestServersInstallSSHD(t *testing.T) {
 				h.waitLog(t, "Accepted publickey for admin") // positive control: the key login really happened
 			})
 			t.Run("known_hosts_mode", func(t *testing.T) {
-				if os.Getenv(scriptToolsEnv) == "" {
-					t.Skipf("known_hosts mode changes the real ~/.ssh/known_hosts; it runs only on a throwaway CI runner (%s set)", scriptToolsEnv)
+				if os.Getenv(scriptToolsEnv) != "1" || os.Getenv("GITHUB_ACTIONS") != "true" {
+					t.Skipf("known_hosts mode changes the real ~/.ssh/known_hosts; it runs only on a throwaway CI runner (%s=1 and GITHUB_ACTIONS=true)", scriptToolsEnv)
 				}
 				u, err := user.Current()
 				if err != nil {

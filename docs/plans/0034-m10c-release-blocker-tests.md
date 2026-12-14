@@ -328,3 +328,32 @@ Where the code differs from the plan's wording, or fills a gap:
 | Static checks | `agent-legs_test.sh` also runs `shellcheck -s sh` and `dash -n` on both files when the tools exist (a missing tool fails when `SERVERDOCK_SCRIPT_TOOLS` is set). The Go script tests of `cmd/serverdock` are not touched. |
 | `permissions` | Both `agent` jobs are `permissions: {}`; the test accepts nothing else yet. If checkout fails under it on the first run, change the job to `contents: read` and the test to allow exactly that line in the `agent` jobs. |
 
+
+## Implementation notes: the sshd tests (step 1, 2026-12-14)
+
+File: `cmd/serverdock/serversinstall_sshd_test.go` (runs in `install-scripts`). Where it differs from the plan's wording:
+
+| What | Detail |
+|---|---|
+| Test key | Copied into the container with `docker exec` into the file named by `AuthorizedKeysFile` (`/etc/ssh/authorized_keys_test`), not a bind mount: no host path is shared with the container. |
+| sudo prompt | A sudoers `Defaults passprompt` override makes sudo and sudo-rs print the same prompt, so the test types the password only after that exact text. |
+| Passwords | `chpasswd` sets them at container start. The NOPASSWD users get random passwords too: an account with no password is locked, and sshd refuses even a key for it. |
+| Container names | Random (`sdsshd-<hex>-<n>`), so parallel or repeated runs never collide. |
+| Tools | `ssh-add` is in the required-tool list with `ssh`, `ssh-keyscan`, `ssh-keygen` and `ssh-agent`. |
+
+## Review round 2 (2026-12-14): combined review of steps 1 to 4, all taken
+
+| # | Change |
+|---|---|
+| 1 | The drop-in runs the guard script as `ExecStartPre=+/bin/sh ...` (Ubuntu mounts `/run` noexec) |
+| 2 | The legs assert the guard's reason (`failed to start 3 times`, `"attempts":3`, `did not answer within five minutes`, `kept, because`), and the trial lasts at least 300 s |
+| 3 | A skip only when the candidate is exactly `FIRST_AGENT`; otherwise the leg fails (`may_skip`, selftested) |
+| 4 | "connected" is read from the current unit invocation (`_SYSTEMD_INVOCATION_ID`), after `unit_active`; the journal cursor is gone |
+| 5 | `systemctl reset-failed` before the restarts of the crash and timeout legs |
+| 6 | After `done`, wait for `.prev` and `proxy-state.prev.json` to be gone |
+| 7 | The kept path waits for `done` and the `.prev` check after the hub returns |
+| 8 | Edge shape: `edge_ports` after the crash rollback and after the successful upgrade |
+| 9 | `GH_TOKEN` is unset at the start of `main`; only `gh release list` gets it |
+| 10 | The header says throwaway machines and runners only, and why `DATA/bin/serverdock` runs directly as root |
+| 11 | The `known_hosts` subtest runs only with `SERVERDOCK_SCRIPT_TOOLS=1` and `GITHUB_ACTIONS=true` |
+| 12 | `runInstall` blanks the token and password in the captured output before returning |
