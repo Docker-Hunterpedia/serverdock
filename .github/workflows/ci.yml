@@ -73,6 +73,7 @@ jobs:
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
           .github/scripts/binary-size_test.sh
+          .github/scripts/agent-legs_test.sh
       # internal/deploy alone takes 330 to 600 s under -race on a runner (874 tests, none slow, no hang: plan 0019 added
       # about 40 s), so the 10 min default of go test is too close; the integration steps use 20 min for the same reason.
       - run: go test -race -timeout 20m ./...

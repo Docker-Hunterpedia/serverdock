@@ -390,8 +390,8 @@ Release blockers for M10c: nothing is tagged until each is done and its result i
 | Blocker | State | Owner |
 |---|---|---|
 | `TestGuardRollbackBeforeStartLimit` (privileged systemd container, `SERVERDOCK_CONTAINER_TESTS=1`) | written, **not run** (no Docker or systemd where it was written) | tester |
-| release-check upgrade legs: worker and edge, amd64 and arm64, upgrade from the previous release to this one and the guard rollback | not written; planned in [plan 0034](0034-m10c-release-blocker-tests.md) (APPROVED). Closed only by a green, non-skipped run (URL here): the v0.1.1 release check, upgrading from v0.1.1-rc.1 | CI/release maintainer |
-| the preflight agent legs (CI) | not written; planned in [plan 0034](0034-m10c-release-blocker-tests.md) (APPROVED). Closed only by a green, non-skipped run (URL here): the v0.1.1 draft's preflight, which gates publishing | CI/release maintainer |
+| release-check upgrade legs: worker and edge, amd64 and arm64, upgrade from the previous release to this one and the guard rollback | written (`.github/scripts/agent-legs.sh`, the `agent` job of `release-check.yml`; [plan 0034](0034-m10c-release-blocker-tests.md)), not yet run. Closed only by a green, non-skipped run (URL here): the v0.1.1 release check, upgrading from v0.1.1-rc.1 | CI/release maintainer |
+| the preflight agent legs (CI) | written (the `agent` job of `release-preflight.yml`; [plan 0034](0034-m10c-release-blocker-tests.md)), not yet run. Closed only by a green, non-skipped run (URL here): the v0.1.1 draft's preflight, which gates publishing | CI/release maintainer |
 | the `install.sh --agent` container tests (worker, edge, tampered manifest, Docker only with `--install-docker`) | written, **not run** | tester (Docker needed) |
 | sshd container tests (`serverdock servers install` against a real `sshd`) and the fish/csh login-shell test | not written; planned in [plan 0034](0034-m10c-release-blocker-tests.md) (APPROVED), runs in `install-scripts` on the PR | tester |
 | real-host check of install and upgrade | not done | maintainer |

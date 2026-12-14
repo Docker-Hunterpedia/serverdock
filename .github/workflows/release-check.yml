@@ -1,6 +1,9 @@
 # After publishing (plan 0009 D21 item 5): runs the PUBLISHED install.sh, as a user would, on fresh amd64
 # and arm64 runners, and fails loudly. A red run means a published release does not install: mark it
 # broken (RELEASING.md) and say so in the release notes.
+# The agent job (plan 0034, .github/scripts/agent-legs.sh) also installs the worker and the edge agent from the
+# published release, fresh and upgraded from the previous release with both rollbacks. With no earlier release
+# that has agent files, an upgrade leg says so and passes.
 name: release-check
 on:
   release:
@@ -42,3 +45,43 @@ jobs:
           sudo serverdock version --json | grep -q "\"version\": *\"$version\"" || { echo "the installed version is not $version" >&2; exit 1; }
           sudo serverdock status
           echo "release-check: $version installs and runs on $(uname -m)"
+
+  # The agent legs (plan 0034 D3), from the published release on GitHub. The script is the release commit's
+  # (github.sha); the tag is checked with the same regex. No permission and no secret: the default token is
+  # passed on only because gh refuses to run without one.
+  agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        shape: [worker, edge]
+        leg: [fresh, upgrade]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - name: check the tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "not a release tag: $TAG" >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: agent leg (shape and leg are in the job name)
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          SHAPE: ${{ matrix.shape }}
+          LEG: ${{ matrix.leg }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "not a release tag: $TAG" >&2; exit 1; }
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/install.sh" "https://github.com/$REPO/releases/download/$TAG/install.sh"
+          # sudo clears the environment: the work dir and the summary file are passed as options, and only the token is kept.
+          sudo --preserve-env=GH_TOKEN sh .github/scripts/agent-legs.sh "$LEG" --shape "$SHAPE" --tag "$TAG" \
+            --base "https://github.com/$REPO/releases" --install-sh "$RUNNER_TEMP/install.sh" --work-dir "$RUNNER_TEMP" \
+            --summary "$GITHUB_STEP_SUMMARY" --repo "$REPO"
