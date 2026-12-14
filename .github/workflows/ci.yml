@@ -168,10 +168,11 @@ jobs:
   e2e-ui:
     needs: web
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
+    timeout-minutes: 60 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
     # 2026-12-02 and 2026-12-10). With three shards a shard grew to 22-24 min of tests (about 1250 each after the
-    # phase 1 specs), and a slow install then hit the old 40-min ceiling mid-run (PR #63). Four shards bring it back
-    # to about 17 min; 45 leaves room for that plus a slow install.
+    # phase 1 specs), and a slow install then hit the old 40-min ceiling mid-run (PR #63). With the phase 2 specs a
+    # shard of four is about 27 min again (PR #77: an 18-min install plus 26.7 min of tests, every one passed, was
+    # cut off at 45), so 60 leaves room for that plus a slow install.
     strategy:
       fail-fast: false
       matrix:
