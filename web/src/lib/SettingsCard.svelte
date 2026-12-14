@@ -19,6 +19,7 @@
 			{:else if icon === 'pkg'}<path d="M4 7h16v13H4zM4 7l2-3h12l2 3M9.5 11h5" />
 			{:else if icon === 'wrench'}<path d="M14.5 5.5a4 4 0 0 0-5.3 5.3L4 16v4h4l5.2-5.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.4-.4-2.4z" />
 			{:else if icon === 'archive'}<rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+			{:else if icon === 'servers'}<rect x="3" y="3" width="18" height="7" rx="1.5" /><rect x="3" y="14" width="18" height="7" rx="1.5" /><path d="M7 6.5h.01M7 17.5h.01M12 10v4" />
 			{:else if icon === 'refresh'}<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5" />
 			{:else}<rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5 13 7.5 5h9L19 13M16.5 16.5h.01" />{/if}
 		</svg>

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -26,8 +27,21 @@ func testSpecs(name string) (agent.OpSpec, bool) {
 func TestLocalOnlyOpRefusedOnRemoteAllowedOnLocal(t *testing.T) {
 	e := newEnv(t, withSpecFor(testSpecs))
 
-	startAgent(t, e.wsURL(), "remote1", newFakeLogs(), nil)
+	e.startAgent(t, "remote1", newFakeLogs(), nil)
 	remote := waitSession(t, e.hub, "remote1", 0)
+	// The hub's own hello stream opens right after the session is visible: let it finish first, so
+	// the count below is about the refused op only.
+	select {
+	case <-remote.helloDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("hello did not finish")
+	}
+	for deadline := time.Now().Add(5 * time.Second); remote.ys.NumStreams() != 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := remote.ys.NumStreams(); n != 0 {
+		t.Fatalf("streams still open after hello: %d", n)
+	}
 
 	if st, err := remote.open("test-write-op"); !errors.Is(err, ErrLocalOnly) || st != nil {
 		t.Fatalf("remote local-only op: stream=%v err=%v", st, err)
@@ -53,7 +67,7 @@ func TestLocalOnlyOpRefusedOnRemoteAllowedOnLocal(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, "", quiet, withSpecFor(testSpecs))
+	h := New(ctx, quiet, withSpecFor(testSpecs))
 	a, b := net.Pipe()
 	go func() { _ = h.Attach(ctx, LocalID, a, 0) }()
 	go func() { _ = agent.Serve(ctx, b, agent.Config{Logs: newFakeLogs()}, 0, quiet) }()

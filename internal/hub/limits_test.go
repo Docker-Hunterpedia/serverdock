@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -17,25 +18,33 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
 // upgrade sends a well-formed WebSocket upgrade request and returns the raw
 // response (it does not follow up, so a 101 leaves the server holding a
-// handshaken connection until the response body is closed).
-func upgrade(t *testing.T, e *env, id, tok string, hdr map[string]string) *http.Response {
+// handshaken connection until the response body is closed). cert is the client
+// certificate to present, or nil for none.
+func upgrade(t *testing.T, e *enrollEnv, cert *tls.Certificate, hdr map[string]string) *http.Response {
 	t.Helper()
-	req, _ := http.NewRequest("GET", e.srv.URL+"/agent/connect?id="+id, nil)
+	req, _ := http.NewRequest("GET", e.base+"/agent/connect", nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Sec-WebSocket-Version", "13")
 	req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef")))
-	if tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultTransport.RoundTrip(req)
+	tc, err := pki.ClientTLSConfig("127.0.0.1", e.fp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert != nil {
+		tc.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil }
+	}
+	tr := &http.Transport{TLSClientConfig: tc, DisableKeepAlives: true}
+	t.Cleanup(tr.CloseIdleConnections)
+	resp, err := tr.RoundTrip(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +54,12 @@ func upgrade(t *testing.T, e *env, id, tok string, hdr map[string]string) *http.
 func TestSeventeenthSessionIsRefusedBeforeUpgrade(t *testing.T) {
 	e := newEnv(t)
 	for i := 0; i < DefaultMaxSessions; i++ {
-		startAgent(t, e.wsURL(), fmt.Sprintf("a%d", i), newFakeLogs(), nil)
+		e.startAgent(t, fmt.Sprintf("a%d", i), newFakeLogs(), nil)
 	}
 	for i := 0; i < DefaultMaxSessions; i++ {
 		waitSession(t, e.hub, fmt.Sprintf("a%d", i), 0)
 	}
-	resp := upgrade(t, e, "a-extra", token, nil)
+	resp := upgrade(t, e, e.cert(t, "a-extra"), nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("17th session: %d, want 503", resp.StatusCode)
@@ -75,7 +84,7 @@ func TestSeventeenthSessionIsRefusedBeforeUpgrade(t *testing.T) {
 func TestSessionSlotsAreReleased(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, token, quiet, WithMaxSessions(2))
+	h := New(ctx, quiet, WithMaxSessions(2))
 	if !h.reserve("a") || !h.reserve("b") || h.reserve("c") {
 		t.Fatal("cap of 2 not enforced")
 	}
@@ -95,27 +104,27 @@ func TestSessionSlotsAreReleased(t *testing.T) {
 	}
 }
 
-func TestAuthFailureLimiterRunsBeforeTheTokenCompare(t *testing.T) {
+func TestAuthFailureLimiterRunsBeforeTheCredentialCheck(t *testing.T) {
 	e := newEnv(t)
-	var compares atomic.Int32
-	orig := e.hub.compare
-	e.hub.compare = func(tok string) bool { compares.Add(1); return orig(tok) }
+	good := e.cert(t, "a")
+	var regReads atomic.Int32
+	e.flaky.reads = &regReads
 	spoof := map[string]string{"X-Forwarded-For": "198.51.100.77"} // must not matter on this listener
 
 	for i := 0; i < AuthFailureBurst; i++ {
-		resp := upgrade(t, e, "a", "wrong-token", spoof)
+		resp := upgrade(t, e, nil, spoof) // no certificate
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("bad token %d: %d, want 401", i+1, resp.StatusCode)
+			t.Fatalf("failure %d: %d, want 401", i+1, resp.StatusCode)
 		}
 	}
-	if n := compares.Load(); n != AuthFailureBurst {
-		t.Fatalf("compares = %d, want %d", n, AuthFailureBurst)
+	if n := regReads.Load(); n != 0 {
+		t.Fatalf("registry reads = %d, want 0: a missing certificate needs no registry", n)
 	}
-	// The 11th bad token is rate limited, and so is a CORRECT token from the same
-	// IP: neither reaches the compare.
-	for _, tok := range []string{"wrong-token", token} {
-		resp := upgrade(t, e, "a", tok, spoof)
+	// The next request is rate limited, and so is one with a CORRECT certificate from the
+	// same IP: neither reaches the registry.
+	for _, cert := range []*tls.Certificate{nil, good} {
+		resp := upgrade(t, e, cert, spoof)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusTooManyRequests {
 			t.Fatalf("limited IP got %d, want 429", resp.StatusCode)
@@ -124,8 +133,8 @@ func TestAuthFailureLimiterRunsBeforeTheTokenCompare(t *testing.T) {
 			t.Errorf("Retry-After = %q", ra)
 		}
 	}
-	if n := compares.Load(); n != AuthFailureBurst {
-		t.Errorf("the token was compared for a rate-limited IP (compares = %d)", n)
+	if n := regReads.Load(); n != 0 {
+		t.Errorf("the registry was read for a rate-limited IP (reads = %d)", n)
 	}
 	if _, ok := e.hub.Get("a"); ok {
 		t.Error("a limited IP got a session")
@@ -138,7 +147,7 @@ func TestAuthFailureLimiterRunsBeforeTheTokenCompare(t *testing.T) {
 func TestSuccessfulAuthDoesNotConsumeFailureBudget(t *testing.T) {
 	e := newEnv(t)
 	for i := 0; i < 3*AuthFailureBurst; i++ {
-		startAgent(t, e.wsURL(), "same", newFakeLogs(), nil)()
+		e.startAgent(t, "same", newFakeLogs(), nil)()
 	}
 	if b, _ := e.hub.fails.Blocked("127.0.0.1"); b {
 		t.Error("good logins exhausted the failure budget")
@@ -151,7 +160,7 @@ func pipeSession(t *testing.T, id string) (*Session, *yamux.Session) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	h := New(ctx, "", quiet)
+	h := New(ctx, quiet)
 	a, b := net.Pipe()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = h.Attach(ctx, id, a, 0) }()
@@ -200,7 +209,7 @@ func (holdLogs) Logs(ctx context.Context, c string, _ int, w io.Writer) error {
 func TestThirtyThirdStreamErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, "", quiet)
+	h := New(ctx, quiet)
 	a, b := net.Pipe()
 	go func() { _ = h.Attach(ctx, LocalID, a, 0) }()
 	go func() { _ = agent.Serve(ctx, b, agent.Config{Logs: holdLogs{}}, 0, quiet) }()
@@ -235,7 +244,7 @@ func TestThirtyThirdStreamErrors(t *testing.T) {
 // A remote session is capped at 8 streams (the local session keeps 32).
 func TestNinthRemoteStreamErrors(t *testing.T) {
 	e := newEnv(t)
-	startAgent(t, e.wsURL(), "r1", holdLogs{}, nil)
+	e.startAgent(t, "r1", holdLogs{}, nil)
 	s := waitSession(t, e.hub, "r1", 0)
 	ctx := context.Background()
 	var open []io.ReadCloser
@@ -264,7 +273,7 @@ func TestNinthRemoteStreamErrors(t *testing.T) {
 // (run with -race): the stream is closed and its slot freed.
 func TestLogsWithCancelledContext(t *testing.T) {
 	e := newEnv(t)
-	startAgent(t, e.wsURL(), "c1", holdLogs{}, nil)
+	e.startAgent(t, "c1", holdLogs{}, nil)
 	s := waitSession(t, e.hub, "c1", 0)
 	for i := 0; i < 50; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -290,7 +299,7 @@ func TestLogsWithCancelledContext(t *testing.T) {
 func TestPingFloodEndsTheSessionAndGoroutinesStayBounded(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, "", quiet)
+	h := New(ctx, quiet)
 	hubEnd, agentEnd := net.Pipe()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = h.Attach(ctx, "flooder", hubEnd, agent.DefaultKeepAlive) }()

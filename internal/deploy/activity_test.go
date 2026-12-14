@@ -41,13 +41,10 @@ type actRig struct {
 
 func newActRig(t *testing.T) *actRig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := openStore(t)
 	g := &actRig{t: t, st: st, clk: &actClock{t: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)}}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var err error
 	g.log, err = audit.New(st, quiet, audit.WithClock(g.clk.Now))
 	if err != nil {
 		t.Fatal(err)

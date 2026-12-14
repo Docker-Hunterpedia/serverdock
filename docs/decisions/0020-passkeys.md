@@ -26,3 +26,5 @@
 - Our own parser is code we must keep correct. The surface is small: fixed offsets, a length-prefixed credential id, an SPKI parse by the standard library.
 - No attestation means any authenticator is accepted. That fits a self-hosted single-admin tool.
 - Step-up (fresh two-factor) still uses TOTP. Doing it with a passkey is a later change on the same verifier.
+
+**Note (2026-12-13).** Some password managers (Bitwarden's browser extension among them) return a registration without `getPublicKey()` / `getAuthenticatorData()`. For those, the browser sends the raw `attestationObject` and the server reads it with a small bounded CBOR reader (`internal/auth/attestation.go`: definite lengths only, depth and size caps, only the `authData` field is used, `fmt` is still not checked). The public key is taken from the COSE key in the authenticator data (ES256, EdDSA, RS256) and turned into SPKI. The original path is unchanged and preferred when the getters exist.

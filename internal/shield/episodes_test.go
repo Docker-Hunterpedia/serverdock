@@ -144,6 +144,7 @@ type emptyFS struct{}
 
 func (emptyFS) ReadFile(string, int) ([]byte, error)         { return nil, fs.ErrNotExist }
 func (emptyFS) ReadFileNoFollow(string, int) ([]byte, error) { return nil, fs.ErrNotExist }
+func (emptyFS) ReadTailNoFollow(string, int) ([]byte, error) { return nil, fs.ErrNotExist }
 func (emptyFS) HashFile(string, int64) (string, error)       { return "", fs.ErrNotExist }
 func (emptyFS) Lstat(string) (checks.FileInfo, error)        { return checks.FileInfo{}, fs.ErrNotExist }
 func (emptyFS) ReadDir(string) ([]string, error)             { return nil, fs.ErrNotExist }

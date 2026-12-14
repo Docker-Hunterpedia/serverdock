@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +50,7 @@ type RunnerConfig struct {
 	// Tunables (zero means the default; tests shorten them).
 	Now                  func() time.Time
 	HealthInterval       time.Duration // 1 s between health checks
+	OOMEventWait         time.Duration // how long a restart waits for its oom event: 3 s
 	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
 	PreSwitchBound       time.Duration // pull + check + start: 10 min
 	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
@@ -124,6 +126,10 @@ type RunnerConfig struct {
 	// update is reported to, and a hook that queues the next one when an update ends.
 	AutoUpdate      *autoupdate.Hub
 	AfterAutoUpdate func(ctx context.Context)
+	// Servers gives a job on an enrolled server its bundle (plan 0031 D6 item 2): its ops
+	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
+	// runs on this server.
+	Servers JobServers
 }
 
 // HostFactsSource is the Docker host's facts: *Engine.
@@ -150,13 +156,23 @@ type Runner struct {
 	// drain and stop_old, so a test can record the exact order against the ops.
 	trace func(event string)
 
-	progMu   sync.Mutex
+	// bundled is true for the per-job copy of a Runner made for an enrolled server; pickErr is
+	// why that server could not be used (the job then ends failed before it touches anything).
+	bundled bool
+	pickErr error
+	server  Server
+	lease   *Lease // the bundle's lease: route applies made under the job's context use it
+
+	progMu   *sync.Mutex                     // a pointer: the per-job copy shares it with the original
 	progress map[int64]agentops.PullProgress // latest pull progress of each running deploy; bounded (maxProgress), removed when the deploy ends
 }
 
 // maxProgress bounds the progress map: at most two jobs run at once, so it is
 // never close; a deploy that would be the 17th is simply not tracked.
 const maxProgress = 16
+
+// errNoCredentialGate fails a remote job closed (code policy, not server_offline: the server is fine).
+var errNoCredentialGate = errors.New("the registry credential gate for this server is not available, so nothing was pulled")
 
 func (r *Runner) setProgress(deploy int64, p agentops.PullProgress) {
 	r.progMu.Lock()
@@ -178,6 +194,87 @@ func (r *Runner) dropProgress(deploy int64) {
 	r.progMu.Lock()
 	delete(r.progress, deploy)
 	r.progMu.Unlock()
+}
+
+// pick returns the Runner a job on srv runs with: r itself for this server, else a copy whose
+// config is that server's bundle. The copy is taken BEFORE any lock (the resolver's wait comes
+// first in the lock order). release ends the lease. A server that cannot be used gives a copy
+// with pickErr set: the deploy ends failed with the reason before any op.
+func (r *Runner) pick(ctx context.Context, srv Server) (rr *Runner, release func()) {
+	if srv.Local || r.bundled || r.cfg.Servers == nil {
+		return r, func() {}
+	}
+	cp := *r
+	cp.bundled, cp.server = true, srv
+	b, err := r.cfg.Servers.ForJob(ctx, srv.Name)
+	if err != nil {
+		cp.pickErr = err
+		return &cp, func() {}
+	}
+	cp.lease = b.Lease
+	c := &cp.cfg
+	c.Ops, c.Alloc, c.Tracker, c.Routes, c.Net, c.AppNet = b.Ops, b.Alloc, b.Tracker, b.Routes, b.Net, b.AppNet
+	c.Instance, c.Projects, c.Host, c.OOM = b.Instance, b.Projects, b.Host, nil
+	// The credential gate is the server's own (per-server allow list). The local resolver is never
+	// kept for a remote job: a bundle without a gate while this runner has one fails closed.
+	if b.Registries == nil && r.cfg.Registries != nil {
+		b.Release()
+		cp.lease, cp.pickErr = nil, errNoCredentialGate
+		return &cp, func() {}
+	}
+	c.Registries = b.Registries
+	c.KeepLog, c.KeepLogNote = b.KeepLog, b.KeepNote
+	return &cp, b.Release
+}
+
+// leaseCtx makes ops calls of the job's route applier use the job's own lease.
+func (r *Runner) leaseCtx(ctx context.Context) context.Context {
+	if r.lease != nil {
+		return WithLease(ctx, r.lease)
+	}
+	return ctx
+}
+
+// serverOfJobDeploy is the server of the deploy a job runs (copied onto the deploy at queue time).
+// A job with no deploy row runs on this server; any other read error is returned, so the job
+// fails instead of running on the wrong server (R-3).
+func (r *Runner) serverOfJobDeploy(ctx context.Context, job int64) (Server, int64, error) {
+	var n sql.NullString
+	var service int64
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT server_name, service_id FROM deploys WHERE job_id = ?`, job).Scan(&n, &service)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return LocalServer(), 0, nil
+	case err != nil:
+		return Server{}, 0, err
+	}
+	return OfProject(n.String, n.Valid), service, nil
+}
+
+// serverOfService is the server a service's project runs on (the project's never changes). A
+// service with no row is this server's; any other read error is returned (R-3).
+func (r *Runner) serverOfService(ctx context.Context, service int64) (Server, error) {
+	var n sql.NullString
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&n)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return LocalServer(), nil
+	case err != nil:
+		return Server{}, err
+	}
+	return OfProject(n.String, n.Valid), nil
+}
+
+// ServiceServer is the server of a service (this server when it has no row).
+func (r *Runner) ServiceServer(ctx context.Context, service int64) (Server, error) {
+	return r.serverOfService(ctx, service)
+}
+
+// afterJob is the per-service resync that ends a job on an enrolled server.
+func (r *Runner) afterJob(ctx context.Context, service int64) {
+	if r.bundled && !r.server.Local && r.cfg.Servers != nil {
+		r.cfg.Servers.AfterJob(ctx, r.server.Name, service)
+	}
 }
 
 // Progress is the latest pull progress of a running deploy (for deploys.get, step
@@ -208,6 +305,9 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	if cfg.HealthInterval == 0 {
 		cfg.HealthInterval = time.Second
 	}
+	if cfg.OOMEventWait == 0 {
+		cfg.OOMEventWait = 3 * time.Second
+	}
 	if cfg.PreSwitchBound == 0 {
 		cfg.PreSwitchBound = 10 * time.Minute
 	}
@@ -226,7 +326,7 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	if cfg.DrainUnit == 0 {
 		cfg.DrainUnit = time.Second
 	}
-	r := &Runner{cfg: cfg, progress: map[int64]agentops.PullProgress{}}
+	r := &Runner{cfg: cfg, progMu: &sync.Mutex{}, progress: map[int64]agentops.PullProgress{}}
 	r.exec = r.runDeploy
 	return r
 }

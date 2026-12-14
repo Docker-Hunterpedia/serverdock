@@ -76,6 +76,9 @@ type Housekeeping struct {
 	// Daily, if set, is called by each daily run before the cleanup and the update check
 	// (the certificate check and the alert pruning, wired by the server).
 	Daily func(ctx context.Context)
+	// ServerCerts, if set, is the servers' certificate part of the daily run (plan 0033): it clears
+	// unused renewals, warns, and renews what is due, and returns one sentence for the summary.
+	ServerCerts func(ctx context.Context) string
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
 	// Tags lists a repository's tags for the services with an auto-update policy
@@ -204,7 +207,13 @@ func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 	if h.Daily != nil {
 		h.Daily(ctx)
 	}
-	return "Certificate expiry checked; old alerts pruned.", nil
+	summary := "Certificate expiry checked; old alerts pruned."
+	if h.ServerCerts != nil {
+		if more := h.ServerCerts(ctx); more != "" {
+			summary += " " + strings.ToUpper(more[:1]) + more[1:] + "."
+		}
+	}
+	return summary, nil
 }
 
 // CleanupTask runs cleanup.run as the system when automatic cleanup is on; off, it is

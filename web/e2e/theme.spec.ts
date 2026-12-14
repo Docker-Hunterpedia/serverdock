@@ -29,7 +29,7 @@ test.describe('theme switch', () => {
 		await expect(group(page).getByRole('radio', { name: 'System' })).toBeChecked();
 		expect(await token(page, '--bg')).toBe(DARK_BG);
 
-		await group(page).getByText('Light', { exact: true }).click();
+		await group(page).locator('label').filter({ has: page.getByRole('radio', { name: 'Light', exact: true }) }).click();
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 		expect(await token(page, '--bg')).toBe(LIGHT_BG);
 		expect(await page.evaluate(() => localStorage.getItem('sd-theme'))).toBe('light');
@@ -42,16 +42,17 @@ test.describe('theme switch', () => {
 		await expectNoAxeViolations(page, 'Overview, Light on a dark system');
 
 		await page.emulateMedia({ colorScheme: 'light' });
-		await group(page).getByText('Dark', { exact: true }).click();
+		await group(page).locator('label').filter({ has: page.getByRole('radio', { name: 'Dark', exact: true }) }).click();
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 		expect(await token(page, '--bg')).toBe(DARK_BG);
 		await page.reload();
 		expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual(['dark']);
 		expect(await token(page, '--bg')).toBe(DARK_BG);
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // the page has rendered after the reload
 		await expectNoAxeViolations(page, 'Overview, Dark on a light system');
 
 		await openMenuIfPhone(page);
-		await group(page).getByText('System', { exact: true }).click();
+		await group(page).locator('label').filter({ has: page.getByRole('radio', { name: 'System', exact: true }) }).click();
 		await expect(page.locator('html')).not.toHaveAttribute('data-theme', /.+/);
 		expect(await page.evaluate(() => localStorage.getItem('sd-theme'))).toBeNull();
 		expect(await token(page, '--bg')).toBe(LIGHT_BG);
@@ -74,7 +75,7 @@ test.describe('theme switch', () => {
 		await page.emulateMedia({ colorScheme: 'light' });
 		await page.goto('/');
 		await openMenuIfPhone(page);
-		await group(page).getByText('Dark', { exact: true }).click();
+		await group(page).locator('label').filter({ has: page.getByRole('radio', { name: 'Dark', exact: true }) }).click();
 		expect(await token(page, '--bg')).toBe(DARK_BG);
 		expect(errors).toEqual([]);
 	});

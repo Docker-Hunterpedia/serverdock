@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
-const goodToken = "Zq7-Xw2_Lm9KpR4tVb8NcY1HdJ5sFg3AeUo6iTxWz0QyB"
+// goodToken has the shape of an enrollment token (sde_ and 43 base64url characters).
+const goodToken = "sde_Zq7-Xw2_Lm9KpR4tVb8NcY1HdJ5sFg3AeUo6iTxWz0Q"
 
 func execDB(t *testing.T, data, q string) {
 	t.Helper()
@@ -99,13 +101,6 @@ CREATE TABLE step2_c (pid INTEGER NOT NULL REFERENCES step2_p(id)) STRICT; INSER
 		{"invalid configuration (agent listener without names)", func(t *testing.T) error {
 			return run(t, serverConfig{Data: newData(t), AgentListen: "127.0.0.1:0"})
 		}},
-		{"bad token in the data directory", func(t *testing.T) error {
-			d := newData(t)
-			if err := os.WriteFile(filepath.Join(d, "agent.token"), []byte("short\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return run(t, serverConfig{Data: d, AgentListen: "127.0.0.1:0", AgentSANs: []string{"localhost"}})
-		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -119,11 +114,10 @@ CREATE TABLE step2_c (pid INTEGER NOT NULL REFERENCES step2_p(id)) STRICT; INSER
 		})
 	}
 
-	// And the two that happen before runServer: a bad flag and a bad token file.
+	// And the ones that happen before runServer: a bad flag and a stray argument.
 	for name, args := range map[string][]string{
 		"bad flag":            {"--no-such-flag"},
 		"stray argument":      {"extra"},
-		"bad token file":      {"--agent-token-file", filepath.Join(t.TempDir(), "missing")},
 		"bad app subnet flag": {"--app-subnet", "not-a-subnet"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -189,7 +183,8 @@ CREATE TABLE step2_c (pid INTEGER NOT NULL REFERENCES step2_p(id)) STRICT; INSER
 	})
 }
 
-func TestAgentTokenFileRefusals(t *testing.T) {
+// The enrollment token file is read with the rules the agent token file had (plan 0009 D20).
+func TestEnrollTokenFileRefusals(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string, mode os.FileMode) string {
 		p := filepath.Join(dir, name)
@@ -224,13 +219,12 @@ func TestAgentTokenFileRefusals(t *testing.T) {
 		{"directory", dir, euid, "not a regular file"},
 		{"fifo", fifo, euid, "not a regular file"},
 		{"too large", write("big", strings.Repeat("a", 2000), 0o600), euid, "larger than"},
-		{"too short", write("short", "abc\n", 0o600), euid, "too short"},
-		{"bad characters", write("chars", strings.Repeat("ab+/", 20), 0o600), euid, "base64url"},
-		{"repetitive", write("rep", strings.Repeat("a", 60), 0o600), euid, "repetitive"},
+		{"too short", write("short", "abc\n", 0o600), euid, "not an enrollment token"},
+		{"bad characters", write("chars", "sde_"+strings.Repeat("ab+/", 20), 0o600), euid, "not an enrollment token"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			tok, err := readAgentTokenFile(c.path, c.euid)
+			tok, err := agentcmd.ReadTokenFile("--enroll-token-file", c.path, c.euid, agentcmd.ValidEnrollToken)
 			if err == nil || tok != "" {
 				t.Fatalf("accepted: %q %v", tok, err)
 			}
@@ -243,42 +237,8 @@ func TestAgentTokenFileRefusals(t *testing.T) {
 		})
 	}
 	// The good one, with a trailing newline.
-	if tok, err := readAgentTokenFile(write("ok", goodToken+"\n", 0o600), euid); err != nil || tok != goodToken {
+	if tok, err := agentcmd.ReadTokenFile("--enroll-token-file", write("ok", goodToken+"\n", 0o600), euid, agentcmd.ValidEnrollToken); err != nil || tok != goodToken {
 		t.Fatalf("good file: %q %v", tok, err)
-	}
-	// File and environment together are refused; the environment alone works with a warning.
-	var warned []string
-	warn := func(m string) { warned = append(warned, m) }
-	if _, err := resolveAgentToken(filepath.Join(dir, "ok"), goodToken, euid, warn); err == nil {
-		t.Error("file and SD_AGENT_TOKEN together must be refused")
-	}
-	if tok, err := resolveAgentToken("", goodToken, euid, warn); err != nil || tok != goodToken || len(warned) != 1 || strings.Contains(warned[0], goodToken) {
-		t.Errorf("environment token: %q %v %q", tok, err, warned)
-	}
-	if tok, err := resolveAgentToken("", "", euid, warn); err != nil || tok != "" {
-		t.Errorf("no token: %q %v", tok, err)
-	}
-	// Through serverMain: a refusal exits 78 and the output never holds the token.
-	var errb bytes.Buffer
-	if code := serverMain([]string{"--agent-token-file", write("g2", goodToken, 0o644)}, &errb); code != 78 || strings.Contains(errb.String(), goodToken) {
-		t.Errorf("exit %d; token in output: %v", code, strings.Contains(errb.String(), goodToken))
-	}
-}
-
-// The agent takes the same flag (plan 0009 D20).
-func TestAgentAcceptsTokenFile(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "tok")
-	if err := os.WriteFile(p, []byte(goodToken+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var errb bytes.Buffer
-	cfg, err := parseAgentFlags([]string{"--server", "ws://127.0.0.1:1/agent/connect", "--id", "a1", "--agent-token-file", p}, &errb)
-	if err != nil || cfg.TokenFile != p {
-		t.Fatalf("%+v %v", cfg, err)
-	}
-	// A bad file is refused with 78, before anything is dialled.
-	if code := agentMain([]string{"--server", "ws://127.0.0.1:1/agent/connect", "--id", "a1", "--agent-token-file", filepath.Join(t.TempDir(), "none")}, &errb); code != 78 {
-		t.Fatalf("exit %d\n%s", code, errb.String())
 	}
 }
 

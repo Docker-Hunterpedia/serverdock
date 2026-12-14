@@ -11,9 +11,9 @@
 #   2  GATE  server --proxy=true (control plane + in-process local agent + Caddy), single node: ceiling 200 MB, tripwire 80 MB (ADR 0011).
 #      From M2 step 3 the burst goes over HTTPS on :443 (curl -k, self-signed panel leaf), so its
 #      TLS handshakes are part of the measurement: not like-for-like with earlier S2 numbers.
-#   3  (report only until the Phase 2 slim agent) remote `agent` connected to a scenario-2 server
-#      through its proxy (measured: the agent)
-#   4  GATE  remote `agent` plus its own embedded Caddy (--proxy-listen), remote node: ceiling 100 MB, tripwire 50 MB (ADR 0011)
+#   3  GATE  the slim worker agent (serverdock-agent run, no Caddy; plan 0032), enrolled and connected to a
+#      scenario-2 server (measured: the agent): target 20 MB, hard fail 25 MB, idle CPU < 0.3 %
+#   4  GATE  enrolled remote `agent --proxy` (its own embedded Caddy in edge mode), remote node: ceiling 100 MB, tripwire 50 MB (ADR 0011)
 #   Gates: docs/decisions/0008-footprint-gates.md
 #   5  GATE (tripwire)  "S2 with one exposed service" (plan 0004 step 15): the live-watcher S2 server plus ONE app
 #      container of the test image behind a public port (created and deployed through the API, serving 2xx before
@@ -191,8 +191,8 @@ BUSYBOX=busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb3
 # Helper for the debug socket: curl, run as the server's uid on the shared volume.
 CURL=curlimages/curl:8.15.0@sha256:4026b29997dc7c823b51c164b71e2b51e0fd95cce4601f78202c513d97da2922
 DBG_VOL=sdbench-debug
-# A generated token: 32 random bytes as 43 base64url characters (the server refuses shorter).
-TOKEN=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
+SRV_VOL=sdbench-srv-data
+AGENT_VOL=sdbench-agent-data
 
 # GET a path on the server's debug unix socket. The socket is 0600 inside a 0700
 # directory owned by uid 65532, so a helper container runs as the same uid on the
@@ -210,8 +210,12 @@ dbg_get() { # path [curl args...]
 start_server_stack() { # -> sets SRV_HTTP (host:port of the server's HTTPS panel) and FP (hub CA fingerprint)
   docker network create "$NET" >/dev/null 2>&1 || true
   docker volume create --label sdbench=1 "$DBG_VOL" >/dev/null
+  # The hub's data and the agent's data are named volumes so the enrollment sequence (plan 0031 step 2)
+  # can run `servers add` against the stopped hub and `agent enroll` before the agent starts.
+  docker volume create --label sdbench=1 "$SRV_VOL" >/dev/null
+  docker volume create --label sdbench=1 "$AGENT_VOL" >/dev/null
   docker run -d --label sdbench=1 --name sdbench-srv --network "$NET" --memory 1g --cpus 1 \
-    -e SD_AGENT_TOKEN="$TOKEN" -v "$DBG_VOL":/debug -p 127.0.0.1::443 "$IMAGE" \
+    -v "$DBG_VOL":/debug -v "$SRV_VOL":/data -p 127.0.0.1::443 "$IMAGE" \
     server --data /data --proxy=true --listen :80 \
     --debug-socket /debug/sd.sock --agent-listen :7443 --agent-san sdbench-srv >/dev/null
   SRV_HTTP=$(docker port sdbench-srv 443/tcp | head -n1) # the panel's HTTPS port; :80 only redirects
@@ -219,9 +223,37 @@ start_server_stack() { # -> sets SRV_HTTP (host:port of the server's HTTPS panel
   # The CA fingerprint is public; read it from the server's data dir.
   docker cp sdbench-srv:/data/pki/ca.fingerprint "$WORK/ca.fp" >/dev/null
   FP=$(tr -d '\n' <"$WORK/ca.fp")
-  # A container to read logs from.
-  docker run -d --label sdbench=1 --name sdbench-logger --network "$NET" "$BUSYBOX" \
+  enroll_bench_agent
+}
+
+# A container to read logs from, started once the agent runs: an agent streams the logs of its own
+# containers only (those labelled serverdock.instance=<its instance id>, plan 0031 D3), and the id
+# is made at the agent's first start, in /data/instance on its volume.
+start_logger() {
+  inst=$(docker run --rm --label sdbench=1 -v "$AGENT_VOL":/data:ro "$BUSYBOX" cat /data/instance) || { log "no agent instance id"; return 1; }
+  docker run -d --label sdbench=1 --label "serverdock.instance=$inst" --name sdbench-logger --network "$NET" "$BUSYBOX" \
     sh -c 'while true; do echo bench-log-line; sleep 1; done' >/dev/null
+}
+
+# The enrollment sequence: the hub has started once (so its CA exists); stop it, issue a token with
+# `servers add` (the store is locked while the hub runs), start it again, and enroll the agent's data
+# volume with that token. The agent is then started with the identity and no shared token. A restarted
+# container gets a new random published port, so SRV_HTTP is read again.
+enroll_bench_agent() {
+  # Scenario 3 enrolls with the slim agent itself (its own `enroll`), the others with the full binary.
+  enroll_ep=""; enroll_cmd="agent enroll"
+  if [ "${id:-}" = 3 ]; then enroll_ep="--entrypoint /serverdock-agent"; enroll_cmd="enroll"; fi
+  docker stop sdbench-srv >/dev/null
+  out=$(docker run --rm --label sdbench=1 -v "$SRV_VOL":/data "$IMAGE" \
+    servers add bench --server wss://sdbench-srv:7443/agent/connect --data /data) || { log "servers add failed"; return 1; }
+  ENROLL_TOKEN=$(printf '%s\n' "$out" | grep -m1 '^sde_[A-Za-z0-9_-]*$') || { log "no enrollment token in the servers add output"; return 1; }
+  docker start sdbench-srv >/dev/null
+  SRV_HTTP=$(docker port sdbench-srv 443/tcp | head -n1)
+  wait_ready "https://$SRV_HTTP/healthz"
+  # shellcheck disable=SC2086 # enroll_ep is deliberately split into words
+  docker run --rm --label sdbench=1 --network "$NET" -v "$AGENT_VOL":/data -e SD_ENROLL_TOKEN="$ENROLL_TOKEN" $enroll_ep "$IMAGE" \
+    $enroll_cmd --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data >/dev/null || { log "agent enroll failed"; return 1; }
+  ENROLL_TOKEN=""
 }
 
 wait_agent() { # waits until the server lists the bench agent
@@ -250,6 +282,15 @@ wait_ready() { # url
   i=0
   while [ "$i" -lt 60 ]; do
     curl -fsSk -o /dev/null "$1" 2>/dev/null && return 0
+    i=$((i + 1)); sleep 0.5
+  done
+  log "service never became ready: $1"; return 1
+}
+
+wait_http_answer() { # url: any HTTP status counts as ready
+  i=0
+  while [ "$i" -lt 60 ]; do
+    [ "$(curl -sS -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" != 000 ] && return 0
     i=$((i + 1)); sleep 0.5
   done
   log "service never became ready: $1"; return 1
@@ -361,17 +402,21 @@ for id in $SCENARIOS; do
       3|4)
         start_server_stack
         extra=""; base="https://$SRV_HTTP"
-        if [ "$id" = 4 ]; then extra="--proxy-listen :8080 --proxy-upstream sdbench-srv:80"; fi
+        # S4 is the full binary's edge agent; S3 is the slim worker agent (plan 0032 D1, D2).
+        agent_ep=""; agent_cmd="agent"
+        if [ "$id" = 3 ]; then agent_ep="--entrypoint /serverdock-agent"; agent_cmd="run"; fi
+        if [ "$id" = 4 ]; then extra="--proxy --http-listen :8080 --https-listen :8443"; fi
         # shellcheck disable=SC2086
         docker run -d --label sdbench=1 --name "$TARGET" --network "$NET" --memory 1g --cpus 1 \
           --group-add "$(socket_gid)" -v /var/run/docker.sock:/var/run/docker.sock \
-          -e SD_AGENT_TOKEN="$TOKEN" $( [ "$id" = 4 ] && echo "-p 127.0.0.1::8080" ) "$IMAGE" \
-          agent --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --id bench --data /data $extra >/dev/null
+          -v "$AGENT_VOL":/data $( [ "$id" = 4 ] && echo "-p 127.0.0.1::8080" ) $agent_ep "$IMAGE" \
+          $agent_cmd --server wss://sdbench-srv:7443/agent/connect --ca-fingerprint "$FP" --data /data $extra >/dev/null
         if [ "$id" = 4 ]; then
+          # The edge answers every name it does not serve with 421, so readiness is "any HTTP answer".
           base="http://$(docker port "$TARGET" 8080/tcp | head -n1)"
-          wait_ready "$base/healthz"
+          wait_http_answer "$base/"
         fi
-        wait_agent ;;
+        wait_agent && start_logger ;;
       5|6|7|8|9)
         case "$id" in 5) napps=1 ;; 6) napps=10 ;; 9) napps=0 ;; *) napps=2 ;; esac
         log "scenario $id: S2 live watcher with $napps exposed service(s)"
@@ -405,9 +450,9 @@ for id in $SCENARIOS; do
       clean_host_docker
       r=$((r + 1)); continue
     fi
-    # S4's burst goes through the agent's own Caddy to the server's :80, which now only
-    # redirects: the agent's proxy does the same work, so 200 or 308 both count.
-    if [ "$id" = 4 ]; then burst "$base" "200|308"; else burst "$base"; fi
+    # S4's burst goes to the enrolled agent's own edge proxy on :8080. It serves no domain in the
+    # bench, so every request is answered 421 by the edge itself (plan 0031 D1).
+    if [ "$id" = 4 ]; then burst "$base" "421"; else burst "$base"; fi
     case "$id" in 3|4) log_stream ;; esac
     log "idle window ${IDLE}s (sampling every ${INTERVAL}s)"
     bench/measure.sh "$TARGET" "$IDLE" "$INTERVAL" "$WORK/s$id-r$r.tsv"
@@ -417,7 +462,7 @@ for id in $SCENARIOS; do
     ids=$(docker ps -aq --filter label=sdbench=1); [ -z "$ids" ] || docker rm -f $ids >/dev/null
     clean_host_docker
     docker network rm "$NET" >/dev/null 2>&1 || true
-    docker volume rm "$DBG_VOL" >/dev/null 2>&1 || true
+    docker volume rm "$DBG_VOL" "$SRV_VOL" "$AGENT_VOL" >/dev/null 2>&1 || true
     r=$((r + 1))
   done
 done

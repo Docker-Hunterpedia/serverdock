@@ -234,16 +234,16 @@ func (b blockingLogs) Logs(ctx context.Context, _ string, _ int, _ io.Writer) er
 
 func TestExplainDialError(t *testing.T) {
 	mk := func(code int) *http.Response { return &http.Response{StatusCode: code} }
-	for code, want := range map[int]string{401: "SD_AGENT_TOKEN", 429: "rate limiting", 503: "session limit"} {
-		if got := explainDialError(errors.New("raw"), mk(code)); !strings.Contains(got.Error(), want) {
+	for code, want := range map[int]string{401: "refused this connection", 429: "rate limiting", 503: "session limit"} {
+		if got := explainDialError(errors.New("raw"), mk(code), false); !strings.Contains(got.Error(), want) {
 			t.Errorf("status %d: %v", code, got)
 		}
 	}
-	got := explainDialError(fmt.Errorf("x: %w", pki.ErrVerify), nil)
+	got := explainDialError(fmt.Errorf("x: %w", pki.ErrVerify), nil, false)
 	if !strings.Contains(got.Error(), "--ca-fingerprint") {
 		t.Errorf("pin mismatch: %v", got)
 	}
-	if raw := errors.New("boom"); explainDialError(raw, nil) != raw {
+	if raw := errors.New("boom"); explainDialError(raw, nil, false) != raw {
 		t.Error("other errors must pass through")
 	}
 }
@@ -299,5 +299,23 @@ func TestServeJoinsItsHandlersBeforeReturning(t *testing.T) {
 	}
 	if n := ended.Load(); n != 3 {
 		t.Fatalf("Serve returned with %d of 3 handlers still running", 3-n)
+	}
+}
+
+func TestExplainDialErrorForACertificate(t *testing.T) {
+	for _, code := range []int{401, 403} {
+		resp := &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader("certificate revoked\nsecond line"))}
+		gerr := explainDialError(errors.New("raw"), resp, true)
+		if !errors.Is(gerr, ErrCertRefused) {
+			t.Errorf("%d: not ErrCertRefused, so the agent would retry at the normal pace", code)
+		}
+		got := gerr.Error()
+		if !strings.Contains(got, "re-enroll") && !strings.Contains(got, "agent enroll") || strings.Contains(got, "SD_AGENT_TOKEN") || strings.Contains(got, "second line") {
+			t.Errorf("%d: %s", code, got)
+		}
+	}
+	resp := &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("the server registry could not be read"))}
+	if err := explainDialError(errors.New("raw"), resp, true); errors.Is(err, ErrCertRefused) || !strings.Contains(err.Error(), "retrying") {
+		t.Errorf("503 for a certificate: %v", err)
 	}
 }

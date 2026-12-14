@@ -530,6 +530,13 @@ func newFake() *fakeDocker {
 
 func newRig(t *testing.T, mods ...func(*Deps)) *rig {
 	t.Helper()
+	return newRigMode(t, agent.ModeLocal, mods...)
+}
+
+// newRigMode is newRig with the agent's serving mode chosen: the remote-only rules are
+// tested with agent.ModeEnrolled and Deps.Remote.
+func newRigMode(t *testing.T, mode agent.Mode, mods ...func(*Deps)) *rig {
+	t.Helper()
 	fd := newFake()
 	dir, err := os.MkdirTemp("", "sdo")
 	if err != nil {
@@ -553,7 +560,7 @@ func newRig(t *testing.T, mods ...func(*Deps)) *rig {
 	for _, m := range mods {
 		m(&deps)
 	}
-	sess := attachAgent(t, docker, deps)
+	sess := attachAgentAs(t, docker, deps, hub.LocalID, mode)
 	return &rig{t: t, fd: fd, sess: sess, cl: NewClient(sess), deps: deps}
 }
 
@@ -625,7 +632,7 @@ func attachAgentAs(t *testing.T, docker *dockerapi.Client, deps Deps, id string,
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := hub.New(ctx, "", deps.Log)
+	h := hub.New(ctx, deps.Log)
 	a, b := net.Pipe()
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = h.Attach(ctx, id, a, 0) })

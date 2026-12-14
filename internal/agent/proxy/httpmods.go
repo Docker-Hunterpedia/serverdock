@@ -232,6 +232,10 @@ type HTTPHandler struct {
 	HTTPSPort string `json:"https_port,omitempty"`
 	// Hosts are the --panel-host names.
 	Hosts []string `json:"hosts,omitempty"`
+	// Edge is the remote server's :80 (plan 0031 D1): no probe path, no panel hosts and no
+	// IP-literal redirects; an app domain with a certificate is redirected to https, one
+	// without gets "being set up", any other name 421.
+	Edge bool `json:"edge,omitempty"`
 
 	set map[string]bool
 }
@@ -253,6 +257,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyh
 	key, ok := domains.NormaliseHost(r.Host)
 	if !ok {
 		misdirected(w)
+		return nil
+	}
+	if h.Edge {
+		h.answerApp(w, r, key, hosts.Load())
 		return nil
 	}
 	if rest, found := strings.CutPrefix(r.URL.Path, probePrefix); found {
@@ -286,22 +294,27 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyh
 			writePage(w, http.StatusServiceUnavailable, []byte(pageNotReady), "60")
 		}
 	default:
-		e, found := hostEntry{}, false
-		if t != nil {
-			e, found = t.apps[key]
-		}
-		switch {
-		case !found:
-			misdirected(w)
-		case e.test:
-			writePage(w, http.StatusServiceUnavailable, []byte("This address uses test certificates that browsers don't trust; open https://"+key+" directly to test it.\n"), "")
-		case present(key):
-			redirect(w, r, key, h.HTTPSPort)
-		default:
-			writePage(w, http.StatusServiceUnavailable, []byte(pageNotReady), "60")
-		}
+		h.answerApp(w, r, key, t)
 	}
 	return nil
+}
+
+// answerApp is what :80 says to an app domain, or to a name nobody knows.
+func (h *HTTPHandler) answerApp(w http.ResponseWriter, r *http.Request, key string, t *hostTable) {
+	e, found := hostEntry{}, false
+	if t != nil {
+		e, found = t.apps[key]
+	}
+	switch {
+	case !found:
+		misdirected(w)
+	case e.test:
+		writePage(w, http.StatusServiceUnavailable, []byte("This address uses test certificates that browsers don't trust; open https://"+key+" directly to test it.\n"), "")
+	case present(key):
+		redirect(w, r, key, h.HTTPSPort)
+	default:
+		writePage(w, http.StatusServiceUnavailable, []byte(pageNotReady), "60")
+	}
 }
 
 // ---- :443, route 0 ----

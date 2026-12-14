@@ -31,11 +31,13 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -174,6 +176,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		VALUES (1, 1, 1, 'failed', 'user', 'main', 'user', '1', 'x')`)
 	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
+	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
@@ -215,6 +218,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.Register(reg, dv)
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
+	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -301,6 +305,8 @@ func actionPath(name string) string { return "/api/v1/actions/" + name }
 // validInput is a body every registered action accepts (strict decoding rejects extras).
 func validInput(name string) string {
 	switch name {
+	case "host.updates_upgrade":
+		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
 		return `{"key":"getting_started"}`
 	case "auth.password_change":
@@ -322,7 +328,7 @@ func validInput(name string) string {
 		return `{"service":"p/x","base_version":0,"vars":[]}`
 	case "services.env_reveal":
 		return `{"service":"p/x","name":"A"}`
-	case "registries.set", "registries.delete":
+	case "registries.set", "registries.delete", "registries.set_servers":
 		return `{"host":"localhost:5000"}`
 	case "services.rollback":
 		return `{"service":"p/x","to":1}`

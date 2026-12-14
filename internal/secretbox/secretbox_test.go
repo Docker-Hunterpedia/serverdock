@@ -190,7 +190,7 @@ func TestCiphertextsExist(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	cols := []Column{{"users", "totp_seed"}, {"setup_state", "pending_seed"}}
+	cols := []Column{{Table: "users", Column: "totp_seed"}, {Table: "setup_state", Column: "pending_seed"}}
 	// No tables yet: empty.
 	if ok, err := CiphertextsExist(ctx, db, cols); err != nil || ok {
 		t.Fatalf("%v %v", ok, err)
@@ -205,7 +205,7 @@ func TestCiphertextsExist(t *testing.T) {
 	if ok, err := CiphertextsExist(ctx, db, cols); err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
-	if _, err := CiphertextsExist(ctx, db, []Column{{"users; DROP", "x"}}); err == nil {
+	if _, err := CiphertextsExist(ctx, db, []Column{{Table: "users; DROP", Column: "x"}}); err == nil {
 		t.Fatal("bad identifier accepted")
 	}
 	if len(Columns()) < 3 {
@@ -337,8 +337,8 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	}
 	hasCertKey, hasLegacy := false, false
 	for _, c := range AppColumns() {
-		hasCertKey = hasCertKey || c == (Column{"certificates", "key_ciphertext"})
-		hasLegacy = hasLegacy || c == (Column{"domain_certificates", "key_ciphertext"})
+		hasCertKey = hasCertKey || c.Table == "certificates" && c.Column == "key_ciphertext"
+		hasLegacy = hasLegacy || c.Table == "domain_certificates" && c.Column == "key_ciphertext"
 	}
 	if !hasCertKey || !hasLegacy {
 		t.Error("certificates.key_ciphertext and the old domain_certificates.key_ciphertext (kept until the next minor release) are both app columns")
@@ -346,6 +346,141 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	for _, c := range AdminColumns() {
 		if c.Table == "domain_certificates" || c.Table == "certificates" {
 			t.Error("an uploaded key is not admin data: `admin reset` must not clear it")
+		}
+	}
+}
+
+func init() { Register("a"); Register("x") } // the tests' own AAD classes
+
+func TestSealRefusesUnregisteredClass(t *testing.T) {
+	b := newBox(t, 1)
+	if _, err := b.Seal("nosuchclass/1/x", []byte("v")); !errors.Is(err, ErrUnregisteredClass) {
+		t.Fatalf("an unregistered class was sealed: %v", err)
+	}
+	for _, aad := range []string{"users/1/totp_seed", "service_env_versions/3/v2", "meta/state_backup_mac", "backups/some/key"} {
+		if _, err := b.Seal(aad, []byte("v")); err != nil {
+			t.Errorf("%s: %v", aad, err)
+		}
+	}
+}
+
+// Every registered column builds the AAD its package seals with (spot-checked against the
+// formats in the migrations' comments), and nothing sealed in the database is outside SealedValues.
+func TestRegisteredAADFormats(t *testing.T) {
+	want := map[string][]string{
+		"service_env_versions.ciphertext": {"service_env_versions/3/v2", "3", "2"},
+		"registries.secret":               {"registries/ghcr.io/secret", "ghcr.io"},
+		"certificates.key_ciphertext":     {"certificates/9/key", "9"},
+		"github_app.private_key":          {"github_app/12/private_key", "12"},
+		"notify_channels.secret":          {"notify_channels/ops", "ops"},
+		"backup_target.secret":            {"backup_target/secret"},
+		"users.totp_seed":                 {"users/4/totp_seed", "4"},
+	}
+	for _, c := range SealedValues() {
+		w, ok := want[c.Table+"."+c.Column]
+		if !ok {
+			continue
+		}
+		if got := c.AAD(w[1:]); got != w[0] {
+			t.Errorf("%s.%s: AAD %q, want %q", c.Table, c.Column, got, w[0])
+		}
+		delete(want, c.Table+"."+c.Column)
+	}
+	if len(want) != 0 {
+		t.Errorf("not registered: %v", want)
+	}
+}
+
+func writeRetired(t *testing.T, dir string, b *Box, key []byte) {
+	t.Helper()
+	if err := os.MkdirAll(RetiredDir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RetiredDir(dir), b.KeyID()+".key"), key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A retired key opens the backups class (and the re-key opener), and nothing else.
+func TestRetiredKeyOpensOnlyBackups(t *testing.T) {
+	dir := t.TempDir()
+	oldKey := bytes.Repeat([]byte{1}, 32)
+	old, _ := New(oldKey)
+	cur := newBox(t, 2)
+	writeRetired(t, dir, old, oldKey)
+
+	wrapped, err := old.Seal("backups/2026/x", []byte("data key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, err := OpenBackup(dir, cur, "backups/2026/x", wrapped); err != nil || string(pt) != "data key" {
+		t.Fatalf("an old backup did not open with its retired key: %q %v", pt, err)
+	}
+	// A database class sealed with the retired key does not open through the ring.
+	sealed, _ := old.Seal("users/1/totp_seed", []byte("seed"))
+	if _, err := OpenBackup(dir, cur, "users/1/totp_seed", sealed); err == nil {
+		t.Error("a database class opened with a retired key")
+	}
+	if _, err := cur.Open("users/1/totp_seed", sealed); !errors.Is(err, ErrWrongKey) {
+		t.Errorf("the current box opened a retired-key value: %v", err)
+	}
+	// A backup whose key was deleted says so.
+	os.Remove(filepath.Join(RetiredDir(dir), old.KeyID()+".key"))
+	if _, err := OpenBackup(dir, cur, "backups/2026/x", wrapped); !errors.Is(err, ErrWrongKey) {
+		t.Errorf("without the file: %v", err)
+	}
+	// The re-key opener opens database classes with one named retired key.
+	writeRetired(t, dir, old, oldKey)
+	o, err := NewRekeyOpener(dir, old.KeyID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pt, err := o.Open("users/1/totp_seed", sealed); err != nil || string(pt) != "seed" {
+		t.Errorf("rekey opener: %q %v", pt, err)
+	}
+	ids, _ := ListRetired(dir)
+	if len(ids) != 1 || ids[0] != old.KeyID() {
+		t.Errorf("list %v", ids)
+	}
+	// A file whose content is not the key its name says is refused.
+	os.WriteFile(filepath.Join(RetiredDir(dir), "deadbeef.key"), oldKey, 0o600)
+	if _, err := NewRekeyOpener(dir, "deadbeef"); err == nil {
+		t.Error("a retired key file with the wrong content was accepted")
+	}
+}
+
+// Seal takes an AAD only when a registered column has its shape: a registered class with another
+// column name, or with no key part, is refused, and each column's own AAD matches that column only.
+func TestSealRefusesAShapeNoColumnHas(t *testing.T) {
+	b := newBox(t, 1)
+	for _, aad := range []string{"users/1/other", "users//totp_seed", "users/1", "service_env_versions/1/3", "service_env_versions//v3",
+		"registries/x", "meta/other", "backup_target/other", "github_app/1/other", "notify_channels/", "certificates/1"} {
+		if _, err := b.Seal(aad, []byte("v")); !errors.Is(err, ErrUnregisteredClass) {
+			t.Errorf("%q was sealed", aad)
+		}
+	}
+	for _, aad := range []string{"users/1/totp_seed", "service_env_versions/4/v3", "registries/h/secret", "meta/state_backup_mac", "notify_channels/n", "backups/anything"} {
+		if _, err := b.Seal(aad, []byte("v")); err != nil {
+			t.Errorf("%q: %v", aad, err)
+		}
+	}
+	for _, c := range SealedValues() {
+		parts := make([]string, len(c.Key))
+		for i := range parts {
+			parts[i] = "7"
+		}
+		aad := c.AAD(parts)
+		n := 0
+		for _, d := range SealedValues() {
+			if d.Match(aad) {
+				n++
+				if d.Table != c.Table || d.Column != c.Column {
+					t.Errorf("%s.%s: its AAD %q also matches %s.%s", c.Table, c.Column, aad, d.Table, d.Column)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s.%s: its AAD %q matches %d columns", c.Table, c.Column, aad, n)
 		}
 	}
 }

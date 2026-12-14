@@ -836,3 +836,36 @@ func FuzzProcNetTCP(f *testing.F) {
 		_ = bindRootsFromEnvFile(b)
 	})
 }
+
+// The shared agent token was removed (plan 0031 D13): doctor lists what is left of it.
+func TestDoctorListsLeftoverAgentToken(t *testing.T) {
+	t.Run("nothing left", func(t *testing.T) {
+		env, m, _ := doctorEnv()
+		m.file(serverEnvPath, "SERVERDOCK_FLAGS=--panel-host a.example.com\n", 0o644, 0, 0)
+		expectState(t, runOK(t, env), IDAgentToken, Ok)
+	})
+	t.Run("the flag in server.env", func(t *testing.T) {
+		env, m, _ := doctorEnv()
+		m.file(serverEnvPath, "SERVERDOCK_FLAGS=\"--agent-token-file /etc/serverdock/agent.token --panel-host a.example.com\"\n", 0o644, 0, 0)
+		x := expectState(t, runOK(t, env), IDAgentToken, Warn)
+		if !strings.Contains(x.Detail, "--agent-token-file in "+serverEnvPath) || !strings.Contains(x.Fix, "delete agent.token") {
+			t.Errorf("%q %q", x.Detail, x.Fix)
+		}
+	})
+	t.Run("the variable in server.env", func(t *testing.T) {
+		env, m, _ := doctorEnv()
+		m.file(serverEnvPath, "SD_AGENT_TOKEN=SECRET-VALUE-0123456789\n", 0o600, 0, 0)
+		x := expectState(t, runOK(t, env), IDAgentToken, Warn)
+		if !strings.Contains(x.Detail, "SD_AGENT_TOKEN in "+serverEnvPath) || strings.Contains(x.Detail+x.Fix, "SECRET-VALUE") {
+			t.Errorf("%q", x.Detail)
+		}
+	})
+	t.Run("the file in DATA", func(t *testing.T) {
+		env, m, _ := doctorEnv()
+		dataTree(m)
+		x := expectState(t, runOK(t, env), IDAgentToken, Warn)
+		if !strings.Contains(x.Detail, "agent.token") {
+			t.Errorf("%q", x.Detail)
+		}
+	})
+}

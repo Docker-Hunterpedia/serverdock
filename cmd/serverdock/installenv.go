@@ -63,6 +63,7 @@ type installOpts struct {
 	Skip            []string
 	DockerGroup     string
 	Data            string
+	NoHostUpdates   bool // --no-host-updates: write the opt-out marker (plan 0030 D6)
 }
 
 type userInfo struct {

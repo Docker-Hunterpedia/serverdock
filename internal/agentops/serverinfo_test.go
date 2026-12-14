@@ -1,0 +1,64 @@
+package agentops
+
+import (
+	"io"
+	"net/http"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+)
+
+// infoDocker serves what server_info reads that the shared fake does not.
+func infoDocker(f *fakeDocker) {
+	f.extra = http.NewServeMux()
+	f.extra.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"Version":"27.0.1","ApiVersion":"1.46"}`)
+	})
+	f.extra.HandleFunc("GET /info", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"DockerRootDir":"/var/lib/docker","MemTotal":2147483648,"NCPU":2}`)
+	})
+}
+
+func TestServerInfoResult(t *testing.T) {
+	r := newRig(t, func(d *Deps) {
+		d.Version = "9.9.9"
+		d.ProxyFacts = ProxyFacts{On: true, HTTP: ":80", HTTPS: ":443"}
+		d.ProxyState = func() (bool, string) { return false, "disk full" }
+	})
+	infoDocker(r.fd)
+	raw, err := r.rawCall(agent.OpServerInfo, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := agent.DecodeServerInfo(raw)
+	if err != nil {
+		t.Fatalf("the hub's strict decoder refused the agent's own result: %v (%s)", err, raw)
+	}
+	if got.Instance != testInstance || got.Agent != "9.9.9" || got.Docker.Engine != "27.0.1" || got.Docker.API != "1.46" {
+		t.Errorf("facts: %+v", got)
+	}
+	if got.MemBytes != 2<<30 || got.CPUs != 2 || got.DockerRootFreeBytes != 100<<30 {
+		t.Errorf("host: %+v", got)
+	}
+	if !got.HasCap(agent.CapDeploy) || !got.HasCap(agent.CapProxy) || !got.Proxy.On || got.Proxy.HTTP != ":80" {
+		t.Errorf("caps/proxy: %+v", got)
+	}
+	if got.ProxyState.Saved || got.ProxyState.Reason != "disk full" || got.NowMS == 0 {
+		t.Errorf("proxy_state/now: %+v", got)
+	}
+	// No proxy: no proxy/1; unreadable free space is the unknown value, not zero.
+	r2 := newRig(t, func(d *Deps) { d.freeBytes = func(string) (uint64, error) { return 0, io.EOF } })
+	infoDocker(r2.fd)
+	raw, err = r2.rawCall(agent.OpServerInfo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = agent.DecodeServerInfo(raw)
+	if err != nil || got.HasCap(agent.CapProxy) || got.DockerRootFreeBytes != agent.FreeUnknown || !got.ProxyState.Saved {
+		t.Errorf("no proxy: %+v %v", got, err)
+	}
+	// Arguments are refused: the op takes none.
+	if _, err := r.rawCall(agent.OpServerInfo, map[string]any{"x": 1}); err == nil {
+		t.Error("server_info accepted an argument")
+	}
+}

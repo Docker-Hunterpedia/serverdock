@@ -650,9 +650,9 @@ func (w *walker) visit(rel string, st FileInfo, wantDir bool) {
 	}
 }
 
-// bindRootsFromEnvFile reads --bind-root values from the SERVERDOCK_FLAGS= line of
-// server.env (the last such line wins; the flags are split on white space).
-func bindRootsFromEnvFile(b []byte) []string {
+// flagsFromEnvFile is the value of the SERVERDOCK_FLAGS= line of server.env (the last such
+// line wins), without its quotes.
+func flagsFromEnvFile(b []byte) string {
 	var flags string
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
@@ -664,6 +664,13 @@ func bindRootsFromEnvFile(b []byte) []string {
 			flags = v
 		}
 	}
+	return flags
+}
+
+// bindRootsFromEnvFile reads --bind-root values from the SERVERDOCK_FLAGS= line of
+// server.env (the last such line wins; the flags are split on white space).
+func bindRootsFromEnvFile(b []byte) []string {
+	flags := flagsFromEnvFile(b)
 	var roots []string
 	f := strings.Fields(flags)
 	for i := 0; i < len(f) && len(roots) < 64; i++ {
@@ -809,5 +816,39 @@ func (r *runner) checkDatabase() []Result {
 	default:
 		res.State, res.Detail = Ok, "Database schema "+clean(st.Schema, 40)+" is one this program can start on (read-only look)."
 	}
+	return []Result{res}
+}
+
+// checkLegacyAgentToken lists what is left of the shared agent token, which was removed
+// (plan 0031 D13): a --agent-token-file flag or an SD_AGENT_TOKEN line in server.env and a
+// DATA/agent.token file. Nothing reads them any more. A flag set in a drop-in is not read here.
+func (r *runner) checkLegacyAgentToken() []Result {
+	res := Result{ID: IDAgentToken, Title: "Shared agent token (removed)"}
+	fsys := r.env.fs()
+	var left []string
+	if envb, err := fsys.ReadFile(serverEnvPath, 64<<10); err == nil {
+		for _, line := range strings.Split(string(envb), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "SD_AGENT_TOKEN=") {
+				left = append(left, "SD_AGENT_TOKEN in "+serverEnvPath)
+				break
+			}
+		}
+		for _, f := range strings.Fields(flagsFromEnvFile(envb)) {
+			if tok := strings.TrimLeft(f, "-"); tok == "agent-token-file" || strings.HasPrefix(tok, "agent-token-file=") {
+				left = append(left, "--agent-token-file in "+serverEnvPath)
+				break
+			}
+		}
+	}
+	if _, err := fsys.Lstat(path.Join(r.dataDir(), "agent.token")); err == nil {
+		left = append(left, "the file agent.token in ServerDock's data")
+	}
+	if len(left) == 0 {
+		res.State, res.Detail = Ok, "Nothing is left of the shared agent token."
+		return []Result{res}
+	}
+	res.State = Warn
+	res.Detail = "The shared agent token was removed and nothing reads it: " + strings.Join(left, "; ") + "."
+	res.Fix = "Remove the flag and the variable, and delete agent.token. Connect each remote server with its own certificate (docs/guides/add-a-server.md)."
 	return []Result{res}
 }

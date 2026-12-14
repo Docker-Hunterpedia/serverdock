@@ -64,6 +64,7 @@ const service = (name: string, over: Partial<Schemas['ServicesGetOutput']> = {})
 	service: `${DEMO.project}/${name}`,
 	project: DEMO.project,
 	name,
+	server: 'local',
 	image_ref: `${DEMO.registry}/${name}:1.4.0`,
 	container_port: 8080,
 	public_port: null,
@@ -178,6 +179,13 @@ const ACCESS = {
 	your_address: '203.0.113.7'
 } satisfies Schemas['AccessGetOutput'];
 // The same card after updates were installed: Restart needed is in the Warning state.
+// The Overview's first-run guidance reads the passkey list; the demo already has one (nothing to nag about).
+const PASSKEYS = { passkeys: [{ id: 'demo-passkey' }], available: true, panel_domain: 'panel.example.test' };
+// ShieldDock's restart row links to Server (Linux) updates; a demo state with nothing pending.
+const HOST_UPDATES = {
+	state: 'on', hostname: 'demo-server', boot_id: 'demo-boot', uptime_s: 691_200, checked: true, last_check_at: '2026-12-01T09:30:00Z',
+	pending: 0, security: 0, docker: false, automatic: 'on', restart_needed: 'on', dpkg_interrupted: false
+};
 const SHIELD_RESTART = {
 	...SHIELD,
 	checks: SHIELD.checks.map((c) =>
@@ -269,6 +277,8 @@ async function mockShell(page: Page) {
 	// Plan 0020: the Overview's Getting started card is hidden unless a view shows it; the service page reads its runtime.
 	await mockAction(page, 'overview.setup', { hidden: true, steps: [] } satisfies Schemas['OverviewSetupOutput']);
 	await mockAction(page, 'services.runtime', RUNTIME);
+	// Plan 0031: the Overview and New service read the servers; only this one exists in the capture.
+	await mockAction(page, 'servers.list', { enabled: false, servers: [{ name: 'local', kind: 'local', state: 'enrolled', status: 'connected', connected: true, projects: 1, services: 1, created_at: iso(0) }] });
 }
 
 /** The service page's Running now and Runtime cards: a live container read at the capture clock (plan 0020 D2, D10). */
@@ -732,6 +742,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'databases.list', DATABASES);
 			await mockAction(page, 'system.panel_cert', PANEL_CERT);
 			await mockAction(page, 'overview.setup', SETUP);
+			await mockAction(page, 'auth.passkeys_list', PASSKEYS);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/`);
 			await expect(page.getByRole('heading', { name: 'Server usage', level: 2 })).toBeAttached();
@@ -754,6 +765,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'system.exposure', EXPOSURE);
 			await mockAction(page, 'shield.status', SHIELD_RESTART);
 			await mockAction(page, 'access.get', ACCESS);
+			await mockAction(page, 'host.updates_status', HOST_UPDATES);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/shield`);
 			const row = page.locator('li[data-shield-check="restart-needed"]');
@@ -904,6 +916,7 @@ test.describe('desktop views', () => {
 		try {
 			await guardActions(page);
 			await mockShell(page);
+			await mockAction(page, 'services.list', { services: [] }); // the form reads where each project runs (plan 0031)
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/new`);
 			await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeVisible();

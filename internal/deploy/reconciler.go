@@ -57,6 +57,9 @@ type ActionRunner interface {
 
 // ReconcilerConfig is what the reconciler needs.
 type ReconcilerConfig struct {
+	// Server, when set, makes this the reconciler of one enrolled server's sync (plan 0031
+	// D6): it reads that server's services only and never watches events. Empty is this server.
+	Server string
 	DB     *store.Store
 	Ops    ReconcileOps
 	Routes *Routes

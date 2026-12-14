@@ -1,0 +1,7 @@
+serverdock-release-manifest 1
+version 0.1.0
+floor 0.1.0
+file serverdock-linux-amd64 linux amd64 13 115aab9617aba63fe2ccc47280122e51aa0b16768e9b985c518c506b83583884
+file serverdock-linux-arm64 linux arm64 13 6a756c4589fe3168c8fae159fc08bed8b6995ddbe4f6017c6ce07d951168afea
+file install.sh any any 10 a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf
+file docker.asc any any 3 2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683

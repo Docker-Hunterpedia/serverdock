@@ -98,8 +98,8 @@ RELEASE_REPO ?= Docker-Hunterpedia/serverdock
 release-verify:
 	$(need_release_version)
 	mkdir -p "$(DRAFT_DIR)"
-	gh release download "v$(VERSION_STAMP)" -R "$(RELEASE_REPO)" --dir "$(DRAFT_DIR)" --clobber --pattern serverdock-release.txt --pattern source-commit.txt
-	$(RELTOOL) verify --repo . --tag "v$(VERSION_STAMP)" --draft-dir "$(DRAFT_DIR)" --local-manifest "$(DIST)/serverdock-release.txt"
+	gh release download "v$(VERSION_STAMP)" -R "$(RELEASE_REPO)" --dir "$(DRAFT_DIR)" --clobber --pattern serverdock-release.txt --pattern serverdock-agent-release.txt --pattern source-commit.txt
+	$(RELTOOL) verify --repo . --tag "v$(VERSION_STAMP)" --draft-dir "$(DRAFT_DIR)" --local-manifest "$(DIST)/serverdock-release.txt" --local-agent-manifest "$(DIST)/serverdock-agent-release.txt"
 
 # Write the release manifest for the four artifacts in $(DIST) (serverdock-linux-amd64,
 # serverdock-linux-arm64, install.sh, docker.asc) at this VERSION (X.Y.Z, no leading v) and the
@@ -110,6 +110,7 @@ release-manifest: release-install-script
 	$(need_release_version)
 	$(RELTOOL) check-version --tag "v$(VERSION_STAMP)" --floor-file build/FLOOR
 	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)"
+	go run ./internal/release/mkmanifest --version "$(VERSION_STAMP)" --floor "$(FLOOR)" --dir "$(DIST)" --agent
 
 # Write the release copy of install.sh (the security floor and both committed public keys filled in)
 # and docker.asc into $(DIST). It refuses while the committed release keys are placeholders. The wrapper
@@ -118,4 +119,6 @@ release-install-script:
 	$(need_release_version)
 	mkdir -p "$(DIST)"
 	go run ./internal/release/stampscript --floor "$(FLOOR)" --in build/install.sh --out "$(DIST)/install.sh"
+	@# The copy embedded in the binary (stamped by build/release-inner.sh) must be this exact file.
+	cmp "$(DIST)/install.sh" internal/installscript/data/install.sh
 	cp build/docker.asc "$(DIST)/docker.asc"

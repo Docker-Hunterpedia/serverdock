@@ -58,6 +58,12 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 	for _, sp := range agent.Specs() {
 		_, has := h[sp.Name]
 		switch {
+		case sp.Name == agent.OpAgentUpgrade || sp.Name == agent.OpIdentityCSR || sp.Name == agent.OpIdentityInstall:
+			// Only a remote agent with an upgrader (agentupgrade_test.go) or an identity (identity_test.go)
+			// serves them.
+			if has {
+				t.Errorf("the local agent has a %s handler", sp.Name)
+			}
 		case sp.RemoteOK && has:
 			t.Errorf("RemoteOK op %s has a local handler", sp.Name)
 		case !sp.RemoteOK && sp.Name != "logs" && !has:

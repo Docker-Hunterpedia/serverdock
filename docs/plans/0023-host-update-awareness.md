@@ -45,7 +45,7 @@ People update their own servers with `apt`. ServerDock does not, by design: the 
 
 ## Out of scope
 
-- **ServerDock running `apt`, rebooting the host, or restarting Docker.** It never does, from the panel or anywhere else. The guide and every text say the user does it.
+- **ServerDock running `apt`, rebooting the host, or restarting Docker.** It never does, from the panel or anywhere else. The guide and every text say the user does it. **Superseded for apt upgrade and reboot by plan 0030 / ADR 0028.**
 - Live-patch detection (Canonical Livepatch, kpatch), `needrestart`'s per-service restart list, and the RHEL family (`needs-restarting`). On those systems the row says "Not checked on this system".
 - Scheduling reboots or maintenance windows.
 - A "Docker is upgrading" warning before it happens. ServerDock only learns afterwards.

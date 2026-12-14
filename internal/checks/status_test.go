@@ -499,3 +499,34 @@ func TestStatusHostLine(t *testing.T) {
 		t.Errorf("%+v\n%s", rep.Host, statusText(rep))
 	}
 }
+
+func TestHostUpdatesStatusText(t *testing.T) {
+	at := "2026-12-07T10:30:00Z"
+	cases := []struct {
+		name string
+		in   HostUpdatesView
+		want []string
+		not  []string
+	}{
+		{"off", HostUpdatesView{Panel: HostUpdatesOff}, []string{"off", "host-updates enable"}, nil},
+		{"not set up", HostUpdatesView{Panel: HostUpdatesNotSetUp}, []string{"not set up", "serverdock upgrade"}, nil},
+		{"unavailable", HostUpdatesView{Panel: HostUpdatesUnavailable}, []string{"not available"}, nil},
+		{"unreadable", HostUpdatesView{Panel: HostUpdatesOn}, []string{"not readable", "sudo"}, nil},
+		{"counts", HostUpdatesView{Panel: HostUpdatesOn, Readable: true, LastCheckAt: at, Pending: 7, Security: 2}, []string{"2026-12-07 10:30 UTC", "7 pending", "2 security"}, []string{"interrupted", "failed"}},
+		{"interrupted", HostUpdatesView{Panel: HostUpdatesOn, Readable: true, Dpkg: true, Run: &HostUpdatesRunView{Kind: "upgrade", State: "running", Interrupted: true}}, []string{"upgrade was interrupted", "dpkg --configure -a"}, nil},
+		{"failed", HostUpdatesView{Panel: HostUpdatesOn, Readable: true, Run: &HostUpdatesRunView{Kind: "upgrade", State: RunFailed}}, []string{"upgrade failed"}, []string{"dpkg"}},
+	}
+	for _, c := range cases {
+		got := hostUpdatesText(c.in)
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q lacks %q", c.name, got, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(got, n) {
+				t.Errorf("%s: %q has %q", c.name, got, n)
+			}
+		}
+	}
+}

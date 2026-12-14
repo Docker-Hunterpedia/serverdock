@@ -671,6 +671,12 @@ button.danger-confirm {
 	border: 2px solid var(--text);
 	font-weight: 700;
 }
+/* Not usable yet (the name is not typed): dashed and muted like every other disabled button, never the enabled look. */
+button.danger-confirm[aria-disabled='true'],
+button.danger-confirm:disabled {
+	color: var(--muted);
+	border: 2px dashed var(--muted);
+}
 button.link {
 	background: none;
 	border: 0;

@@ -33,10 +33,26 @@ case $SD_WEB_VERSION in *[!0-9a-f]* | "") echo "release-inner: git rev-parse HEA
 export SD_WEB_VERSION
 (cd web && npm ci --ignore-scripts && npm run build)
 
+# The installer that `serverdock servers install` sends to a remote host is the release's own stamped
+# install.sh (plan 0032 D3): it is stamped into the embed path before the build, from the committed public
+# keys and the floor, exactly as `make release-install-script` stamps dist/install.sh (which the Makefile
+# then compares with it). While the committed keys are still placeholders (a dry run before the keys are
+# committed) the stamp is refused and the binary embeds none: `servers install` then refuses to run.
+rm -f internal/installscript/data/install.sh
+if go run -mod=readonly ./internal/release/stampscript --floor "$FLOOR" --in build/install.sh --out internal/installscript/data/install.sh; then
+	echo "stamped the embedded installer"
+else
+	rm -f internal/installscript/data/install.sh
+	echo "release-inner: the release keys are placeholders: this build embeds no installer" >&2
+fi
+
 for arch in amd64 arm64; do
+	GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -mod=readonly -trimpath \
+		-ldflags "-s -w -X main.version=$VERSION_STAMP -X main.floor=$FLOOR" \
+		-o "$DIST/serverdock-agent-linux-$arch" ./cmd/serverdock-agent
 	GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -mod=readonly -tags spa -trimpath \
 		-ldflags "-s -w -X main.version=$VERSION_STAMP -X main.floor=$FLOOR" \
 		-o "$DIST/serverdock-linux-$arch" ./cmd/serverdock
 done
 ls -l "$DIST"
-echo "built $DIST/serverdock-linux-amd64 and $DIST/serverdock-linux-arm64 in the build image"
+echo "built $DIST/serverdock-linux-{amd64,arm64} and $DIST/serverdock-agent-linux-{amd64,arm64} in the build image"

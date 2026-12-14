@@ -2,7 +2,59 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## Unreleased
+## v0.1.1 — 2026-12-14
+
+The first multi-server release (Phase 2, M10a–M10d): one panel now manages more than one server.
+
+**What you get.** Add a server from Settings › Servers and run the printed command on it (or `serverdock servers install --ssh`); each server gets its own certificate, which renews by itself. Remote servers run their own apps through the slim `serverdock-agent`, or the full binary as `serverdock agent --proxy` on an edge server, and upgrade from the panel with a signed manifest. Linux package updates can be checked and installed from Settings › Updates. `serverdock admin rekey-master` re-seals every stored secret with a new master key.
+
+**Breaking changes.** The shared agent token is removed: a server that used `SD_AGENT_TOKEN` or `agent.token` must be enrolled before it connects again. The steps are under "Breaking changes" below. An install of `v0.1.0` upgrades with `sudo serverdock upgrade`; a server running only ServerDock's own local agent needs nothing else.
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
+### Certificate renewal and master key re-key (M10d, plan 0033)
+- **Agent certificates renew by themselves** from 120 days before expiry: the hub asks a connected agent for a new key pair (`identity_csr`, the key never leaves the server), signs it and installs it (`identity_install`). The agent tries the new certificate first and keeps the old one until the hub has seen it. An expired certificate is never renewed. **Renew certificate** on the server page does it at once and names the reason when it cannot. Renewals pause for 24 hours on a takeover signal (new alerts `server_session_takeover`, `server_old_cert_in_use`; `server_cert_expiring` at 30 days, as a warning that renewal has not happened).
+- **Agents must be upgraded to renew:** an agent without the `identity/1` capability keeps working and is listed as one that cannot renew; upgrade it from the server page.
+- **`serverdock admin rekey-master [--resume]`** re-seals every secret with a new master key; the old key is kept in `DATA/keys/retired/`. `Seal` now refuses an AAD that no registered column describes (class and column shape). A database restored from before a re-key makes the server refuse to start until `admin rekey-master --resume` has run; `state restore` prints that command and keeps the master key it replaces in `DATA/keys/retired/`. See `docs/install.md#master-key-recovery`.
+- **Migration 0020** adds the renewal columns of `servers`.
+- **Footprint:** main binary 23,089,228 B gzip from a local build (ceiling 23,500,000 B, about 410 KB under it). Over the whole M10c and M10d window (f324ef1..01fe4dc) it grew by 95,823 B: about 81 KB is M10d (re-key and recovery tooling 29 KB, renewal 33 KB) and about 15 KB is the M10c fixes. That is more than plan 0033's +30 KB because the re-key and recovery tooling is admin-only code that lives in the hub binary. The slim agent grew from 3,894,589 to 3,918,648 B (+24,059 B; the plan said at most +8 KB) for the CSR, identity install and the renewal dial loop. Its idle memory was not measured (it needs an enrolled host) and is a release check. Panel JS 345.5 KB of 350 KB (+1.1 KB). No new background loop: the renewal runs in the daily certificates task and after a server sync.
+
+### Breaking changes
+- **The shared agent token is removed (plan 0031, D13).** `SD_AGENT_TOKEN`, `DATA/agent.token` and the agent's `--agent-token-file` no longer work. The hub answers any agent connection without a client certificate with 401 "the shared agent token was removed in ServerDock <version>: enroll this server" (counted on the failure limiter). An agent with no `DATA/identity` exits 78: "this server is not enrolled: run serverdock agent enroll".
+- **To migrate:** for each server that used the token, add its name under Settings › Servers › Add server, run the printed command on that host, then restart the agent without the token. An M10a hub accepts both, so the order is free. The server's `--agent-token-file` flag is still accepted and ignored for one release, with one warning at start; delete the flag and the file. `serverdock doctor` lists a leftover flag, `SD_AGENT_TOKEN` line or `agent.token` file. An old agent unit that passes `--agent-token-file` to the agent fails to start (exit 2): remove the flag.
+- `--agent-token-file` on the server and `serverdock doctor --bundle` still leave `agent.token` out.
+
+### Remote proxy
+- `serverdock agent --proxy` runs the proxy on an enrolled server (`--http-listen`, `--https-listen`; defaults `:80` and `:443`), replacing the preview flags `--proxy-listen` and `--proxy-upstream`. The routes are kept in `DATA/proxy-state.json` and applied again at start, before the agent connects. The agent's memory limit is 80 MiB with `--proxy` and 20 MiB without. On a remote server the ACME directory must be Let's Encrypt (production or staging); ZeroSSL is refused there (it needs External Account Binding).
+
+### Footprint of remote operations (M10b, plan 0031)
+- **Binary:** 22,891,627 B gzip (`-tags spa -trimpath -ldflags "-s -w"`, `gzip -9`), from a **local build**; it must be **confirmed with the release container build** against the 23,000,000 B ceiling ([ADR 0029](docs/decisions/0029-raise-binary-ceiling-23mb.md)) before tagging. Panel JS grows by 10,467 B (total 342.7 KB of 350 KB; approved).
+- **Required before release, not run:** the integration tests and the benches S2, S4 (median of at least 3), S4d and S12 need Docker and were not run. A remote agent's live heap must also be checked against its 20 MiB soft limit (`GOMEMLIMIT` without `--proxy`): the GC can thrash if the heap approaches it.
+
+### Slim agent, SSH install and agent upgrade (M10c, plan 0032)
+- **Slim agent:** `serverdock-agent` (no Caddy, SQLite or SPA), 9,650,439 B raw and 3,916,380 B gzip from a local build. An edge server runs the full binary as `serverdock agent --proxy`. A separate signed agent manifest is published with each release.
+- **Install:** `install.sh --agent`, and `serverdock servers install --ssh USER@HOST --server URL --ca-fingerprint FP --enroll-token-file FILE [--host-key SHA256:...] [--proxy]` (system `ssh`, no key stored; `--host-key` pins a key). The panel's Add server dialog prints the right command.
+- **Upgrade:** Servers › server › Upgrade agent (admin, fresh 2FA). The hub sends only its own version; the agent verifies the signed manifest and that its signing key is in the root-owned key set (`/etc/serverdock-agent/keys/`, with a retired list), swaps its binary and rolls back if it does not come back. A swap cut off at any point is settled when the old program starts. When the agent does not answer, the panel says the outcome is not known. The server is unreachable for a short time, and an edge server's sites with it.
+- **Binary:** main binary 23,035,233 B gzip from a local build (ceiling 23,500,000 B, ADR 0034); the release container build also embeds `install.sh` and must confirm it. Panel JS 344.4 KB of 350 KB (+1.7 KB).
+- **Release blockers for M10c (owners in plan 0032), not run:** `TestGuardRollbackBeforeStartLimit` (systemd container; tester), the release-check upgrade legs and the preflight agent legs (CI/release maintainer), the `install.sh --agent` container tests, the sshd container tests and the fish/csh login-shell test (tester), the real-host check (maintainer), and the S3 bench (footprint). **Release blocker for M10d:** `TestOldS3BackupRestoresAfterRekey` (`-tags integration`, `internal/backup`, run by the CI integration job) must pass, and the idle RSS of the slim agent must be measured on an enrolled host. Screenshots are refreshed from the CI artifact (maintainer).
+
+### Server updates from the panel (plan 0030, ADR 0028)
+- **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.
+- Root does the work in three static systemd units behind dormant path units (no idle cost). `sudo serverdock upgrade` installs the new units; opt out with `--no-host-updates` or `sudo serverdock host-updates disable`. Uninstall removes the units and keeps `/var/lib/serverdock-host/updates/`.
+- New actions `host.updates_status`, `host.updates_packages`, `host.updates_log`, `host.updates_check`, `host.updates_upgrade` and `host.reboot` (session only except the status read); new alert kind "Server update"; `serverdock status` shows the state.
+- This supersedes plan 0023's "ServerDock never runs `apt` or reboots" for upgrade and reboot ([ADR 0028](docs/decisions/0028-host-updates-from-the-panel.md) amends ADR 0019 decision 3).
+
+### Servers: enrollment and a per-server identity (Phase 2, M10a; plan 0028, ADR 0027)
+- **Add a server** under Settings › Servers: ServerDock makes a one-time enrollment token (1 hour by default, 5 minutes to 24 hours) and shows, once, the command to run on the new server. Only the token's hash is stored; it needs a fresh two-factor check and is audited without the token.
+- `serverdock agent enroll --server … --ca-fingerprint … --enroll-token-file FILE` makes a key on the new server (it never leaves it), gets a one-year client certificate for that one name, and `serverdock agent` then connects with it (`--id` is optional). A failed `--force` keeps the identity that works.
+- The hub checks the certificate and the registry at connect, right after attach and before every operation. **Revoke** closes the session at once. Re-enrolling an enrolled server must be asked for (`reenroll`): it replaces the old certificate.
+- **Shared-token agents can no longer use a registered server's name** (in any letter case or state). Shared-token agents with other names work as before; the shared token is deprecated.
+- New actions `servers.list`, `servers.add` and `servers.revoke` (session only); `serverdock servers list|add|revoke` on the console (`add` and `revoke` need ServerDock stopped; `list` works beside it). Remote agents are still read-only (logs).
+
+### Fixes
+- **Passkeys from password managers.** Registering a passkey in a password manager that does not give the browser's public-key helpers (for example Bitwarden) now works: the server reads the key from the attestation object (ADR 0020 note).
+- **Two-factor code input.** Clicking any digit box now focuses the code field, and the field is focused when the page opens.
+
 
 ## v0.1.0 — 2026-12-12
 

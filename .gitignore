@@ -6,6 +6,7 @@
 
 # Go
 /bin/
+/internal/installscript/data/install.sh
 /dist/
 *.test
 *.out

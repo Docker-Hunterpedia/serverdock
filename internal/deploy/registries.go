@@ -21,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -61,6 +62,36 @@ type RegistryOut struct {
 	HasSecret    bool   `json:"has_secret" doc:"whether a password is stored (it is never returned)"`
 	AllowPrivate bool   `json:"allow_private" doc:"this registry may resolve to a private or this host's own address"`
 	UpdatedAt    string `json:"updated_at"`
+	// Servers are the enrolled servers this registry's credentials may be sent to, besides this one.
+	Servers []string `json:"servers" doc:"the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only"`
+}
+
+// RegistrySetServersIn is the input of registries.set_servers.
+type RegistrySetServersIn struct {
+	Host    string   `json:"host" doc:"the registry host as registries.list shows it"`
+	Servers []string `json:"servers" doc:"the enrolled servers the registry's credentials may be sent to (at most 16); replaces the list; empty: this server only"`
+}
+
+// Validate implements actions.Validator.
+func (in RegistrySetServersIn) Validate() error {
+	if _, err := policy.RegistryKey(in.Host); err != nil {
+		return err
+	}
+	if len(in.Servers) > 16 {
+		return errors.New("at most 16 servers")
+	}
+	for _, n := range in.Servers {
+		if !servers.ValidName(n) {
+			return servers.ErrBadName
+		}
+	}
+	return nil
+}
+
+// RegistrySetServersOut is the output of registries.set_servers.
+type RegistrySetServersOut struct {
+	Host    string   `json:"host"`
+	Servers []string `json:"servers"`
 }
 
 // RegistriesOut is the output of registries.list.
@@ -313,6 +344,9 @@ type RegistryDeps struct {
 	Resolver *RegistryResolver
 	Now      func() time.Time
 	Log      *slog.Logger
+	// Servers edits the servers a registry's credentials may go to. Nil: registries.set_servers
+	// answers that remote servers are off.
+	Servers *servers.Registry
 }
 
 type registryActions struct {
@@ -347,6 +381,14 @@ func RegisterRegistryActions(r *actions.Registry, deps RegistryDeps) {
 			return a.set(ctx, in)
 		},
 	})
+	actions.Register(r, actions.Def[RegistrySetServersIn, RegistrySetServersOut]{
+		Name: "registries.set_servers", Summary: "Choose the enrolled servers a registry's credentials may be sent to. With none listed they go to this server only. The audit record names the servers, never the credential.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Target: func(in RegistrySetServersIn) string { return in.Host },
+		Execute: func(ctx context.Context, _ actions.Call, in RegistrySetServersIn) (RegistrySetServersOut, error) {
+			return a.setServers(ctx, in)
+		},
+	})
 	actions.Register(r, actions.Def[RegistryDeleteIn, RegistryDeleteOut]{
 		Name: "registries.delete", Summary: "Remove the stored credentials and settings of a registry host. Later pulls from it send no credentials.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
@@ -378,7 +420,38 @@ func (a *registryActions) list(ctx context.Context) (RegistriesOut, error) {
 		r.Username, r.HasSecret, r.AllowPrivate = user.String, has == 1, allow == 1
 		out.Registries = append(out.Registries, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return RegistriesOut{}, err
+	}
+	for i := range out.Registries {
+		if out.Registries[i].Servers, err = servers.RegistryServers(ctx, a.db.R, out.Registries[i].Host); err != nil {
+			return RegistriesOut{}, err
+		}
+	}
+	return out, nil
+}
+
+func (a *registryActions) setServers(ctx context.Context, in RegistrySetServersIn) (RegistrySetServersOut, error) {
+	if a.Servers == nil {
+		return RegistrySetServersOut{}, actions.Unavailable("remote servers are off: start ServerDock with --agent-listen and --agent-san first")
+	}
+	key, err := policy.RegistryKey(in.Host)
+	if err != nil {
+		return RegistrySetServersOut{}, actions.InvalidInput("%v", err)
+	}
+	names, err := a.Servers.SetRegistryServers(ctx, key, in.Servers)
+	switch {
+	case errors.Is(err, servers.ErrNoRegistry):
+		return RegistrySetServersOut{}, actions.NotFound("no registry %q is stored", key)
+	case errors.Is(err, servers.ErrNotFound):
+		return RegistrySetServersOut{}, actions.NotFound("no such server")
+	case err != nil:
+		return RegistrySetServersOut{}, actions.InvalidInput("%v", err)
+	}
+	if names == nil {
+		names = []string{}
+	}
+	return RegistrySetServersOut{Host: key, Servers: names}, nil
 }
 
 func (a *registryActions) set(ctx context.Context, in RegistrySetIn) (RegistrySetOut, error) {

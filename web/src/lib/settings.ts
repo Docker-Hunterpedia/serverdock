@@ -23,7 +23,9 @@ export type Summary = {
 };
 export type SectionKey = keyof Summary;
 
-export type CardDef = { key: SectionKey; title: string; href: string; blurb: string; icon: string };
+// 'servers' has no field in settings.summary: its status line is fixed text and the page reads its own data (plan 0029).
+export type CardKey = SectionKey | 'servers';
+export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: string };
 export type GroupDef = { id: string; title: string; cards: CardDef[] };
 
 export const GROUPS: GroupDef[] = [
@@ -43,6 +45,7 @@ export const GROUPS: GroupDef[] = [
 			{ key: 'panel', title: 'Panel address', href: '/settings/panel', icon: 'globe', blurb: 'The domain of this panel, and whether the IP address still works.' },
 			{ key: 'https', title: 'HTTPS', href: '/settings/https', icon: 'lock', blurb: 'Certificates for your domains, the contact email and the authority.' },
 			{ key: 'certificates', title: 'Certificates', href: '/settings/certificates', icon: 'cert', blurb: 'Your own certificates, such as Cloudflare Origin CA, for domains to use.' },
+			{ key: 'servers', title: 'Servers', href: '/servers', icon: 'servers', blurb: 'Connect more servers to this panel.' },
 			{ key: 'notifications', title: 'Notifications', href: '/settings/notifications', icon: 'bell', blurb: 'Where failed deploys and alerts are sent.' }
 		]
 	},
@@ -74,7 +77,8 @@ const warn = (text: string): Status => ({ icon: 'warn', text, tone: 'warn' });
 const bad = (text: string): Status => ({ icon: 'error', text, tone: 'error' });
 
 /** The status line of one card. A section the server could not read says so, in words, with the info icon. */
-export function statusOf(key: SectionKey, s: Summary | undefined): Status {
+export function statusOf(key: CardKey, s: Summary | undefined): Status {
+	if (key === 'servers') return info('Other servers that report to this one');
 	const sec = s?.[key] as Sec | undefined;
 	if (!s || !sec || sec.unavailable) return info('Status unavailable');
 	switch (key) {

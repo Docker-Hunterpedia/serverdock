@@ -2,14 +2,11 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -28,15 +25,13 @@ import (
 
 // defaultReleasesURL is GitHub's releases URL. A --base-url has the same meaning as in
 // install.sh: it points at the same ".../releases" place, and the paths below are added.
-const defaultReleasesURL = "https://github.com/Docker-Hunterpedia/serverdock/releases"
+const defaultReleasesURL = release.DefaultBaseURL
 
 const (
 	manifestFileName = "serverdock-release.txt"
 	sigFileName      = "serverdock-release.txt.sig"
 	stagedBinaryName = "serverdock"
-	// limitFetchSmall bounds the manifest and signature downloads; limitFetchBinary the binary.
-	limitFetchSmall  = 60 * time.Second
-	limitFetchBinary = 20 * time.Minute
+	limitFetchSmall  = release.LimitFetchSmall
 )
 
 // lifeHooks are the things upgrade and uninstall need beyond the installer's. A test fills
@@ -60,6 +55,7 @@ type upgradeOpts struct {
 	Reinstall       bool
 	DowngradeTo     string
 	AllowBelowFloor bool
+	NoHostUpdates   bool
 	BaseURL         string
 	Yes             bool
 }
@@ -72,6 +68,7 @@ func upgradeMain(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Reinstall, "reinstall", false, "repair: install again even when the install is complete")
 	fs.StringVar(&o.DowngradeTo, "downgrade-to", "", "consent to install this older version over a newer one")
 	fs.BoolVar(&o.AllowBelowFloor, "allow-below-floor", false, "accept a version below the security floor (recorded)")
+	fs.BoolVar(&o.NoHostUpdates, "no-host-updates", false, "do not set up server (Linux) updates from the panel, and turn them off if they are on")
 	fs.StringVar(&o.BaseURL, "base-url", "", "the releases URL to download from (https; http only for localhost); default: GitHub")
 	fs.BoolVar(&o.Yes, "yes", false, "answer the questions of an update with yes (the jobs and DATA-copy questions)")
 	if err := fs.Parse(args); err != nil {
@@ -162,101 +159,27 @@ func execNew(ctx context.Context, path string, args []string, out io.Writer) (in
 
 // ---- the download client ----
 
-func isLoopbackHost(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
+func isLoopbackHost(h string) bool { return release.IsLoopbackHost(h) }
 
-// validateBaseURL accepts https, and http only for localhost, 127.0.0.1 and [::1]. A URL with
-// a user name or password, a query or a fragment is refused (and never echoed back).
-func validateBaseURL(s string) (string, error) {
-	if s == "" {
-		return strings.TrimRight(defaultReleasesURL, "/"), nil
-	}
-	u, err := url.Parse(s)
-	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" {
-		return "", errors.New("--base-url is not a URL with a host")
-	}
-	if u.User != nil {
-		return "", errors.New("--base-url must not hold a user name or password")
-	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", errors.New("--base-url must not hold a query or a fragment")
-	}
-	switch u.Scheme {
-	case "https":
-	case "http":
-		if !isLoopbackHost(u.Hostname()) {
-			return "", errors.New("--base-url may use http only for localhost, 127.0.0.1 or [::1]; use https")
-		}
-	default:
-		return "", errors.New("--base-url must be an https URL")
-	}
-	return strings.TrimRight(u.String(), "/"), nil
-}
+// The download code lives in internal/release/fetch.go (shared with the agent's upgrade, plan
+// 0032 D4); these are the names this package uses.
 
-// releaseRedirectPolicy refuses a redirect from https to http (and any other scheme), and
-// more than five redirects. A plain-http chain is allowed only between loopback hosts.
+func validateBaseURL(s string) (string, error) { return release.ValidateBaseURL(s, defaultReleasesURL) }
+
 func releaseRedirectPolicy(req *http.Request, via []*http.Request) error {
-	if len(via) >= 5 {
-		return errors.New("too many redirects")
-	}
-	switch req.URL.Scheme {
-	case "https":
-		return nil
-	case "http":
-		for _, v := range via {
-			if v.URL.Scheme != "http" {
-				return errors.New("refused a redirect from https to http")
-			}
-		}
-		if isLoopbackHost(req.URL.Hostname()) {
-			return nil
-		}
-	}
-	return errors.New("refused a redirect to an address that is not https")
+	return release.RedirectPolicy(req, via)
 }
 
-func newReleaseClient() *http.Client {
-	tr := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		DisableKeepAlives:     true,
-		ForceAttemptHTTP2:     true,
-	}
-	return &http.Client{Transport: tr, CheckRedirect: releaseRedirectPolicy}
-}
+func newReleaseClient() *http.Client { return release.NewClient() }
 
-// downloadURL is base + /latest/download/NAME, or base + /download/vV/NAME (GitHub's layout).
-func downloadURL(base, version, name string) string {
-	if version == "" {
-		return base + "/latest/download/" + name
-	}
-	return base + "/download/v" + url.PathEscape(version) + "/" + name
-}
+func downloadURL(base, version, name string) string { return release.DownloadURL(base, version, name) }
 
-func (e *installEnv) client() *http.Client {
-	c := *newReleaseClient()
-	if e.Life.HTTP != nil {
-		c = *e.Life.HTTP
-	}
-	c.CheckRedirect = releaseRedirectPolicy // whatever the client, https never goes to http
-	return &c
+func (e *installEnv) fetcher() release.Fetcher {
+	return release.Fetcher{HTTP: e.Life.HTTP}
 }
 
 func (e *installEnv) get(ctx context.Context, urlStr string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "serverdock-upgrade")
-	resp, err := e.client().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("the server answered %d for %s", resp.StatusCode, lastPart(urlStr))
-	}
-	return resp, nil
+	return e.fetcher().Get(ctx, urlStr)
 }
 
 func lastPart(u string) string {
@@ -266,61 +189,12 @@ func lastPart(u string) string {
 	return u
 }
 
-// fetchSmall downloads at most limit bytes. It reads to limit + 1 and fails on the extra byte.
 func (e *installEnv) fetchSmall(ctx context.Context, urlStr string, limit int64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, limitFetchSmall)
-	defer cancel()
-	resp, err := e.get(ctx, urlStr)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.ContentLength > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", lastPart(urlStr), limit)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, fmt.Errorf("%s could not be read: %v", lastPart(urlStr), err)
-	}
-	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("%s is larger than %d bytes", lastPart(urlStr), limit)
-	}
-	return b, nil
+	return e.fetcher().FetchSmall(ctx, urlStr, limit)
 }
 
-// fetchBinary downloads the program into path (mode 0700, never through a link), reading
-// at most size + 1 bytes, and checks the size and the SHA-256 against the manifest.
 func (e *installEnv) fetchBinary(ctx context.Context, urlStr, path string, bf release.File) error {
-	ctx, cancel := context.WithTimeout(ctx, limitFetchBinary)
-	defer cancel()
-	resp, err := e.get(ctx, urlStr)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.ContentLength > bf.Size {
-		return fmt.Errorf("the program is larger than the %d bytes the manifest lists", bf.Size)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o700)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, bf.Size+1))
-	if err != nil {
-		return fmt.Errorf("the program could not be downloaded: %v", err)
-	}
-	if n != bf.Size {
-		if n > bf.Size {
-			return fmt.Errorf("the program is larger than the %d bytes the manifest lists", bf.Size)
-		}
-		return fmt.Errorf("the program is %d bytes, the manifest lists %d (the download was cut off)", n, bf.Size)
-	}
-	if hex.EncodeToString(h.Sum(nil)) != bf.SHA256 {
-		return errors.New("the downloaded program does not have the SHA-256 the signed manifest lists")
-	}
-	return f.Sync()
+	return e.fetcher().FetchBinary(ctx, urlStr, path, bf)
 }
 
 // ---- free space (FP2-2) ----
@@ -565,6 +439,9 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 	}
 	if o.AllowBelowFloor {
 		args = append(args, "--allow-below-floor")
+	}
+	if o.NoHostUpdates {
+		args = append(args, "--no-host-updates")
 	}
 	e.logf("run new install")
 	e.say("The program matches the manifest. Handing over to it: it verifies the release again and does the install.")

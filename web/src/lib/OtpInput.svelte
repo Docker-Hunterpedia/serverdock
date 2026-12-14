@@ -66,7 +66,10 @@
 		gap: 0.75rem;
 		max-width: 100%;
 	}
+	/* The drawn cells sit after the input and are positioned, so they paint above it: without this a click on a cell hit
+	   the cell, not the input, and only the gaps between cells focused the field. */
 	.grp {
+		pointer-events: none;
 		display: flex;
 		gap: 0.375rem;
 		flex: 1 1 0;

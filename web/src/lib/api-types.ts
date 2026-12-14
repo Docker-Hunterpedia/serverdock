@@ -1279,6 +1279,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/host.reboot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. Needs fresh two-factor sign-in and the server's name as the confirmation. */
+        post: operations["host.reboot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.updates_check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs fresh two-factor sign-in. */
+        post: operations["host.updates_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.updates_log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The last 64 KiB of the latest server update's output, cleaned and with credentials in URLs hidden. Session only, shown as text. */
+        post: operations["host.updates_log"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.updates_packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The packages the last check found, at most 500, with their versions and whether each is a security update. Session only: package names are not shown to tokens or AI clients. */
+        post: operations["host.updates_packages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.updates_status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Server (Linux) updates: whether they can be run from the panel, the counts from the last check, whether a restart is needed, the latest run and the latest refusal. Counts and states only: no package name, version or output. */
+        post: operations["host.updates_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/host.updates_upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs fresh two-factor sign-in and the server's name as the confirmation. */
+        post: operations["host.updates_upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/housekeeping.run_now": {
         parameters: {
             query?: never;
@@ -1613,6 +1715,142 @@ export interface paths {
         put?: never;
         /** Store or replace the credentials and the allow_private setting of one registry host. The host is resolved and its addresses checked first. The password is sealed and never returned. */
         post: operations["registries.set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/registries.set_servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose the enrolled servers a registry's credentials may be sent to. With none listed they go to this server only. The audit record names the servers, never the credential. */
+        post: operations["registries.set_servers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a server: issue a one-time enrollment token (shown once) and the command to run on it. With reenroll, issue one for an enrolled server. */
+        post: operations["servers.add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One server (or local) with its facts, subnet, proxy state and the services assigned to it. */
+        post: operations["servers.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Servers enrolled (or being enrolled) as remote agents, with their certificate expiry and whether they are connected. */
+        post: operations["servers.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Renew a connected server's certificate now (it is renewed on its own at 120 days before it expires). The server reconnects with the new certificate within seconds. Not for a stolen key: revoke and re-enroll instead. */
+        post: operations["servers.renew"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. */
+        post: operations["servers.revoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a connected server now: read its facts and containers, settle what a lost connection left, and apply its routes. The same check that runs when it connects. */
+        post: operations["servers.sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/servers.upgrade_agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upgrade the agent on a server to this hub's version. Its session drops for a few seconds; on an edge server its sites are unreachable for those seconds. */
+        post: operations["servers.upgrade_agent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2817,7 +3055,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, auto_update or auto_update_policy (the check after a Docker or server restart) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -2874,6 +3112,7 @@ export interface components {
              */
             response: {
                 algorithm: number;
+                attestation_object?: string;
                 authenticator_data: string;
                 client_data_json: string;
                 credential_id: string;
@@ -4764,6 +5003,129 @@ export interface components {
             install_url?: string;
             slug?: string;
         };
+        HostRebootInput: Record<string, never>;
+        HostRebootOutput: {
+            job: number;
+            /** @description check, upgrade or reboot */
+            kind: string;
+            /** @description queued: root has not started yet; follow host.updates_status */
+            status: string;
+        };
+        HostUpdatesCheckInput: Record<string, never>;
+        HostUpdatesCheckOutput: {
+            job: number;
+            /** @description check, upgrade or reboot */
+            kind: string;
+            /** @description queued: root has not started yet; follow host.updates_status */
+            status: string;
+        };
+        HostUpdatesLogInput: Record<string, never>;
+        HostUpdatesLogOutput: {
+            /** @description the output is longer than what is shown */
+            cut: boolean;
+            running: boolean;
+            /** @description the run's number */
+            seq: number;
+            /** @description the last 64 KiB of the latest run's output, cleaned (plain text, never HTML) */
+            text: string;
+        };
+        HostUpdatesPackagesInput: Record<string, never>;
+        HostUpdatesPackagesOutput: {
+            /** @description RFC 3339: when the list was made */
+            at?: string;
+            /** @description updates beyond the listed ones, or lines that could not be read */
+            more: number;
+            /** @description at most 500 */
+            packages: {
+                from?: string;
+                name: string;
+                security?: boolean;
+                to: string;
+            }[];
+            pending: number;
+            security: number;
+        };
+        HostUpdatesStatusInput: Record<string, never>;
+        HostUpdatesStatusOutput: {
+            /** @description unattended upgrades: on, off or unknown */
+            automatic: string;
+            /** @description this boot's id; the page compares it after a restart */
+            boot_id: string;
+            /** @description the fixed text of the reason a new request would be refused now */
+            busy?: string;
+            /** @description a check has succeeded */
+            checked: boolean;
+            /** @description the list holds docker-ce, docker.io, containerd.io or containerd */
+            docker: boolean;
+            /** @description dpkg was interrupted: run sudo dpkg --configure -a */
+            dpkg_interrupted: boolean;
+            /** @description the word to type to confirm an install or a restart */
+            hostname: string;
+            job?: {
+                /** @description the fixed text a failed job ended with */
+                error?: string;
+                id: number;
+                /** @description queued, running, succeeded, failed or another end state */
+                state: string;
+            } | null;
+            /** @description RFC 3339 */
+            last_check_at?: string;
+            last_refusal?: {
+                /** @description RFC 3339 */
+                at: string;
+                kind: string;
+                message: string;
+                /** @description a fixed code: unsupported, deadman, stale, dpkg_interrupted, too_soon, low_disk, low_boot, too_many, upgrade_failed, dpkg_busy, bad_request or busy */
+                reason: string;
+            } | null;
+            /** @description the last check's list; an install must send it back */
+            list_sha256?: string;
+            /** @description updates not listed by host.updates_packages */
+            more?: number;
+            /** @description the update notifier's counts, when no check exists */
+            notifier?: {
+                pending: number;
+                security: number;
+            } | null;
+            pending: number;
+            /** @description on, off or unknown */
+            restart_needed: string;
+            run?: {
+                /** @description RFC 3339 */
+                finished_at?: string;
+                /** @description the run never ended and the server booted since: it was stopped under the run */
+                interrupted: boolean;
+                /** @description check, upgrade or reboot */
+                kind: string;
+                /** @description the fixed text of the reason */
+                message?: string;
+                /** @description a fixed code: changed, apt_failed, timeout or reboot_failed */
+                reason?: string;
+                /** @description on, off or unknown: whether the run left a restart needed */
+                restart_needed?: string;
+                seq: number;
+                /** @description RFC 3339 */
+                started_at: string;
+                /** @description running, succeeded, failed or rebooting */
+                state: string;
+            } | null;
+            security: number;
+            /** @description on, off, not_set_up or unavailable */
+            state: string;
+            /** @description seconds since boot, 0 when unknown */
+            uptime_s: number;
+        };
+        HostUpdatesUpgradeInput: {
+            /** @description list_sha256 of host.updates_status, the list the admin reviewed */
+            list_sha256: string;
+        };
+        HostUpdatesUpgradeOutput: {
+            job: number;
+            /** @description check, upgrade or reboot */
+            kind: string;
+            /** @description queued: root has not started yet; follow host.updates_status */
+            status: string;
+        };
         HousekeepingRunNowInput: Record<string, never>;
         HousekeepingRunNowOutput: {
             job_id: number;
@@ -5123,6 +5485,8 @@ export interface components {
                 has_secret: boolean;
                 /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
                 host: string;
+                /** @description the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only */
+                servers: string[];
                 updated_at: string;
                 username?: string;
             }[];
@@ -5151,9 +5515,227 @@ export interface components {
                 has_secret: boolean;
                 /** @description the registry host as it appears in image references, lowercase, with its port; Docker Hub is docker.io */
                 host: string;
+                /** @description the enrolled servers the registry's credentials may be sent to; this server always may. Empty: this server only */
+                servers: string[];
                 updated_at: string;
                 username?: string;
             };
+        };
+        RegistriesSetServersInput: {
+            /** @description the registry host as registries.list shows it */
+            host: string;
+            /** @description the enrolled servers the registry's credentials may be sent to (at most 16); replaces the list; empty: this server only */
+            servers: string[];
+        };
+        RegistriesSetServersOutput: {
+            host: string;
+            servers: string[];
+        };
+        ServersAddInput: {
+            /** @description how long the token works: 5 to 1440 minutes, 60 by default */
+            expires_minutes?: number;
+            /** @description the server's name: 1 to 64 letters, digits, '_', '.' or '-'; not "local" */
+            name: string;
+            /** @description issue a token for a server that is already enrolled: whoever uses it replaces that server's certificate */
+            reenroll?: boolean;
+        };
+        ServersAddOutput: {
+            ca_fingerprint: string;
+            /** @description what to run on the new server (as the user the agent runs as); it reads the token from a file, never the command line */
+            command: string;
+            expires_at: string;
+            name: string;
+            reenroll: boolean;
+            /** @description the address agents dial, as the hub knows it; the panel puts it in the SSH command */
+            server_url: string;
+            /** @description the one-time enrollment token, shown once; it is never stored or shown again */
+            token: string;
+        };
+        ServersGetInput: {
+            /** @description the server's name, or local for this server */
+            name: string;
+        };
+        ServersGetOutput: {
+            /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
+            address_changed_at?: string;
+            agent_version?: string;
+            app_subnet?: string;
+            /** @description the services assigned to this server; services.list has their state */
+            apps: {
+                /** @description <project>/<service> */
+                service: string;
+            }[];
+            /** @description why the server needs attention, when it does */
+            attention?: string;
+            /** @description what the agent can do, as it reported (text from the remote server) */
+            caps?: string[];
+            /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
+            cert_days_left?: number | null;
+            /** @description when the server's certificate expires; re-enroll before then */
+            cert_not_after?: string;
+            /** @description the agent's clock minus the hub's, in seconds, as of the last sync */
+            clock_offset_s?: number | null;
+            /** @description connected now with its current certificate */
+            connected: boolean;
+            connected_since?: string;
+            created_at: string;
+            docker_root_free_bytes?: number;
+            /** @description text from the remote server */
+            docker_version?: string;
+            enrolled_at?: string;
+            /** @description the address the enrollment came from */
+            enrolled_from?: string;
+            /** @description the ServerDock version of this hub */
+            hub_version?: string;
+            instance_id?: string;
+            /** @description local (this server) or remote (an enrolled agent) */
+            kind: string;
+            last_seen_at?: string;
+            last_upgrade?: {
+                at?: string;
+                from: string;
+                /** @description trial, done, hub_timeout, rolled_back or kept_below_floor_risk */
+                phase: string;
+                reason?: string;
+                to: string;
+            } | null;
+            name: string;
+            projects: number;
+            /** @description saved, or why the server's routes are not saved on it (text from the remote server) */
+            proxy_state?: string;
+            /** @description what the certificate renewal is doing */
+            renewal?: {
+                /** @description when it was issued (pending), or when the signal was seen (paused) */
+                at?: string;
+                /** @description why it is paused, failed or skipped */
+                reason?: string;
+                /** @description none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given) */
+                state: string;
+                /** @description paused: when the pause ends */
+                until?: string;
+            } | null;
+            /** @description when the server's certificate was last renewed (after the hub promoted the new one) */
+            renewed_at?: string;
+            services: number;
+            /** @description pending (a token was issued, not used yet), enrolled or revoked */
+            state: string;
+            /** @description connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed */
+            status: string;
+            /** @description when the unused enrollment token stops working */
+            token_expires_at?: string;
+            /** @description while the agent upgrades itself: until when the hub waits for it */
+            upgrading_until?: string;
+        };
+        ServersListInput: Record<string, never>;
+        ServersListOutput: {
+            /** @description false when the server runs without --agent-listen: no server can enroll or connect */
+            enabled: boolean;
+            servers: {
+                /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
+                address_changed_at?: string;
+                agent_version?: string;
+                /** @description why the server needs attention, when it does */
+                attention?: string;
+                /** @description what the agent can do, as it reported (text from the remote server) */
+                caps?: string[];
+                /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
+                cert_days_left?: number | null;
+                /** @description when the server's certificate expires; re-enroll before then */
+                cert_not_after?: string;
+                /** @description the agent's clock minus the hub's, in seconds, as of the last sync */
+                clock_offset_s?: number | null;
+                /** @description connected now with its current certificate */
+                connected: boolean;
+                connected_since?: string;
+                created_at: string;
+                docker_root_free_bytes?: number;
+                /** @description text from the remote server */
+                docker_version?: string;
+                enrolled_at?: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                /** @description the ServerDock version of this hub */
+                hub_version?: string;
+                /** @description local (this server) or remote (an enrolled agent) */
+                kind: string;
+                last_seen_at?: string;
+                last_upgrade?: {
+                    at?: string;
+                    from: string;
+                    /** @description trial, done, hub_timeout, rolled_back or kept_below_floor_risk */
+                    phase: string;
+                    reason?: string;
+                    to: string;
+                } | null;
+                name: string;
+                projects: number;
+                /** @description what the certificate renewal is doing */
+                renewal?: {
+                    /** @description when it was issued (pending), or when the signal was seen (paused) */
+                    at?: string;
+                    /** @description why it is paused, failed or skipped */
+                    reason?: string;
+                    /** @description none; pending (a renewal was issued and completes when the server reconnects); paused (a confirmed takeover signal); failed (the last attempt failed); or skipped (not renewed today for the reason given) */
+                    state: string;
+                    /** @description paused: when the pause ends */
+                    until?: string;
+                } | null;
+                /** @description when the server's certificate was last renewed (after the hub promoted the new one) */
+                renewed_at?: string;
+                services: number;
+                /** @description pending (a token was issued, not used yet), enrolled or revoked */
+                state: string;
+                /** @description connected, syncing, sync_failed, offline, pending, revoked, too_old or instance_changed */
+                status: string;
+                /** @description when the unused enrollment token stops working */
+                token_expires_at?: string;
+                /** @description while the agent upgrades itself: until when the hub waits for it */
+                upgrading_until?: string;
+            }[];
+        };
+        ServersRenewInput: {
+            name: string;
+        };
+        ServersRenewOutput: {
+            /** @description a new certificate was installed on the server and its session was closed; it starts using it the next time it connects, normally within seconds. False means nothing was installed */
+            installed: boolean;
+            name: string;
+        };
+        ServersRevokeInput: {
+            name: string;
+        };
+        ServersRevokeOutput: {
+            /** @description a live session was closed */
+            disconnected: boolean;
+            name: string;
+        };
+        ServersSyncInput: {
+            name: string;
+        };
+        ServersSyncOutput: {
+            /** @description the server's routes were applied and confirmed */
+            applied: boolean;
+            name: string;
+            /** @description why the server still needs attention, when it does */
+            reason?: string;
+            /** @description true only when the check finished, the routes were applied and nothing needs attention */
+            synced: boolean;
+        };
+        ServersUpgradeAgentInput: {
+            name: string;
+        };
+        ServersUpgradeAgentOutput: {
+            /** @description true when the agent said it accepted the upgrade; false when the request was sent and no answer came back, so the outcome is not known yet */
+            accepted: boolean;
+            /** @description the agent's version before the upgrade */
+            from: string;
+            name: string;
+            /** @description set when accepted is false: what is known and what to do */
+            note?: string;
+            /** @description the version it was asked to install: this hub's own */
+            to: string;
+            /** @description until when the server counts as upgrading; it is back sooner, once its new session has been checked */
+            upgrading_until: string;
         };
         ServicesAutoUpdateOffInput: {
             /** @description <project>/<service> */
@@ -5405,6 +5987,8 @@ export interface components {
             project: string;
             /** @description needs a container port; exposes the app on this host port over plain HTTP */
             public_port?: number | null;
+            /** @description the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server */
+            server?: string;
             /** @description 0 to 300, default 10 */
             stop_grace_s?: number | null;
             /** @description blue_green (default) or stop_first */
@@ -5603,10 +6187,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -5633,10 +6221,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -5662,6 +6256,8 @@ export interface components {
         ServicesDeleteInput: {
             /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted */
             delete_volumes?: boolean;
+            /** @description for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay) */
+            forget?: boolean;
             /** @description <project>/<service> */
             service: string;
         };
@@ -5934,10 +6530,14 @@ export interface components {
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
                 status: string;
             } | null;
+            /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+            last_known_state?: string;
             /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
             last_oom_at?: string;
             /** @description the memory limit the next deploy uses, in MB; absent when there is none */
             memory_mb?: number;
+            /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+            metrics?: string;
             name: string;
             needs_attention?: string;
             /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -5964,10 +6564,16 @@ export interface components {
             routes_ready: boolean;
             /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
             routes_stale: boolean;
+            /** @description the server the service runs on: local, or the name of an enrolled server */
+            server: string;
+            /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+            server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
             /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
             state: string;
+            /** @description how many seconds ago that last state was read (the server's last check) */
+            state_age_s?: number | null;
             stop_grace_s: number;
             /** @description blue_green or stop_first */
             strategy: string;
@@ -6161,10 +6767,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -6191,10 +6801,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -6460,10 +7076,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -6490,10 +7110,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -6763,10 +7389,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -6793,10 +7423,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7032,10 +7668,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7062,10 +7702,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7289,10 +7935,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7319,10 +7969,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7548,10 +8204,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7578,10 +8238,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -7803,10 +8469,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -7833,10 +8503,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -8068,10 +8744,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -8098,10 +8778,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -8339,10 +9025,14 @@ export interface components {
                     /** @description queued, running, succeeded, failed, cancelled or superseded */
                     status: string;
                 } | null;
+                /** @description for a service on another server whose state is unknown: the last state ServerDock saw there */
+                last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
                 memory_mb?: number;
+                /** @description not_available for a service on another server: CPU and memory are not read from it yet */
+                metrics?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -8369,10 +9059,16 @@ export interface components {
                 routes_ready: boolean;
                 /** @description true while the proxy may not match the desired routes (the last apply failed); Try again */
                 routes_stale: boolean;
+                /** @description the server the service runs on: local, or the name of an enrolled server */
+                server: string;
+                /** @description for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now */
+                server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
                 /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished) */
                 state: string;
+                /** @description how many seconds ago that last state was read (the server's last check) */
+                state_age_s?: number | null;
                 stop_grace_s: number;
                 /** @description blue_green or stop_first */
                 strategy: string;
@@ -17664,6 +18360,712 @@ export interface operations {
             };
         };
     };
+    "host.reboot": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostRebootInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostRebootOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.updates_check": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostUpdatesCheckInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostUpdatesCheckOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.updates_log": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostUpdatesLogInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostUpdatesLogOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.updates_packages": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostUpdatesPackagesInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostUpdatesPackagesOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.updates_status": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostUpdatesStatusInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostUpdatesStatusOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "host.updates_upgrade": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostUpdatesUpgradeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["HostUpdatesUpgradeOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "housekeeping.run_now": {
         parameters: {
             query?: never;
@@ -19913,6 +21315,942 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["RegistriesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "registries.set_servers": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistriesSetServersInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RegistriesSetServersOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.add": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersAddInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersAddOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.renew": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersRenewInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersRenewOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.revoke": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersRevokeInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersRevokeOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.sync": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersSyncInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersSyncOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.upgrade_agent": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersUpgradeAgentInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersUpgradeAgentOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

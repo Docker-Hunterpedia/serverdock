@@ -1,3 +1,5 @@
+// Package agent is the agent runtime: the dial-out client, enrollment, the protocol and the
+// enrolled identity. It links no proxy (plan 0032 D1).
 package agent
 
 import (
@@ -60,6 +62,16 @@ const (
 	OpDockerVolumeSizes  = "docker_volume_sizes"
 	OpDockerPrunePreview = "docker_prune_preview"
 	OpDockerRemove       = "docker_remove_foreign"
+	// Plan 0031 (M10b): the server's own facts. EnrolledOK; see ServerInfoResult.
+	OpServerInfo = "server_info"
+	// Plan 0032 (M10c): the hub asks an enrolled agent to upgrade itself. EnrolledOK; the agent
+	// serves it only when it was built with an upgrader (a remote agent installed by serverdock).
+	OpAgentUpgrade = "agent_upgrade"
+	// Plan 0033 (M10d): certificate renewal. EnrolledOK. identity_csr makes a new key on the agent
+	// and returns its certificate request; identity_install checks and stores the certificate the
+	// hub issued for it. Neither carries a secret (the key never leaves the agent).
+	OpIdentityCSR     = "identity_csr"
+	OpIdentityInstall = "identity_install"
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -67,7 +79,8 @@ const (
 
 // OpSpec describes one stream op. The zero value is local-only: the hub refuses
 // an op on a remote agent session unless RemoteOK is set (docs/security.md
-// rule 9: remote agents are read-only until Phase 2), so forgetting the field
+// rule 9), or EnrolledOK is set and the session authenticated with a registry-held
+// certificate (plan 0031 D2, ADR 0030 decision 3), so forgetting the fields
 // fails safe.
 //
 // MaxResult, MaxProgressLines and Timeout apply to v1 ops (v1.go): MaxResult 0
@@ -75,8 +88,13 @@ const (
 // lines; Timeout 0 means the op is bounded by its context only (`events`), so
 // every other op sets one.
 type OpSpec struct {
-	Name             string
-	RemoteOK         bool
+	Name     string
+	RemoteOK bool
+	// EnrolledOK: served to an enrolled server's session (and the local agent),
+	// never to a shared-token session. The agent serves it only in ModeEnrolled or
+	// ModeLocal, so both ends enforce the scope. A new EnrolledOK op needs a
+	// security review (TestEnrolledAllowlistPinned).
+	EnrolledOK       bool
 	MaxResult        int
 	MaxProgressLines int
 	Timeout          time.Duration
@@ -84,41 +102,54 @@ type OpSpec struct {
 
 // opSpecs is the table of every op the agent protocol knows. `hello` and
 // `logs` are the only ops with RemoteOK. A new op must stay local-only unless
-// it is read-only and security-reviewed (a test pins the allowlist).
+// it is read-only and security-reviewed (a test pins the allowlist), and an
+// EnrolledOK op is pinned the same way.
 var opSpecs = []OpSpec{
 	{Name: OpLogs, RemoteOK: true},
 	{Name: OpHello, RemoteOK: true, MaxResult: MaxHelloResult, Timeout: HelloTimeout},
 
+	// EnrolledOK (plan 0031 D2): only for a session with a registry-held certificate.
+	{Name: OpServerInfo, EnrolledOK: true, MaxResult: MaxServerInfoResult, Timeout: serverInfoTimeout},
+
+	// Plan 0032 D5: the agent downloads, verifies and swaps its own program, then ends. The
+	// download of a program of 10 to 25 MB, its self-check and the swap fit in 10 minutes.
+	{Name: OpAgentUpgrade, EnrolledOK: true, MaxResult: MaxAgentUpgradeResult, Timeout: AgentUpgradeTimeout},
+
+	// Plan 0033 D2: a renewal's two steps. The agent serves them only when it has an identity
+	// directory (an enrolled remote agent), and lists identity/1 in server_info.
+	{Name: OpIdentityCSR, EnrolledOK: true, MaxResult: MaxIdentityCSRResult, Timeout: identityOpTimeout},
+	{Name: OpIdentityInstall, EnrolledOK: true, MaxResult: MaxIdentityInstallResult, Timeout: identityOpTimeout},
+
 	// Local-only (RemoteOK false): they change Docker state or read it widely.
 	// Every one except `events` has a Timeout; `events` is bounded by its
 	// context (the hub's reconnect loop owns it).
-	{Name: OpImagePull, MaxProgressLines: MaxPullProgressLines, Timeout: 30 * time.Minute},
-	{Name: OpImageInspect, MaxResult: 32 << 10, Timeout: shortOpTimeout},
-	{Name: OpContainerCreate, Timeout: 3 * shortOpTimeout}, // network inspect + image inspect + create + 409 inspect, each ≤ 30 s
-	{Name: OpContainerStart, Timeout: shortOpTimeout},
-	{Name: OpContainerRestart, Timeout: stopOpTimeout},
-	{Name: OpContainerInspect, Timeout: shortOpTimeout},
-	{Name: OpContainerStop, Timeout: stopOpTimeout},
-	{Name: OpContainerRemove, Timeout: shortOpTimeout},
-	{Name: OpContainerList, MaxResult: 512 << 10, Timeout: shortOpTimeout},
+	{Name: OpImagePull, EnrolledOK: true, MaxProgressLines: MaxPullProgressLines, Timeout: 30 * time.Minute},
+	{Name: OpImageInspect, EnrolledOK: true, MaxResult: 32 << 10, Timeout: shortOpTimeout},
+	{Name: OpContainerCreate, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // network inspect + image inspect + create + 409 inspect, each ≤ 30 s
+	{Name: OpContainerStart, EnrolledOK: true, Timeout: shortOpTimeout},
+	{Name: OpContainerRestart, EnrolledOK: true, Timeout: stopOpTimeout},
+	{Name: OpContainerInspect, EnrolledOK: true, Timeout: shortOpTimeout},
+	{Name: OpContainerStop, EnrolledOK: true, Timeout: stopOpTimeout},
+	{Name: OpContainerRemove, EnrolledOK: true, Timeout: shortOpTimeout},
+	{Name: OpContainerList, EnrolledOK: true, MaxResult: 512 << 10, Timeout: shortOpTimeout},
 	{Name: OpContainerPorts, MaxResult: 512 << 10, Timeout: shortOpTimeout},
-	{Name: OpNetworkEnsure, Timeout: shortOpTimeout},
-	{Name: OpNetworkInspect, MaxResult: 64 << 10, Timeout: shortOpTimeout},
+	{Name: OpNetworkEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // host read + network list + create + inspect (was 45 s; plan 0031 D2)
+	{Name: OpNetworkInspect, EnrolledOK: true, MaxResult: 64 << 10, Timeout: shortOpTimeout},
 	{Name: OpEvents, MaxProgressLines: 1, Timeout: 0}, // one progress line: "the stream is open"
-	{Name: OpHealthCheck, Timeout: shortOpTimeout},
+	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
 	// bind-failure retries (a reload does not wait for the old servers' grace).
-	{Name: OpProxyApply, Timeout: ProxyApplyTimeout},
+	{Name: OpProxyApply, EnrolledOK: true, Timeout: ProxyApplyTimeout},
 	// Plan 0005 step 3. Local-only like every state-changing op.
-	{Name: OpVolumeEnsure, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
-	{Name: OpVolumeRemove, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
-	{Name: OpProjectNetworkEnsure, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
-	{Name: OpNetworkRemove, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
+	{Name: OpVolumeEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
+	{Name: OpVolumeRemove, EnrolledOK: true, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
+	{Name: OpProjectNetworkEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
+	{Name: OpNetworkRemove, EnrolledOK: true, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
 	// Plan 0006 step 5. They touch memory only (no Docker call): a short bound.
 	{Name: OpTLSCertPut, Timeout: certOpTimeout},
 	{Name: OpTLSCertDrop, Timeout: certOpTimeout},
 	{Name: OpTLSCertList, MaxResult: 128 << 10, Timeout: certOpTimeout},
-	{Name: OpCertStatus, MaxResult: 192 << 10, Timeout: certOpTimeout},
+	{Name: OpCertStatus, EnrolledOK: true, MaxResult: 192 << 10, Timeout: certOpTimeout},
 	// Plan 0008. A dump, its upload and its verification are bounded by BackupOpTimeout.
 	{Name: OpBackupRun, Timeout: BackupOpTimeout},
 	{Name: OpBackupVerify, Timeout: BackupOpTimeout},
@@ -151,6 +182,12 @@ const (
 	// MaxPullProgressLines bounds the progress lines of one image_pull (the
 	// agent sends at most two a second, so this is far above a real pull).
 	MaxPullProgressLines = 20000
+	// MaxAgentUpgradeResult bounds the agent_upgrade result {accepted, from, to}.
+	MaxAgentUpgradeResult = 1 << 10
+	// AgentUpgradeTimeout bounds agent_upgrade.
+	AgentUpgradeTimeout = 10 * time.Minute
+	// serverInfoTimeout bounds server_info: a version read, an info read and a statfs.
+	serverInfoTimeout = 10 * time.Second
 	// certOpTimeout bounds the certificate ops (parsing at most 48 KiB of PEM).
 	certOpTimeout = 10 * time.Second
 	// diskUsageOpTimeout covers one /system/df (dockerapi.DiskUsageTimeout).

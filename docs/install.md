@@ -60,6 +60,17 @@ Open `https://SERVER-IP/setup` (a self-signed certificate: compare its fingerpri
 
 To reach the panel at a name, point a DNS A (and, if you use IPv6, AAAA) record at the server and set the name in Settings > Panel address. Allow 80 and 443 in the firewall. Behind Cloudflare, use DNS only (grey cloud) until the certificate is issued, or upload a Cloudflare Origin CA certificate. Until passkeys arrive (M4b), prefer reaching the panel over an SSH tunnel (`ssh -L 8443:127.0.0.1:443 you@SERVER`) or allow 443 only from your own addresses.
 
+## Install the agent on another server
+
+This page is about the hub. To add a **remote server**, use `serverdock servers install` (over SSH) from the hub host or any Linux machine that has the `serverdock` binary, or run the same `install.sh` with `--agent` on the remote server itself. Both run the one verified installer: it checks the signed release with `openssl` exactly as above, then hands over to the verified program, which makes the system user `serverdock-agent`, `/var/lib/serverdock-agent` (0700) with its `bin/`, `/etc/serverdock-agent/agent.env` (root's; it records where the agent fetches signed releases from, which the hub can never change), the hardened systemd unit `serverdock-agent.service`, enrolls the server, starts it and waits for the agent's "connected to hub" line.
+
+- **Worker (default):** the slim `serverdock-agent` binary (about 9.7 MB, 3.9 MB gzipped), verified against its own signed manifest `serverdock-agent-release.txt`. No domains.
+- **Edge (`--proxy`):** the full `serverdock` binary as `serverdock agent --proxy`, for a server that serves its own domains on ports 80 and 443.
+- Options of `--agent`: `--server URL --ca-fingerprint FP --enroll-token-file FILE [--proxy] [--force] [--install-docker] [--base-url URL] [--version V]`. The options of the hub install (`--reinstall`, `--downgrade-to`, `--skip-check`, `--allow-below-floor`, `--yes`) are refused with `--agent`.
+- A re-run keeps the identity and the recorded release address and repairs the unit. Uninstall of an agent is by hand: `systemctl disable --now serverdock-agent`, remove the unit, `/etc/serverdock-agent` and `/var/lib/serverdock-agent`, and `userdel serverdock-agent`.
+
+The guide [Add a server](guides/add-a-server.md) has the whole flow, including upgrades.
+
 ## Server checks
 
 The Overview shows three server checks; `sudo serverdock doctor` shows the same and more.
@@ -124,17 +135,41 @@ sudo serverdock upgrade --version X.Y.Z --downgrade-to X.Y.Z
 
 It refuses while the database is newer than the target version.
 
+## Master key recovery
+
+Every secret in the database is sealed with `DATA/keys/master.key`. Keep a copy in your state backup (it is included, encrypted).
+
+**Re-key after a suspected exposure.** Stop the server, then as the data owner: `sudo -u serverdock serverdock admin rekey-master`. It checks that every sealed value opens, takes a snapshot (`DATA/backups/pre-rekey-<time>.db`), writes a new key, re-seals everything in one transaction, and keeps the old key in `DATA/keys/retired/<id>.key`. It refuses while the server runs, while a self-update trial is in progress, and when the free space is short (it needs the snapshot plus the write-ahead log plus 10 %).
+
+What it protects: a copy of the old key file taken **without** the database no longer opens future copies of the database. What it does not protect: whoever had the old key **and** a copy of the database or a state archive already has those secrets. After a re-key, rotate the secrets themselves (registry passwords, git tokens, webhook secrets, the GitHub App's key, notification and S3 secrets, API tokens), set up two-factor sign-in again (`admin reset`), consider deleting S3 backups and state archives made before it (they still open with the retired key), delete the `pre-rekey` snapshot once a new state backup is verified, and **take a new state backup**.
+
+**A database from before a re-key.** Restoring an older database (a pre-update snapshot after a rollback, a pre-migrate copy, the pre-re-key snapshot) leaves it sealed with a retired key. The server then refuses to start (exit 78) and says so. Run `serverdock admin rekey-master --resume` to re-seal it with the current key; it is safe to run again after a crash ("nothing to resume" when done). `serverdock state restore` says so and prints this command (it does not run it). If you copy a snapshot over `serverdock.db` by hand, stop the server and delete `serverdock.db-wal` and `serverdock.db-shm` first: a leftover log from the old file is not valid for the copy. `state restore` also keeps the master key it replaces in `DATA/keys/retired/`, so S3 backups made with it still open.
+
+**An interrupted re-key** is repaired at the next start: before the transaction committed the new key is discarded; after it, the rename is finished. If the key files and the database do not match at all, the server refuses to start and keeps both files; do not delete either, and open an issue with `serverdock doctor` output.
+
+**Retired keys.** Deleting `DATA/keys/retired/<id>.key` drops that key: S3 backups made under it can then no longer be restored. `serverdock doctor` lists them. They are in state archives and are left out of `doctor --bundle`.
+
+**Servers after a hub restore.** A server whose certificate was renewed after the backup was made no longer matches the restored hub: enroll it again (Servers › Re-enroll).
+
 ## Lost password or authenticator
 
 On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.
 
 ## Uninstall
 
-`sudo serverdock uninstall` removes the service, the wrapper and `/etc/serverdock`; it keeps `/var/lib/serverdock` (your data) unless you add `--purge`. `--dry-run` shows what it would do.
+`sudo serverdock uninstall` removes the service, the wrapper and `/etc/serverdock`; it keeps `/var/lib/serverdock` (your data) unless you add `--purge`. `--dry-run` shows what it would do. For server updates from the panel (plan 0030, ADR 0028) it also:
+
+1. stops and disables the three `.path` units;
+2. removes the six `serverdock-host-update-*` unit files;
+3. removes `/etc/serverdock/host-updates.off`;
+4. removes `/var/lib/serverdock/host-requests/` (with `DATA`, when `DATA` is removed);
+5. keeps `/var/lib/serverdock-host/updates/`, which is outside what `uninstall` deletes (ADR 0019). The uninstall output lists it, with the command to remove it.
+
+Server updates from the panel are on by default on Debian and Ubuntu. Turn them off with `sudo serverdock host-updates disable` (or `--no-host-updates` on `install` and `upgrade`) and on again with `sudo serverdock host-updates enable`.
 
 ## Support bundle
 
-`sudo serverdock doctor --bundle` writes a redacted archive for a bug report. It leaves out `DATA/keys`, `DATA/pki`, `DATA/caddy`, the setup and agent tokens, and `DATA/backups`, and reads the database read-only.
+`sudo serverdock doctor --bundle` writes a redacted archive for a bug report. It leaves out `DATA/keys`, `DATA/pki`, `DATA/caddy`, the setup token, a leftover `agent.token` from an earlier release (the shared agent token was removed in M10b), and `DATA/backups`, and reads the database read-only.
 
 ## Troubleshooting
 

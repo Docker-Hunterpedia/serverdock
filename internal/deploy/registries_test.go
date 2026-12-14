@@ -12,11 +12,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 )
 
 // fakeDNS is the resolver's lookup: a map the test changes.
@@ -75,7 +77,7 @@ func newRegRig(t *testing.T) *regRig {
 		"registry.test": addrList("93.184.216.35"),
 	}}}
 	r.res = &RegistryResolver{DB: g.st, Box: r.box, Lookup: r.dns.lookup, HostAddrs: func() ([]netip.Addr, error) { return addrList("192.0.2.77", "172.17.0.1"), nil }}
-	RegisterRegistryActions(g.reg, RegistryDeps{Resolver: r.res, Now: g.clk.Now, Log: slog.New(slog.NewTextHandler(r.logs, nil))})
+	RegisterRegistryActions(g.reg, RegistryDeps{Resolver: r.res, Now: g.clk.Now, Log: slog.New(slog.NewTextHandler(r.logs, nil)), Servers: &servers.Registry{DB: g.st}})
 	return r
 }
 
@@ -480,4 +482,44 @@ func FuzzRegistrySetIn(f *testing.F) {
 			t.Fatalf("the header does not carry what was given")
 		}
 	})
+}
+
+// TestRegistriesSetServersPolicyAndShape: registries.set_servers is Sensitive and session-only,
+// refuses a server that is not enrolled, lists the servers in registries.list, and its audit row
+// names the servers and never the credential.
+func TestRegistriesSetServersPolicyAndShape(t *testing.T) {
+	r := newRegRig(t)
+	r.mustSet(m{"host": "ghcr.io", "username": "bob", "secret": regPass})
+	mustExec(t, r.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	mustExec(t, r.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('new1', 'pending', 'x', 'x')`)
+	in := m{"host": "ghcr.io", "servers": []string{"web1"}}
+	stale := actions.UserSessionActor("1", "s1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	write := actions.UserSessionActor("1", "s1", actions.ScopeWrite, time.Now().Add(time.Hour))
+	for name, a := range map[string]actions.Actor{"stale 2FA": stale, "write scope": write, "admin token": actions.TokenActor("t", actions.ScopeAdmin),
+		"mcp": actions.MCPActor("m"), "webhook": actions.WebhookActor("h", "x.example.com")} {
+		if _, err := callAs[RegistrySetServersOut](r.svcRig, a, "registries.set_servers", in); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	fresh := actions.UserSessionActor("1", "s1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	if _, err := callAs[RegistrySetServersOut](r.svcRig, fresh, "registries.set_servers", m{"host": "ghcr.io", "servers": []string{"new1"}}); err == nil {
+		t.Error("a pending server was accepted")
+	}
+	if _, err := callAs[RegistrySetServersOut](r.svcRig, fresh, "registries.set_servers", m{"host": "nope.example", "servers": []string{}}); !errors.Is(err, actions.ErrNotFound) {
+		t.Errorf("unknown registry: %v", err)
+	}
+	out, err := callAs[RegistrySetServersOut](r.svcRig, fresh, "registries.set_servers", in)
+	if err != nil || len(out.Servers) != 1 || out.Servers[0] != "web1" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if got := r.list(); len(got) != 1 || len(got[0].Servers) != 1 || got[0].Servers[0] != "web1" {
+		t.Fatalf("list: %+v", got)
+	}
+	var args string
+	if err := r.st.R.QueryRow(`SELECT COALESCE(args_json, '') FROM audit_log WHERE action = 'registries.set_servers' ORDER BY id DESC LIMIT 1`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(args, "web1") || strings.Contains(args, regPass) {
+		t.Errorf("audit args %q", args)
+	}
 }

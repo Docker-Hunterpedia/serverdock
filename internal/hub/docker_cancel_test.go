@@ -49,7 +49,7 @@ func TestServerCloseCancelsDockerRequest(t *testing.T) {
 	e := newEnv(t)
 	dc := dockerapi.New(sock)
 	t.Cleanup(dc.Close)
-	startAgent(t, e.wsURL(), "dk", dc, nil)
+	e.startAgent(t, "dk", dc, nil)
 	s := waitSession(t, e.hub, "dk", 0)
 	rc, err := s.Logs(context.Background(), "web-1", 10)
 	if err != nil {

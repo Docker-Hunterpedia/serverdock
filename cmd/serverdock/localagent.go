@@ -1,8 +1,7 @@
-// Package agent is the agent runtime. In Phase 0 step 4 it provides the
-// in-process local agent used by `serverdock server`: it owns the embedded
-// Caddy proxy. The dial-out client for remote agents and the in-memory hub
-// pipe arrive in step 6.
-package agent
+// The in-process local agent used by `serverdock server`: it owns the embedded Caddy
+// proxy. It lives in the full binary only (plan 0032 D1), so the agent runtime package
+// links no proxy.
+package main
 
 import (
 	"context"
@@ -12,8 +11,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 )
 
-// LocalOptions configures the in-process local agent.
-type LocalOptions struct {
+// localAgentOptions configures the in-process local agent.
+type localAgentOptions struct {
 	DataDir  string
 	Listen   string // public listen address served by Caddy
 	Upstream string // control plane: host:port, or proxy.UnixUpstream(socket)
@@ -23,16 +22,16 @@ type LocalOptions struct {
 	// Panel, if set, makes the proxy serve the HTTPS panel and redirect Listen to it.
 	Panel *proxy.Panel
 	// Applier, if set, is the proxy's route applier (the server builds it with the
-	// same settings so the proxy_apply op reaches it). RunLocal starts it, which
+	// same settings so the proxy_apply op reaches it). runLocalAgent starts it, which
 	// loads the panel alone: app routes come later, through proxy_apply, only
-	// after the control plane has seen the containers. When nil, RunLocal builds
+	// after the control plane has seen the containers. When nil, runLocalAgent builds
 	// its own.
 	Applier *proxy.Applier
 }
 
-// RunLocal runs the local agent until ctx is cancelled. started (optional) is
+// runLocalAgent runs the local agent until ctx is cancelled. started (optional) is
 // called once the proxy, if enabled, has been loaded.
-func RunLocal(ctx context.Context, opts LocalOptions, log *slog.Logger, started func()) error {
+func runLocalAgent(ctx context.Context, opts localAgentOptions, log *slog.Logger, started func()) error {
 	if opts.Proxy {
 		ap := opts.Applier
 		if ap == nil {

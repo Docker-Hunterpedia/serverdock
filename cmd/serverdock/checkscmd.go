@@ -112,6 +112,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&io_.Reinstall, "reinstall", false, "repair: install again even when the install is complete")
 	fs.StringVar(&io_.DowngradeTo, "downgrade-to", "", "consent to install this older version over a newer one")
 	fs.BoolVar(&io_.AllowBelowFloor, "allow-below-floor", false, "accept a version below the security floor (recorded)")
+	fs.BoolVar(&io_.NoHostUpdates, "no-host-updates", false, "do not set up server (Linux) updates from the panel, and turn them off if they are on")
 	fs.Var(&skip, "skip-check", "skip a check that refuses (repeatable; recorded). One of: "+strings.Join(checks.SkippableNames(), ", "))
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -171,6 +172,9 @@ func doctorMain(args []string, stdout, stderr io.Writer) int {
 	rep := checks.Run(context.Background(), env)
 	code := printReport(rep, *asJSON, stdout, stderr)
 	writeHostStatus(rep, os.Geteuid(), checks.HostStateDir, time.Now(), stderr)
+	if !*asJSON {
+		doctorKeyNotes(*data, stdout)
+	}
 	if *bundlePath != "" {
 		if bcode := writeSupportBundle(*bundlePath, *data, rep, stdout, stderr); bcode != 0 {
 			return bcode

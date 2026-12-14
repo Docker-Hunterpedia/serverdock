@@ -70,7 +70,7 @@ func (c Config) acmeIssuer(test bool) m {
 	if p := portOf(c.Listen); p != 0 {
 		ch["http"] = m{"alternate_port": p}
 	}
-	if p := portOf(c.Panel.Listen); p != 0 {
+	if p := portOf(c.httpsListen()); p != 0 {
 		ch["tls-alpn"] = m{"alternate_port": p}
 	}
 	iss["challenges"] = ch
@@ -92,7 +92,10 @@ func portOf(addr string) int {
 // tlsApp is the tls app: the panel leaf from a file, the listed names, their
 // policies and the global deny permission.
 func (c Config) tlsApp() m {
-	certs := m{"load_files": []m{{"certificate": c.Panel.CertFile, "key": c.Panel.CertFile, "format": "pem"}}}
+	certs := m{}
+	if c.Panel != nil {
+		certs["load_files"] = []m{{"certificate": c.Panel.CertFile, "key": c.Panel.CertFile, "format": "pem"}}
+	}
 	app := m{
 		"certificates":          certs,
 		"disable_ocsp_stapling": true, // invariant (g): an upload's AIA URL would be an SSRF
@@ -105,9 +108,12 @@ func (c Config) tlsApp() m {
 		// them (plans 0006 D19 and 0010).
 		"disable_storage_clean": true,
 	}
-	skip := panelSet(c.Panel.Hosts)
-	prod, test, _ := c.TLS.automated(skip)
-	up := c.TLS.uploaded(skip)
+	var skip map[string]bool
+	if c.Panel != nil {
+		skip = panelSet(c.Panel.Hosts)
+	}
+	prod, test, _ := c.TLS.Automated(skip)
+	up := c.TLS.UploadedNames(skip)
 	if len(prod)+len(test)+len(up) == 0 && !c.KeepAutomation {
 		return app
 	}

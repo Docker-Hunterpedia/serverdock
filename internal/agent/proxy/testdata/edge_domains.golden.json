@@ -1,0 +1,170 @@
+{
+  "admin": {
+    "config": {
+      "persist": false
+    },
+    "disabled": true
+  },
+  "apps": {
+    "http": {
+      "grace_period": "10s",
+      "servers": {
+        "https": {
+          "automatic_https": {
+            "disable": true
+          },
+          "idle_timeout": "2m",
+          "listen": [
+            ":443"
+          ],
+          "max_header_bytes": 65536,
+          "protocols": [
+            "h1",
+            "h2"
+          ],
+          "read_header_timeout": "10s",
+          "routes": [
+            {
+              "handle": [
+                {
+                  "handler": "serverdock_app",
+                  "mode": "host"
+                },
+                {
+                  "handler": "reverse_proxy",
+                  "transport": {
+                    "network_proxy": {
+                      "from": "none"
+                    },
+                    "protocol": "http"
+                  },
+                  "upstreams": [
+                    {
+                      "dial": "{http.vars.sd_upstream}"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "tls_connection_policies": [
+            {
+              "protocol_min": "tls1.2"
+            }
+          ]
+        },
+        "main": {
+          "automatic_https": {
+            "disable": true
+          },
+          "idle_timeout": "2m",
+          "listen": [
+            ":80"
+          ],
+          "max_header_bytes": 65536,
+          "read_header_timeout": "10s",
+          "routes": [
+            {
+              "handle": [
+                {
+                  "edge": true,
+                  "handler": "serverdock_http"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "tls": {
+      "automation": {
+        "on_demand": {
+          "permission": {
+            "module": "serverdock_deny"
+          }
+        },
+        "policies": [
+          {
+            "issuers": [
+              {
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ],
+            "subjects": [
+              "app.example.com"
+            ]
+          },
+          {
+            "issuers": [
+              {
+                "ca": "https://acme-staging-v02.api.letsencrypt.org/directory",
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ],
+            "subjects": [
+              "try.example.com"
+            ]
+          },
+          {
+            "get_certificate": [
+              {
+                "via": "serverdock"
+              }
+            ],
+            "issuers": [
+              {
+                "challenges": {
+                  "http": {
+                    "alternate_port": 80
+                  },
+                  "tls-alpn": {
+                    "alternate_port": 443
+                  }
+                },
+                "email": "ops@example.com",
+                "module": "acme"
+              }
+            ]
+          }
+        ]
+      },
+      "certificates": {
+        "automate": [
+          "app.example.com",
+          "try.example.com"
+        ]
+      },
+      "disable_ocsp_stapling": true,
+      "disable_storage_clean": true
+    }
+  },
+  "logging": {
+    "logs": {
+      "default": {
+        "level": "WARN"
+      }
+    }
+  },
+  "storage": {
+    "module": "file_system",
+    "root": "/data/caddy"
+  }
+}

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -40,10 +39,6 @@ var putMu sync.Mutex
 
 // MaxUploaded is the most uploaded certificates held (one per domain, D16).
 const MaxUploaded = domains.MaxTotal
-
-// ErrCertRefused is a refused tls_cert_put. Its text is fixed wording (the refusal
-// of domains.CheckStructure, or one of ours); it never holds PEM or key text.
-var ErrCertRefused = errors.New("proxy: the certificate was refused")
 
 // uploadedPresent reports whether name has an uploaded certificate in the map
 // (expired or not).
@@ -175,15 +170,6 @@ func cloneCerts() map[string]*tls.Certificate {
 		}
 	}
 	return out
-}
-
-// UploadedCert is one entry of ListCertificates.
-type UploadedCert struct {
-	Host   string
-	SHA256 string
-	// Stale is true when the entry is held but not served (an earlier life of the
-	// name, D12): the control plane re-puts it from its database.
-	Stale bool
 }
 
 // ListCertificates is the uploaded names with the SHA-256 of each leaf, sorted: the

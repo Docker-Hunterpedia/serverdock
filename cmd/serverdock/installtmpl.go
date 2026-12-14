@@ -1,11 +1,15 @@
 package main
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+)
 
 // The files the installer writes: the unit, server.env and the root wrapper.
 
 // unitHeader is the first line of our unit. A unit without it is not ours and is never replaced.
-const unitHeader = "# Written by `serverdock install`; replaced on every install."
+const unitHeader = checks.UnitHeader
 
 // unitTemplate is the unit of plan 0009 (as step 1 tested it, with Type=notify and the
 // Revision 3 memory lines). GROUP is replaced by the checked Docker group; nothing else varies.
@@ -80,7 +84,7 @@ func unitText(group string) string {
 const serverEnvTemplate = `# ServerDock server flags. Edit, then: sudo systemctl restart serverdock
 # One line, flags separated by spaces; values cannot contain spaces.
 # Examples: --panel-host panel.example.com   --bind-root /srv/serverdock
-# Never put secrets here (use --agent-token-file for the agent token).
+# Never put secrets here.
 SERVERDOCK_FLAGS=
 `
 

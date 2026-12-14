@@ -15,7 +15,9 @@ import (
 // The host status file (plan 0015 D10, C2): root writes it, the service reads it. It is
 // the only way facts that need root (sshd -T, the firewall) reach the panel, and it holds
 // no secret. Root owns the directory (0755) and the file (0644); the service never writes
-// either.
+// either. (The `updates/` directory below it, plan 0030, is different: it holds apt output,
+// cleaned and redacted but treated as sensitive, so it is 0750 and its files 0640, readable
+// by the service's group only. See hostupdates.go.)
 const (
 	HostStateDir     = "/var/lib/serverdock-host"
 	HostStatusPath   = HostStateDir + "/status.json"

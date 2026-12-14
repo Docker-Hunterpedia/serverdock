@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -259,5 +260,80 @@ func TestCloseWarnsWhenTheWaitRunsOut(t *testing.T) {
 	rows.Close()
 	if !strings.Contains(buf.String(), "connections still in use") || !strings.Contains(buf.String(), "in_use=1") {
 		t.Fatalf("log: %q", buf.String())
+	}
+}
+
+func TestWriteTxDurableSetsFullForTheTransactionAndRestoresIt(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	var inTx int
+	err := s.WriteTxDurable(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&inTx); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('durable-test', '1')`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inTx != 2 {
+		t.Fatalf("synchronous inside the durable transaction = %d, want 2 (FULL)", inTx)
+	}
+	checkSync := func(label string) {
+		wc, err := s.W.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer wc.Close()
+		if got := pragma(t, wc, "synchronous"); got != "1" {
+			t.Fatalf("synchronous %s = %q, want 1 (NORMAL restored)", label, got)
+		}
+	}
+	checkSync("after")
+	var v string
+	if err := s.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='durable-test'`).Scan(&v); err != nil || v != "1" {
+		t.Fatalf("the write was not committed: %q %v", v, err)
+	}
+	// A failing function rolls back and still restores the setting.
+	boom := errors.New("boom")
+	if err := s.WriteTxDurable(ctx, func(tx *sql.Tx) error {
+		_, _ = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('durable-test2', '1')`)
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	checkSync("after a rollback")
+	if err := s.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='durable-test2'`).Scan(&v); err == nil {
+		t.Fatal("a rolled-back write is visible")
+	}
+}
+
+// A restore of the pragma that fails after the commit does not turn the commit into an error, and
+// the connection that is still at FULL is not reused.
+func TestWriteTxDurableRestoreFailureKeepsTheCommitAndDropsTheConnection(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	durableRestoreFault = func() error { return errors.New("injected") }
+	defer func() { durableRestoreFault = nil }()
+	err := s.WriteTxDurable(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES ('durable-fault', '1')`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("a restore failure became an error: %v", err)
+	}
+	durableRestoreFault = nil
+	var v string
+	if err := s.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='durable-fault'`).Scan(&v); err != nil || v != "1" {
+		t.Fatalf("the commit is lost: %q %v", v, err)
+	}
+	wc, err := s.W.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wc.Close()
+	if got := pragma(t, wc, "synchronous"); got != "1" {
+		t.Fatalf("the writer connection is still at synchronous=%s", got)
 	}
 }

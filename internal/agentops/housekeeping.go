@@ -63,7 +63,7 @@ func (h *handlers) imageList(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	imgs, truncated, err := h.Docker.ImageList(ctx)
 	if err != nil {
-		return nil, h.fail(agent.OpImageList, err)
+		return nil, h.fail(ctx, agent.OpImageList, err)
 	}
 	out := ImageListResult{Images: make([]ImageEntry, 0, min(len(imgs), MaxImageList)), Truncated: truncated}
 	for _, i := range imgs {
@@ -86,7 +86,7 @@ func (h *handlers) imageRemove(ctx context.Context, raw json.RawMessage, _ *agen
 	}
 	// Never forced: Docker refuses an image that any container uses, in any state.
 	if err := h.Docker.ImageRemove(ctx, a.ImageID); err != nil {
-		return nil, h.fail(agent.OpImageRemove, err)
+		return nil, h.fail(ctx, agent.OpImageRemove, err)
 	}
 	return Empty{}, nil
 }
@@ -98,7 +98,7 @@ func (h *handlers) diskUsage(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	u, err := h.Docker.DiskUsage(ctx, h.Instance, build.CacheVolumeName(h.Instance), build.LabelBuilder)
 	if err != nil {
-		return nil, h.fail(agent.OpDiskUsage, err)
+		return nil, h.fail(ctx, agent.OpDiskUsage, err)
 	}
 	return u, nil
 }
@@ -116,7 +116,7 @@ func (h *handlers) imageDistribution(ctx context.Context, raw json.RawMessage, _
 	}
 	d, err := h.Docker.Distribution(ctx, a.Ref, a.Auth)
 	if err != nil {
-		return nil, h.fail(agent.OpImageDistribution, err)
+		return nil, h.fail(ctx, agent.OpImageDistribution, err)
 	}
 	return DistributionResult{Digest: d}, nil
 }

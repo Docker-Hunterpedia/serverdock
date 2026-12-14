@@ -53,7 +53,7 @@ func TestSecondServerFailsOnLockAndFirstStillAnswers(t *testing.T) {
 	addrs, stop := startServer(t, serverConfig{Data: data, ControlSocket: sock,
 		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}})
 	before := dataFingerprint(t, data)
-	for _, want := range []string{"agent.token", "pki/ca.key", "pki/hub.pem", "keys/master.key", "setup-token"} {
+	for _, want := range []string{"pki/ca.key", "pki/hub.pem", "keys/master.key", "setup-token"} {
 		if _, ok := before[want]; !ok {
 			t.Fatalf("first server did not create %s: %v", want, before)
 		}
@@ -167,7 +167,7 @@ func TestUmaskKeepsNewFilesPrivate(t *testing.T) {
 	if n < 8 {
 		t.Errorf("only %d entries under DATA; the walk missed something", n)
 	}
-	for _, name := range []string{"keys/master.key", "agent.token", "pki/ca.key", "pki/hub.pem"} {
+	for _, name := range []string{"keys/master.key", "pki/ca.key", "pki/hub.pem"} {
 		if st, err := os.Stat(filepath.Join(data, name)); err != nil || st.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", name, st, err)
 		}

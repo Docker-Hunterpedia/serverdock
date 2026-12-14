@@ -607,6 +607,16 @@ func (m *maintenance) setPassphrase(ctx context.Context, in housekeeping.SetPass
 	return housekeeping.SetPassphraseOut{Set: true, Warnings: warn}, nil
 }
 
+// selfUpdating says ServerDock is updating itself: update.json is not in a terminal phase, or an
+// update job is queued or running. A read that fails counts as "yes" (plan 0030 D7).
+func (m *maintenance) selfUpdating(ctx context.Context) bool {
+	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
+		return true
+	}
+	j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate)
+	return err != nil || ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning)
+}
+
 func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error) {
 	if s, _ := update.Read(m.data); s != nil && !s.Terminal() {
 		return 0, actions.Conflict("an update is already under way (update.json says %s)", s.Phase)

@@ -1,0 +1,355 @@
+<script lang="ts">
+	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
+	// Check now, Re-enroll, New token and Revoke. The status line is updated only by load and Check now; nothing polls.
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { onDestroy, tick } from 'svelte';
+	import Alerts from '../../../../lib/Alerts.svelte';
+	import Badge from '../../../../lib/Badge.svelte';
+	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
+	import StateBadge from '../../../../lib/StateBadge.svelte';
+	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
+	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
+	import { absolute } from '../../../../lib/time';
+
+	const name = $derived(page.params.name ?? '');
+	let s: ServerDetail | undefined = $state();
+	let services: Service[] | undefined = $state();
+	let notFound = $state(false);
+	let loadError: string | null = $state(null);
+	let status = $state('');
+	let alert: string | null = $state(null);
+	let busy = $state(false);
+	let alerts: Alerts | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let enroll: ServerEnroll | undefined = $state();
+	let ctrl: AbortController | undefined;
+	let loadedName = '';
+
+	async function load(announce = false, quiet = false) {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		const n = name;
+		try {
+			const [d, list] = await Promise.all([getServer(n, c.signal), listServices(c.signal).catch((e) => (e instanceof DOMException && e.name === 'AbortError' ? Promise.reject(e) : undefined))]);
+			if (c !== ctrl) return;
+			const before = s?.status;
+			s = d;
+			services = list?.filter((x) => x.server === (d.kind === 'local' ? 'local' : d.name));
+			notFound = false;
+			loadError = null;
+			if (!quiet) status = `${d.kind === 'local' ? 'This server' : d.name}: ${statusMark(d.status).word}.${d.last_seen_at ? ` Last seen ${absolute(d.last_seen_at)}.` : ''}${announce ? (before === undefined || before === d.status ? ' Updated: no change in its status.' : ` Updated: its status was ${statusMark(before).word}, now ${statusMark(d.status).word}.`) : ''}`;
+		} catch (e) {
+			if (c !== ctrl) return;
+			if (e instanceof ApiError && e.status === 404) {
+				notFound = true;
+				status = '';
+				s = undefined;
+				return;
+			}
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) {
+				loadError = msg;
+				status = '';
+			}
+		}
+	}
+	$effect(() => {
+		const n = name;
+		if (n === loadedName) return;
+		loadedName = n;
+		s = undefined;
+		services = undefined;
+		status = 'Loading the server…';
+		alert = null;
+		void load();
+	});
+	onDestroy(() => ctrl?.abort());
+
+	const local = $derived(s?.kind === 'local');
+	const label = $derived(local ? 'This server' : (s?.name ?? name));
+	const mark = $derived(s ? statusMark(s.status, !!s.token_expires_at && new Date(s.token_expires_at).getTime() <= Date.now()) : undefined);
+	const shownError = $derived(alert ?? (loadError ? `Status unknown: could not load this server. ${loadError}` : null));
+	const reasons = $derived(s ? reasonLines(label, s) : []);
+	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'sync_failed' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
+	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
+
+	/** `what` is the full sentence for a network failure; `short` leads the hub's own message ("The agent on X was not upgraded"). */
+	async function fail(err: unknown, what: string, short: string) {
+		if (!(err instanceof ApiError)) throw err;
+		if (err.status === 401) {
+			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
+			return;
+		}
+		status = '';
+		alert = err.code === 'network' ? `Could not reach ServerDock. ${what}` : `${short}: ${err.message.replace(/^[a-z_.]+:\s*/i, '')}`;
+		await tick();
+		alerts?.focus();
+	}
+
+	/** Check now: the sync, then the page is read again. The result says only what the check found. */
+	async function checkNow() {
+		if (!s || busy) return;
+		const n = s.name;
+		busy = true;
+		alert = null;
+		status = `Checking ${n}…`;
+		try {
+			const out = await runAction<SyncResult>('servers.sync', { name: n });
+			await load(false, true);
+			status = syncText(n, out) + (s?.status && s.status !== 'connected' ? ` Status: ${statusMark(s.status).word}.` : '');
+		} catch (err) {
+			await fail(err, `${n} was not checked. Use Check now to try again.`, `${n} was not checked`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** Upgrade agent: the hub sends only its own version; the agent downloads, verifies and swaps its program. */
+	async function upgrade() {
+		if (!s || busy) return;
+		const n = s.name;
+		const edge = s.caps?.includes('proxy/1');
+		const ok = await confirmDialog?.ask({
+			title: `Upgrade the agent on ${n}?`,
+			lines: [
+				`Upgrades the agent on ${n} to ${s.hub_version ?? 'this server’s version'}. Its connection drops for a few seconds.${edge ? ` On an edge server its sites are unreachable for those seconds.` : ''}`,
+				`Deploys and changes on ${n} wait while the agent downloads and checks the new program, which can take a few minutes. They wait again until it is back and checked.`,
+				'The agent checks the signed release itself and puts the old program back if the new one cannot start or cannot reach this server within five minutes, unless the old version is below the security floor: then it keeps the new one.'
+			],
+			confirm: `Upgrade ${n}`
+		});
+		if (!ok) {
+			status = `Cancelled. The agent on ${n} was not upgraded.`;
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = `Asking the agent on ${n} to upgrade…`;
+		try {
+			const out = await withStepUp(() => runAction<{ name: string; from: string; to: string; upgrading_until: string; accepted: boolean }>('servers.upgrade_agent', { name: n }));
+			await load(false, true);
+			// What is known, in a few words; the details are in "Needs attention".
+			status = out.accepted ? `Upgrade accepted: ${out.from} to ${out.to}. Use Refresh to see how it went.` : `Upgrade sent to ${out.name}, but it did not answer, so the outcome is not known yet. Use Refresh to see how it went.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`, `The agent on ${n} was not upgraded`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** Renew now: the hub refuses with a reason (409) when it cannot; the reason is shown as it is. */
+	async function renew() {
+		if (!s || busy) return;
+		const n = s.name;
+		busy = true;
+		alert = null;
+		status = `Renewing the certificate of ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<{ name: string; installed: boolean }>('servers.renew', { name: n }));
+			await load(false, true);
+			status = out.installed ? `A new certificate was installed on ${out.name}. It starts using it the next time it connects.` : `The certificate of ${out.name} was not renewed, and no reason was given. Use Refresh to see its status.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			await fail(err, `The certificate of ${n} was not renewed. Use Refresh to see its status.`, `The certificate of ${n} was not renewed`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function revoke() {
+		if (!s) return;
+		const n = s.name;
+		const ok = await confirmDialog?.ask({
+			title: `Revoke ${n}?`,
+			lines: [
+				`${n} is disconnected now and its certificate is refused from then on. To bring it back, add it again and enroll it with a new token.`,
+				s.projects > 0
+					? `${s.projects} ${s.projects === 1 ? 'project' : 'projects'} with ${s.services} ${s.services === 1 ? 'service' : 'services'} run on it. They keep running there, unmanaged: ServerDock can no longer deploy, restart or change them.`
+					: 'No project runs on it.'
+			],
+			confirm: `Revoke ${n}`,
+			danger: true
+		});
+		if (!ok) {
+			status = `Cancelled. ${n} was not revoked.`;
+			return;
+		}
+		try {
+			const out = await runAction<{ name: string; disconnected: boolean }>('servers.revoke', { name: n });
+			await load();
+			status = `Revoked ${out.name}.${out.disconnected ? ' Its connection was closed.' : ''}`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			await fail(err, `${n} was not revoked. Use Refresh to see its status.`, `${n} was not revoked`);
+		}
+	}
+
+	const unknown = (why: string) => `Unknown: ${why}`;
+	const offlineWhy = 'not connected, so nothing was read just now';
+</script>
+
+<svelte:head>
+	<title>{label} · Servers · ServerDock</title>
+</svelte:head>
+
+<ConfirmDialog bind:this={confirmDialog} />
+
+<nav aria-label="Breadcrumb">
+	<ol class="crumbs" role="list">
+		<li><a href="/servers">Servers</a></li>
+		<li><span aria-current="page">{label}</span></li>
+	</ol>
+</nav>
+
+{#if notFound}
+	<PageHeading>Server not found</PageHeading>
+	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
+	<p><a class="button" href="/servers">Back to Servers</a></p>
+{:else}
+	<div class="head">
+		<div>
+			<PageHeading>{label} {#if mark}<Badge symbol={mark.symbol} icon={mark.icon} word={mark.word} tone={s?.status === 'instance_changed' ? 'strong' : s?.status === 'revoked' || s?.status === 'pending' ? 'dashed' : 'normal'} />{/if}</PageHeading>
+			<p class="sub">{local ? 'The server ServerDock runs on' : 'An enrolled server'}</p>
+		</div>
+		<div class="actions">
+			<button type="button" onclick={() => load(true)}>Refresh</button>
+			{#if s && !local}
+				{#if canCheck}<button type="button" onclick={checkNow} aria-disabled={busy ? 'true' : undefined}>Check now</button>{/if}
+				{#if canUpgrade(s)}<button type="button" onclick={upgrade} aria-disabled={busy ? 'true' : undefined}>Upgrade agent<span class="sr"> on {s.name}</span></button>{/if}
+				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
+				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
+				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
+				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
+			{/if}
+		</div>
+	</div>
+
+	<Alerts error={shownError} {status} bind:this={alerts} />
+
+	{#if loadError}
+		<p><button type="button" onclick={() => load(true)}>Try again</button></p>
+	{:else if !s}
+		<p class="note">Loading the server…</p>
+	{:else}
+		{#if reasons.length > 0}
+			<Card id="attention" title="Needs attention" strong testid="server-attention" landmark={false}>
+				<ul class="rows" role="list">
+					{#each reasons as r (r)}<li><StatusIcon name={s.status === 'instance_changed' ? 'error' : 'warn'} /> {r}</li>{/each}
+				</ul>
+			</Card>
+		{/if}
+
+		<Card id="status" title="Status" testid="server-status" landmark={false}>
+			<dl class="kv">
+				<dt>Connection</dt>
+				<dd>
+					{mark?.word}{#if s.connected && s.connected_since}<span class="sl">since {absolute(s.connected_since)}</span>{/if}
+				</dd>
+				{#if !local}
+					<dt>Checked</dt>
+					<dd>{s.last_seen_at ? absolute(s.last_seen_at) : unknown('it has not been seen yet')}</dd>
+					<dt>Agent</dt>
+					<dd>
+						{#if s.agent_version}
+							{s.agent_version}<span class="sl">this server: {s.hub_version ?? 'unknown'}</span>{#if s.status === 'too_old'}{' '}<strong>Upgrade it.</strong>{/if}
+						{:else}{unknown(s.status === 'pending' ? 'it has not enrolled yet' : offlineWhy)}{/if}
+					</dd>
+					{#if s.caps?.length}<dt>Role</dt><dd>{agentShape(s.caps)}</dd>{/if}
+					{#if s.last_upgrade}<dt>Last upgrade</dt><dd>{lastUpgradeText(s.last_upgrade)}</dd>{/if}
+					<dt>Docker</dt>
+					<dd>{s.docker_version ? s.docker_version : unknown(s.status === 'pending' ? 'it has not enrolled yet' : 'not read from it yet')}</dd>
+					<dt>Free disk</dt>
+					<dd>{s.docker_root_free_bytes ? `${size(s.docker_root_free_bytes)} where Docker keeps its data` : unknown('not read from it yet')}</dd>
+					<dt>Clock</dt>
+					<dd>{s.clock_offset_s === null || s.clock_offset_s === undefined ? unknown('measured at each check while it is connected') : `${s.clock_offset_s > 0 ? '+' : ''}${s.clock_offset_s.toFixed(1)} s from this server`}</dd>
+					<dt>Certificate</dt>
+					<dd>
+						{#if s.cert_not_after}
+							{@const note = certNote(s)}
+							<span>Expires {absolute(s.cert_not_after)}.</span>
+							{#if s.renewed_at}<span class="sl">Last renewed {absolute(s.renewed_at)}.</span>{/if}
+							{#if note}
+								<span class="sl" data-testid="cert-note">
+									{#if note.warn}<StatusIcon name="warn" /> <strong>{note.text}</strong>{:else}<StatusIcon name="info" /> <span>{note.text}</span>{/if}
+								</span>
+							{/if}
+							{#if s.address_changed_at}<span class="sl">It last connected from a new address on {absolute(s.address_changed_at)}.</span>{/if}
+						{:else}None{/if}
+					</dd>
+					<dt>Enrolled</dt>
+					<dd>{s.enrolled_at ? `${absolute(s.enrolled_at)}${s.enrolled_from ? ` from ${s.enrolled_from}` : ''}` : 'Not yet'}</dd>
+					<dt>Instance id</dt>
+					<dd>{#if s.instance_id}<code>{s.instance_id}</code>{:else}{unknown('recorded at the first check')}{/if}</dd>
+					<dt>App network</dt>
+					<dd>{#if s.app_subnet}<code>{s.app_subnet}</code>{:else}{unknown('chosen at the first deploy')}{/if}</dd>
+					<dt>Routes saved</dt>
+					<dd>{s.proxy_state ? (s.proxy_state === 'saved' ? 'Yes, on the server' : s.proxy_state) : unknown('the agent has not said')}</dd>
+					{#if s.caps?.length}<dt>Can do</dt><dd>{s.caps.join(', ')}</dd>{/if}
+				{:else}
+					<dt>ServerDock</dt>
+					<dd>{s.hub_version ?? 'unknown'}</dd>
+				{/if}
+				<dt>Projects</dt>
+				<dd>{s.projects}</dd>
+				<dt>Services</dt>
+				<dd>{s.services}</dd>
+			</dl>
+		</Card>
+
+		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>
+			{#if services === undefined}
+				<p class="note">Services could not be read. Use Refresh to try again.</p>
+			{:else if services.length === 0}
+				<p class="note">Nothing runs here yet. {local ? '' : 'Choose this server in New service to put a project on it.'}</p>
+			{:else}
+				<p class="hint">{projectsOf.length} {projectsOf.length === 1 ? 'project' : 'projects'}, {services.length} {services.length === 1 ? 'service' : 'services'}.</p>
+				<ResponsiveTable
+					caption="Services on this server"
+					hideCaption
+					columns={[
+						{ key: 'service', label: 'Service' },
+						{ key: 'state', label: 'State' }
+					]}
+					rows={services}
+					rowKey={(x) => x.service}
+					rowLabel={(x) => x.service}
+					empty=""
+				>
+					{#snippet cell(x, key)}
+						{#if key === 'service'}<a href={servicePath(x)}>{x.service}</a>
+						{:else}<StateBadge state={x.state} />{/if}
+					{/snippet}
+				</ResponsiveTable>
+			{/if}
+		</Card>
+	{/if}
+{/if}
+
+<ServerEnroll bind:this={enroll} onadded={() => load()} />
+
+<style>
+	.rows {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.rows li {
+		margin: 0 0 0.5rem;
+	}
+	.sl {
+		display: block;
+		color: var(--muted);
+		font-size: 0.875rem;
+	}
+</style>

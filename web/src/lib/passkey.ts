@@ -16,9 +16,12 @@ export type PasskeyRequest = { challenge: string; rp_id: string; allow_credentia
 export type PasskeyRegistration = {
 	credential_id: string;
 	client_data_json: string;
-	authenticator_data: string;
-	public_key: string;
-	algorithm: number;
+	/** Set with public_key and algorithm when the browser parses the response itself. */
+	authenticator_data?: string;
+	public_key?: string;
+	algorithm?: number;
+	/** Set instead of those three when it does not (passkey providers that run as browser extensions); the server reads it. */
+	attestation_object?: string;
 	transports?: string[];
 };
 export type PasskeyAssertion = {
@@ -105,17 +108,20 @@ export async function createPasskey(o: PasskeyCreation): Promise<PasskeyRegistra
 	}
 	if (!cred) throw new PasskeyCancelled();
 	const r = cred.response as AuthenticatorAttestationResponse;
-	const spki = r.getPublicKey?.() ?? null;
-	const ad = r.getAuthenticatorData?.() ?? null;
-	if (!spki || !ad) throw new ApiError(0, 'passkey_browser', 'This browser is too old to add passkeys here. Update it, or use another browser.');
-	return {
-		credential_id: b64url(cred.rawId),
-		client_data_json: b64url(r.clientDataJSON),
-		authenticator_data: b64url(ad),
-		public_key: b64url(spki),
-		algorithm: r.getPublicKeyAlgorithm(),
-		transports: r.getTransports?.() ?? []
-	};
+	const transports = (typeof r.getTransports === 'function' ? r.getTransports() : null) ?? [];
+	const base = { credential_id: b64url(cred.rawId), client_data_json: b64url(r.clientDataJSON), transports };
+	// Browsers parse the response for us. Extension-based passkey providers often implement none of these getters, so
+	// then the attestation object goes to the server, which extracts the same two values and checks them all the same.
+	const spki = typeof r.getPublicKey === 'function' ? r.getPublicKey() : null;
+	const ad = typeof r.getAuthenticatorData === 'function' ? r.getAuthenticatorData() : null;
+	const alg = typeof r.getPublicKeyAlgorithm === 'function' ? r.getPublicKeyAlgorithm() : null;
+	if (spki && ad && typeof alg === 'number') {
+		return { ...base, authenticator_data: b64url(ad), public_key: b64url(spki), algorithm: alg };
+	}
+	if (!r.attestationObject || r.attestationObject.byteLength === 0) {
+		throw new ApiError(0, 'passkey_browser', 'This passkey provider gave no usable response. Try another provider or browser.');
+	}
+	return { ...base, attestation_object: b64url(r.attestationObject) };
 }
 
 /**

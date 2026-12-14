@@ -22,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -113,8 +114,18 @@ type ServiceDeps struct {
 	// ResolveAlert ends an open alert by key at once (plan 0027, D12: a certificate's expiry
 	// alert when it is deleted or its last domain leaves). Nil: the daily check does it.
 	ResolveAlert func(key string)
-	Now          func() time.Time
-	Log          *slog.Logger
+	// Gate is the queue-time look at an enrolled server (*Resolver.Check): a deploy, restart or
+	// delete of a service on a server that is offline, revoked, pending, too old, changed or
+	// still being checked answers 409 with the reason. Nil: a service on another server is refused.
+	Gate ServerGate
+	// Servers is where a domain of a service on another server is applied and read
+	// (*ServerSync). Nil: a domain of such a service is refused.
+	Servers DomainServers
+	// LogRoot is DATA/deploy-logs: forgetting a service removes <LogRoot>/<service id> (the logs of
+	// its deploys are kept on this server). Empty: no logs are kept.
+	LogRoot string
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 type svcDeps struct {
@@ -234,6 +245,14 @@ type ServiceOut struct {
 	RoutesReady bool      `json:"routes_ready" doc:"false until the first container list has finished: no app route is served before that"`
 	RouteError  string    `json:"route_error,omitempty" doc:"set when the proxy could not open the public port"`
 	Warnings    []Warning `json:"warnings"`
+	// Server is the enrolled server the service runs on; "local" for this server.
+	Server       string `json:"server" doc:"the server the service runs on: local, or the name of an enrolled server"`
+	ServerStatus string `json:"server_status,omitempty" doc:"for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now"`
+	// A service on another server shows "unknown" unless that server's current session has finished
+	// its sync; the last state this process saw and its age say what was known.
+	LastKnownState string `json:"last_known_state,omitempty" doc:"for a service on another server whose state is unknown: the last state ServerDock saw there"`
+	StateAgeS      *int64 `json:"state_age_s,omitempty" doc:"how many seconds ago that last state was read (the server's last check)"`
+	Metrics        string `json:"metrics,omitempty" doc:"not_available for a service on another server: CPU and memory are not read from it yet"`
 	// Domains are the service's domains with their certificate states.
 	Domains []DomainOut `json:"domains,omitempty"`
 	// AutoUpdate is the service's auto-update policy and whether it can have one (plan
@@ -355,6 +374,7 @@ type ServiceCreateIn struct {
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
+	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server"`
 	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
@@ -369,6 +389,9 @@ type ServiceCreateIn struct {
 // Validate implements actions.Validator. It checks everything that does not
 // need the install's options or the database.
 func (in ServiceCreateIn) Validate() error {
+	if in.Server != "" && !servers.ValidName(in.Server) {
+		return errors.New("server: a server name is 1 to 64 letters, digits, '_', '.' or '-'")
+	}
 	if err := policy.ValidateName(in.Project); err != nil {
 		return fmt.Errorf("project: %w", err)
 	}
@@ -761,7 +784,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -801,6 +824,8 @@ type svcRow struct {
 	command sql.NullString
 	// keepVersions is services.keep_versions (plan 0019).
 	keepVersions int
+	// server is projects.server_name: null when the service runs on this server.
+	server sql.NullString
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -818,7 +843,7 @@ func scanService(s rowScanner) (svcRow, error) {
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions)
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server)
 	r.envLost, r.nnp = lost == 1, nnp == 1
 	return r, err
 }
@@ -854,7 +879,7 @@ func (d *svcDeps) out(ctx context.Context, r svcRow) (ServiceOut, error) {
 	if err != nil {
 		return ServiceOut{}, err
 	}
-	o := d.outWith(r, mounts)
+	o := d.outWith(ctx, r, mounts)
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT name, target FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NOT NULL ORDER BY id`, r.id)
 	if err != nil {
 		return ServiceOut{}, err
@@ -906,7 +931,7 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 
 // outWith is out with the service's mounts already read (services.list reads them
 // for every service in one query, after its own cursor is closed).
-func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
+func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) ServiceOut {
 	o := ServiceOut{
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
@@ -915,7 +940,17 @@ func (d *svcDeps) outWith(r svcRow, mounts []SnapMount) ServiceOut {
 		ActiveDeploy: intPtr(r.activeNumber), NeedsAttention: r.attention.String,
 		RoutesReady: d.Routes.Ready(), RoutesStale: d.Routes.Stale(), Warnings: []Warning{}, CreatedAt: r.created, UpdatedAt: r.updated,
 	}
-	o.State = d.state(r)
+	o.Server = "local"
+	if r.server.Valid {
+		o.State, o.LastKnownState, o.StateAgeS = d.remoteState(ctx, r)
+	} else {
+		o.State = d.state(r)
+	}
+	if r.server.Valid {
+		o.Server = r.server.String
+		o.Metrics = "not_available"
+		o.ServerStatus = d.serverStatus(r.server.String)
+	}
 	o.EnvLost = r.envLost
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
@@ -1019,11 +1054,47 @@ func (d *svcDeps) state(r svcRow) string {
 	if !r.activeDeploy.Valid {
 		return "not_deployed"
 	}
-	if !d.Routes.Ready() || d.Routes.State().Unknown(r.id) || (d.StreamUp != nil && !d.StreamUp()) {
+	if d.StreamUp != nil && !d.StreamUp() {
+		return ServiceUnknown
+	}
+	return stateFromMap(d.Routes, r)
+}
+
+// remoteState is the state of a service on an enrolled server (plan 0031 R-1): read from THAT
+// server's state map, and only while its current session has finished its sync. Otherwise the
+// state is unknown, with the last state this process knew and how old it is (the age of the last
+// sync; none when the server has not synced since the start). It never shows this server's map.
+func (d *svcDeps) remoteState(ctx context.Context, r svcRow) (state, last string, ageS *int64) {
+	if !r.activeDeploy.Valid {
+		return "not_deployed", "", nil
+	}
+	if d.Servers == nil {
+		return ServiceUnknown, "", nil
+	}
+	v := d.Servers.View(ctx, r.server.String)
+	if v.Routes == nil {
+		return ServiceUnknown, "", nil
+	}
+	if v.Synced {
+		return stateFromMap(v.Routes, r), "", nil
+	}
+	if v.AsOf.IsZero() || !v.Routes.Ready() {
+		return ServiceUnknown, "", nil
+	}
+	age := int64(d.Now().Sub(v.AsOf).Seconds())
+	if age < 0 {
+		age = 0
+	}
+	return ServiceUnknown, stateFromMap(v.Routes, r), &age
+}
+
+// stateFromMap derives a service's state from one server's state map.
+func stateFromMap(routes *Routes, r svcRow) string {
+	if !routes.Ready() || routes.State().Unknown(r.id) {
 		return ServiceUnknown
 	}
 	seen := false
-	for _, c := range d.Routes.State().snapshot() {
+	for _, c := range routes.State().snapshot() {
 		if c.Service != r.id || c.Deploy != r.activeDeploy.Int64 {
 			continue
 		}
@@ -1076,7 +1147,7 @@ func (d *svcDeps) list(ctx context.Context) (ServicesOut, error) {
 	}
 	out := ServicesOut{Services: make([]ServiceOut, 0, len(rows))}
 	for _, r := range rows {
-		out.Services = append(out.Services, d.outWith(r, mounts[r.id]))
+		out.Services = append(out.Services, d.outWith(ctx, r, mounts[r.id]))
 	}
 	ptrs := make([]*ServiceOut, len(out.Services))
 	for i := range out.Services {
@@ -1192,12 +1263,51 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				return actions.Conflict("%v", err)
 			}
 			now := d.stamp()
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO projects(name, created_at) VALUES (?, ?)`, in.Project, now); err != nil {
+			// The server is part of the project choice (plan 0031 D8, R0031-4): a new project
+			// is created on the server named (NULL: this one); an existing project keeps the
+			// server it has, and naming another one is refused. The project is read back after
+			// the INSERT OR IGNORE, so two creates racing on one new name cannot split it.
+			var named any
+			canon := ""
+			if in.Server != "" {
+				var state string
+				err := tx.QueryRowContext(ctx, `SELECT name, state FROM servers WHERE name = ?`, in.Server).Scan(&canon, &state)
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+					return actions.InvalidInput("server: no server named %q (see servers.list)", in.Server)
+				case err != nil:
+					return err
+				case state != servers.StateEnrolled:
+					return actions.Conflict("server %s is not enrolled (its state is %s)", canon, state)
+				}
+				named = canon
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.Project, now, named); err != nil {
 				return err
 			}
 			var pid int64
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, in.Project).Scan(&pid); err != nil {
+			var have sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT id, server_name FROM projects WHERE name = ?`, in.Project).Scan(&pid, &have); err != nil {
 				return err
+			}
+			if in.Server != "" && !strings.EqualFold(have.String, canon) {
+				where := "this server"
+				if have.Valid {
+					where = have.String
+				}
+				return actions.Conflict("project %s is on %s; choose %s or another project name", in.Project, where, where)
+			}
+			if have.Valid {
+				// A project on another server runs image services only, with no public port:
+				// the checks hold whether the server was named or came from the project.
+				switch {
+				case in.Git != nil:
+					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
+				case in.PublicPort != nil:
+					return actions.Conflict("public ports are not available on %s: its apps are served on their own domains", have.String)
+				case in.Domain != "":
+					return actions.Conflict("add the domain after the service exists (domains.add): a domain of an app on %s is served by that server", have.String)
+				}
 			}
 			var dup int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM services WHERE project_id = ? AND name = ?`, pid, in.Name).Scan(&dup); err != nil {
@@ -1732,4 +1842,17 @@ func commandOf(s sql.NullString) []string {
 		return nil
 	}
 	return cmd
+}
+
+// serverStatus is a remote service's server as the queue-time gate sees it now: "connected" or
+// the refusal's code word. It never waits.
+func (d *svcDeps) serverStatus(name string) string {
+	if d.Gate == nil {
+		return "offline"
+	}
+	err := d.Gate.Check(context.Background(), RemoteServer(name))
+	if err == nil {
+		return "connected"
+	}
+	return codeWord(err)
 }

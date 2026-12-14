@@ -114,6 +114,7 @@ const (
 	IDBindRoot     = "bind-root"
 	IDBindGroup    = "bind-group"
 	IDDatabase     = "database"
+	IDAgentToken   = "agent-token"
 )
 
 // SkippableNames are the names --skip-check accepts, in report order. The two Docker
@@ -378,6 +379,7 @@ func Run(ctx context.Context, env Env) *Report {
 			step{[]string{IDDataModes}, r.checkDataModes},
 			step{[]string{IDBindRoot, IDBindGroup}, r.checkBindRoots},
 			step{[]string{IDDatabase}, r.checkDatabase},
+			step{[]string{IDAgentToken}, r.checkLegacyAgentToken},
 			step{[]string{IDSSHPassword}, r.checkSSHPassword},
 			step{[]string{IDHostFirewall}, r.checkHostFirewall},
 			step{[]string{IDBuildKitProfile}, r.checkBuildKitProfile},
@@ -512,6 +514,7 @@ var errNoFS = errors.New("checks: no file system was provided")
 
 func (noFS) ReadFile(string, int) ([]byte, error)         { return nil, errNoFS }
 func (noFS) ReadFileNoFollow(string, int) ([]byte, error) { return nil, errNoFS }
+func (noFS) ReadTailNoFollow(string, int) ([]byte, error) { return nil, errNoFS }
 func (noFS) HashFile(string, int64) (string, error)       { return "", errNoFS }
 func (noFS) Lstat(string) (FileInfo, error)               { return FileInfo{}, errNoFS }
 func (noFS) ReadDir(string) ([]string, error)             { return nil, errNoFS }

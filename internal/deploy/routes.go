@@ -331,6 +331,11 @@ type Routes struct {
 	stale     bool          // a committed change was not applied (guarded by statusMu)
 
 	statusMu sync.Mutex // guards failed and stale for readers that do not hold the route lock
+
+	// server is the enrolled server these routes belong to ("" is this server). Public ports
+	// are refused for remote services, so a remote server has no port routes; its domains
+	// are the domain part's (plan 0031 D9).
+	server string
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -340,6 +345,24 @@ func NewRoutes(db *store.Store, px RouteApplier, log *slog.Logger) *Routes {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+}
+
+// NewServerRoutes is NewRoutes for an enrolled server: its own route lock, state map and
+// applier (that server's proxy_apply). It never reads this server's services.
+func NewServerRoutes(db *store.Store, px RouteApplier, log *slog.Logger, server string) *Routes {
+	r := NewRoutes(db, px, log)
+	r.server = server
+	return r
+}
+
+// ForgetApplied forgets what the proxy was last sent, so the next apply always sends: a new
+// session's agent may hold nothing, or something older than the database.
+func (r *Routes) ForgetApplied(ctx context.Context) {
+	if err := r.acquire(ctx); err != nil {
+		return
+	}
+	r.lastHash = ""
+	r.release()
 }
 
 // State returns the state map (read access for service state and tests).
@@ -737,14 +760,19 @@ type routeRow struct {
 	ip            string
 }
 
+// rows reads this server's routes only: a service of a project on a remote server (plan 0031
+// D6) is served by that server's own proxy and never reaches this server's route list.
 func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
+	if r.server != "" {
+		return nil, nil // no public ports on an enrolled server (plan 0031 D8)
+	}
 	// The container port comes from the active deploy's snapshot (what that
 	// container was built to listen on), falling back to the service's setting.
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT s.id, s.public_port, COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, '')
-		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id
-		WHERE s.public_port IS NOT NULL ORDER BY s.public_port`)
+		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+		WHERE s.public_port IS NOT NULL AND p.server_name IS NULL ORDER BY s.public_port`)
 	if err != nil {
 		return nil, err
 	}

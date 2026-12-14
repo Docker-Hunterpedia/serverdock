@@ -243,13 +243,31 @@ func testbinFree(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-var testToken = "Zq7-Xw2_Lm9KpR4tVb8NcY1HdJ5sFg3AeUo6iTxWz0QyB" // 45 distinct-rich base64url characters
+// enrollAgent adds name to the running server's registry and enrolls an agent for it over the
+// real agent listener. It returns the agent's certificate.
+func enrollAgent(t *testing.T, addrs serverAddrs, name string) *tls.Certificate {
+	t.Helper()
+	add, err := addrs.servers.Add(context.Background(), name, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	if _, err := agent.Enroll(context.Background(), agent.EnrollConfig{URL: "wss://" + addrs.Agent + "/agent/connect", CAFingerprint: addrs.CAFingerprint,
+		Token: add.Token, Data: data, Euid: os.Geteuid()}); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := agent.LoadIdentity(data, os.Geteuid(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
 
 func TestServerHubLocalAndRemoteAgentsOverTLS(t *testing.T) {
 	sock := filepath.Join(sockDir(t), "d.sock")
 	data := newData(t)
 	addrs, stop := startServer(t, serverConfig{Data: data, ControlSocket: shortSock(t), DebugSocket: sock,
-		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}, AgentToken: testToken})
+		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}})
 	if addrs.Agent == "" || !strings.HasPrefix(addrs.CAFingerprint, "sha256:") {
 		t.Fatalf("agent listener not reported: %+v", addrs)
 	}
@@ -275,7 +293,7 @@ func TestServerHubLocalAndRemoteAgentsOverTLS(t *testing.T) {
 	}
 	waitFor(`"local"`) // in-process agent registered over the in-memory pipe
 
-	// Plaintext HTTP, a wrong CA pin, and a wrong token never create a session.
+	// Plaintext HTTP and a wrong CA pin never create a session.
 	// (Go answers a plaintext request on a TLS port with a bare 400.)
 	if resp, err := http.Get("http://" + addrs.Agent + "/agent/connect"); err == nil {
 		resp.Body.Close()
@@ -285,27 +303,24 @@ func TestServerHubLocalAndRemoteAgentsOverTLS(t *testing.T) {
 	}
 	badFP := "sha256:" + strings.Repeat("00", 32)
 	ctxBad, cancelBad := context.WithTimeout(context.Background(), 2*time.Second)
-	_ = agent.RunClient(ctxBad, agent.ClientConfig{URL: "wss://" + addrs.Agent + "/agent/connect", CAFingerprint: badFP, Token: testToken, ID: "wrongpin",
+	wrongPinCert := enrollAgent(t, addrs, "wrongpin")
+	_ = agent.RunClient(ctxBad, agent.ClientConfig{URL: "wss://" + addrs.Agent + "/agent/connect", CAFingerprint: badFP, Cert: wrongPinCert, ID: "wrongpin",
 		Logs: noLogs{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	cancelBad()
 	if strings.Contains(list(), "wrongpin") {
 		t.Fatal("agent with the wrong CA pin connected")
 	}
 
+	remoteCert := enrollAgent(t, addrs, "remote1")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = agent.RunClient(ctx, agent.ClientConfig{URL: "wss://" + addrs.Agent + "/agent/connect", CAFingerprint: addrs.CAFingerprint,
-			Token: testToken, ID: "remote1", Logs: noLogs{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+			Cert: remoteCert, ID: "remote1", Logs: noLogs{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	}()
 	defer func() { cancel(); <-done }()
 	waitFor(`"remote1"`)
-
-	// The token and the CA key are not exposed anywhere the debug listing reaches.
-	if strings.Contains(list(), testToken) {
-		t.Error("token in the debug listing")
-	}
 
 	// Shutdown must complete promptly even with a hijacked WebSocket session open.
 	t0 := time.Now()
@@ -322,7 +337,7 @@ func TestServerHubLocalAndRemoteAgentsOverTLS(t *testing.T) {
 func TestAgentConnectIs404OnControlPlaneAndProxy(t *testing.T) {
 	listen, httpsAddr := testbinFree(t), testbinFree(t)
 	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t), Listen: listen, HTTPSListen: httpsAddr, Proxy: true,
-		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}, AgentToken: testToken})
+		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}})
 	get := map[string]func(string) (*http.Response, error){
 		"control socket": func(p string) (*http.Response, error) { return cpGet(addrs.Control, p) },
 		"proxy :443":     func(p string) (*http.Response, error) { return insecureClient().Get("https://" + httpsAddr + p) },
@@ -348,7 +363,7 @@ func TestAgentConnectIs404OnControlPlaneAndProxy(t *testing.T) {
 // by the server in Accept (before any TLS work); the other four stay open.
 func TestAgentListenerPerIPConnectionCap(t *testing.T) {
 	addrs, stop := startServer(t, serverConfig{Data: newData(t), ControlSocket: shortSock(t),
-		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}, AgentToken: testToken})
+		AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}})
 	var conns []net.Conn
 	for i := 0; i < agentMaxConnsPerIP+1; i++ {
 		c, err := net.Dial("tcp", addrs.Agent)
@@ -413,20 +428,65 @@ func TestAgentListenNeedsSANAndToken(t *testing.T) {
 			t.Errorf("%+v accepted", c)
 		}
 	}
-	// A short token is refused, with or without the listener, and never echoed.
-	for _, c := range []serverConfig{
-		{AgentToken: "short-secret-value"},
-		{AgentToken: "short-secret-value", AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}},
-	} {
-		c.Data, c.ControlSocket = newData(t), shortSock(t)
-		err := runServer(context.Background(), c, quiet, nil)
-		if err == nil || !strings.Contains(err.Error(), "too short") || strings.Contains(err.Error(), "short-secret-value") {
-			t.Errorf("short token: %v", err)
+}
+
+// TestServerStartsWithOldTokenFlagAndWarns: an existing unit or server.env that still passes
+// --agent-token-file, sets SD_AGENT_TOKEN or leaves DATA/agent.token behind starts as before.
+// One warning names what is left; the files are never opened and nothing of them is logged
+// (plan 0031 D13).
+func TestServerStartsWithOldTokenFlagAndWarns(t *testing.T) {
+	data := newData(t)
+	const leftover = "LEFTOVER-agent-token-content-0123456789abcdef"
+	if err := os.WriteFile(filepath.Join(data, "agent.token"), []byte(leftover+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SD_AGENT_TOKEN", "an-old-env-token-0123456789abcdefghijklmnop")
+	var logs lockedBuf
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan serverAddrs, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- runServer(ctx, serverConfig{Data: data, ControlSocket: shortSock(t), AgentTokenFile: "/nonexistent/old-token-file",
+			AgentListen: "127.0.0.1:0", AgentSANs: []string{"127.0.0.1"}}, slog.New(slog.NewTextHandler(&logs, nil)), func(a serverAddrs) { ready <- a })
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("the server did not start: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("not ready")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if n := strings.Count(out, "the shared agent token was removed"); n != 1 {
+		t.Fatalf("%d warnings, want 1:\n%s", n, out)
+	}
+	for _, want := range []string{"--agent-token-file", "SD_AGENT_TOKEN", "DATA/agent.token", "no longer used"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the warning lacks %q:\n%s", want, out)
 		}
+	}
+	for _, secret := range []string{leftover, "an-old-env-token", "/nonexistent/old-token-file"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("the log holds %q", secret)
+		}
+	}
+	// Nothing was rewritten or generated.
+	if b, _ := os.ReadFile(filepath.Join(data, "agent.token")); strings.TrimSpace(string(b)) != leftover {
+		t.Error("the leftover file was changed")
+	}
+	// Without any of the three there is no warning.
+	t.Setenv("SD_AGENT_TOKEN", "")
+	if got := legacyAgentTokenSources("", "", t.TempDir()); len(got) != 0 {
+		t.Errorf("sources %v", got)
 	}
 }
 
-func TestGeneratedAgentTokenFile(t *testing.T) {
+// The server no longer makes DATA/agent.token; the CA files are still private.
+func TestNoAgentTokenFileIsGenerated(t *testing.T) {
 	data := newData(t)
 	var logs bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
@@ -447,20 +507,11 @@ func TestGeneratedAgentTokenFile(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(data, "agent.token")
-	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("token file: %v %v", st, err)
+	if _, err := os.Lstat(filepath.Join(data, "agent.token")); err == nil {
+		t.Error("the server generated an agent token file")
 	}
-	tok, _ := os.ReadFile(path)
-	if len(strings.TrimSpace(string(tok))) != 43 {
-		t.Errorf("generated token length %d", len(strings.TrimSpace(string(tok))))
-	}
-	if !strings.Contains(logs.String(), path) {
-		t.Error("the token file path is not logged")
-	}
-	if strings.Contains(logs.String(), strings.TrimSpace(string(tok))) {
-		t.Fatal("the generated token was logged")
+	if strings.Contains(logs.String(), "shared agent token") {
+		t.Errorf("a warning without anything to warn about: %s", logs.String())
 	}
 	for _, name := range []string{"pki/ca.key", "pki/hub.pem"} {
 		if st, err := os.Stat(filepath.Join(data, name)); err != nil || st.Mode().Perm() != 0o600 {
@@ -469,8 +520,6 @@ func TestGeneratedAgentTokenFile(t *testing.T) {
 	}
 }
 
-// newData returns an empty data directory the way the server wants it: 0700
-// (t.TempDir is 0755, which the server refuses).
 func newData(t *testing.T) string {
 	t.Helper()
 	d := t.TempDir()

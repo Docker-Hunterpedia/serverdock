@@ -366,13 +366,103 @@ type HostView struct {
 	More     int      `json:"more" doc:"packages beyond the ones listed"`
 	Kernel   string   `json:"newer_kernel,omitempty" doc:"an installed kernel newer than the running one"`
 	Reason   string   `json:"reason,omitempty" doc:"why the restart was not checked"`
+	// Updates is server (Linux) updates from the panel (plan 0030 D11): counts and states, no package name and no output.
+	Updates HostUpdatesView `json:"updates"`
+}
+
+// HostUpdatesView is the state of server updates from the panel.
+type HostUpdatesView struct {
+	Panel       string              `json:"panel" doc:"on, off, not_set_up or unavailable"`
+	Readable    bool                `json:"readable" doc:"root's status file could be read by this user"`
+	LastCheckAt string              `json:"last_check_at,omitempty" doc:"RFC 3339"`
+	Pending     int                 `json:"pending"`
+	Security    int                 `json:"security"`
+	Run         *HostUpdatesRunView `json:"run,omitempty"`
+	Dpkg        bool                `json:"dpkg_interrupted"`
+}
+
+// HostUpdatesRunView is the latest run: fixed words only.
+type HostUpdatesRunView struct {
+	Kind        string `json:"kind"`
+	State       string `json:"state"`
+	Reason      string `json:"reason,omitempty"`
+	Interrupted bool   `json:"interrupted"`
+}
+
+func hostUpdatesView(env Env) HostUpdatesView {
+	fsys := env.fs()
+	v := HostUpdatesView{Panel: HostUpdatesAvailability(fsys)}
+	if v.Panel != HostUpdatesOn || env.ServiceGID == 0 {
+		return v
+	}
+	names, err := fsys.ReadDir(DpkgUpdatesDir)
+	v.Dpkg = err == nil && len(names) > 0
+	h, err := ReadHostUpdates(fsys, HostUpdatesDir, env.ServiceGID)
+	if errors.Is(err, ErrNoHostUpdates) {
+		v.Readable = true
+		return v
+	}
+	if err != nil {
+		return v
+	}
+	v.Readable = true
+	if c := h.LastCheck; c != nil {
+		v.LastCheckAt, v.Pending, v.Security = c.At.UTC().Format(time.RFC3339), c.Pending, c.Security
+	}
+	if r := h.Run; r != nil {
+		rv := &HostUpdatesRunView{Kind: r.Kind, State: r.State, Reason: r.Reason}
+		if b, err := fsys.ReadFile("/proc/sys/kernel/random/boot_id", 64); err == nil {
+			rv.Interrupted = !r.Terminal() && strings.TrimSpace(string(b)) != r.BootID
+		}
+		v.Run = rv
+	}
+	return v
+}
+
+func hostUpdatesText(u HostUpdatesView) string {
+	var b strings.Builder
+	b.WriteString("Server updates from the panel: ")
+	switch u.Panel {
+	case HostUpdatesOn:
+		b.WriteString("on")
+	case HostUpdatesOff:
+		b.WriteString("off (turn on: sudo serverdock host-updates enable)")
+	case HostUpdatesNotSetUp:
+		b.WriteString("not set up (run: sudo serverdock upgrade)")
+	default:
+		b.WriteString("not available on this system")
+	}
+	if u.Panel != HostUpdatesOn {
+		return b.String()
+	}
+	if !u.Readable {
+		b.WriteString("; the last result is not readable by this user (try sudo)")
+		return b.String()
+	}
+	if u.LastCheckAt != "" {
+		if t, err := time.Parse(time.RFC3339, u.LastCheckAt); err == nil {
+			fmt.Fprintf(&b, "; last check %s: %d pending, %d security", t.UTC().Format("2006-01-02 15:04 UTC"), u.Pending, u.Security)
+		}
+	}
+	if r := u.Run; r != nil && r.Interrupted {
+		fmt.Fprintf(&b, "; the last %s was interrupted: the server stopped during the run", r.Kind)
+		if u.Dpkg {
+			b.WriteString(". Run `sudo dpkg --configure -a`")
+		}
+	} else if r != nil && r.State == RunFailed {
+		fmt.Fprintf(&b, "; the last %s failed", r.Kind)
+		if u.Dpkg {
+			b.WriteString(". Run `sudo dpkg --configure -a`")
+		}
+	}
+	return b.String()
 }
 
 const maxStatusPackages = 5
 
 func hostView(env Env) HostView {
 	r := RebootRequiredAt(env.fs(), RunningInContainer(env.fs()), env.now())
-	v := HostView{Packages: []string{}}
+	v := HostView{Packages: []string{}, Updates: hostUpdatesView(env)}
 	switch r.State {
 	case TriOn:
 		v.Restart = "needed"
@@ -758,6 +848,7 @@ func (s *StatusReport) WriteText(w io.Writer) {
 	default:
 		fmt.Fprintf(w, "Host:      restart not checked on this system (%s)\n", strings.TrimPrefix(h.Reason, "Not checked on this system: "))
 	}
+	fmt.Fprintf(w, "           %s\n", hostUpdatesText(h.Updates))
 
 	if len(s.Events) == 0 {
 		fmt.Fprintln(w, "Events:    none waiting to be recorded.")

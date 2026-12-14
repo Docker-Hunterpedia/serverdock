@@ -87,7 +87,7 @@ type Report struct {
 var scenarioNames = map[int]string{
 	1: "server, --proxy=false (report only, ADR 0008)",
 	2: "single node: server + local agent + Caddy",
-	3: "remote agent without proxy (report only until the slim agent, ADR 0008)",
+	3: "slim worker agent, no proxy (ADR 0008, plan 0032)",
 	4: "remote node: agent + its own Caddy",
 	// Step 15 (plan 0004): the S2 live-watcher server with real apps behind public ports.
 	5: "S2 with one exposed service (single node, one app container of the test image behind a public port; compare with scenario 9, not with S2: the setup path differs)",
@@ -112,6 +112,7 @@ type limits struct {
 // and a remote node with its own proxy. Hard ceilings per ADR 0011.
 var scenarioLimits = map[int]limits{
 	2: {200, 1.0},
+	3: {25, 0.1}, // the slim worker agent (plan 0032): the hard fail; idle CPU 0.1 + the 0.2 tolerance = under 0.3 %
 	4: {100, 0.5},
 	5: {200, 1.0}, // "S2 with one exposed service": the S2 ceiling
 }
@@ -119,15 +120,15 @@ var scenarioLimits = map[int]limits{
 // tripwireRSS is the early-warning size per gated scenario (ADR 0011): going
 // above it never fails the run, but the report flags it and the PR must give
 // a written reason (footprint review).
-var tripwireRSS = map[int]float64{2: 80, 4: 50, 5: 80}
+var tripwireRSS = map[int]float64{2: 80, 3: 20, 4: 50, 5: 80}
 
-// hardRSS is an absolute memory ceiling (no tolerance). Empty until the slim
-// agent build (Phase 2) brings back scenario 3 with its 20 MB / 25 MB hard gate.
-var hardRSS = map[int]float64{}
+// hardRSS is an absolute memory ceiling (no tolerance): scenario 3, the slim worker agent
+// (ADR 0008 decision 3, plan 0032 D2): 20 MB target (the tripwire above), 25 MB hard fail.
+var hardRSS = map[int]float64{3: 25}
 
 // reportRSS is a target shown for report-only scenarios; it never fails the run.
 // Scenario 1 and 3 numbers are mostly file-backed pages of the shared binary.
-var reportRSS = map[int]float64{1: 40, 3: 20, 6: 80} // 6: ten exposed services, reported against the S2 tripwire
+var reportRSS = map[int]float64{1: 40, 6: 80} // 6: ten exposed services, reported against the S2 tripwire
 
 const gzipLimitMB = 40
 

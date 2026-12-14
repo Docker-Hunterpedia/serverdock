@@ -46,10 +46,14 @@ export const realMaintenance = (page: Page) => page.unroute('**/api/v1/actions/s
 // back-off counters and the one-time setup token are never shared); `admin` has also
 // done the first run. Use them with an empty storageState.
 const allowed = { value: false };
+const stopping = { value: false };
 export const test = base.extend<Fixtures>({
 	server: async ({}, use) => {
 		const server = await startServer();
 		await use(server);
+		// The page is still open here (Playwright closes it after this fixture), and its polls still run: from now on a
+		// failed request or a 502 from the proxy in front of a server that is shutting down is teardown, not the test.
+		stopping.value = true;
 		await server.stop();
 	},
 	admin: async ({ server }, use) => {
@@ -96,6 +100,7 @@ export const test = base.extend<Fixtures>({
 		async ({ page }, use) => {
 			const problems: string[] = [];
 			allowed.value = false;
+			stopping.value = false;
 			// What failed to load among the app's own files: not a problem by itself (a navigation aborts requests),
 			// but when a console error like "Unable to preload CSS" does fail the test, it names its cause.
 			const assetTrouble: string[] = [];
@@ -103,6 +108,7 @@ export const test = base.extend<Fixtures>({
 				if (new URL(r.url()).pathname.startsWith('/_app/')) assetTrouble.push(`${r.url()} failed: ${r.failure()?.errorText}`);
 			});
 			page.on('response', (r) => {
+				if (stopping.value) return;
 				if (new URL(r.url()).pathname.startsWith('/_app/') && (r.status() < 200 || r.status() > 299)) assetTrouble.push(`${r.url()} answered ${r.status()}`);
 				// The Overview asks system.exposure on every load; a server started without Docker answers 503 by design and the page says it could not check.
 				if (r.status() >= 500 && r.url().includes('/api/v1/') && !(r.url().endsWith('/actions/system.exposure') && !isDockerServer(r.url()))) problems.push(`API ${r.status()} on ${new URL(r.url()).pathname} (call allow5xx() if the test provokes it)`);
@@ -112,9 +118,22 @@ export const test = base.extend<Fixtures>({
 					console.error('CSP violation: ' + e.violatedDirective + ' ' + e.blockedURI);
 				});
 			});
-			page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+			// WebKit reports a fetch that a navigation cancels as a page error ("TypeError: Load failed", or
+			// "<url> due to access control checks."), even though the app catches the rejection. Such a line is not a
+			// problem in the 3 s after a main-frame navigation began (a test's page.goto while the old page still asks
+			// the API); any other page error, or the same line at another time, still fails the test.
+			let lastNav = 0;
+			page.on('request', (r) => {
+				if (r.isNavigationRequest() && r.frame() === page.mainFrame()) lastNav = Date.now();
+			});
+			const cancelledByNavigation = (msg: string) =>
+				Date.now() - lastNav < 3000 && (msg === 'TypeError: Load failed' || msg === 'Load failed' || / due to access control checks\.$/.test(msg));
+			page.on('pageerror', (e) => {
+				if (stopping.value || cancelledByNavigation(e.message)) return;
+				problems.push('pageerror: ' + e.message);
+			});
 			page.on('console', (m) => {
-				if (m.type() !== 'error') return;
+				if (m.type() !== 'error' || stopping.value) return;
 				// The browser itself logs every 4xx/5xx answer of an API call; tests that
 				// provoke one on purpose assert the screen, not this line.
 				if (m.text().startsWith('Failed to load resource') && m.location().url.includes('/api/v1/')) return;

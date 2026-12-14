@@ -70,6 +70,11 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 				// server settles it after this pass, before archiving the file.
 				continue
 			}
+			if j.kind == jobs.KindHostUpdate {
+				// A server update takes its outcome from root's status file (plan 0030 D8):
+				// hostupdate.SettleInterrupted settles it right after this pass.
+				continue
+			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
 			if j.kind == jobs.KindDeploy {
 				var dep int64

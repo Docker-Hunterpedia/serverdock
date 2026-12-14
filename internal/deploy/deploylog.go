@@ -76,6 +76,18 @@ type LogSource interface {
 	LogsOnce(ctx context.Context, container string, tail int) (io.ReadCloser, error)
 }
 
+// srcOf is where a container's tail is read from: the lease the context carries (a job or a sync
+// of an enrolled server: that server's own session, bound to it), else this server's.
+func (l *DeployLogs) srcOf(ctx context.Context) LogSource {
+	if ls, ok := ctx.Value(leaseKey{}).(*Lease); ok && ls != nil && ls.caller != nil {
+		return ls
+	}
+	if l.Src == nil {
+		return nil
+	}
+	return l.Src
+}
+
 // DeployLogs keeps and reads the deploy logs.
 type DeployLogs struct {
 	Root string // DATA/deploy-logs (absolute)
@@ -249,7 +261,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 			err = errors.New("an internal error while keeping the log")
 		}
 	}()
-	if l == nil || l.Root == "" || l.Src == nil || l.DB == nil {
+	if l == nil || l.Root == "" || l.srcOf(ctx) == nil || l.DB == nil {
 		return errors.New("deploy logs are not kept on this server")
 	}
 	if !agent.ValidContainerID(container) {
@@ -417,7 +429,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 // reads the first bytes: the agent reports a failure as one line in the stream, which
 // must not be kept as output. first is how many bytes of buf were read.
 func (l *DeployLogs) openTail(ctx context.Context, container string, tail int, buf []byte) (io.ReadCloser, int, error) {
-	src, err := l.Src.LogsOnce(ctx, container, tail)
+	src, err := l.srcOf(ctx).LogsOnce(ctx, container, tail)
 	if err != nil {
 		return nil, 0, fmt.Errorf("the container's log could not be read: %s", cleanErr(err))
 	}

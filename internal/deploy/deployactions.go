@@ -149,6 +149,9 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	if d.Jobs == nil {
 		return DeployOut{}, actions.Unavailable("deploys are not available on this server")
 	}
+	if err := d.serverGate(ctx, r.id); err != nil {
+		return DeployOut{}, err
+	}
 	f, err := loadFrozen(ctx, d.DB.R, r.id)
 	if err != nil {
 		return DeployOut{}, err
@@ -313,6 +316,9 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind string, source int64, snap Snapshot, was frozen, withEnv bool, check func(ctx context.Context, tx *sql.Tx, cur frozen) error) (DeployOut, error) {
 	if d.Jobs == nil {
 		return DeployOut{}, actions.Unavailable("deploys are not available on this server")
+	}
+	if err := d.serverGate(ctx, r.id); err != nil {
+		return DeployOut{}, err
 	}
 	raw, err := snap.Marshal()
 	if err != nil {

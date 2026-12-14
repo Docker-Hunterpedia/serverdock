@@ -52,6 +52,18 @@ const (
 	KindAutoUpdatePolicy = "auto_update_policy"
 	// Plan 0023: the check that every service came back after Docker or the server restarted.
 	KindHostRestart = "host_restart"
+	// Plan 0030: a server (Linux) update from the panel that failed (always loud).
+	KindHostUpdate = "host_update"
+	// Plan 0031: an enrolled server that stayed disconnected, and one whose Docker identity
+	// changed under its name (a takeover-class alert: loud).
+	KindServerOffline         = "server_offline"
+	KindServerInstanceChanged = "server_instance_changed"
+	// Plan 0033: a server's certificate close to its end without a renewal, two live connections
+	// for one server at once, and a replaced certificate that still tries to connect (the last
+	// two are takeover signals: loud).
+	KindServerCertExpiring = "server_cert_expiring"
+	KindServerTakeover     = "server_session_takeover"
+	KindServerOldCert      = "server_old_cert_in_use"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -894,7 +906,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, auto_update or auto_update_policy (the check after a Docker or server restart)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

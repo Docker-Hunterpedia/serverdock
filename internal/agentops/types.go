@@ -11,8 +11,8 @@ package agentops
 import (
 	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // Limits shared by the handlers and the client.
@@ -66,6 +66,10 @@ type PullArgs struct {
 	Ref    string `json:"ref"`
 	StallS int    `json:"stall_s,omitempty"`
 	Auth   string `json:"auth,omitempty"`
+	// AllowPrivate lets a remote agent pull from a registry on a private address (the
+	// registry host's own setting on the hub). It never covers loopback, link-local or
+	// metadata addresses.
+	AllowPrivate bool `json:"allow_private,omitempty"`
 }
 
 // PullProgress is one image_pull progress line.
@@ -314,7 +318,7 @@ type ApplyArgs struct {
 }
 
 // MaxDomains is the most domains one proxy_apply carries (D16).
-const MaxDomains = proxy.MaxDomains
+const MaxDomains = proxyspec.MaxDomains
 
 // DomainSpec is one app domain: its ASCII name and exactly one of an upstream
 // ("ip:port" on the app network) and a Page; neither means "not running". Test
@@ -358,6 +362,10 @@ type ApplyResult struct {
 	// loads the apply made.
 	ConfigError string `json:"config_error,omitempty"`
 	Loads       int    `json:"loads,omitempty"`
+	// Saved and SaveReason (remote servers only, plan 0031 D7) say whether the applied
+	// state was written to DATA/proxy-state.json, and why not. Nil: no state file is kept.
+	Saved      *bool  `json:"saved,omitempty"`
+	SaveReason string `json:"save_reason,omitempty"`
 }
 
 // VolumeArgs is the volume_ensure and volume_remove request. Name is the Docker
@@ -390,6 +398,9 @@ type ProjectNetworkArgs struct {
 // ProjectNetworkResult is the project_network_ensure result.
 type ProjectNetworkResult struct {
 	ID string `json:"id"`
+	// Subnet is the /25 of the network. A remote agent picks it itself (plan 0031 D3), so
+	// the control plane records what it reports.
+	Subnet string `json:"subnet,omitempty"`
 }
 
 // NetworkRemoveArgs is the network_remove request: a project network by name.

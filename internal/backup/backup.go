@@ -53,11 +53,14 @@ type Queue interface {
 
 // Deps is what the package needs.
 type Deps struct {
-	DB    *store.Store
-	Box   *secretbox.Box
-	Ops   Ops
-	Jobs  Queue
-	Locks *deploy.ServiceLocks // the deploy runner's per-service lock
+	DB  *store.Store
+	Box *secretbox.Box
+	// OpenWrapped opens a backup's wrapped data key; nil: Box.Open. The server sets it so that a backup
+	// made before a master key re-key opens with the retired key (plan 0033 D7).
+	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
+	Ops         Ops
+	Jobs        Queue
+	Locks       *deploy.ServiceLocks // the deploy runner's per-service lock
 	// S3Dial is the netpolicy-checked dialer (the same one the agent's ops use),
 	// for backups.target_test and deleting pruned objects. Nil: S3 is unavailable.
 	S3Dial  func(allowPrivate bool) stream.DialFunc
@@ -1229,7 +1232,12 @@ func (r *Runner) openKey(ctx context.Context, t target, key string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	dk, err := r.d.Box.Open("backups/"+key, wrapped)
+	var dk []byte
+	if r.d.OpenWrapped != nil {
+		dk, err = r.d.OpenWrapped("backups/"+key, wrapped)
+	} else {
+		dk, err = r.d.Box.Open("backups/"+key, wrapped)
+	}
 	if err != nil || len(dk) != 32 {
 		return nil, errors.New("the backup's data key cannot be opened with this master key")
 	}

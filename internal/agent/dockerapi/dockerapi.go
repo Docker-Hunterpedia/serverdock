@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -410,7 +411,45 @@ func (c *Client) LogsSince(ctx context.Context, id string, tail int, since time.
 	return c.logs(ctx, id, tail, false, since, w)
 }
 
+// OwnedLogs is a log source for a remote agent: it reads only containers that
+// carry this agent's own instance label (plan 0031 D2, D3). A container without it,
+// whatever its name, is refused with agent.ErrRefusedUnowned.
+type OwnedLogs struct {
+	c        *Client
+	instance string
+}
+
+var _ agent.FollowLogSource = (*OwnedLogs)(nil)
+
+// NewOwnedLogs returns the log source that reads only containers labelled with instance.
+func NewOwnedLogs(c *Client, instance string) *OwnedLogs { return &OwnedLogs{c: c, instance: instance} }
+
+// Logs streams the tail and follows (agent.LogSource).
+func (o *OwnedLogs) Logs(ctx context.Context, id string, tail int, w io.Writer) error {
+	return o.LogsFollow(ctx, id, tail, true, w)
+}
+
+// LogsFollow streams the tail, following or not (agent.FollowLogSource).
+func (o *OwnedLogs) LogsFollow(ctx context.Context, id string, tail int, follow bool, w io.Writer) error {
+	if o.instance == "" {
+		return agent.ErrRefusedUnowned // fail closed: no own instance, no logs
+	}
+	return o.c.logsOwned(ctx, id, tail, follow, time.Time{}, o.instance, w)
+}
+
 func (c *Client) logs(ctx context.Context, id string, tail int, follow bool, since time.Time, w io.Writer) error {
+	return c.logsOwned(ctx, id, tail, follow, since, "", w)
+}
+
+// fullIDRe is the full id Docker reports for a container.
+var fullIDRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
+
+// logsOwned reads the container's logs. The inspect that reads Config.Tty also reads
+// the labels and the full id: with owner set, a container that does not carry
+// serverdock.instance=owner is refused, and the logs request then uses the inspected
+// 64-hex id, never the name or prefix the caller sent, so a name re-pointed between
+// the two calls cannot read another container.
+func (c *Client) logsOwned(ctx context.Context, id string, tail int, follow bool, since time.Time, owner string, w io.Writer) error {
 	if !agent.ValidContainerID(id) {
 		return errors.New("dockerapi: invalid container id")
 	}
@@ -419,7 +458,11 @@ func (c *Client) logs(ctx context.Context, id string, tail int, follow bool, sin
 	}
 	esc := url.PathEscape(id)
 	var info struct {
-		Config struct{ Tty bool }
+		ID     string `json:"Id"`
+		Config struct {
+			Tty    bool
+			Labels map[string]string
+		}
 	}
 	st, body, err := c.call(ctx, c.short, http.MethodGet, "/containers/"+esc+"/json", nil)
 	if err != nil {
@@ -430,6 +473,14 @@ func (c *Client) logs(ctx context.Context, id string, tail int, follow bool, sin
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return fmt.Errorf("dockerapi: inspect: %w", err)
+	}
+	if owner != "" && info.Config.Labels["serverdock.instance"] != owner {
+		return agent.ErrRefusedUnowned
+	}
+	if fullIDRe().MatchString(info.ID) {
+		esc = info.ID
+	} else if owner != "" {
+		return errors.New("dockerapi: inspect: no container id")
 	}
 	followV := "0"
 	if follow {

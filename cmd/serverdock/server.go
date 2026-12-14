@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
@@ -39,6 +41,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -52,6 +55,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/settingssum"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
@@ -93,12 +97,9 @@ type serverConfig struct {
 	AgentSANs   []string
 	// AgentMaxSessions caps remote agent sessions; 0 means hub.DefaultMaxSessions.
 	AgentMaxSessions int
-	// AgentToken is the shared agent token (--agent-token-file, or SD_AGENT_TOKEN
-	// with a warning), at least 43 characters. If empty and AgentListen is set, one
-	// is generated into DATA/agent.token. It is never logged.
-	AgentToken string
-	// AgentTokenFile is --agent-token-file: a file holding the agent token, owned by the
-	// running user with no group or other permission (plan 0009 D20).
+	// AgentTokenFile is --agent-token-file. The shared agent token was removed (plan 0031
+	// D13): the flag is accepted and ignored for one release so an existing unit still starts,
+	// with one warning. The file is never opened.
 	AgentTokenFile string
 	// DockerSocket is used by the in-process local agent for its Docker ops.
 	DockerSocket string
@@ -210,7 +211,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
-	fs.StringVar(&c.AgentTokenFile, "agent-token-file", "", "a file that holds the agent token (43 or more base64url characters), owned by the user ServerDock runs as with no group or other permission; the unit uses this instead of the SD_AGENT_TOKEN environment variable")
+	fs.StringVar(&c.AgentTokenFile, "agent-token-file", "", "no longer used: the shared agent token was removed; enroll each server instead (docs/guides/add-a-server.md). The flag is ignored and will be removed in a later release")
 	fs.StringVar(&c.ReleaseBaseURL, "release-base-url", "", "where the self-update and the daily update check download signed releases (an https URL laid out like GitHub's releases; http only for localhost). Default: GitHub")
 	fs.BoolVar(&c.PanelKeepIP, "panel-keep-ip", false, "keep the panel working on the IP address: no redirect to the panel domain and no refused sign-in there, even when the domain has a trusted certificate (break-glass; the change is audited at start)")
 	fs.Usage = func() { printUsage(fs, stderr) }
@@ -287,10 +288,6 @@ func serverMain(args []string, stderr io.Writer) int {
 		return exitConfig
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	if cfg.AgentToken, err = resolveAgentToken(cfg.AgentTokenFile, os.Getenv("SD_AGENT_TOKEN"), os.Geteuid(), func(m string) { log.Warn(m) }); err != nil {
-		fmt.Fprintln(stderr, "serverdock server:", err)
-		return exitConfig
-	}
 	cfg.supervised = checks.Supervised(os.Getenv)
 	if cfg.notify, err = sdnotify.FromEnv(); err != nil {
 		log.Warn("the service manager's notification socket is not usable; READY is not sent", "err", err.Error())
@@ -325,11 +322,12 @@ type serverAddrs struct {
 
 	// hub is the live hub, for tests that call ops on the local session; reg,
 	// routes and booter are the registry and the app side, for the same reason.
-	hub    *hub.Hub
-	reg    *actions.Registry
-	routes *deploy.Routes
-	booter *deploy.Booter
-	rec    *deploy.Reconciler
+	hub     *hub.Hub
+	servers *servers.Registry // the enrolled-server registry, for tests that enroll an agent
+	reg     *actions.Registry
+	routes  *deploy.Routes
+	booter  *deploy.Booter
+	rec     *deploy.Reconciler
 	// sched, jobStore and db are the job scheduler (the real one, wired to the
 	// registry), its store and the database, for the tests of that wiring.
 	sched    *jobs.Scheduler
@@ -392,11 +390,6 @@ func (c serverConfig) validate() error {
 	if _, err := validateBaseURL(c.ReleaseBaseURL); err != nil {
 		return fmt.Errorf("--release-base-url: %w", err)
 	}
-	if c.AgentToken != "" {
-		if err := hub.ValidateToken(c.AgentToken); err != nil {
-			return fmt.Errorf("SD_AGENT_TOKEN: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -431,6 +424,10 @@ func plural(n int, one, many string) string {
 // runServer runs the control plane until ctx is cancelled. Shutdown order:
 // the local agent (and with it Caddy) stops first, then the control plane.
 func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready func(serverAddrs)) (retErr error) {
+	// The boot domain part (bootDomains, before NewApplier) checks every name with
+	// proxy.ValidName, which refuses all names until the check is registered: register it
+	// here, not only in main, so the base config never drops every domain.
+	proxy.RegisterCertCheck()
 	if err := cfg.withDefaults(); err != nil {
 		return refuse(err)
 	}
@@ -525,6 +522,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// The master key seals TOTP seeds; creating it (or refusing to start without
 	// it) belongs to this point of the startup order.
+	// Plan 0033 D7: finish or undo an interrupted re-key before the key is read.
+	if rec, rerr := recoverKeyFiles(ctx, st, cfg.Data, true, log); rerr != nil {
+		return refuseUnlessIO(rerr) // key files that do not match are a refusal; an I/O error may pass
+	} else if rec.Row == 5 {
+		return refuse(errors.New(rec.Note))
+	}
 	box, keyCreated, err := secretbox.LoadOrCreate(ctx, cfg.Data, secretbox.SQLMeta{R: st.R, W: st.W}, func() (bool, error) {
 		return secretbox.CiphertextsExist(ctx, st.R, secretbox.Columns())
 	})
@@ -548,19 +551,20 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// details. It is never shown on an unauthenticated page.
 		log.Info("panel certificate", "sha256", panel.Fingerprint, "expires", panel.NotAfter.UTC().Format(time.DateOnly), "file", panel.CertFile)
 	}
-	token := cfg.AgentToken
+	warnLegacyAgentToken(log, cfg.AgentTokenFile, os.Getenv("SD_AGENT_TOKEN"), cfg.Data)
 	var mgr *pki.Manager
 	if cfg.AgentListen != "" {
-		if token == "" {
-			var path string
-			var err error
-			if token, path, err = hub.LoadOrCreateToken(cfg.Data); err != nil {
-				return refuseUnlessIO(err)
-			}
-			log.Info("agent token is in a file (the token is not logged)", "path", path)
-		}
 		var err error
-		mgr, err = pki.Open(pki.Options{Dir: filepath.Join(cfg.Data, "pki"), SANs: cfg.AgentSANs, Log: log})
+		pkiDir := filepath.Join(cfg.Data, "pki")
+		if !pki.HasCA(pkiDir) {
+			// A new CA would orphan every enrolled server: refuse instead (plan 0028).
+			if n, err := servers.CountEnrolled(ctx, st.R); err != nil {
+				return err
+			} else if n > 0 {
+				return refuse(fmt.Errorf("the hub CA in %s is missing but %d server(s) are enrolled with it: restore DATA/pki from the state backup, or revoke those servers (serverdock servers revoke NAME, with ServerDock stopped) to start over with a new CA", pkiDir, n))
+			}
+		}
+		mgr, err = pki.Open(pki.Options{Dir: pkiDir, SANs: cfg.AgentSANs, Log: log})
 		if err != nil {
 			return err
 		}
@@ -627,7 +631,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		opened = append(opened, raw)
 		// Caps apply to the raw TCP connection, before any TLS work: 64 in total
 		// and 4 per client IP (a connection over the cap is closed in Accept).
-		agentLn = tls.NewListener(limits.NewListener(raw, agentMaxConns, agentMaxConnsPerIP, nil), mgr.TLSConfig())
+		// The agent listener asks for a client certificate (an enrolled server's identity,
+		// verified by the hub, not the TLS layer, so a refusal is an honest 401). The panel's
+		// listeners never do.
+		agentLn = tls.NewListener(limits.NewListener(raw, agentMaxConns, agentMaxConnsPerIP, nil), mgr.ServerTLSConfig())
 		addrs.Agent, addrs.CAFingerprint = raw.Addr().String(), mgr.CAFingerprint()
 	}
 	if cfg.DebugSocket != "" {
@@ -649,11 +656,46 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if maxSessions <= 0 {
 		maxSessions = hub.DefaultMaxSessions
 	}
-	h := hub.New(cpCtx, token, log, hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version))
+	// Enrolled servers (plan 0028): the registry is always there (servers.list works with
+	// the listener off); certificates and enrollment need the hub CA.
+	serverReg := &servers.Registry{DB: st, Audit: auditLog}
+	// The sync of an enrolled server runs on its session's hello goroutine (plan 0031 D6); the
+	// hooks and the takeover signals are late-bound because they need the runner's locks and the
+	// alert engine.
+	var serverSync atomic.Pointer[deploy.ServerSync]
+	hubOpts := []hub.Option{hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version)}
+	if mgr != nil {
+		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
+		hubOpts = append(hubOpts, hub.WithRegistry(serverReg, mgr), hub.WithSignals(func(sg hub.Signal) {
+			if ss := serverSync.Load(); ss != nil {
+				ss.SignalAlert(sg)
+			}
+		}))
+	}
+	// trialDone is closed when no update trial is pending (at once outside a trial): nothing acts
+	// on Docker or on an enrolled server until then. A sync waits for it before it takes a slot.
+	trialDone := make(chan struct{})
+	if !trial { // a trial closes it when it passes (below)
+		close(trialDone)
+	}
+	hubOpts = append(hubOpts, hub.WithHooks(hub.Hooks{
+		Ready: trialDone, // nothing acts on a server during an update trial
+		OnAttach: func(ctx context.Context, s *hub.Session) {
+			if ss := serverSync.Load(); ss != nil {
+				ss.OnAttach(ctx, s)
+			}
+		},
+		OnDetach: func(s *hub.Session) {
+			if ss := serverSync.Load(); ss != nil {
+				ss.OnDetach(s)
+			}
+		},
+	}))
+	h := hub.New(cpCtx, log, hubOpts...)
 	lim := api.NewLimits(nil)
 	docker := dockerapi.New(cfg.DockerSocket)
 	defer docker.Close()
-	logDockerVersion(ctx, docker, log)
+	agentcmd.LogDockerVersion(ctx, docker, log)
 	// The proxy's route applier: RunLocal starts it (the panel alone), and the
 	// proxy_apply op adds app routes on top of it later.
 	var applier *proxy.Applier // created after the domains are read (below): its base config carries them
@@ -675,7 +717,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The app side talks to the local agent over its hub session. Routes is the
 	// only code that sends proxy_apply; Booter runs network_ensure and then Sync
 	// once the panel is up (below), and lazily again from the actions.
-	opsClient := agentops.NewClient(localCaller{h: h})
+	// The ops resolver (plan 0031 D6): this server's ops are its in-process session, as before;
+	// an enrolled server's are bound to one session and wait for its sync.
+	resolver := deploy.NewResolver(deploy.ResolverConfig{Hub: h, Servers: serverReg})
+	opsClient := agentops.NewClient(resolver.LocalCaller())
 	routes := deploy.NewRoutes(st, opsClient, log)
 	// The job scheduler (plan 0004 step 8a): built here, wired to the registry's
 	// session revoke below (so a revoked session's queued jobs end cancelled) and
@@ -690,6 +735,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var sysInv *actions.SystemInvoker     // set below, before the scheduler runs
 	var maint *maintenance                // set below, before the scheduler runs
 	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
+	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -704,6 +750,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return maint.upd.run(ctx, j)
 		case jobs.KindRestartCheck:
 			return restartWatch.RunJob(ctx, j)
+		case jobs.KindHostUpdate:
+			return hostUpd.RunJob(ctx, j)
+		case jobs.KindServerOffline:
+			return serverSync.Load().RunOfflineCheck(ctx, j)
 		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
@@ -718,7 +768,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	},
 		OnDone: func(j jobs.Job) {
 			builds.engine.DeployDone(j) // a GitHub build's final commit status (non-blocking)
-			rec.ResyncService(deploy.ServiceOfJob(j))
+			svc := deploy.ServiceOfJob(j)
+			if runner == nil {
+				rec.ResyncService(svc)
+				return
+			}
+			// A remote service is settled by its own server's resync. Only a missing row means
+			// this server; a read error settles nothing here (the next resync does).
+			switch srv, err := runner.ServiceServer(context.Background(), svc); {
+			case err != nil:
+				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
+			case srv.Local:
+				rec.ResyncService(svc)
+			}
 		}})
 	if err != nil {
 		return err
@@ -808,7 +870,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	secrets := &deploy.Secrets{DB: st, Box: box}
 	registries := &deploy.RegistryResolver{DB: st, Box: box, AllowLoopback: cfg.AllowLoopbackRegistry}
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
-	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log})
+	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: registries, Log: log, Servers: serverReg})
 	// Notifications and alerts (plan 0011 step 2): channels sealed with the master key,
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
 	notifyStore := newNotifyStore(st, box, docker, version, log)
@@ -849,7 +911,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve,
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
@@ -857,7 +919,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
-	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished}
+	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
+		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
@@ -884,6 +947,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// The update steps that need the database: record a rollback, finish a "done"
 	// update, settle update jobs older boots left running (before the scheduler runs).
 	maint.afterOpen(ctx, inv)
+	// Server (Linux) updates from the panel (plan 0030): the actions, the job's dependencies, and the
+	// settle pass for jobs an earlier process left running. Nothing here starts a goroutine or a timer.
+	hostName, _ := os.Hostname()
+	hostUpd = &hostupdate.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Hostname: hostupdate.SafeHostname(hostName),
+		Queue: sched, Jobs: jobStore, Paused: sched.Paused, SelfUpdating: maint.selfUpdating, BootID: sched.BootID, RunnerAlive: hostupdate.RunnerAlive(checks.RunAlivePath),
+		Act: inv, Alert: alertEngine.HostUpdateFailed, Log: log, InContainer: checks.RunningInContainer(checks.OSFS{})}
+	hostupdate.Register(reg, hostUpd)
+	hostUpd.CleanLeftovers()
+	if n := hostUpd.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
+		log.Warn("server updates interrupted by the last stop were settled", "jobs", n)
+	}
 	// A trial closes writes until it has passed (plan 0010 D7): the API stays readable,
 	// but no action, webhook or MCP call changes anything that a rollback would throw
 	// away. The start-up steps above (lifecycle rows, the update bookkeeping) ran first.
@@ -922,6 +996,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
 		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
+	var caPEM func() []byte
+	if mgr != nil {
+		caPEM = mgr.CAPEM
+	}
+	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
+		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
+		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
+		QueueOffline: func(ctx context.Context, server string) error {
+			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
+			return err
+		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
@@ -930,7 +1017,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }})
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
@@ -947,6 +1034,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+	dailyHK.ServerCerts = ss.DailyServerCerts
 	afterAutoUpdate = dailyHK.AfterAutoUpdate
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
@@ -954,15 +1042,60 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
+	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string, seq uint64) (servers.Live, bool) {
+		st, ok := ss.Status(name)
+		if !ok || st.Seq != seq {
+			return servers.Live{}, false // none yet for this session: it is still being checked
+		}
+		return servers.Live{Synced: st.Synced, Failed: st.Err != "", Err: st.Err, TooOld: st.TooOld, Changed: st.Changed, Reason: st.Reason,
+			OffsetS: float64(st.OffsetMS) / 1000}, true
+	}, Gate: func() error {
+		select {
+		case <-trialDone:
+			return nil
+		default:
+			return errors.New("an update trial is running; servers are not checked until it has passed")
+		}
+	}, Forget: func(name string) {
+		ss.Forget(name)
+		resolver.Forget(name)
+	}, Sync: func(ctx context.Context, name string) (servers.SyncResult, error) {
+		st, err := serverSync.Load().CheckNow(ctx, name)
+		switch {
+		case errors.Is(err, deploy.ErrServerOffline):
+			return servers.SyncResult{}, servers.ErrSyncOffline
+		case errors.Is(err, deploy.ErrSyncRunning):
+			return servers.SyncResult{}, servers.ErrSyncRunning
+		}
+		return servers.SyncResult{Applied: st.Applied, Reason: st.Reason}, err
+	}, Renewal: func(name string) (servers.RenewalInfo, bool) {
+		r, ok := ss.Renewal(name)
+		return servers.RenewalInfo{At: r.At, Done: r.Done, Failed: r.Failed, Skipped: r.Skipped}, ok
+	}, Sessions: func() []servers.Session {
+		var out []servers.Session
+		for _, i := range h.List() {
+			if i.ID != hub.LocalID {
+				out = append(out, servers.Session{Name: i.ID, Serial: i.Serial, AgentVersion: i.AgentVersion, Since: i.Since, Seq: i.Seq, Synced: i.Synced})
+			}
+		}
+		return out
+	}}
+	if mgr != nil {
+		serverDeps.CAFingerprint, serverDeps.ServerURL = mgr.CAFingerprint(), agentConnectURL(cfg.AgentSANs, cfg.AgentListen)
+		up := &deploy.AgentUpgrader{Resolver: resolver, HubVersion: version, Disconnect: h.Disconnect}
+		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
+		serverDeps.Renew = ss.RenewNow
+	}
+	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
-	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService}
+	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss}
 	deploy.RegisterLogActions(reg, liveLogs)
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
-	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect})
+	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
 	// certificate-event callback, the restart budget, then the part the database says
 	// (every domain "not running" until the first route apply). No Docker call.
@@ -1003,6 +1136,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		// proxy reload cannot drop agents (ADR 0009).
 		mux := http.NewServeMux()
 		mux.Handle("GET "+agent.ConnectPath, h)
+		mux.Handle("POST "+hub.EnrollPath, h.EnrollHandler())
 		cpRunning++
 		// The only request is one upgrade: no keep-alives, and 5 s for the TLS
 		// handshake plus headers (an idle or slow handshake is dropped quickly).
@@ -1010,7 +1144,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			cpErr <- api.Serve(cpCtx, agentLn, mux, shutdownGrace,
 				api.WithReadHeaderTimeout(agentHeaderTimeout), api.WithoutKeepAlives())
 		}()
-		log.Info("agent listener (TLS 1.3, experimental, logs only)", "addr", addrs.Agent)
+		log.Info("agent listener (TLS 1.3; enrolled servers and the shared token; remote agents are read-only)", "addr", addrs.Agent)
 	}
 	if debugLn != nil {
 		cpRunning++
@@ -1022,7 +1156,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if cfg.Proxy {
 		addrs.Listen, addrs.HTTPS = cfg.Listen, cfg.HTTPSListen
 	}
-	addrs.hub, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, reg, routes, booter, rec
+	addrs.hub, addrs.servers, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, serverReg, reg, routes, booter, rec
 	addrs.sched, addrs.jobStore, addrs.db = sched, jobStore, st
 	// The scheduler runs from here; its gate is closed until the boot succeeds.
 	// It stops BEFORE the local agent (below): a deploy that is cancelled by the
@@ -1033,10 +1167,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// trialDone gates everything that acts on Docker or runs jobs: the scheduler, the
 	// reconciler and the boot run start only after the trial passed (plan 0002 M7b
 	// step 4; plan 0010 D7). Outside a trial it is closed at once.
-	trialDone := make(chan struct{})
-	if !trial {
-		close(trialDone)
-	}
 	go func() {
 		defer close(schedDone)
 		select {
@@ -1131,7 +1261,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	_ = notify.Status("starting the proxy")
 	agentDone := make(chan error, 1)
 	go func() {
-		agentDone <- agent.RunLocal(agentCtx, agent.LocalOptions{
+		agentDone <- runLocalAgent(agentCtx, localAgentOptions{
 			Panel: panelProxy(panel, cfg), Applier: applier,
 			// Read by the secret-sentinel test only (not a flag, not in --help).
 			ProxyLogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
@@ -1237,4 +1367,14 @@ func newServerRegistry(sink actions.Sink, log *slog.Logger, deps actions.Deps, a
 	actions.RegisterBuiltins(reg, deps)
 	auth.RegisterAuthActions(reg, as, ad)
 	return reg
+}
+
+// agentConnectURL is the URL a new server dials: the first --agent-san and the
+// --agent-listen port ("" when either is missing).
+func agentConnectURL(sans []string, listen string) string {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil || len(sans) == 0 || port == "" {
+		return ""
+	}
+	return "wss://" + net.JoinHostPort(sans[0], port) + agent.ConnectPath
 }

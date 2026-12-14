@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // Caller runs one v1 op on the local agent. *hub.Session implements it.
@@ -298,7 +299,9 @@ func (c *Client) NetworkEnsure(ctx context.Context, name, subnet string) (Networ
 	if _, err := netip.ParsePrefix(r.Subnet); err != nil {
 		return NetworkResult{}, bad(agent.OpNetworkEnsure, "subnet")
 	}
-	if r.Subnet != subnet {
+	// An empty request on an enrolled server means "the agent picks" (plan 0031 D2): any
+	// valid subnet is the answer. Otherwise it must be the one asked for.
+	if subnet != "" && r.Subnet != subnet {
 		return NetworkResult{}, bad(agent.OpNetworkEnsure, "subnet is not the one asked for")
 	}
 	r.ID = agent.CleanText(r.ID, 80)
@@ -519,7 +522,7 @@ func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCert
 	}
 	for i := range r.Hosts {
 		e := &r.Hosts[i]
-		if !asked[e.Host] || (e.Source != proxy.SourceUpload && e.Source != proxy.SourceManaged && e.Source != proxy.SourceNone) {
+		if !asked[e.Host] || (e.Source != proxyspec.SourceUpload && e.Source != proxyspec.SourceManaged && e.Source != proxyspec.SourceNone) {
 			return nil, bad(agent.OpCertStatus, "host")
 		}
 		e.Issuer = agent.CleanText(e.Issuer, 128)
@@ -534,4 +537,45 @@ func isLowerHex(s string) bool {
 		}
 	}
 	return true
+}
+
+// ServerInfo asks an enrolled agent for its facts (plan 0031 D2): strictly decoded, every
+// field range-checked, text cleaned. raw is the result as received (at most 4 KiB), for the
+// registry to keep. An agent older than M10b answers "unknown op": IsTooOld reports that.
+func (c *Client) ServerInfo(ctx context.Context) (info agent.ServerInfoResult, raw json.RawMessage, err error) {
+	raw, err = c.c.Call(ctx, agent.OpServerInfo, nil, nil)
+	if err != nil {
+		return agent.ServerInfoResult{}, nil, err
+	}
+	info, err = agent.DecodeServerInfo(raw)
+	if err != nil {
+		return agent.ServerInfoResult{}, nil, bad(agent.OpServerInfo, err.Error())
+	}
+	return info, raw, nil
+}
+
+// IsTooOld reports whether err means the agent does not know server_info: an agent older than
+// M10b answers "invalid: unknown op", and a v0 agent (logs only) never negotiated v1.
+func IsTooOld(err error) bool {
+	var oe *agent.OpError
+	if errors.As(err, &oe) {
+		return oe.Code == agent.CodeInvalid && strings.Contains(oe.Msg, "unknown op")
+	}
+	return false
+}
+
+// AgentUpgrade asks the agent to upgrade itself to version (plan 0032 D5). The request holds the
+// version and nothing else: where the program comes from is the agent's own record. The agent has
+// verified and swapped the program when this returns accepted; its session then ends.
+func (c *Client) AgentUpgrade(ctx context.Context, version string) (agent.UpgradeResult, error) {
+	raw, err := c.c.Call(ctx, agent.OpAgentUpgrade, agent.UpgradeArgs{Version: version}, nil)
+	if err != nil {
+		return agent.UpgradeResult{}, err
+	}
+	var r agent.UpgradeResult
+	if err := agent.DecodeArgs(raw, &r); err != nil {
+		return agent.UpgradeResult{}, bad(agent.OpAgentUpgrade, err.Error())
+	}
+	r.From, r.To = agent.CleanText(r.From, agent.MaxAgentVersion), agent.CleanText(r.To, agent.MaxAgentVersion)
+	return r, nil
 }

@@ -5,6 +5,8 @@
 # downloads the binary, checks its size and SHA-256 against the manifest, and runs that verified binary.
 # Options: --version V  --yes  --install-docker  --reinstall  --downgrade-to V  --allow-below-floor
 #          --skip-check NAME  --docker-group NAME  --base-url URL
+# Agent mode (plan 0032, run by `serverdock servers install`): --agent [--proxy] --server URL --ca-fingerprint FP
+#          --enroll-token-file FILE --cleanup DIR [--force]. It installs the agent of a server that this hub manages.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -24,6 +26,7 @@ UNIT_HEADER='# Written by `serverdock install`; replaced on every install.'
 SEMVER='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'
 STAGE=
 PROTO='=https'
+MF=serverdock-release.txt # the manifest in use: the main one, or the slim agent's (serverdock-agent-release.txt)
 ARCH=
 KEYID=
 DOCKER_DONE=0
@@ -50,8 +53,8 @@ matches() {
 	case $2 in *"$NL"*) return 1 ;; esac
 	printf '%s\n' "$2" | grep -Eqx "$1"
 }
-# retired ID: ID is listed in keys/retired (spaces, tabs and CRs removed per line; the wrapper does the same).
-retired() { tr -d ' \t\r' 2>/dev/null </etc/serverdock/keys/retired | grep -qxF "$1"; }
+# retired ID: ID is listed in keys/retired of the server or of the agent (spaces, tabs and CRs removed per line; the wrapper does the same).
+retired() { cat /etc/serverdock/keys/retired /etc/serverdock-agent/keys/retired 2>/dev/null | tr -d ' \t\r' | grep -qxF "$1"; }
 # vlt A B: true when version A is lower than version B (a pre-release is lower than its release).
 vlt() {
 	awk -v a="$1" -v b="$2" 'BEGIN {
@@ -168,7 +171,7 @@ make_stage() {
 key_id() { openssl pkey -pubin -in "$1" -outform DER 2>/dev/null | sha256sum | cut -c1-16; }
 
 verify_signature() {
-	m=$STAGE/serverdock-release.txt
+	m=$STAGE/$MF
 	s=$m.sig
 	[ "$(wc -c <"$s")" -ge 8 ] || return 1
 	i=0
@@ -187,7 +190,7 @@ verify_signature() {
 
 # check_manifest: exactly the strict format of internal/release (the signature is checked first).
 check_manifest() {
-	m=$STAGE/serverdock-release.txt
+	m=$STAGE/$MF
 	[ "$(wc -c <"$m")" -le 16384 ] && [ -z "$(tail -c 1 "$m")" ] || return 1
 	! LC_ALL=C grep -q '[^ -~]' "$m" || return 1
 	awk '
@@ -213,23 +216,57 @@ check_manifest() {
 }
 
 # manifest_file NAME OS ARCH: prints "SIZE SHA256" of that line.
-manifest_file() { sed -n "s/^file $1 $2 $3 \([0-9]*\) \([0-9a-f]*\)\$/\1 \2/p" "$STAGE/serverdock-release.txt"; }
+manifest_file() { sed -n "s/^file $1 $2 $3 \([0-9]*\) \([0-9a-f]*\)\$/\1 \2/p" "$STAGE/$MF"; }
 
-download_and_verify() {
+# check_agent_manifest: the strict format of the agent manifest (internal/release/agentmanifest.go): its own
+# header and only the two slim agent files. The signature is checked first.
+check_agent_manifest() {
+	m=$STAGE/$MF
+	[ "$(wc -c <"$m")" -le 16384 ] && [ -z "$(tail -c 1 "$m")" ] || return 1
+	! LC_ALL=C grep -q '[^ -~]' "$m" || return 1
+	awk '
+	function bad() { failed = 1; exit 1 }
+	/^ / || / $/ || /  / { bad() }
+	NR == 1 { if ($0 != "serverdock-agent-release-manifest 1") bad(); next }
+	NR == 2 { if ($0 !~ /^version [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) bad(); next }
+	NR == 3 { if ($0 !~ /^floor [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/) bad(); next }
+	{
+		if (NF != 6 || $1 != "file") bad()
+		idx = -1
+		if ($2 == "serverdock-agent-linux-amd64" && $3 == "linux" && $4 == "amd64") idx = 0
+		if ($2 == "serverdock-agent-linux-arm64" && $3 == "linux" && $4 == "arm64") idx = 1
+		if (idx <= last) bad()
+		last = idx
+		if ($5 !~ /^[1-9][0-9]*$/ || length($5) > 12) bad()
+		if (length($6) != 64 || $6 !~ /^[0-9a-f]+$/) bad()
+	}
+	BEGIN { last = -1 }
+	END { if (failed || NR < 4) exit 1 }' "$m"
+}
+
+download_and_verify_manifest() {
 	if [ -n "$VERSION" ]; then DIR=$BASE/download/v$VERSION; else DIR=$BASE/latest/download; fi
 	say "Downloading the signed manifest from $DIR ..."
-	fetch "$DIR/serverdock-release.txt" "$STAGE/serverdock-release.txt" 16384 60 || refuse "could not download the release manifest."
-	fetch "$DIR/serverdock-release.txt.sig" "$STAGE/serverdock-release.txt.sig" 80 60 || refuse "could not download the signature of the release manifest."
+	fetch "$DIR/$MF" "$STAGE/$MF" 16384 60 || refuse "could not download the release manifest."
+	fetch "$DIR/$MF.sig" "$STAGE/$MF.sig" 80 60 || refuse "could not download the signature of the release manifest."
 	verify_signature || refuse "the manifest's signature does not match the keys in this script. Nothing from this release was run."
-	check_manifest || refuse "the manifest is signed but is not in the format this installer accepts."
+	if [ "$MF" = serverdock-release.txt ]; then
+		check_manifest || refuse "the manifest is signed but is not in the format this installer accepts."
+	else
+		check_agent_manifest || refuse "the manifest is signed but is not in the format this installer accepts."
+	fi
 	say "The manifest's signature is valid (key $KEYID)."
-	ver=$(sed -n 's/^version //p' "$STAGE/serverdock-release.txt")
-	mfloor=$(sed -n 's/^floor //p' "$STAGE/serverdock-release.txt")
+	ver=$(sed -n 's/^version //p' "$STAGE/$MF")
+	mfloor=$(sed -n 's/^floor //p' "$STAGE/$MF")
 	if vlt "$ver" "$mfloor"; then refuse "the manifest's floor $mfloor is above its version $ver."; fi
 	if [ -n "$VERSION" ] && [ "$ver" != "$VERSION" ]; then refuse "you asked for version $VERSION and the signed manifest is for $ver."; fi
 	if [ "$BELOW" -eq 0 ] && vlt "$ver" "$SD_FLOOR"; then
 		refuse "version $ver is below the security floor $SD_FLOOR of this installer (older releases may have known flaws). --allow-below-floor accepts it and is recorded."
 	fi
+}
+
+download_and_verify() {
+	download_and_verify_manifest
 	line=$(manifest_file "serverdock-linux-$ARCH" linux "$ARCH")
 	[ -n "$line" ] || refuse "this release has no build for linux $ARCH."
 	SIZE=${line% *}; SHA=${line#* }
@@ -293,34 +330,127 @@ install_docker() {
 	DOCKER_DONE=1
 }
 
+# download_agent_and_verify: the worker agent. It reads the slim agent's own signed manifest (the main manifest
+# does not list the agent: older hubs refuse unknown names there) and checks it exactly as the main one is
+# checked, with the same keys, floor and retired list. The binary is run only after its size and SHA-256 match.
+download_agent_and_verify() {
+	MF=serverdock-agent-release.txt
+	USABLE=no
+	download_and_verify_manifest
+	line=$(manifest_file "serverdock-agent-linux-$ARCH" linux "$ARCH")
+	[ -n "$line" ] || refuse "this release has no worker agent for linux $ARCH."
+	SIZE=${line% *}; SHA=${line#* }
+	say "Downloading serverdock-agent-linux-$ARCH ..."
+	fetch "$DIR/serverdock-agent-linux-$ARCH" "$STAGE/serverdock-agent" "$SIZE" 1800 || refuse "could not download the agent."
+	[ "$(wc -c <"$STAGE/serverdock-agent")" -eq "$SIZE" ] || refuse "the downloaded agent has the wrong size."
+	[ "$(sha256sum "$STAGE/serverdock-agent" | cut -d' ' -f1)" = "$SHA" ] || refuse "the downloaded agent does not match the SHA-256 in the signed manifest."
+	chmod 0700 "$STAGE/serverdock-agent"
+	RELVER=$ver
+}
+
+# stage_token: a root-made COPY of the token in the root-owned 0700 stage is what the installer reads (it takes a
+# token file only when root owns it with mode 0600; one made by hand belongs to its author). The original goes
+# at the hand-over (T_ORIG), once the copy has the shape of a token.
+stage_token() {
+	[ -f "$A_TOKEN" ] && [ ! -L "$A_TOKEN" ] && [ "$(wc -c <"$A_TOKEN")" -le 1024 ] || die "--enroll-token-file must be a regular file of at most 1024 bytes"
+	{ (umask 077 && cat <"$A_TOKEN" >"$STAGE/token") && grep -Eqx 'sde_[A-Za-z0-9_-]{43}' "$STAGE/token"; } || die "--enroll-token-file does not hold an enrollment token"
+	T_ORIG=$A_TOKEN; A_TOKEN=$STAGE/token
+}
+
+# agent_main: install the agent of a server this hub manages (plan 0032 D3). Only downloads and verifies, then
+# hands over to the verified binary's own installer, which does everything else.
+agent_main() {
+	# These are options of the server install; the agent installer has no use for them, and silently
+	# dropping --allow-below-floor would leave the floor check on while the admin asked for it off.
+	[ -z "$MAIN_ONLY" ] || die "options of the server install, not of --agent:$MAIN_ONLY"
+	[ -n "$A_SERVER" ] && [ -n "$A_FP" ] || die "--agent needs --server and --ca-fingerprint"
+	USABLE=no
+	check_host
+	make_stage
+	T_ORIG=
+	[ -z "$A_TOKEN" ] || stage_token
+	set -- --server "$A_SERVER" --ca-fingerprint "$A_FP" --stage "$STAGE"
+	[ "$BASE_GIVEN" -eq 0 ] || set -- "$@" --release-base-url "$BASE"
+	[ -z "$A_TOKEN" ] || set -- "$@" --enroll-token-file "$A_TOKEN"
+	[ -z "$A_CLEANUP" ] || set -- "$@" --cleanup "$A_CLEANUP"
+	[ -z "$A_GROUP" ] || set -- "$@" --docker-group "$A_GROUP"
+	[ "$A_FORCE" -eq 0 ] || set -- "$@" --force
+	if [ "$A_PROXY" -eq 1 ]; then
+		# An edge server serves domains: the full serverdock binary, from the main manifest, as `agent --proxy`.
+		MF=serverdock-release.txt
+		download_and_verify
+		BIN=$STAGE/serverdock
+		set -- agent install --proxy "$@"
+	else
+		download_agent_and_verify
+		BIN=$STAGE/serverdock-agent
+		set -- install "$@"
+	fi
+	# Docker: the verified installer checks; exit 10 means missing or older than 25. Docker is installed only with
+	# --install-docker (the one opt-in), never unasked, and never over Docker packages that are already there.
+	rc=0
+	"$BIN" "$@" --check </dev/null || rc=$?
+	if [ "$rc" -eq 10 ] && docker_present; then
+		refuse "Docker is installed but older than 25, and install.sh will not replace Docker packages that are already there. See docs/install.md."
+	fi
+	if [ "$rc" -eq 10 ]; then
+		[ "$INSTALL_DOCKER" -eq 1 ] || die "Docker is not installed. Install it yourself (https://docs.docker.com/engine/install/) or run this again with --install-docker. Nothing was installed."
+		# docker.asc is in the main manifest only: read it from there, verified the same way and for the same version.
+		if [ "$MF" != serverdock-release.txt ]; then
+			agent_ver=$ver
+			MF=serverdock-release.txt
+			download_and_verify_manifest
+			[ "$ver" = "$agent_ver" ] || refuse "the agent manifest is for $agent_ver and the main manifest for $ver."
+		fi
+		# MF stays the main manifest here: install_docker reads docker.asc from it.
+		install_docker
+		MF=serverdock-agent-release.txt
+		rc=0
+		"$BIN" "$@" --check </dev/null || rc=$?
+	fi
+	[ "$rc" -eq 0 ] || die "the pre-flight checks refused ($rc). Nothing was installed."
+	say "Installing the ServerDock agent $RELVER ..."
+	[ -z "$T_ORIG" ] || rm -f -- "$T_ORIG"
+	exec "$BIN" "$@" </dev/null
+}
+
 # usage prints fixed text only: it reads nothing and needs no root.
 usage() {
 	say "ServerDock installer. With options, end the command with: | sudo sh -s -- [options]"
 	say "Options: --version V --yes --install-docker --reinstall --downgrade-to V --allow-below-floor"
 	say "         --skip-check NAME --docker-group NAME --base-url URL --help"
+	say "Agent:   --agent [--proxy] --server URL --ca-fingerprint FP --enroll-token-file FILE --cleanup DIR [--force]"
 	say "Details: https://serverdock.oday-bakkour.com/install/"
 }
 
 main() {
 	VERSION=; INSTALL_DOCKER=0; REINSTALL=0; BELOW=0; BASE=$DEFAULT_BASE; SEEN_END=0; HELP=0
+	AGENT=0; MAIN_ONLY=; BASE_GIVEN=0; A_PROXY=0; A_FORCE=0; A_SERVER=; A_FP=; A_TOKEN=; A_CLEANUP=; A_GROUP=
 	n=$#
 	while [ "$n" -gt 0 ]; do
 		a=$1; shift; n=$((n - 1))
 		case $a in
 		--help | -h) HELP=1 ;;
-		--yes) set -- "$@" --yes ;;
+		--yes) MAIN_ONLY="$MAIN_ONLY $a"; set -- "$@" --yes ;;
 		--install-docker) INSTALL_DOCKER=1 ;;
-		--reinstall) REINSTALL=1; set -- "$@" --reinstall ;;
-		--allow-below-floor) BELOW=1; set -- "$@" --allow-below-floor ;;
-		--version | --downgrade-to | --skip-check | --docker-group | --base-url)
+		--agent) AGENT=1 ;;
+		--proxy) A_PROXY=1 ;;
+		--force) A_FORCE=1 ;;
+		--reinstall) MAIN_ONLY="$MAIN_ONLY $a"; REINSTALL=1; set -- "$@" --reinstall ;;
+		--allow-below-floor) MAIN_ONLY="$MAIN_ONLY $a"; BELOW=1; set -- "$@" --allow-below-floor ;;
+		--version | --downgrade-to | --skip-check | --docker-group | --base-url | --server | --ca-fingerprint | --enroll-token-file | --cleanup)
 			[ "$n" -ge 1 ] || die "$a needs a value"
 			v=$1; shift; n=$((n - 1))
 			case $a in
 			--version) v=${v#v}; matches "$SEMVER" "$v" || die "--version must look like 0.1.0"; VERSION=$v ;;
-			--downgrade-to) v=${v#v}; matches "$SEMVER" "$v" || die "--downgrade-to must look like 0.1.0"; set -- "$@" "$a" "$v" ;;
-			--skip-check) matches '[a-z0-9][a-z0-9-]{0,31}' "$v" || die "--skip-check takes a check name such as os"; set -- "$@" "$a" "$v" ;;
-			--docker-group) matches '[a-z_][a-z0-9_-]{0,31}' "$v" || die "--docker-group takes a group name"; set -- "$@" "$a" "$v" ;;
-			--base-url) BASE=${v%/}
+			--downgrade-to) MAIN_ONLY="$MAIN_ONLY $a"; v=${v#v}; matches "$SEMVER" "$v" || die "--downgrade-to must look like 0.1.0"; set -- "$@" "$a" "$v" ;;
+			--skip-check) MAIN_ONLY="$MAIN_ONLY $a"; matches '[a-z0-9][a-z0-9-]{0,31}' "$v" || die "--skip-check takes a check name such as os"; set -- "$@" "$a" "$v" ;;
+			--docker-group) matches '[a-z_][a-z0-9_-]{0,31}' "$v" || die "--docker-group takes a group name"; set -- "$@" "$a" "$v"; A_GROUP=$v ;;
+			--server) matches 'wss://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~-]+)*|ws://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*' "$v" || die "--server must be a wss:// URL"; A_SERVER=$v ;;
+			--ca-fingerprint) matches 'sha256:[0-9a-f]{64}' "$v" || die "--ca-fingerprint must be sha256: and 64 lower-case hex digits"; A_FP=$v ;;
+			--enroll-token-file) matches '/[A-Za-z0-9._/-]{1,200}' "$v" || die "--enroll-token-file must be an absolute path of plain characters"; A_TOKEN=$v ;;
+			--cleanup) matches '/tmp/serverdock-root\.[A-Za-z0-9]{10}' "$v" || die "--cleanup must be the staging directory of serverdock servers install"; A_CLEANUP=$v ;;
+			--base-url) BASE=${v%/}; BASE_GIVEN=1
 				if matches 'https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%-]+)*' "$BASE"; then :
 				elif matches 'http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%-]+)*' "$BASE"; then PROTO='=https,http'
 				else die "--base-url must be an https URL (http only for localhost)"; fi ;;
@@ -331,6 +461,8 @@ main() {
 	done
 	[ "$SEEN_END" -eq 1 ] || die "this script was cut off while it was downloaded, so nothing was run. Download it again."
 	if [ "$HELP" -eq 1 ]; then usage; exit 0; fi
+	if [ "$AGENT" -eq 1 ]; then agent_main; fi
+	[ "$A_PROXY$A_FORCE$A_SERVER$A_FP$A_TOKEN$A_CLEANUP" = "00" ] || die "--proxy, --force, --server, --ca-fingerprint, --enroll-token-file and --cleanup are options of --agent"
 	check_host
 	survey
 	make_stage

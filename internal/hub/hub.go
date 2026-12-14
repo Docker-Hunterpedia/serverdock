@@ -4,8 +4,6 @@ package hub
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,9 +23,8 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
-
-var agentIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 // LocalID is the id of the in-process local agent. Remote agents may not use
 // it (or any case variant), so they cannot replace or impersonate the local agent.
@@ -49,7 +45,7 @@ const (
 	// it holds because an agent-opened stream ends the session (see docs/security.md row 8).
 	MaxRemoteStreams = 8
 	// AuthFailuresPerMinute and AuthFailureBurst shape the per-IP limiter on
-	// failed token checks.
+	// failed credential checks.
 	AuthFailuresPerMinute = 5
 	AuthFailureBurst      = 10
 )
@@ -59,27 +55,56 @@ var ErrTooManyStreams = errors.New("hub: too many open streams to this agent")
 
 // Hub tracks connected agents.
 type Hub struct {
-	ctx       context.Context
-	tokenHash [sha256.Size]byte
-	hasToken  bool
-	log       *slog.Logger
+	ctx context.Context
+	log *slog.Logger
 
 	maxSessions  int
 	localVersion string
 	specFor      func(string) (agent.OpSpec, bool)
 
-	// compare checks a presented token; replaced by tests to count calls.
-	compare  func(tok string) bool
-	fails    *limits.Keyed // failed token checks per client IP
+	fails    *limits.Keyed // failed credential checks per client IP
 	failLogs *limits.Keyed // one auth-failure log line per IP per minute
 	// protoLogs: one protocol-violation line per op name per minute.
 	protoLogs *limits.Keyed
+
+	// reg and ca enable enrolled servers (WithRegistry); nil keeps Phase 1 behaviour.
+	reg Registry
+	ca  *pki.Manager
+	// signals receives the takeover signals (plan 0033 D4); nil sends none.
+	signals   func(Signal)
+	pingBound time.Duration
+
+	// hooks are called for enrolled sessions that passed the post-attach re-check (plan 0031
+	// D6 item 4); syncSem is the global cap on concurrent syncs (F8).
+	hooks   Hooks
+	syncSem chan struct{}
 
 	mu       sync.Mutex
 	seq      uint64
 	sessions map[string]*Session
 	slots    map[string]int // remote session slots in use, per agent id
 }
+
+// MaxConcurrentSyncs is the global cap on syncs running at once (plan 0031 footprint note
+// F8): each holds a few MB transiently, so a reconnect burst of many servers syncs in waves.
+const MaxConcurrentSyncs = 4
+
+// Hooks are called for an enrolled session that passed the post-attach registry re-check;
+// a session the re-check closed gets neither.
+type Hooks struct {
+	// OnAttach runs on the session's existing hello goroutine, right after `hello`. ctx
+	// ends when the session closes (it is also bounded by the hub's lifetime), and a
+	// slot of the global sync cap is held while it runs. It must return when ctx ends.
+	OnAttach func(ctx context.Context, s *Session)
+	// Ready, if set, is closed when OnAttach may run (no update trial is pending). The wait for
+	// it comes BEFORE the wait for a slot, so a waiting session holds none.
+	Ready <-chan struct{}
+	// OnDetach runs once when the session has ended, after OnAttach has returned.
+	OnDetach func(s *Session)
+}
+
+// WithHooks sets the session hooks (the deploy package's server sync).
+func WithHooks(hk Hooks) Option { return func(h *Hub) { h.hooks = hk } }
 
 func streamCap(id string) int {
 	if id == LocalID {
@@ -107,22 +132,16 @@ func WithMaxSessions(n int) Option { return func(h *Hub) { h.maxSessions = n } }
 
 // New creates a hub. ctx is the server's lifetime context: cancelling it closes
 // every session, including hijacked WebSocket connections that http.Server
-// shutdown cannot close. An empty token disables remote connections.
-func New(ctx context.Context, token string, log *slog.Logger, opts ...Option) *Hub {
+// shutdown cannot close. Without WithRegistry remote connections are disabled.
+func New(ctx context.Context, log *slog.Logger, opts ...Option) *Hub {
 	h := &Hub{
 		ctx: ctx, log: log, sessions: map[string]*Session{}, slots: map[string]int{},
-		maxSessions: DefaultMaxSessions, specFor: agent.SpecFor,
+		maxSessions: DefaultMaxSessions, specFor: agent.SpecFor, pingBound: defaultPingBound,
 
+		syncSem:   make(chan struct{}, MaxConcurrentSyncs),
 		fails:     limits.NewKeyed(AuthFailuresPerMinute, AuthFailureBurst, limits.MaxKeys, nil),
 		failLogs:  limits.NewKeyed(1, 1, limits.MaxKeys, nil),
 		protoLogs: limits.NewKeyed(1, 1, limits.MaxKeys, nil),
-	}
-	if token != "" {
-		h.tokenHash, h.hasToken = sha256.Sum256([]byte(token)), true
-	}
-	h.compare = func(tok string) bool {
-		got := sha256.Sum256([]byte(tok))
-		return subtle.ConstantTimeCompare(got[:], h.tokenHash[:]) == 1
 	}
 	for _, o := range opts {
 		o(h)
@@ -152,6 +171,132 @@ type Session struct {
 	agentVer  string
 	helloDone chan struct{} // closed when the handshake has finished (either way)
 	helloOnce sync.Once
+
+	// cred is the certificate a session authenticated with (zero for the local agent
+	// and in-process test sessions); recheck, when set, asks the registry again before every op.
+	cred    credential
+	recheck func(context.Context) error
+
+	// The sync's state (plan 0031 D6): synced is closed when the session's sync has
+	// finished; syncing stops a second concurrent sync; facts is what the sync learned.
+	synced     chan struct{}
+	syncedOnce sync.Once
+	syncing    atomic.Bool
+	// failed is closed by the first failed sync attempt of this session (syncErr says why), so a
+	// job that waits for the sync fails at once with that reason instead of waiting out the wait.
+	failed     chan struct{}
+	failedOnce sync.Once
+	syncErrMu  sync.Mutex
+	syncErr    string
+	factsMu    sync.Mutex
+	facts      Facts
+}
+
+// Facts is what a session's sync learned about its agent: whether `server_info` answered
+// (an agent older than M10b does not), the instance id and capabilities it reported, and
+// whether the instance differs from the one the registry recorded.
+type Facts struct {
+	HasInfo         bool
+	Instance        string
+	Caps            []string
+	InstanceChanged bool
+}
+
+// HasCap reports whether the agent listed capability c.
+func (f Facts) HasCap(c string) bool {
+	for _, x := range f.Caps {
+		if x == c {
+			return true
+		}
+	}
+	return false
+}
+
+// Facts returns what the sync learned (the zero value before it did).
+func (s *Session) Facts() Facts {
+	s.factsMu.Lock()
+	defer s.factsMu.Unlock()
+	f := s.facts
+	f.Caps = append([]string(nil), f.Caps...)
+	return f
+}
+
+// SetFacts records what the sync learned.
+func (s *Session) SetFacts(f Facts) {
+	f.Caps = append([]string(nil), f.Caps...)
+	s.factsMu.Lock()
+	s.facts = f
+	s.factsMu.Unlock()
+}
+
+// Synced is closed when this session's sync has finished. A session replaced by a new
+// connection has its own channel, so a wait is bound to one Seq.
+func (s *Session) Synced() <-chan struct{} { return s.synced }
+
+// MarkSynced closes Synced (once).
+func (s *Session) MarkSynced() { s.syncedOnce.Do(func() { close(s.synced) }) }
+
+// SyncFailed records that a sync attempt of this session ended without finishing, with the
+// (cleaned) reason; it wakes everyone waiting for Synced. A later successful attempt still
+// closes Synced.
+func (s *Session) SyncFailed(reason string) {
+	s.syncErrMu.Lock()
+	s.syncErr = reason
+	s.syncErrMu.Unlock()
+	s.failedOnce.Do(func() { close(s.failed) })
+}
+
+// SyncFailures is closed once an attempt of this session's sync has failed.
+func (s *Session) SyncFailures() <-chan struct{} { return s.failed }
+
+// SyncError is the reason of the last failed attempt ("" for none).
+func (s *Session) SyncError() string {
+	s.syncErrMu.Lock()
+	defer s.syncErrMu.Unlock()
+	return s.syncErr
+}
+
+// BeginSync claims the session's one sync slot; false when a sync is running already.
+func (s *Session) BeginSync() bool { return s.syncing.CompareAndSwap(false, true) }
+
+// Syncing reports whether a sync of this session is running.
+func (s *Session) Syncing() bool { return s.syncing.Load() }
+
+// EndSync releases it.
+func (s *Session) EndSync() { s.syncing.Store(false) }
+
+// Closed is closed when the session's connection has ended.
+func (s *Session) Closed() <-chan struct{} { return s.ys.CloseChan() }
+
+// Serial is the certificate serial the session authenticated with ("" for the local
+// agent).
+func (s *Session) Serial() string { return s.cred.serial }
+
+// Replaced reports whether s is no longer the hub's current session for its name.
+func (h *Hub) Replaced(s *Session) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sessions[key(s.ID)] != s
+}
+
+// SyncSlot takes one slot of the global sync cap, or returns when ctx ends. The release
+// function must be called once.
+func (h *Hub) SyncSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case h.syncSem <- struct{}{}:
+		return func() { <-h.syncSem }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 // Info describes a session for the debug listing.
@@ -159,17 +304,12 @@ type Info struct {
 	ID    string    `json:"id"`
 	Seq   uint64    `json:"seq"`
 	Since time.Time `json:"since"`
-}
-
-func (h *Hub) authorized(r *http.Request) bool {
-	if !h.hasToken {
-		return false
-	}
-	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok {
-		return false
-	}
-	return h.compare(tok)
+	// Serial is the certificate serial of an enrolled server's session ("" for the
+	// local agent), so a list can show "connected" only for the current certificate.
+	Serial       string `json:"serial,omitempty"`
+	AgentVersion string `json:"agent_version,omitempty"`
+	// Synced: this session's sync has finished.
+	Synced bool `json:"synced,omitempty"`
 }
 
 // reserve claims a session slot for id. Reconnecting under an id that already
@@ -178,19 +318,29 @@ func (h *Hub) authorized(r *http.Request) bool {
 func (h *Hub) reserve(id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.slots[id] == 0 && len(h.slots) >= h.maxSessions {
+	k := key(id)
+	if h.slots[k] == 0 && len(h.slots) >= h.maxSessions {
 		return false
 	}
-	h.slots[id]++
+	h.slots[k]++
 	return true
 }
 
 func (h *Hub) release(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.slots[id]--; h.slots[id] <= 0 {
-		delete(h.slots, id)
+	k := key(id)
+	if h.slots[k]--; h.slots[k] <= 0 {
+		delete(h.slots, k)
 	}
+}
+
+// tokenRemovedText is the answer to a connection with no client certificate.
+func tokenRemovedText(version string) string {
+	if version == "" {
+		version = "this release"
+	}
+	return "the shared agent token was removed in ServerDock " + version + ": enroll this server (docs/guides/add-a-server.md)"
 }
 
 // ServeHTTP handles GET /agent/connect. The handler blocks for the whole
@@ -198,34 +348,55 @@ func (h *Hub) release(id string) {
 //
 // Order of checks (each refuses before the next, more expensive, step):
 //  1. the per-IP auth-failure limiter (429): a limited IP never reaches the compare;
-//  2. the bearer-token compare, constant time (401, counted as a failure);
+//  2. the client certificate and the registry (401, counted as a failure); a connection with
+//     no client certificate is answered 401 with the removal text of the shared agent token,
+//     and counted too;
 //  3. the session cap (503);
 //  4. websocket.Accept, the only step that upgrades the connection.
 //
 // (Concurrent handshakes per client IP are bounded one layer down, by the
 // listener's per-IP connection cap, so there is no separate handshake counter.)
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !h.hasToken {
-		http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
-		return
-	}
 	ip := limits.ClientIP(r) // direct TLS listener, no proxy mark: X-Forwarded-For is ignored
 	if blocked, retry := h.fails.Blocked(ip); blocked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(retry/time.Second)+1))
 		http.Error(w, "too many failed attempts", http.StatusTooManyRequests)
 		return
 	}
-	if !h.authorized(r) {
-		h.fails.Take(ip)
-		if h.failLogs.Take(ip) {
-			h.log.Warn("agent authentication failed", "client", ip)
+	var id string
+	var cred credential
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		// An enrolled server (plan 0028 D5): its name comes from the certificate, never
+		// from the request, and the registry must hold exactly this certificate.
+		ident, cr, err := h.authCert(r.Context(), r.TLS.PeerCertificates, ip)
+		switch {
+		case errors.Is(err, ErrRegistryUnavailable):
+			// Not the agent's fault: no count on the limiter, and not a refusal.
+			h.log.Warn("agent connection: the server registry could not be read", "client", ip)
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "the server registry could not be read; try again", http.StatusServiceUnavailable)
+			return
+		case errors.Is(err, errNotRegistered):
+			// The key is signed by our CA, so this is not guessing: answer honestly but do
+			// not count it, or a stale agent behind a shared address locks others out.
+			if h.failLogs.Take(ip) {
+				h.log.Warn("agent certificate no longer registered", "client", ip)
+			}
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		case err != nil:
+			h.refuse(w, ip, http.StatusUnauthorized, err.Error())
+			return
 		}
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	id := r.URL.Query().Get("id")
-	if !agentIDRe.MatchString(id) || reservedID(id) {
-		http.Error(w, "bad agent id", http.StatusBadRequest)
+		id, cred = ident.Name, cr
+	} else {
+		if h.reg == nil {
+			http.Error(w, "agent connections are disabled", http.StatusServiceUnavailable)
+			return
+		}
+		// The shared agent token was removed (plan 0031 D13): say so, and count it, so a
+		// stale agent behind this address does not retry in a tight loop.
+		h.refuse(w, ip, http.StatusUnauthorized, tokenRemovedText(h.localVersion))
 		return
 	}
 	if !h.reserve(id) {
@@ -242,7 +413,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sctx, cancel := context.WithCancel(h.ctx)
 	defer cancel()
 	nc := websocket.NetConn(sctx, c, websocket.MessageBinary)
-	if err := h.attach(sctx, id, ip, nc, agent.DefaultKeepAlive); err != nil {
+	if err := h.attachAs(sctx, id, ip, nc, agent.DefaultKeepAlive, cred); err != nil {
 		h.log.Warn("agent session ended", "agent", id, "err", err)
 	}
 }
@@ -253,9 +424,15 @@ func (h *Hub) Attach(ctx context.Context, id string, conn net.Conn, keepAlive ti
 	return h.attach(ctx, id, "in-process", conn, keepAlive)
 }
 
-// attach is Attach plus the peer's limiting key (an IP, never a token), used
+// attach is Attach plus the peer's limiting key (an IP, never a credential), used
 // only in log lines.
 func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keepAlive time.Duration) error {
+	return h.attachAs(ctx, id, remote, conn, keepAlive, credential{})
+}
+
+// attachAs is attach for a session with a known credential (a certificate; zero for the
+// local agent and in-process test sessions).
+func (h *Hub) attachAs(ctx context.Context, id, remote string, conn net.Conn, keepAlive time.Duration, cred credential) error {
 	ys, err := yamux.Client(agent.GuardPings(conn), agent.YamuxConfig(keepAlive))
 	if err != nil {
 		return fmt.Errorf("yamux client: %w", err)
@@ -263,28 +440,88 @@ func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keep
 	h.mu.Lock()
 	h.seq++
 	s := &Session{ID: id, Seq: h.seq, Since: time.Now(), ys: ys, sem: make(chan struct{}, streamCap(id)), remote: remote, specFor: h.specFor,
-		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{})}
+		log: h.log, protoLogs: h.protoLogs, helloDone: make(chan struct{}), synced: make(chan struct{}), failed: make(chan struct{}), cred: cred}
+	if id != LocalID && h.reg != nil {
+		s.recheck = func(ctx context.Context) error { return h.stillValid(ctx, s) }
+	}
 	if id == LocalID {
 		// The local agent is this binary: it is never at v0 and is not asked.
 		s.version.Store(agent.ProtocolVersion)
 		s.agentVer = agent.CleanText(h.localVersion, agent.MaxAgentVersion)
 		s.helloOnce.Do(func() { close(s.helloDone) })
 	}
-	old := h.sessions[id]
-	h.sessions[id] = s
+	old := h.sessions[key(id)]
+	h.sessions[key(id)] = s
 	h.mu.Unlock()
+	// A second live connection for one name (plan 0033 D4). The ping goes to the old session only
+	// when its address differs, and only now that h.mu is released: Get, List, Disconnect and every
+	// other attach go on meanwhile. An answer means two agents hold the name at once; no answer
+	// means the old connection was dead (a NAT rebinding, a reboot), which is information only.
+	concurrent := false
 	if old != nil {
-		h.log.Warn("agent session replaced by a new connection", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		_, renewable := h.reg.(RenewalRegistry)
+		if renewable && id != LocalID && cred.serial != "" && old.cred.serial != "" && old.remote != remote {
+			concurrent = pingAnswered(old, h.pingBound)
+		}
+		switch {
+		case concurrent:
+			h.log.Warn("two live connections for one server; the old one is closed", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		case old.remote != remote:
+			h.log.Info("agent session replaced by a new connection from a new address (the old one did not answer)", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		default:
+			h.log.Warn("agent session replaced by a new connection", "agent", id, "old_remote", old.remote, "new_remote", remote)
+		}
 		old.ys.Close()
 	}
-	h.log.Info("agent connected", "agent", id, "remote", remote)
+	// The registry is read again now that the session is visible: a revoke (or a
+	// re-enrollment) that ran between the check in ServeHTTP
+	// and here found nothing to disconnect, so it is caught here instead.
+	passed := true
+	if s.recheck != nil {
+		rctx, cancel := context.WithTimeout(ctx, recheckTimeout)
+		err := s.recheck(rctx)
+		cancel()
+		if err != nil {
+			// Closed either way (a session must not outlive a check it could not pass);
+			// the log says which it was.
+			passed = false
+			msg := "agent session refused after connect"
+			if errors.Is(err, ErrRegistryUnavailable) {
+				msg = "agent session closed after connect: the server registry could not be read"
+			}
+			h.log.Warn(msg, "agent", id, "reason", err.Error())
+			ys.Close()
+		}
+	}
+	// A session that authenticated with the next certificate is promoted only now, after the
+	// re-check, and before `hello` starts: an agent that has received `hello` and only then moves
+	// its files knows the hub has already committed the same promotion (plan 0033 D3).
+	if passed && !h.promote(ctx, s) {
+		passed = false
+		ys.Close()
+	}
+	if passed {
+		h.noteConnect(ctx, s, old, concurrent)
+		h.log.Info("agent connected", "agent", id, "remote", remote, "enrolled", cred.serial != "")
+	}
+	// The session context ends when the connection closes (plan 0031 R0031-2, Y2): the
+	// request context does not, so it is cancelled from the AcceptStream goroutine below
+	// and right after the select at the end. No context.AfterFunc and no extra goroutine.
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hooked := passed && id != LocalID && cred.serial != ""
 	// Agents never open streams to the hub, so the first one is a protocol
 	// violation: end the session (and log once). Merely closing the stream is
 	// not enough: yamux keeps an accepted-then-closed stream and its buffered
 	// data until the close timeout, which an agent could use to pin memory.
 	var drain sync.WaitGroup
 	if id != LocalID {
-		drain.Go(func() { s.hello(ctx) })
+		drain.Go(func() {
+			s.hello(sctx)
+			if hooked && h.hooks.OnAttach != nil && sctx.Err() == nil {
+				h.runAttach(sctx, s)
+			}
+		})
 	}
 
 	drain.Go(func() {
@@ -292,21 +529,85 @@ func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keep
 			h.log.Warn("agent opened a stream; ending its session (protocol violation)", "agent", id, "remote", remote)
 			ys.Close()
 		}
+		cancel() // the session is over: stop anything running on sctx
 	})
 	defer func() {
 		ys.Close()
+		cancel()
 		drain.Wait()
 		h.mu.Lock()
-		if h.sessions[id] == s {
-			delete(h.sessions, id)
+		if h.sessions[key(id)] == s {
+			delete(h.sessions, key(id))
 		}
 		h.mu.Unlock()
-		h.log.Info("agent disconnected", "agent", id)
+		if hooked && h.hooks.OnDetach != nil {
+			h.hooks.OnDetach(s)
+		}
+		if passed {
+			h.log.Info("agent disconnected", "agent", id)
+		}
 	}()
 	select {
 	case <-ys.CloseChan():
 	case <-ctx.Done():
 	}
+	cancel() // before drain.Wait() in the defer
+	return nil
+}
+
+// runAttach runs OnAttach under a slot of the global sync cap. The wait for a slot ends
+// with the session context, so a session that closes while it waits returns at once.
+func (h *Hub) runAttach(ctx context.Context, s *Session) {
+	if h.hooks.Ready != nil { // an update trial: nothing acts on a server until it has passed
+		select {
+		case <-h.hooks.Ready:
+		case <-ctx.Done():
+			return
+		}
+	}
+	release, err := h.SyncSlot(ctx)
+	if err != nil {
+		return
+	}
+	slot := &Slot{h: h, release: release, held: true}
+	defer slot.Release()
+	h.hooks.OnAttach(context.WithValue(ctx, slotKey{}, slot), s)
+}
+
+type slotKey struct{}
+
+// Slot is the hook's hold on the global sync cap. A hook that waits a long time before it tries
+// again releases it meanwhile and takes one again before it goes on.
+type Slot struct {
+	h       *Hub
+	release func()
+	held    bool
+}
+
+// SlotOf returns the slot of the hook whose context ctx is (nil outside a hook).
+func SlotOf(ctx context.Context) *Slot {
+	s, _ := ctx.Value(slotKey{}).(*Slot)
+	return s
+}
+
+// Release gives the slot back (a second call does nothing).
+func (sl *Slot) Release() {
+	if sl != nil && sl.held {
+		sl.held = false
+		sl.release()
+	}
+}
+
+// Acquire takes a slot again; it waits until one is free or ctx ends.
+func (sl *Slot) Acquire(ctx context.Context) error {
+	if sl == nil || sl.held {
+		return nil
+	}
+	r, err := sl.h.SyncSlot(ctx)
+	if err != nil {
+		return err
+	}
+	sl.release, sl.held = r, true
 	return nil
 }
 
@@ -314,7 +615,7 @@ func (h *Hub) attach(ctx context.Context, id, remote string, conn net.Conn, keep
 func (h *Hub) Get(id string) (*Session, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s, ok := h.sessions[id]
+	s, ok := h.sessions[key(id)]
 	return s, ok
 }
 
@@ -324,7 +625,7 @@ func (h *Hub) List() []Info {
 	defer h.mu.Unlock()
 	out := make([]Info, 0, len(h.sessions))
 	for _, s := range h.sessions {
-		out = append(out, Info{ID: s.ID, Seq: s.Seq, Since: s.Since})
+		out = append(out, Info{ID: s.ID, Seq: s.Seq, Since: s.Since, Serial: s.cred.serial, AgentVersion: s.AgentVersion(), Synced: isClosed(s.synced)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -423,8 +724,9 @@ func (s *Session) hello(ctx context.Context) {
 	s.version.Store(int32(min(r.V, agent.ProtocolVersion)))
 }
 
-// ErrLocalOnly is returned when an op that is not RemoteOK is requested on a remote session.
-var ErrLocalOnly = errors.New("hub: this operation is only available on the local server (remote agents are read-only)")
+// ErrLocalOnly is returned when an op is requested on a session whose scope does not
+// allow it: an op that is neither RemoteOK nor (EnrolledOK on an enrolled session).
+var ErrLocalOnly = errors.New("hub: this operation needs this server or an enrolled server")
 
 // ErrUnknownOp is returned for an op name that is not in the agent's op table.
 var ErrUnknownOp = errors.New("hub: unknown operation")
@@ -432,7 +734,7 @@ var ErrUnknownOp = errors.New("hub: unknown operation")
 // open starts a stream for the named op. Every op goes through here, so the rule
 // "remote agents are read-only until Phase 2" is enforced in one place: an op
 // that is unknown is refused, and one that is not RemoteOK is refused unless the
-// session is the in-process local agent (LocalID is reserved, and only
+// session is enrolled (EnrolledOK ops) or the in-process local agent (LocalID is reserved, and only
 // runServer attaches it, over the in-memory pipe).
 //
 // A slot is released when the hub closes its end of the stream. yamux then
@@ -452,7 +754,28 @@ func (s *Session) openStream(name string, useSlot bool) (*stream, error) {
 	if !ok {
 		return nil, ErrUnknownOp
 	}
-	if !spec.RemoteOK && s.ID != LocalID {
+	if !spec.RemoteOK && !spec.EnrolledOK && s.ID != LocalID {
+		return nil, ErrLocalOnly
+	}
+	if s.recheck != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), recheckTimeout)
+		err := s.recheck(ctx)
+		cancel()
+		if errors.Is(err, ErrRegistryUnavailable) {
+			// A database hiccup is not a revocation: fail this op, keep the session.
+			s.log.Warn("agent op refused: the server registry could not be read", "agent", s.ID, "op", name)
+			return nil, ErrRegistryUnavailable
+		}
+		if err != nil {
+			s.log.Warn("agent session closed: its registration changed", "agent", s.ID, "reason", err.Error())
+			s.ys.Close()
+			return nil, ErrRevoked
+		}
+	}
+	// An EnrolledOK op needs a session that authenticated with a registry-held
+	// certificate (plan 0031 D2); a session with no certificate never gets one. This follows
+	// the re-check above, so the registry has just confirmed that certificate.
+	if !spec.RemoteOK && s.ID != LocalID && s.cred.serial == "" {
 		return nil, ErrLocalOnly
 	}
 	if !useSlot {

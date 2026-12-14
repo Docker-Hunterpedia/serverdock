@@ -200,6 +200,8 @@ func knownSecrets(data string) ([]string, error) {
 	}
 	defer r.Close()
 	var files []string
+	// agent.token: the shared agent token was removed (plan 0031 D13) but an older release's file
+	// may still be in DATA, and it is still a secret, so it stays on this list.
 	files = append(files, "agent.token", "setup-token")
 	if d, err := openDirIn(r, "keys"); err == nil {
 		names, rerr := d.Readdirnames(-1)

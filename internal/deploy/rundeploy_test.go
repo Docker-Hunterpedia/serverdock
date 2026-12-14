@@ -74,6 +74,7 @@ type fakeOps struct {
 	restartFn    func(c *fcont, grace int) error      // container_restart: nil leaves the container running
 	stopGraceFn  func(grace int)
 	stopErrFn    func(id string) error // an error for a stop of this container id
+	startErrFn   func(id string) error // an error for a start of this container id
 	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
 	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen   []map[string]string
@@ -238,6 +239,11 @@ func (f *fakeOps) ContainerStart(ctx context.Context, id string) error {
 	}
 	if err := dead(ctx); err != nil {
 		return err
+	}
+	if fn := f.startErrFn; fn != nil {
+		if err := fn(id); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	c := f.cs[id]
@@ -619,7 +625,7 @@ func newRRig(t *testing.T, opts ...rigOpt) *rrig {
 	cfg := RunnerConfig{DB: st, Jobs: g.js, Inv: g.reg.SystemInvoker(), Refresh: g.refresh, Locks: &ServiceLocks{}, Log: log,
 		Ops: g.ops, Alloc: NewAllocator(st, g.ops, fixedSubnet{netip.MustParsePrefix("10.250.0.0/24")}), Tracker: g.routes, Net: g.net,
 		AppNet: fixedSubnet{netip.MustParsePrefix("10.250.0.0/24")}, Instance: instance, Routes: g.routes,
-		HealthInterval: 3 * time.Millisecond, CleanupBound: 5 * time.Second, ShutdownCleanupBound: 5 * time.Second, DrainUnit: time.Millisecond,
+		HealthInterval: 3 * time.Millisecond, OOMEventWait: 30 * time.Millisecond, CleanupBound: 5 * time.Second, ShutdownCleanupBound: 5 * time.Second, DrainUnit: time.Millisecond,
 		Stopping: func() <-chan struct{} {
 			if g.sched == nil {
 				return nil

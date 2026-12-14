@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"log/slog"
 	"net"
@@ -14,8 +15,6 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
-
-const token = "test-token-not-secret"
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -39,33 +38,11 @@ func (f *fakeLogs) Logs(ctx context.Context, container string, tail int, w io.Wr
 	return ctx.Err()
 }
 
-type env struct {
-	hub    *Hub
-	cancel context.CancelFunc // hub lifetime
-	srv    *httptest.Server
-	active atomic.Int32 // handlers currently running
-}
-
-func newEnv(t *testing.T, opts ...Option) *env {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	e := &env{hub: New(ctx, token, quiet, opts...), cancel: cancel}
-	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.active.Add(1)
-		defer e.active.Add(-1)
-		e.hub.ServeHTTP(w, r)
-	}))
-	t.Cleanup(func() { cancel(); e.srv.Close() })
-	return e
-}
-
-func (e *env) wsURL() string { return "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/agent/connect" }
-
 func startAgent(t *testing.T, url, id string, logs agent.LogSource, mut func(*agent.ClientConfig)) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cfg := agent.ClientConfig{
-		URL: url, Token: token, ID: id, Logs: logs, Log: quiet,
+		URL: url, ID: id, Logs: logs, Log: quiet,
 		Backoff: agent.Backoff{Min: 10 * time.Millisecond, Max: 50 * time.Millisecond},
 	}
 	if mut != nil {
@@ -91,47 +68,9 @@ func waitSession(t *testing.T, h *Hub, id string, notSeq uint64) *Session {
 	return nil
 }
 
-func TestAuthAndValidation(t *testing.T) {
-	e := newEnv(t)
-	base := e.srv.URL + "/agent/connect"
-	do := func(auth, query string) int {
-		req, _ := http.NewRequest("GET", base+query, nil)
-		if auth != "" {
-			req.Header.Set("Authorization", auth)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
-	}
-	if c := do("", "?id=a"); c != 401 {
-		t.Errorf("no auth: %d", c)
-	}
-	if c := do("Bearer wrong", "?id=a"); c != 401 {
-		t.Errorf("wrong token: %d", c)
-	}
-	if c := do("Basic "+token, "?id=a"); c != 401 {
-		t.Errorf("wrong scheme: %d", c)
-	}
-	for _, id := range []string{"", "-x", "a/b", "a b", strings.Repeat("a", 65)} {
-		if c := do("Bearer "+token, "?id="+id); c != 400 {
-			t.Errorf("id %q: %d", id, c)
-		}
-	}
-	// The local agent's id is reserved: a token holder must not be able to
-	// replace or impersonate the in-process local agent.
-	for _, id := range []string{LocalID, "LOCAL", "Local"} {
-		if c := do("Bearer "+token, "?id="+id); c != 400 {
-			t.Errorf("reserved id %q: %d, want 400", id, c)
-		}
-	}
-	// A valid request without an upgrade header is rejected by the WebSocket layer, not 101.
-	if c := do("Bearer "+token, "?id=a"); c == 101 {
-		t.Errorf("unexpected upgrade")
-	}
-	disabled := httptest.NewServer(New(context.Background(), "", quiet))
+// A hub with no registry takes no remote connections at all.
+func TestHubWithoutRegistryRefusesRemoteConnections(t *testing.T) {
+	disabled := httptest.NewServer(New(context.Background(), quiet))
 	defer disabled.Close()
 	resp, err := http.Get(disabled.URL)
 	if err != nil {
@@ -146,7 +85,7 @@ func TestAuthAndValidation(t *testing.T) {
 func TestLogsStreamAndServerCloseCancels(t *testing.T) {
 	e := newEnv(t)
 	logs := newFakeLogs()
-	startAgent(t, e.wsURL(), "a1", logs, nil)
+	e.startAgent(t, "a1", logs, nil)
 	s := waitSession(t, e.hub, "a1", 0)
 
 	rc, err := s.Logs(context.Background(), "web-1", 100)
@@ -189,7 +128,7 @@ func TestLogsStreamAndServerCloseCancels(t *testing.T) {
 
 func TestInvalidLogRequestsRejectedOnBothSides(t *testing.T) {
 	e := newEnv(t)
-	startAgent(t, e.wsURL(), "a1", newFakeLogs(), nil)
+	e.startAgent(t, "a1", newFakeLogs(), nil)
 	s := waitSession(t, e.hub, "a1", 0)
 	if _, err := s.Logs(context.Background(), "../etc", 10); err == nil {
 		t.Error("server accepted bad container")
@@ -215,10 +154,14 @@ func TestForcedDisconnectReconnects(t *testing.T) {
 	e := newEnv(t)
 	logs := newFakeLogs()
 	var connects atomic.Int32
-	startAgent(t, e.wsURL(), "a1", logs, func(c *agent.ClientConfig) { c.OnConnect = func() { connects.Add(1) } })
+	e.startAgent(t, "a1", logs, func(c *agent.ClientConfig) { c.OnConnect = func() { connects.Add(1) } })
 	s1 := waitSession(t, e.hub, "a1", 0)
 	s1.ys.Close() // server forces the session down
 	s2 := waitSession(t, e.hub, "a1", s1.Seq)
+	// The hub can register the session before the agent's Dial returns and calls OnConnect.
+	for deadline := time.Now().Add(5 * time.Second); connects.Load() < 2 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if connects.Load() < 2 {
 		t.Fatalf("connects = %d", connects.Load())
 	}
@@ -235,29 +178,29 @@ func TestForcedDisconnectReconnects(t *testing.T) {
 
 func TestAgentReconnectsAfterServerRestart(t *testing.T) {
 	e := newEnv(t)
-	addr := e.srv.Listener.Addr().String()
-	startAgent(t, e.wsURL(), "a1", newFakeLogs(), nil)
+	e.startAgent(t, "a1", newFakeLogs(), nil)
 	s1 := waitSession(t, e.hub, "a1", 0)
-	// Kill the server entirely, then bring a new one up on the same address.
+	// Kill the server entirely, then bring a new hub (same registry and CA) up on the same address.
 	e.cancel()
-	e.srv.CloseClientConnections()
-	e.srv.Close()
+	_ = e.srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h2 := New(ctx, token, quiet)
+	h2 := New(ctx, quiet, WithRegistry(e.flaky, e.pki))
 	var ln net.Listener
 	var err error
 	for i := 0; i < 50; i++ {
-		if ln, err = net.Listen("tcp", addr); err == nil {
+		if ln, err = net.Listen("tcp", e.addr); err == nil {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	if err != nil {
-		t.Skipf("could not rebind %s: %v", addr, err)
+		t.Skipf("could not rebind %s: %v", e.addr, err)
 	}
-	srv2 := &httptest.Server{Listener: ln, Config: &http.Server{Handler: h2}}
-	srv2.Start()
+	mux := http.NewServeMux()
+	mux.Handle("GET "+agent.ConnectPath, h2)
+	srv2 := &http.Server{Handler: mux}
+	go func() { _ = srv2.Serve(tls.NewListener(ln, e.pki.ServerTLSConfig())) }()
 	defer srv2.Close()
 	s2 := waitSession(t, h2, "a1", 0)
 	if s2 == nil || s1 == nil {
@@ -268,7 +211,7 @@ func TestAgentReconnectsAfterServerRestart(t *testing.T) {
 func TestShutdownClosesHijackedSessions(t *testing.T) {
 	e := newEnv(t)
 	var connects atomic.Int32
-	startAgent(t, e.wsURL(), "a1", newFakeLogs(), func(c *agent.ClientConfig) {
+	e.startAgent(t, "a1", newFakeLogs(), func(c *agent.ClientConfig) {
 		c.Backoff = agent.Backoff{Min: time.Hour, Max: time.Hour} // do not reconnect during the test
 		c.OnConnect = func() { connects.Add(1) }
 	})
@@ -289,9 +232,9 @@ func TestShutdownClosesHijackedSessions(t *testing.T) {
 
 func TestSameIDReplacesOldSession(t *testing.T) {
 	e := newEnv(t)
-	startAgent(t, e.wsURL(), "dup", newFakeLogs(), nil)
+	e.startAgent(t, "dup", newFakeLogs(), nil)
 	s1 := waitSession(t, e.hub, "dup", 0)
-	startAgent(t, e.wsURL(), "dup", newFakeLogs(), nil)
+	e.startAgent(t, "dup", newFakeLogs(), nil)
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if cur, ok := e.hub.Get("dup"); ok && cur.Seq != s1.Seq {
@@ -312,9 +255,10 @@ func TestBackoffResetOnlyAfterStableConnection(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var clock atomic.Int64
+		clock.Store(time.Now().UnixNano()) // the hub's certificate is checked at this time
 		var sleeps []time.Duration
 		cfg := agent.ClientConfig{
-			URL: e.wsURL(), Token: token, ID: "b", Logs: newFakeLogs(), Log: quiet,
+			URL: e.url, CAFingerprint: e.fp, Cert: e.cert(t, "b"), ID: "b", Logs: newFakeLogs(), Log: quiet,
 			Backoff:    agent.Backoff{Min: time.Second, Max: 30 * time.Second, Rand: func() float64 { return 0.999999 }},
 			ResetAfter: 60 * time.Second,
 			Now: func() time.Time {
@@ -377,7 +321,7 @@ func TestBackoffResetOnlyAfterStableConnection(t *testing.T) {
 func TestLocalPipeAttach(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	h := New(ctx, "", quiet)
+	h := New(ctx, quiet)
 	a, b := net.Pipe()
 	logs := newFakeLogs()
 	go func() { _ = h.Attach(ctx, "local", a, 0) }()
@@ -396,7 +340,7 @@ func TestLocalPipeAttach(t *testing.T) {
 
 func TestDebugRoutes(t *testing.T) {
 	e := newEnv(t)
-	startAgent(t, e.wsURL(), "dbg", newFakeLogs(), nil)
+	e.startAgent(t, "dbg", newFakeLogs(), nil)
 	waitSession(t, e.hub, "dbg", 0)
 	mux := http.NewServeMux()
 	e.hub.DebugRoutes(mux)

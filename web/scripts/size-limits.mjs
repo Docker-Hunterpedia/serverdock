@@ -100,7 +100,40 @@ export const JS_TRACKS = {
 	// parent commit (297,647 B -> 321,342 B), rounded up to 23,700 B (100 B steps). The plan approved about +15 KB, so this is
 	// 8.7 KB over; the maintainer approved the 23.7 KB on 2026-12-12 (the 350 KB ceiling still holds). CSS: +2,847 B
 	// (23,333 B -> 26,180 B), inside the 20 KB allowance.
-	settingsCerts: 23_700
+	settingsCerts: 23_700,
+	// Plan 0029 (dashboard information architecture): the grouped sidebar with its icon rail and drawer Close button, the
+	// Light/Dark/System segmented control with three icons, the passkey step of Getting started: 1,184 B over the allowance
+	// on the build, rounded up to 1,200 B (100 B steps); the rail tooltip, compact status and desktop-only compact theme added about 400 B (1,600 B in all). The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
+	dashboardIa: 1_600,
+	// Plan 0028 (M10a): the Settings > Servers page (list, add with the one-time command, re-enroll, revoke) and its card
+	// on the Settings home: 4.8 KB over the allowance on the build, rounded up to 4,900 B. A lazily loaded route, not first
+	// load. The 350 KB hard ceiling is unchanged. Maintainer: raising the budget is OK.
+	serversPage: 4_900,
+	// Plan 0030 (server updates from the panel): the Settings > Updates "Server (Linux) updates" card (states, facts, package
+	// disclosure, the Install and Restart dialogs, the live log, the reconnect screen), the ShieldDock row link and the alert
+	// label. +3,763 B on a fresh build of the parent (328,317 B -> 332,080 B) at the first implementation; the code review
+	// round (job-level outcomes, a stale-data notice, reconnect timeout, focus handling, announcements through one channel,
+	// the install's list hash and the accessibility fixes) brought it to +5,064 B (333,381 B), rounded up to 5,100 B. The plan
+	// expected about +2 KB; the cut order it names (disclosure, Copy output, row link) saves about 0.6 KB in all and the
+	// disclosure carries the "changed" review, so nothing was cut. A lazily loaded route, not first load. BUDGET and the
+	// first-load row are untouched. Needs the footprint review and the maintainer's written approval of the excess.
+	hostUpdatesRun: 5_100,
+	// Plan 0031 (M10b, remote operations): the Servers page with every status (the moved Settings > Servers page extended), a
+	// server's page (facts, Needs attention, Check now, Revoke), the shared Add and Re-enroll dialog that names the registries it
+	// clears, the server choice on New service with its hidden settings and 409 text, the "on web1" line, banner, disabled deploy
+	// and "not available" metrics on a service, the server column on the Services list, the Overview entries and the registry
+	// servers dialog. +10,467 B on a fresh build of the parent (332,047 B -> 342,514 B), rounded up to 10,500 B. The plan's cap was
+	// +5,500 B net of serversPage: this is 5.0 KB over it. Nothing was cut: every part is in D12. A lazily loaded route set, not
+	// first load (first load +0.1 KB). The 350 KB hard ceiling holds, but 0032 and 0033 (+2.1 KB together) now leave 5.4 KB.
+	// Needs the footprint review and the maintainer's written approval of the excess.
+	// Plan 0032 (M10c) adds +1,400 B to this track: the SSH install command in the Add server dialog (how to install, edge hint),
+	// Upgrade agent with its confirmation, the "upgrading" status and its refusal text, worker or edge and the last upgrade on a
+	// server's page. The plan expected +1,200 B; the build measures +1.7 KB total (342.7 -> 344.4 KB), 1,400 B over the track
+	// after rounding. Nothing was cut. The 350 KB hard ceiling holds (5.6 KB left).
+	// Plan 0033 step 5: certificate renewal state (expiry note, paused/failed/skipped reasons, address change) and Renew
+	// certificate on a server's page: 344.4 -> 345.5 KB, measured +1.1 KB, 100 B over the track after rounding. The 350 KB
+	// ceiling holds (4.5 KB left).
+	remoteServers: 12_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

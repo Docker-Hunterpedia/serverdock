@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -32,6 +34,11 @@ func serviceEnv(data string) (checks.Env, func()) {
 	env.Status = statusDatabase
 	env.Lifecycle = statusLifecycle
 	env.Version = version
+	if g, err := user.LookupGroup(serviceUser); err == nil {
+		if id, err := strconv.ParseUint(g.Gid, 10, 32); err == nil {
+			env.ServiceGID = uint32(id)
+		}
+	}
 	return env, closeDocker
 }
 

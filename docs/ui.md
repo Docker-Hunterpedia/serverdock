@@ -15,7 +15,7 @@ The wireframes show the target product across all phases (e.g. Overview shows 3 
 | 3 | Failed deploy | Stage-by-stage result, "your app is safe" message, log tail, likely cause, fix button |
 | 4 | Phone incident | Alert with cause and 2–3 bounded actions, each confirmed by exact target |
 | 5 | New service | Pick source (git, image, Compose, database, template) → form → create & deploy |
-| 6 | Servers | One panel for every server; add a server with a one-time join command (agent connects out) |
+| 6 | Servers | One panel for every server; add a server with a one-time join command (agent connects out). Built in M10b at `/servers` (see below) |
 | 7 | Domains | HTTPS status; diagnostics that say exactly what's wrong (DNS, port, rate limit) |
 | 8 | Logs | Search across services + proxy, context lines, request tracing; live tail only while open |
 | 9 | Databases & backups | Backup health proven by restore tests; restore with typed confirmation + 2FA + rehearse |
@@ -82,3 +82,11 @@ Mockups: [docs/design/ux-polish/](design/ux-polish/).
 - **Notices and problems.** A notice (something that happened and needs nothing from you) has a "Notice" tag and a Dismiss button; a problem has neither and leaves only when it is fixed. Dismissals are stored on the server, so they hold in every browser; Settings › Backups › Show dismissed notices brings them back. The Getting started checklist is hidden the same way.
 - **Runtime card.** The service page shows the real Docker container names with a Copy button, a copyable `docker exec -it <name> sh` and `docker ps --filter 'name=^sd-<project>-'`. Copy reports "Copied the container name." or says it could not; the text is always selectable. Nothing here runs a command for you.
 - **Pointer cursor** on every control you can use (radios, checkboxes, their labels, selects, summaries); `not-allowed` on a disabled one.
+
+### Servers (plan 0031, M10b)
+
+- **`/servers`** (Infrastructure › Servers in the sidebar) replaces Settings › Servers; `/settings/servers` redirects in the browser and focus goes to the new `h1`. A table with Name, Status (icon plus word), Projects, Services, Agent (version, an upgrade flag), Certificate (expiry) and Last seen; "This server" is the first row. "Add server" is the existing dialog. `/servers/[name]` shows the status as a definition list (unknown values say why), Needs attention with a fix per line, the server's projects and services, and Check now (announced), Re-enroll and Revoke. Nothing polls.
+- **New service.** For an image source, the project field picks an existing project (its server shows read-only) or names a new one, which shows a "Server" select when a server is enrolled. A project's server is fixed. Choosing a remote server hides Public port and Bind mounts with a one-line reason.
+- **Banners.** Project and service pages show "on web1" in the header. When that server is offline, revoked, checking or too old, a banner states what is known and since when, and the deploy buttons are disabled with the reason as visible text. Metrics read "Not available for servers other than this one yet", never zero.
+- **Registries.** The list has a "Sent to" column ("This server only", or this server and the servers allowed), and a checkbox group "Servers allowed to use these credentials" edits it. The re-enroll dialog names the registries whose permission will be cleared.
+- **Overview › Needs attention** has one entry per server reason.

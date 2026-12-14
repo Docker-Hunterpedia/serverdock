@@ -30,10 +30,14 @@ const (
 	NameDockerKey = "docker.asc"
 )
 
+// artifact is one file name a manifest kind may list, with the OS and architecture its line
+// must carry.
+type artifact struct{ name, os, arch string }
+
 // allowed lists every file a manifest may name, in the canonical order, with the OS and
 // architecture its line must carry. Any other name (a leading "." or "/", a path, a
 // different file) is refused.
-var allowed = []struct{ name, os, arch string }{
+var allowed = []artifact{
 	{NameAMD64, "linux", "amd64"},
 	{NameARM64, "linux", "arm64"},
 	{NameInstaller, "any", "any"},
@@ -41,9 +45,11 @@ var allowed = []struct{ name, os, arch string }{
 }
 
 // AllowedNames returns the artifact names a manifest may list, in canonical order.
-func AllowedNames() []string {
-	out := make([]string, len(allowed))
-	for i, a := range allowed {
+func AllowedNames() []string { return namesOf(allowed) }
+
+func namesOf(list []artifact) []string {
+	out := make([]string, len(list))
+	for i, a := range list {
 		out[i] = a.name
 	}
 	return out
@@ -92,15 +98,19 @@ func (m *Manifest) FindBinary(goos, goarch string) (File, bool) {
 // ParseManifest(Marshal(m)) round-trips and a manifest generated twice from the same
 // artifacts is byte for byte the same.
 func (m *Manifest) Marshal() ([]byte, error) {
+	return m.marshal(HeaderLine, allowed, ParseManifest)
+}
+
+func (m *Manifest) marshal(header string, allowed []artifact, parse func([]byte) (*Manifest, error)) ([]byte, error) {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "%s\nversion %s\nfloor %s\n", HeaderLine, m.Version, m.Floor)
+	fmt.Fprintf(&b, "%s\nversion %s\nfloor %s\n", header, m.Version, m.Floor)
 	for _, a := range allowed {
 		if f, ok := m.Find(a.name); ok {
 			fmt.Fprintf(&b, "file %s %s %s %d %s\n", f.Name, f.OS, f.Arch, f.Size, f.SHA256)
 		}
 	}
 	out := b.Bytes()
-	if _, err := ParseManifest(out); err != nil {
+	if _, err := parse(out); err != nil {
 		return nil, fmt.Errorf("release: the manifest would not parse: %w", err)
 	}
 	return out, nil
@@ -113,7 +123,9 @@ func (m *Manifest) Marshal() ([]byte, error) {
 // 64 lower-case hex digits, a size that is not a plain positive number, a file name
 // other than the allowed ones (so also a leading "." or "/"), a name with the wrong
 // OS or architecture, a repeated name, files out of canonical order, or no file at all.
-func ParseManifest(b []byte) (*Manifest, error) {
+func ParseManifest(b []byte) (*Manifest, error) { return parseManifest(b, HeaderLine, allowed) }
+
+func parseManifest(b []byte, header string, allowed []artifact) (*Manifest, error) {
 	if len(b) > MaxManifestSize {
 		return nil, fmt.Errorf("manifest is larger than %d bytes", MaxManifestSize)
 	}
@@ -127,8 +139,8 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("manifest has a byte that is not printable ASCII at offset %d (no CR, tab or control characters)", i)
 	}
 	lines := strings.Split(string(b[:len(b)-1]), "\n")
-	if lines[0] != HeaderLine {
-		return nil, errors.New("manifest does not start with " + strconv.Quote(HeaderLine))
+	if lines[0] != header {
+		return nil, errors.New("manifest does not start with " + strconv.Quote(header))
 	}
 	m := &Manifest{}
 	seen := map[string]bool{}
@@ -173,13 +185,13 @@ func ParseManifest(b []byte) (*Manifest, error) {
 				}
 			}
 			if idx < 0 {
-				return nil, fmt.Errorf("line %d: %q is not an artifact name a release may have (%s)", no, f[1], strings.Join(AllowedNames(), ", "))
+				return nil, fmt.Errorf("line %d: %q is not an artifact name a release may have (%s)", no, f[1], strings.Join(namesOf(allowed), ", "))
 			}
 			if seen["file "+f[1]] {
 				return nil, fmt.Errorf("line %d: file %s given twice", no, f[1])
 			}
 			if idx <= lastFile {
-				return nil, fmt.Errorf("line %d: files are out of order (%s)", no, strings.Join(AllowedNames(), ", "))
+				return nil, fmt.Errorf("line %d: files are out of order (%s)", no, strings.Join(namesOf(allowed), ", "))
 			}
 			a := allowed[idx]
 			if f[2] != a.os || f[3] != a.arch {

@@ -255,3 +255,35 @@ func TestRateLimitPerToken(t *testing.T) {
 		t.Errorf("over the limit: %d %s", res.Status, res.Raw)
 	}
 }
+
+// TestMCPMarksRemoteServerStrings: an action whose output can carry a remote agent's text says
+// so in the text and the metadata; an action that cannot does not.
+func TestMCPMarksRemoteServerStrings(t *testing.T) {
+	r := newRig(t)
+	plain := r.call(1, "x_hostile", `{}`)
+	if strings.Contains(plain.Raw, "remote server") {
+		t.Fatalf("a local-only action is marked: %s", plain.Raw)
+	}
+	remoteTextActions["x.hostile"] = true
+	t.Cleanup(func() { delete(remoteTextActions, "x.hostile") })
+	res := r.call(2, "x_hostile", `{}`)
+	result, _ := res.Body["result"].(map[string]any)
+	if result == nil {
+		t.Fatal(res.Raw)
+	}
+	text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.HasPrefix(text, UntrustedNote+"\n"+RemoteNote) {
+		t.Errorf("the remote note is missing: %.200s", text)
+	}
+	if m := result["_meta"].(map[string]any); m["serverdock/remote_server_text"] != true || m["serverdock/untrusted"] != true {
+		t.Errorf("meta %v", m)
+	}
+	for _, n := range []string{"servers.list", "servers.get", "servers.sync", "deploys.get", "deploys.list", "deploys.log", "logs.search"} {
+		if !remoteTextActions[n] {
+			t.Errorf("%s is not marked", n)
+		}
+	}
+	if remoteTextActions["services.logs"] {
+		t.Error("services.logs is not an action")
+	}
+}

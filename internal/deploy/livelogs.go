@@ -56,6 +56,31 @@ type LiveLogs struct {
 	Routes  *Routes
 	Src     LiveLogSource
 	Secrets ServiceSecretsFunc
+	// Servers reads a service on an enrolled server: that server's own state map, and its logs
+	// op over a lease bound to its session (*ServerSync). Nil: a remote service has no logs here.
+	Servers LogServers
+}
+
+// LogServers is *ServerSync's view of an enrolled server for reads.
+type LogServers interface {
+	// LogView returns the server's route state (what is known, also while it is offline) and,
+	// when it is connected, a log source and its release. A server that cannot be read now
+	// returns src nil and the reason as err.
+	LogView(ctx context.Context, server string) (routes *Routes, src LiveLogSource, release func(), err error)
+}
+
+// logTarget is where a service's output is read from.
+type logTarget struct {
+	service   int64
+	container string
+	src       LiveLogSource
+	release   func()
+}
+
+func (t logTarget) done() {
+	if t.release != nil {
+		t.release()
+	}
 }
 
 // ErrNoContainer: the service has no container to read logs from.
@@ -63,36 +88,54 @@ var ErrNoContainer = errors.New("the service has no live container: deploy it fi
 
 // target finds the service and the container of its live version (running, or
 // stopped but not removed).
-func (l *LiveLogs) target(ctx context.Context, ref string) (service int64, container string, err error) {
+func (l *LiveLogs) target(ctx context.Context, ref string) (t logTarget, err error) {
 	project, name, err := splitRef(ref)
 	if err != nil {
-		return 0, "", actions.InvalidInput("%v", err)
+		return t, actions.InvalidInput("%v", err)
 	}
+	service := int64(0)
 	var active sql.NullInt64
-	err = l.DB.R.QueryRowContext(ctx, `SELECT s.id, s.active_deploy_id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&service, &active)
+	var server sql.NullString
+	err = l.DB.R.QueryRowContext(ctx, `SELECT s.id, s.active_deploy_id, p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&service, &active, &server)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", actions.NotFound("no service %s/%s", project, name)
+		return t, actions.NotFound("no service %s/%s", project, name)
 	}
 	if err != nil {
-		return 0, "", err
+		return t, err
 	}
-	if !active.Valid || l.Routes == nil {
-		return service, "", ErrNoContainer
+	t.service, t.src = service, l.Src
+	routes := l.Routes
+	if server.Valid {
+		if l.Servers == nil {
+			return t, actions.Unavailable("the logs of a service on %s are not available here", agent.CleanText(server.String, 64))
+		}
+		var verr error
+		routes, t.src, t.release, verr = l.Servers.LogView(ctx, server.String)
+		if verr != nil {
+			return t, actions.Unavailable("%s: its live output cannot be read now", agent.CleanText(verr.Error(), 200))
+		}
+	}
+	if !active.Valid || routes == nil {
+		t.done()
+		return t, ErrNoContainer
 	}
 	best := ""
-	for _, c := range l.Routes.State().snapshot() {
+	for _, c := range routes.State().snapshot() {
 		if c.Service != service || c.Deploy != active.Int64 {
 			continue
 		}
 		if c.State == StateRunning || c.State == StateRestarting {
-			return service, c.ID, nil
+			t.container = c.ID
+			return t, nil
 		}
 		best = c.ID
 	}
 	if best == "" {
-		return service, "", ErrNoContainer
+		t.done()
+		return t, ErrNoContainer
 	}
-	return service, best, nil
+	t.container = best
+	return t, nil
 }
 
 func (l *LiveLogs) redactor(ctx context.Context, service int64) (*redact.Redactor, error) {
@@ -115,19 +158,37 @@ func (l *LiveLogs) Open(ctx context.Context, ref string, tail int) (rc io.ReadCl
 	if tail < 1 || tail > LiveTailMax {
 		tail = LiveTailDefault
 	}
-	svc, container, err := l.target(ctx, ref)
+	tg, err := l.target(ctx, ref)
 	if err != nil {
 		return nil, nil, err
 	}
-	rd, err := l.redactor(ctx, svc)
+	rd, err := l.redactor(ctx, tg.service)
 	if err != nil {
+		tg.done()
 		return nil, nil, err
 	}
-	rc, err = l.Src.Logs(ctx, container, tail)
+	rc, err = tg.src.Logs(ctx, tg.container, tail)
 	if err != nil {
-		return nil, nil, actions.Unavailable("the log stream could not be opened: the local agent did not answer")
+		tg.done()
+		return nil, nil, actions.Unavailable("the log stream could not be opened: the agent did not answer")
 	}
+	rc = &releasingCloser{ReadCloser: rc, release: tg.release}
 	return rc, func(line string) string { return rd.String(agent.CleanLogText(line, MaxLogLine)) }, nil
+}
+
+// releasingCloser ends a lease with the stream that used it.
+type releasingCloser struct {
+	io.ReadCloser
+	release func()
+}
+
+func (r *releasingCloser) Close() error {
+	err := r.ReadCloser.Close()
+	if r.release != nil {
+		r.release()
+		r.release = nil
+	}
+	return err
 }
 
 // LiveIn is the input of logs.live: the gate (policy and audit) a live stream passes
@@ -226,13 +287,15 @@ func RegisterLogActions(r *actions.Registry, l *LiveLogs) {
 			if l == nil || l.Src == nil {
 				return out, actions.Unavailable("live logs are not available on this server")
 			}
-			if _, _, err := l.target(ctx, in.Service); err != nil {
+			tg, err := l.target(ctx, in.Service)
+			if err != nil {
 				if errors.Is(err, ErrNoContainer) {
 					out.Note = err.Error()
 					return out, nil
 				}
 				return out, err
 			}
+			tg.done()
 			out.Ready = true
 			return out, nil
 		},
@@ -286,7 +349,7 @@ func (l *LiveLogs) search(ctx context.Context, in SearchIn) (SearchOut, error) {
 	defer cancel()
 	for _, ref := range refs {
 		so := SearchServiceOut{Service: ref}
-		svc, container, err := l.target(ctx, ref)
+		tg, err := l.target(ctx, ref)
 		if err != nil {
 			var ue *actions.UserError
 			if errors.Is(err, ErrNoContainer) || errors.As(err, &ue) {
@@ -296,15 +359,17 @@ func (l *LiveLogs) search(ctx context.Context, in SearchIn) (SearchOut, error) {
 			}
 			return SearchOut{}, err
 		}
-		rd, err := l.redactor(ctx, svc)
+		rd, err := l.redactor(ctx, tg.service)
 		if err != nil {
+			tg.done()
 			so.Note = "not searched: its secret values could not be read"
 			out.Services = append(out.Services, so)
 			continue
 		}
-		rc, err := l.Src.LogsOnce(ctx, container, tail)
+		rc, err := tg.src.LogsOnce(ctx, tg.container, tail)
 		if err != nil {
-			so.Note = "not searched: the local agent did not answer"
+			tg.done()
+			so.Note = "not searched: the agent did not answer"
 			out.Services = append(out.Services, so)
 			continue
 		}
@@ -331,6 +396,7 @@ func (l *LiveLogs) search(ctx context.Context, in SearchIn) (SearchOut, error) {
 			so.Note = "searched in part: the search took longer than 20 seconds"
 		}
 		rc.Close()
+		tg.done()
 		out.Services = append(out.Services, so)
 		if ctx.Err() != nil {
 			break

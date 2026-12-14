@@ -10,6 +10,7 @@
 	import Ring from '../../lib/Ring.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../lib/api';
+	import { listServers, type ServerRow } from '../../lib/servers';
 	import { getMaintenance, type Maintenance } from '../../lib/maintenance';
 	import { goto } from '$app/navigation';
 	import { domainPath, isPausedName, listDomains, panelStatus, retryAvailable, type DomainList, type PanelStatus } from '../../lib/domains';
@@ -25,6 +26,8 @@
 		getTop,
 		dismissKey,
 		getSetup,
+		getPasskeyState,
+		type PasskeyState,
 		setupSteps,
 		ringsOf,
 		subtitleOf,
@@ -88,7 +91,9 @@
 	let maintenance: Maintenance | undefined = $state();
 	let activityFailed = $state(false);
 	let shield: ShieldStatus | undefined = $state();
+	let serverRows: ServerRow[] | undefined = $state();
 	let setup: Setup | undefined = $state();
+	let passkeys: PasskeyState | undefined = $state();
 	let ackBusy = $state(false);
 	let ackError: string | null = $state(null);
 	let error: string | null = $state(null);
@@ -117,7 +122,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp, svr] = await Promise.all([
 				listServices(c.signal),
 				soft(getExposure(c.signal)),
 				soft(getDocker(c.signal)),
@@ -136,11 +141,15 @@
 				soft(getShield(c.signal)),
 				soft(listDatabases(c.signal)),
 				soft(getTop(c.signal)),
-				soft(getSetup(c.signal))
+				soft(getSetup(c.signal)),
+				soft(listServers(c.signal))
 			]);
 			// The panel's own certificate date is read only when there is no panel domain (a domain's date is in panel.status).
 			const cert = pn && !pn.domain ? await soft(runAction<{ not_after?: string }>('system.panel_cert', {}, c.signal)) : undefined;
+			// Secure sign-in is read only while the checklist shows; if it cannot be read the item is left out.
+			const pkr = stp.x && !stp.x.hidden ? await soft(getPasskeyState(c.signal)) : undefined;
 			if (c !== ctrl) return;
+			passkeys = pkr?.x;
 			dlist = dl;
 			panel = pn;
 			services = list;
@@ -156,10 +165,11 @@
 			activityFailed = !act.ok;
 			maintenance = mnt.x;
 			shield = shd.x;
+			serverRows = svr.x?.servers;
 			setup = stp.x;
 			loadedAt = new Date().toISOString();
 			if (announce) {
-				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x }).length;
+				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x, servers: svr.x?.servers }).length;
 				const n = list.length;
 				status =
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
@@ -181,7 +191,9 @@
 			top = undefined;
 			activity = undefined;
 			shield = undefined;
+			serverRows = undefined;
 			setup = undefined;
+			passkeys = undefined;
 			status = '';
 			error = msg;
 			await tick();
@@ -286,9 +298,9 @@
 			dismissBusy = false;
 		}
 	}
-	const steps = $derived(setupSteps(setup));
+	const steps = $derived(setupSteps(setup, passkeys));
 
-	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield }));
+	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield, servers: serverRows }));
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {
@@ -465,6 +477,7 @@
 			<Card id="empty" title="No services yet" testid="empty-card">
 				<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
 				<p class="acts"><a class="primary" href="/services/new">Deploy an image</a></p>
+				<p class="acts">Or start from <a href="/compose">a Compose stack</a> or <a href="/databases/new">a database</a>.</p>
 				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 			</Card>
 		{:else}

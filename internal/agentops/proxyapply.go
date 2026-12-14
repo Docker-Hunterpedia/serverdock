@@ -6,54 +6,55 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // RouteApplier is what proxy_apply drives: *proxy.Applier. Apply returns the
 // ports that could not be bound; an error means the routes were not (all)
 // applied and Caddy still serves what it served before.
 type RouteApplier interface {
-	Apply(ctx context.Context, routes []proxy.AppRoute, retryFailed bool) (failedPorts []int, err error)
+	Apply(ctx context.Context, routes []proxyspec.AppRoute, retryFailed bool) (failedPorts []int, err error)
 }
 
 // DesiredApplier is the full interface of *proxy.Applier: the routes and the domain
 // part (plan 0006). proxy_apply always uses it when the applier has it, so an apply
 // without domains clears them; an applier without it can only take routes.
 type DesiredApplier interface {
-	ApplyDesired(ctx context.Context, d proxy.Desired, retryFailed bool) (proxy.Result, error)
+	ApplyDesired(ctx context.Context, d proxyspec.Desired, retryFailed bool) (proxyspec.Result, error)
 }
 
 // domainPart validates and converts the domain fields of a proxy_apply request.
 // Braces are refused in every string that could reach Caddy (E2, D13), and every host
-// must pass proxy.ValidName (which includes SubjectQualifiesForPublicCert).
-func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
-	var p proxy.TLSPart
+// must pass proxyspec.ValidName (which includes SubjectQualifiesForPublicCert).
+func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
+	var p proxyspec.TLSPart
 	keepIP := false
 	if len(a.Domains) > MaxDomains {
 		return p, false, opErr(agent.CodeInvalid, "at most %d domains", MaxDomains)
 	}
 	for _, d := range a.Domains {
-		if err := proxy.ValidName(d.Host); err != nil {
+		if err := proxyspec.ValidName(d.Host); err != nil {
 			return p, false, opErr(agent.CodeInvalid, "domain: %v", err)
 		}
 		if (d.Upstream != "") && d.Page != "" {
 			return p, false, opErr(agent.CodeInvalid, "domain %s needs at most one of an upstream and a page", d.Host)
 		}
-		dom := proxy.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused}
+		dom := proxyspec.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused}
 		switch d.Page {
 		case "":
 			dom.Upstream = d.Upstream // the shape is checked by TLSPart.Validate
 		case PageNotRunning:
-			dom.Static = proxy.NotRunning()
+			dom.Static = proxyspec.NotRunning()
 		case PageMaintenance:
-			dom.Static = proxy.Maintenance()
+			dom.Static = proxyspec.Maintenance()
 		default:
 			return p, false, opErr(agent.CodeInvalid, "domain %s: unknown page", d.Host)
 		}
@@ -61,7 +62,7 @@ func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
 	}
 	if a.Panel != nil {
 		if a.Panel.Domain != "" {
-			if err := proxy.ValidName(a.Panel.Domain); err != nil {
+			if err := proxyspec.ValidName(a.Panel.Domain); err != nil {
 				return p, false, opErr(agent.CodeInvalid, "panel domain: %v", err)
 			}
 		}
@@ -76,7 +77,7 @@ func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
 		}
 	}
 	if a.ACME != nil {
-		p.ACME = proxy.ACME{Directory: a.ACME.Directory, Email: a.ACME.Email, CARootFile: a.ACME.CARootFile, Issuer: a.ACME.Issuer}
+		p.ACME = proxyspec.ACME{Directory: a.ACME.Directory, Email: a.ACME.Email, CARootFile: a.ACME.CARootFile, Issuer: a.ACME.Issuer}
 	}
 	for _, u := range a.Uploaded {
 		if strings.ContainsAny(u, "{}") {
@@ -97,11 +98,11 @@ func (h *handlers) domainPart(a ApplyArgs) (proxy.TLSPart, bool, error) {
 // network's static range (never loopback, the gateway, the network or broadcast
 // address, the dynamic range, or another network) is checked by proxyApply
 // against the recorded app subnet, when any route has an upstream.
-func (h *handlers) appRoutes(a ApplyArgs) ([]proxy.AppRoute, error) {
+func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 	if len(a.Routes) > MaxRoutes {
 		return nil, opErr(agent.CodeInvalid, "at most %d routes", MaxRoutes)
 	}
-	out := make([]proxy.AppRoute, 0, len(a.Routes))
+	out := make([]proxyspec.AppRoute, 0, len(a.Routes))
 	seen := map[int]bool{}
 	for _, r := range a.Routes {
 		if err := policy.ValidatePublicPort(r.Port, h.ReservedPorts...); err != nil {
@@ -122,11 +123,11 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxy.AppRoute, error) {
 			if err != nil || ipErr != nil || pErr != nil || !ip.Is4() || ip.String() != host || p < 1 || p > 65535 || strconv.Itoa(p) != port {
 				return nil, opErr(agent.CodeInvalid, "route port %d: the upstream must be an IPv4 address and a port", r.Port)
 			}
-			out = append(out, proxy.AppRoute{Port: r.Port, Upstream: r.Upstream})
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Upstream: r.Upstream})
 		case PageNotRunning:
-			out = append(out, proxy.AppRoute{Port: r.Port, Static: proxy.NotRunning()})
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Static: proxyspec.NotRunning()})
 		case PageMaintenance:
-			out = append(out, proxy.AppRoute{Port: r.Port, Static: proxy.Maintenance()})
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Static: proxyspec.Maintenance()})
 		default:
 			return nil, opErr(agent.CodeInvalid, "route port %d: unknown page", r.Port)
 		}
@@ -138,6 +139,11 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	var a ApplyArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if h.Remote {
+		if err := checkRemoteApply(a); err != nil {
+			return nil, err
+		}
 	}
 	routes, err := h.appRoutes(a)
 	if err != nil {
@@ -161,6 +167,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	// missing, foreign or drifted network. AppSubnet is read on each call (it is
 	// recorded lazily, after the agent starts); nothing is cached.
 	subnet := ""
+	var own map[netip.Addr]bool
 	checkUpstream := func(upstream, what string) error {
 		if upstream == "" {
 			return nil
@@ -176,6 +183,17 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		if err := policy.StaticAddr(subnet, "", "", netip.MustParseAddr(host)); err != nil {
 			return opErr(agent.CodePolicy, "%s: the upstream is not a host address of the app network's static range", what)
 		}
+		if h.Remote && !isStartup(ctx) {
+			// A remote agent proxies only to its own running containers (its own list,
+			// read once per apply), never to an address the hub merely says is one.
+			if own == nil {
+				var err error
+				if own, err = h.ownRunningAddrs(ctx, agent.OpProxyApply); err != nil {
+					return err
+				}
+			}
+			return checkOwnTarget(own, netip.MustParseAddr(host), what)
+		}
 		return nil
 	}
 	for _, r := range a.Routes {
@@ -188,10 +206,14 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			return nil, err
 		}
 	}
+	// One apply at a time reaches the proxy and the saved file, so what is saved is what the last
+	// apply to land left running (two applies cannot save in the opposite order of their loads).
+	h.applyMu.Lock()
+	defer h.applyMu.Unlock()
 	var failed []int
-	var res proxy.Result
+	var res proxyspec.Result
 	if da, ok := h.Proxy.(DesiredApplier); ok {
-		res, err = da.ApplyDesired(ctx, proxy.Desired{Routes: routes, TLS: tlsPart, KeepIP: keepIP, PanelFailedAt: tlsPart.PanelFailedAt}, a.RetryFailed)
+		res, err = da.ApplyDesired(ctx, proxyspec.Desired{Routes: routes, TLS: tlsPart, KeepIP: keepIP, PanelFailedAt: tlsPart.PanelFailedAt}, a.RetryFailed)
 		failed = res.Failed
 	} else if len(a.Domains) > 0 || a.Panel != nil || a.ACME != nil || len(a.Uploaded) > 0 {
 		return nil, opErr(agent.CodeConflict, "the proxy on this server takes no domains")
@@ -204,9 +226,9 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		return nil, opErr(agent.CodeTimeout, "timed out")
 	case errors.Is(err, context.Canceled):
 		return nil, opErr(agent.CodeCancelled, "cancelled")
-	case errors.Is(err, proxy.ErrNotStarted):
+	case errors.Is(err, proxyspec.ErrNotStarted):
 		return nil, opErr(agent.CodeConflict, "the proxy is not running on this server")
-	case errors.Is(err, proxy.ErrBadDesired):
+	case errors.Is(err, proxyspec.ErrBadDesired):
 		h.Log.Warn("proxy apply refused the domain settings", "err", err)
 		return nil, opErr(agent.CodeInvalid, "the domain settings were refused")
 	default:
@@ -221,7 +243,9 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 				failed = []int{}
 			}
 			sort.Ints(failed)
-			return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
+			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
+			h.markStale(ctx, &out)
+			return out, nil
 		}
 		return nil, opErr(agent.CodeConflict, "the proxy could not apply the routes; the previous routes keep running")
 	}
@@ -229,7 +253,29 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if failed == nil {
 		failed = []int{}
 	}
-	return ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}, nil
+	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
+	if h.ProxyStore != nil && !isStartup(ctx) {
+		if res.ConfigError == "" {
+			// The result is the truth: what runs now is what is saved. A failed write does not
+			// fail the apply; the result says so.
+			saved, why := h.ProxyStore.Save(a)
+			out.Saved, out.SaveReason = &saved, why
+		} else {
+			h.markStale(ctx, &out)
+		}
+	}
+	return out, nil
+}
+
+// markStale is for an apply whose tables landed but whose configuration did not load: what runs
+// is not what the file holds and the file is not rewritten with a state that did not load, so
+// the result says the saved routes are not current.
+func (h *handlers) markStale(ctx context.Context, out *ApplyResult) {
+	if h.ProxyStore == nil || isStartup(ctx) {
+		return
+	}
+	saved, why := h.ProxyStore.MarkStale()
+	out.Saved, out.SaveReason = &saved, why
 }
 
 // recordedSubnet is the recorded app subnet, or CodeNotFound while none is
@@ -247,4 +293,50 @@ func (h *handlers) recordedSubnet(ctx context.Context) (string, error) {
 		return "", opErr(agent.CodeNotFound, "the app network has no recorded subnet yet")
 	}
 	return s, nil
+}
+
+// acmeDirectories is the allowlist of ACME directories a remote server may use (plan 0031
+// security follow-ups C3 and the step-5 review): the Let's Encrypt production and staging
+// directories, by exact host and path. ZeroSSL is not on it: it needs External Account Binding,
+// which a remote server cannot be given. The hub names the directory but this agent decides, so
+// a compromised hub cannot point the agent's ACME client at an address inside the server's own
+// network.
+var acmeDirectories = map[string]string{
+	"acme-v02.api.letsencrypt.org":         "/directory",
+	"acme-staging-v02.api.letsencrypt.org": "/directory",
+}
+
+// checkACMEDirectory accepts an https URL with no user, port, query or fragment whose host is on
+// the allowlist and whose path is exactly that host's directory path.
+func checkACMEDirectory(dir string) error {
+	u, err := url.Parse(dir)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		u.Opaque != "" || u.RawPath != "" || acmeDirectories[u.Hostname()] == "" || u.Path != acmeDirectories[u.Hostname()] {
+		return opErr(agent.CodePolicy, "a remote server accepts only the ACME directories of Let's Encrypt (production and staging)")
+	}
+	return nil
+}
+
+// checkRemoteApply is the remote-only rule set of proxy_apply (plan 0031 D2): a remote
+// proxy serves app domains only. No public-port routes, no panel, no uploaded certificates,
+// and an ACME setting that names only a directory on the allowlist and an e-mail: no CA root
+// file and no other issuer.
+func checkRemoteApply(a ApplyArgs) error {
+	switch {
+	case len(a.Routes) > 0:
+		return opErr(agent.CodePolicy, "a remote server takes no public-port routes")
+	case a.Panel != nil:
+		return opErr(agent.CodePolicy, "a remote server serves no panel domain")
+	case len(a.Uploaded) > 0:
+		return opErr(agent.CodePolicy, "a remote server takes no uploaded certificates")
+	}
+	if a.ACME != nil {
+		if a.ACME.CARootFile != "" || a.ACME.Issuer != "" {
+			return opErr(agent.CodePolicy, "a remote server takes only an ACME directory and an e-mail")
+		}
+		if a.ACME.Directory != "" {
+			return checkACMEDirectory(a.ACME.Directory)
+		}
+	}
+	return nil
 }
