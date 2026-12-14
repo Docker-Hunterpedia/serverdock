@@ -224,8 +224,14 @@ start_server_stack() { # -> sets SRV_HTTP (host:port of the server's HTTPS panel
   docker cp sdbench-srv:/data/pki/ca.fingerprint "$WORK/ca.fp" >/dev/null
   FP=$(tr -d '\n' <"$WORK/ca.fp")
   enroll_bench_agent
-  # A container to read logs from.
-  docker run -d --label sdbench=1 --name sdbench-logger --network "$NET" "$BUSYBOX" \
+}
+
+# A container to read logs from, started once the agent runs: an agent streams the logs of its own
+# containers only (those labelled serverdock.instance=<its instance id>, plan 0031 D3), and the id
+# is made at the agent's first start, in /data/instance on its volume.
+start_logger() {
+  inst=$(docker run --rm --label sdbench=1 -v "$AGENT_VOL":/data:ro "$BUSYBOX" cat /data/instance) || { log "no agent instance id"; return 1; }
+  docker run -d --label sdbench=1 --label "serverdock.instance=$inst" --name sdbench-logger --network "$NET" "$BUSYBOX" \
     sh -c 'while true; do echo bench-log-line; sleep 1; done' >/dev/null
 }
 
@@ -410,7 +416,7 @@ for id in $SCENARIOS; do
           base="http://$(docker port "$TARGET" 8080/tcp | head -n1)"
           wait_http_answer "$base/"
         fi
-        wait_agent ;;
+        wait_agent && start_logger ;;
       5|6|7|8|9)
         case "$id" in 5) napps=1 ;; 6) napps=10 ;; 9) napps=0 ;; *) napps=2 ;; esac
         log "scenario $id: S2 live watcher with $napps exposed service(s)"
