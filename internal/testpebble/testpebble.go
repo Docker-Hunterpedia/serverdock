@@ -75,6 +75,10 @@ type Opts struct {
 	HTTPPort   int // where Pebble's HTTP-01 validation connects
 	TLSPort    int // where Pebble's TLS-ALPN-01 validation connects
 	RetryAfter int
+	// NoIPv6 starts the challenge DNS with no AAAA answer, so Pebble dials the IPv4 loopback even on a
+	// host that has ::1 (it resolves AAAA first and does not fall back). For a test whose proxy listens
+	// on 127.0.0.1 only (plan 0036 D4). Without it the answer is dropped only on a host with no IPv6.
+	NoIPv6 bool
 }
 
 // Images are the digest references of the two images, when the tests are to use
@@ -162,7 +166,10 @@ func Start(t testing.TB, o Opts) *Pebble {
 	ln, err := net.Listen("tcp6", "[::1]:0")
 	if err == nil {
 		ln.Close()
-	} else if os.Getenv("SD_PEBBLE_KEEP_IPV6") != "1" {
+	}
+	if o.NoIPv6 {
+		args = append(args, "-defaultIPv6", "")
+	} else if err != nil && os.Getenv("SD_PEBBLE_KEEP_IPV6") != "1" {
 		// No IPv6 on this host: do not hand Pebble a default AAAA record (::1) it cannot reach.
 		args = append(args, "-defaultIPv6", "")
 	}
