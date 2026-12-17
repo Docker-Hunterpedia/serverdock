@@ -167,8 +167,8 @@ func TestArmedWinsOverPause(t *testing.T) {
 }
 
 func TestUnarmedPauseUnchanged(t *testing.T) {
-	pauseRelease = make(chan struct{})
-	t.Cleanup(func() { close(pauseRelease) })
+	// The pause blocks on pauseRelease (nil, or closed by an earlier test): this test only looks at what it
+	// wrote and left alone, and never touches the variable, so it cannot race with that test's goroutine.
 	dir := t.TempDir()
 	t.Setenv("SERVERDOCK_TESTHOOK_ARMED", "0")
 	t.Setenv("SERVERDOCK_TESTHOOK_PAUSE", "pull:before")
