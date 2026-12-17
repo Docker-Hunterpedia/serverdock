@@ -132,6 +132,8 @@ type handlers struct {
 	labels  []string // the label filter that selects this install's containers
 	// pulled is the image ids a remote agent pulled (nil on a local one).
 	pulled *pulledSet
+	// acmeExtra is the test hook's one extra ACME directory (plan 0036 D2); "" in a shipped build.
+	acmeExtra string
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
 	applyMu sync.Mutex
 }
@@ -172,6 +174,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	h := &handlers{Deps: d, network: NetworkName(d.Instance), labels: []string{LabelInstance + "=" + d.Instance}}
 	if d.Remote {
+		h.acmeExtra = extraACMEDirectory(d.Log)
 		h.pulled = loadPulled(d.PulledFile)
 		for _, id := range d.pulledSeed {
 			_ = h.pulled.add(id)

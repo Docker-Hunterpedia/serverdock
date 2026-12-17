@@ -1393,6 +1393,9 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 		if hctx.Err() != nil {
 			return nil, false // the gate's own deadline: it says nothing about the app or Docker; the loop reports the timeout
 		}
+		if f := rn.gateSessionGone(err); f != nil {
+			return f, false
+		}
 		if agentops.IsCode(err, agent.CodeNotFound) {
 			// The candidate is gone (removed by hand): waiting out the timeout helps nobody.
 			rn.cid = ""
@@ -1440,6 +1443,22 @@ func (rn *run) unhealthy(hctx, ctx context.Context, lastErr *string) (f *failure
 	return nil, true
 }
 
+// gateSessionGone ends the health gate at once (plan 0036 D3) when an op failed because the
+// server's session is gone: a *ServerError that is ErrServerRevoked or ErrServerDisconnected.
+// An agent's own error, a registry outage, an op timeout or a protocol error stay one failed
+// check. The failure is final (no retry: a retry of a blue-green job would end server_offline and
+// hide the real reason, and a stop-first job would run again over a service restoreOld has just
+// started); its app_safe follows the usual rule for a failure before the switch.
+func (rn *run) gateSessionGone(err error) *failure {
+	var se *ServerError
+	if !errors.As(err, &se) || !(errors.Is(err, ErrServerRevoked) || errors.Is(err, ErrServerDisconnected)) {
+		return nil
+	}
+	f := rn.serverFailure(err)
+	f.retry = false
+	return f
+}
+
 func (rn *run) probe(hctx, ctx context.Context, target string, h SnapHealth, lastErr *string) (bool, *failure) {
 	if h.Kind == "running" {
 		return true, nil // unhealthy() just saw it running
@@ -1455,6 +1474,9 @@ func (rn *run) probe(hctx, ctx context.Context, target string, h SnapHealth, las
 			return false, rn.unhealthyBy(rn.ctxFailure(ctx))
 		}
 		if hctx.Err() == nil {
+			if f := rn.gateSessionGone(err); f != nil {
+				return false, f
+			}
 			var oe *agent.OpError
 			if errors.As(err, &oe) && (oe.Code == agent.CodePolicy || oe.Code == agent.CodeRefusedUnowned) {
 				return false, &failure{code: CodeNetwork, msg: "ServerDock cannot reach the app network to check the new version: " + rn.opText(err, "refused")}

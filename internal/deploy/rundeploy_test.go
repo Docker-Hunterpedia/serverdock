@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1776,13 +1777,22 @@ func TestDefaultBuildHasNoTestHooks(t *testing.T) {
 		t.Skip("a -tags testhooks build has the hooks by design (hooks_on_test.go covers it)")
 	}
 	t.Setenv("SERVERDOCK_TESTHOOK_PAUSE", "pull:before,health:before")
-	t.Setenv("SERVERDOCK_TESTHOOK_DIR", t.TempDir())
+	armDir := t.TempDir()
+	t.Setenv("SERVERDOCK_TESTHOOK_DIR", armDir)
+	// ARMED with an arm file present changes nothing in a default build (plan 0036 D2).
+	t.Setenv("SERVERDOCK_TESTHOOK_ARMED", "1")
+	if err := os.WriteFile(filepath.Join(armDir, "arm-pull-before"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
 	go func() { pausePoint("pull:before"); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("pausePoint blocked in the default build")
+	}
+	if _, err := os.Stat(filepath.Join(armDir, "arm-pull-before")); err != nil {
+		t.Error("the default build touched the arm file")
 	}
 	// The files that carry the hooks are excluded from a default build entirely.
 	out, err := exec.Command("go", "list", "-f", "{{join .GoFiles \",\"}}", ".").Output()

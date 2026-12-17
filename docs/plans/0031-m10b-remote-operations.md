@@ -362,9 +362,10 @@ Bundles are created when a server's session first passes its re-check, and dropp
 
 | Event | Hub | Remote server | Shown |
 |---|---|---|---|
-| Disconnect during `pull` or `check` | `ErrServerDisconnected`; the existing transient retry once (15 s), through a new synced session | nothing changed (maybe a pulled image) | Failed `server_disconnected`, `app_safe` yes |
+| Disconnect during `pull` or `check` | `ErrServerDisconnected`; the existing transient retry once (15 s). If the agent is back and synced when the retry runs, it runs on the new session; if the agent is still down, the deploy fails `server_offline` with `app_safe` unknown (plan 0036) | nothing changed (maybe a pulled image) | Failed `server_disconnected` (`server_offline` if the agent is still down), `app_safe` yes (unknown when still down) |
 | Disconnect after `start`, before `switch` | fails; candidate kept | old serving, candidate unrouted | Failed, `app_safe` yes; the sync removes the candidate |
 | Disconnect during `switch` | no commit; `keep` the candidate; `app_safe` unknown | its table may point at the (healthy) candidate | Failed `server_disconnected`, `app_safe` unknown; the sync re-applies the database's routes, then removes the candidate |
+| Disconnect at a stage boundary after the switch's proxy apply | the deploy commits (the commit is database-only) and **succeeds** with the warning "the proxy did not confirm the final routes" (plan 0036). A failure **inside** the switch's own `proxy_apply` is the row above (`TestRemoteDisconnectDuringSwitch`) | the new version is routed or not; the sync settles it | "Succeeded" with the warning |
 | Disconnect after `commit` | **succeeded**; drain and `stop_old` left to the sync | both running, new one routed | "Succeeded; the previous version is removed when web1 reconnects" |
 | Disconnect in a stop-first gap | fails; `app_safe` no | maintenance page, old stopped | Failed, ◆ Needs attention; the sync removes the candidate, starts the old version, applies routes |
 | **Reconnect and sync while a job holds the service lock** | the job's next op fails `ErrServerDisconnected` (bound to the old `Seq`); the sync skips that service (`TryLock`); the job ends and its inline per-service resync (D6 item 5) settles it on the new, synced session | | Failed as in the matching row above; settled within seconds of the job's end |
@@ -373,7 +374,8 @@ Bundles are created when a server's session first passes its re-check, and dropp
 | Agent restart or server reboot | session ends, then a sync | saved routes applied at start (D7), containers restarted by Docker | Offline → Connecting → Connected |
 | Routes applied but not saved | the apply result is the truth | live routes; after a restart, none until the hub | Needs attention with `save_reason` |
 | Hub down for hours | nothing runs for that server | apps serve, certificates renew | Offline until the sync |
-| Revoke during a deploy | next op `ErrRevoked`; `server_revoked`; nothing more sent | unchanged | Failed; Revoked |
+| Revoke during a deploy | the next op, or the health gate, ends the deploy `server_revoked` **at once** (plan 0036 D3: `boundCaller` reads the registry when its session is gone); nothing more is sent | unchanged | Failed; Revoked |
+| Agent crash (SIGKILL) | An agent crash also stops that server's proxy. Nothing serves until the agent restarts; then it serves its saved routes until the sync. Only a crash inside the switch's own `proxy_apply` can leave a saved, uncommitted candidate serving | the containers keep running | Offline, then Connected |
 | New machine under the same name (instance changed without re-enrollment) | mutations refused (`ErrInstanceChanged`); the sync skips the route apply; the takeover-class alert | nothing sent | "re-enroll this server"; the guide shows how to remove the old instance's containers (`docker rm -f $(docker ps -aq --filter label=serverdock.instance=<old>)`) |
 | Registry read error | `ErrRegistryUnavailable`, the session stays; transient retry once | | "try again" |
 | Agent missing a capability | refused when asked for (409) | | Agent needs an upgrade |
@@ -594,6 +596,8 @@ Each step is one implementer session, keeps every existing test green, and is te
 | 7 | The remote registry gate (D8) | A remote job whose bundle has no credential gate **fails closed** | Code review R-10 |
 
 **Security follow-ups from the code reviews, as built:** a remote rollback pulls by digest (R-4); live log streams do not enter the ops-in-use gate (R-5); the saved `proxy-state.json` is read like the token files (regular file, the agent's owner, no group or other write), apply and save are serialised, the file is written through its own temporary file, and a config error marks the saved state stale; the registry check limit C1 is stated in D3, ADR 0030 and `docs/security.md`.
+
+**Closed by plan 0036 (the five integration tests are written and run in CI; run URLs are written here after the first green run on the rc commit):** `TestIntegrationRemoteDeployAndDomain`, `TestIntegrationAgentKillNineMatrix`, `TestIntegrationRemoteServesWithoutHub`, `TestIntegrationTwoInstancesOnOneHost`, `TestIntegrationRevokeStopsTheNextOp` (run: _to be written after the first green run_). Follow-up: set `app_safe` explicitly on the resolver's `pickErr` path (a deploy that fails `server_offline` after the retry leaves it unknown).
 
 **Not run at step 14 (no Docker in the build container):** `TestIntegrationRemoteDeployAndDomain`, `TestIntegrationAgentKillNineMatrix`, `TestIntegrationRemoteServesWithoutHub`, `TestIntegrationTwoInstancesOnOneHost`, `TestIntegrationRevokeStopsTheNextOp`, and the benches S2, S4 (median of 3), S4d and S12. No numbers are given for them here. **They are required before release**, and the agent's live heap must be checked against its 20 MiB soft limit (`GOMEMLIMIT` without `--proxy`), because the GC can thrash if the heap approaches it. The manual check on 1 GB VPSes and the screen-reader pass remain the maintainer's.
 

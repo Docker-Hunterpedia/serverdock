@@ -98,6 +98,7 @@ Settings › Servers shows it as **Connected**.
 | `this server is already enrolled … pass --force` | The server already has an identity; add `--force` only if you mean to replace it |
 | `the hub refused this server's certificate` | It was revoked, re-enrolled elsewhere, or expired: re-enroll |
 | `ServerDock is running; use Settings > Servers` | Use the panel, or stop the hub to use the console |
+| A deploy fails with "a container ServerDock does not own uses this name" | The host also runs its own ServerDock, and a container of that install has the name this hub's deploy chose (two installs on one host can pick the same project and service names). The deploy fails safely and nothing is touched. Rename the project, or don't mix the two on one host |
 
 ## Moving off the shared agent token
 
