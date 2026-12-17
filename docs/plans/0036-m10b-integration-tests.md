@@ -752,3 +752,22 @@ Security approved with 5 changes; the reviewer asked for 6. All are applied.
 | S9 | security (optional) | Bind the test agent's proxy to loopback | D4 (applied) |
 
 **Not applied as written in round 1:** S3, for the local-only ops only (Q8). Resolved in round 2: no third hook, and a unit test proves the agent side.
+
+## As built (implementer, steps 1 to 8)
+
+No integration test could be run where this was written (no Docker, macOS). Everything below compiles and vets for Linux (`-tags integration` and `-tags testhooks`); the tests run first in this PR's CI. No number is claimed here. The deviations, each the smallest faithful choice:
+
+1. **The CI check is a script**, `.github/scripts/m10b-check.sh`, called from `integration`, `integration-rc` and `integration-m10b-full`, instead of inline YAML. `TestM10bSuiteIsListedInCI` reads both `ci.yml` and the script.
+2. **Agent restart reuses the same ports** (a busy port is retried up to 5 times, 1 s apart), not newly reserved ones: Pebble's HTTP and TLS validation ports are fixed when it starts.
+3. **`mapErr` keeps `ErrAgentProtocol` and `ErrOpTimeout` raw** (an existing guard). A session that closes mid-call surfaces as a protocol error ("stream ended without a result"), so an in-flight revoke is classified on the next call (the pre-check) or through a transport-style error. The unit tests say so; D9 still ends in under 20 s through the next probe.
+4. **`armMu`**: a process mutex around the arm-file claim in `armedPause`. On Linux `os.Remove` is atomic; on macOS (APFS) two concurrent removes of one file can both succeed.
+5. **`ResolverConfig.Log`** was added (wired in `server.go`) for the WARN of a registry read error, and `revokedReadTimeout` is a variable so tests can shorten it.
+6. **The matrix table lives in the untagged `m10b_matrix_test.go`.** The non-PR rows are checked by outcome class, not pinned to a reason or `app_safe`. Subtests are named `bg-<name>` and `sf-<name>` (the plan's bare names collide between the two strategies).
+7. **D5's "domain list shows the server" check** uses `services.get.server` plus the domain's `state == "secure"`, because `domains.list` items carry no server field.
+8. **`waitSynced`** is `servers.get.status == "connected"`.
+9. **The hostile agent's hook variables** are blanked through `Options.Env` (empty values): `testbin` cannot remove inherited variables.
+10. **`gateSessionGone` also applies to `gateOld`'s probe** in a stop-first restore, because `probe` is shared.
+11. **The fast variant's "sync skipped the locked service"** is proved by state (the service's containers are unchanged and the deploy has not ended while the agent is synced), not by a log line: the skip is logged at Debug, which the hub does not print.
+12. **The audit pin** follows the code: one `jobs.run_deploy` intent per attempt (`request_id` is `job-<id>-a<attempt>`), each with exactly one outcome. The offline and fast rows pin 2 attempts; the other rows check one intent and one outcome per attempt that ran.
+13. **`cmd/serverdock` tests** cannot run on macOS (a Linux-only test file). The matrix and listing tests were run from a temporary copy in a scratch package; the shipped-imports test was only vetted.
+14. **Run URLs and the measured agent heap** are not written in plan 0031, `security-evidence.md` or `05-phase0-measurements.md`: the first CI run has not happened. Each says so in place.

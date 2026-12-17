@@ -259,3 +259,7 @@ Status: **step 1 measured in a build container with no Docker** (2026-12-13). Th
 **Slim agent gzip target** (reported per release; the ceiling is the maintainer's decision after the first release, as for ADR 0029): **3.8 MB gzip -9** (3,773,016 B measured), about 16 % of the main binary.
 
 Backup ops: the plan moved them behind a server-registered hook so the slim agent would not link `internal/backup`. The agent-side ops use only `internal/backup/stream` (standard library, no control plane code), and a hook would have meant moving handlers that share the handler set's private state, so the slim agent links `internal/backup/stream` and `TestSlimAgentDeps` forbids the rest of `internal/backup`. See the deviations in the plan 0032 implementation report.
+
+## M10b: the worker agent's live heap (plan 0036 D8)
+
+`TestIntegrationTwoInstancesOnOneHost` starts a worker agent (no `--proxy`) with `GODEBUG=gctrace=1`, runs a deploy, a redeploy, a sync, a log read and a delete through it, then takes the largest third number of the `A->B->C MB` lines in its log (the live heap after a collection). It prints `M10B AGENTHEAP live_max_mb=<n>` and fails at 16 MiB (80% of the agent's 20 MiB soft limit) or with no GC line at all. The measured value is written here after the first green run: _not measured yet_.
