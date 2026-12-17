@@ -112,7 +112,8 @@ jobs:
           SERVERDOCK_CONTAINER_TESTS: "1"
           SERVERDOCK_CONTAINER_IMAGES: ${{ matrix.image }}
           SERVERDOCK_SCRIPT_TOOLS: "1"
-        run: go test -count=1 -timeout 25m -run '^Test(Wrapper|Script|Refusals|ParallelRoot|ServersInstallSSHD|StagesRunUnderNonPosixLoginShell)' ./cmd/serverdock
+        # -v: the release blockers are closed by a PASS line, not by "ok" (a skip also says ok).
+        run: go test -count=1 -v -timeout 25m -run '^Test(Wrapper|Script|Refusals|ParallelRoot|ServersInstallSSHD|StagesRunUnderNonPosixLoginShell|GuardRollbackBeforeStartLimit)' ./cmd/serverdock
 
   # The single-page app (Node is needed here and in `make web` only). Its output,
   # web/build, is uploaded once; the build and bench jobs embed it with -tags spa.
