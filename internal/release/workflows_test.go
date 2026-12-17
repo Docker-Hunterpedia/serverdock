@@ -607,3 +607,23 @@ func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
 		}
 	}
 }
+
+// Plan 0036 D2 item 3: the release's no-hook gate covers both shipped binaries and the
+// SERVERDOCK_TESTHOOK needle; the slim agent is built with no tags at all.
+func TestReleaseGateCoversBothBinariesAndTheTestHook(t *testing.T) {
+	smoke := jobBlock(t, wfText(t, "release.yml"), "smoke")
+	i := strings.Index(smoke, "- name: the release binary was built with exactly -tags=spa")
+	j := strings.Index(smoke, "- name: the slim agent binary was built with no tags")
+	if i < 0 || j < i {
+		t.Fatal("the smoke job lacks the full binary's gate and then the slim agent's gate")
+	}
+	full, slim := smoke[i:j], smoke[j:]
+	if !strings.Contains(full, "-tags=spa") || !strings.Contains(full, "SERVERDOCK_TESTHOOK") {
+		t.Error("the full binary's gate must require exactly -tags=spa and look for SERVERDOCK_TESTHOOK")
+	}
+	for _, want := range []string{`dist/serverdock-agent-linux-$ARCH`, `if [ -n "$tags" ]`, "SERVERDOCK_TESTHOOK", "grep -a -q -F"} {
+		if !strings.Contains(slim, want) {
+			t.Errorf("the slim agent's gate lacks %q", want)
+		}
+	}
+}
