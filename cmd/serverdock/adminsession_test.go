@@ -170,6 +170,7 @@ func (a *adminSession) action(name string, in any) (int, map[string]any) {
 	if code != 200 {
 		if e, ok := out["error"].(map[string]any); ok {
 			data["error_code"], _ = e["code"].(string)
+			data["error_message"], _ = e["message"].(string)
 		}
 		data["status"] = code
 	}

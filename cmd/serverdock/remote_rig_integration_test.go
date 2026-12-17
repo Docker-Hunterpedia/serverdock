@@ -779,3 +779,49 @@ func (r *remoteRig) dumpOnFailure() {
 
 // answerBodyHas reports whether b is an app answer.
 func appAnswer(b string) bool { return strings.HasPrefix(b, "app-") }
+
+// deployWithDomain creates project/service ref on server with the remote test image (blue-green, a TCP health
+// check, a drain of 10 s: the shortest services.create takes), waits for deploy 1 and for the domain's
+// certificate, and returns deploy 1 and its container. extra overrides fields of the services.create input.
+func (r *remoteRig) deployWithDomain(ref, server, host string, extra map[string]any) (dstate, string) {
+	r.t.Helper()
+	project, name := splitRef(ref)
+	in := map[string]any{"project": project, "name": name, "server": server, "image_ref": r.remoteImage, "container_port": 8080, "deploy": true,
+		"health": map[string]any{"kind": "tcp", "timeout_s": 30, "passes": 1}, "drain_s": 10, "stop_grace_s": 2}
+	for k, v := range extra {
+		in[k] = v
+	}
+	r.admin.must("services.create", in)
+	d := r.waitSucceeded(ref, 1, 180*time.Second)
+	var inst string
+	for _, a := range r.agents {
+		if a.name == server {
+			inst = a.instance
+		}
+	}
+	c := r.containerOfDeploy(inst, d.ID)
+	if c == "" {
+		r.t.Fatalf("deploy 1 of %s has no container", ref)
+	}
+	r.admin.must("domains.add", map[string]any{"service": ref, "name": host})
+	if body, _ := r.waitAnswer(host, 90*time.Second, appAnswer); body != appOf(c) {
+		r.t.Fatalf("%s answers %q, want %q", host, body, appOf(c))
+	}
+	return d, c
+}
+
+// objectsOf lists the ids of an install's containers (with their state), networks and volumes, sorted: two
+// calls that return equal text mean nothing of the install changed.
+func (r *remoteRig) objectsOf(instance string) string {
+	f := "label=" + agentops.LabelInstance + "=" + instance
+	var b strings.Builder
+	for _, c := range r.containers(instance, 0) {
+		b.WriteString("c " + c.ID + " " + c.State + "\n")
+	}
+	for _, kind := range []string{"network", "volume"} {
+		ids := strings.Fields(r.docker(kind, "ls", "-q", "--filter", f))
+		sort.Strings(ids)
+		b.WriteString(kind + " " + strings.Join(ids, " ") + "\n")
+	}
+	return b.String()
+}
