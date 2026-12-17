@@ -83,7 +83,7 @@ The rules the reader enforces are in [ADR 0014](../decisions/0014-compose.md).
 - **Roll back:** every deploy is a snapshot; **Roll back to #N** runs an earlier one again.
 - **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the read-only [MCP endpoint](mcp.md).
 - **Updating the server:** [Safely update the server](safe-server-updates.md) (apt, Docker and restarts).
-- **Updating ServerDock:** `sudo serverdock upgrade`.
+- **Updating ServerDock:** Settings › Updates › **Update now**. `sudo serverdock update` on the server shows the update state.
 - **Restoring ServerDock itself:** state backups are copied to your S3 target; see [Restore from S3](restore-from-s3.md).
 - **Lost access:** `sudo serverdock admin reset` on the server, with the service stopped.
 

@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## v0.1.1-rc.3 — 2026-12-15
+
+Third release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.2: the agent installer makes its key directories readable whatever root's umask is, so the agent can upgrade itself on hardened hosts. rc.2 was not published.
+
 ## v0.1.1-rc.2 — 2026-12-14
 
 Second release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.1: the Docker Images, Volumes and Networks pages no longer crash when an object is not used by any container.
@@ -16,7 +20,7 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 
 **What you get.** Add a server from Settings › Servers and run the printed command on it (or `serverdock servers install --ssh`); each server gets its own certificate, which renews by itself. Remote servers run their own apps through the slim `serverdock-agent`, or the full binary as `serverdock agent --proxy` on an edge server, and upgrade from the panel with a signed manifest. Linux package updates can be checked and installed from Settings › Updates. `serverdock admin rekey-master` re-seals every stored secret with a new master key.
 
-**Breaking changes.** The shared agent token is removed: a server that used `SD_AGENT_TOKEN` or `agent.token` must be enrolled before it connects again. The steps are under "Breaking changes" below. An install of `v0.1.0` upgrades with `sudo serverdock upgrade`; a server running only ServerDock's own local agent needs nothing else.
+**Breaking changes.** The shared agent token is removed: a server that used `SD_AGENT_TOKEN` or `agent.token` must be enrolled before it connects again. The steps are under "Breaking changes" below. An install of `v0.1.0` updates itself: open Settings › Updates and choose **Update now** (it asks for a two-factor code); `sudo serverdock upgrade` refuses on it and changes nothing. After that update, run `sudo serverdock upgrade` once on the server to set up server updates from the panel. A server running only ServerDock's own local agent needs nothing else.
 
 **Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
@@ -28,6 +32,7 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 - **Footprint:** main binary 23,089,228 B gzip from a local build (ceiling 23,500,000 B, about 410 KB under it). Over the whole M10c and M10d window (f324ef1..01fe4dc) it grew by 95,823 B: about 81 KB is M10d (re-key and recovery tooling 29 KB, renewal 33 KB) and about 15 KB is the M10c fixes. That is more than plan 0033's +30 KB because the re-key and recovery tooling is admin-only code that lives in the hub binary. The slim agent grew from 3,894,589 to 3,918,648 B (+24,059 B; the plan said at most +8 KB) for the CSR, identity install and the renewal dial loop. Its idle memory was not measured (it needs an enrolled host) and is a release check. Panel JS 345.5 KB of 350 KB (+1.1 KB). No new background loop: the renewal runs in the daily certificates task and after a server sync.
 
 ### Fixes
+- **An agent installed under a strict root umask (027 or 077, common on hardened hosts) could not upgrade itself:** the installer created `/etc/serverdock-agent` and its `keys/` with the umask's mode, so the agent user could not read its key set and every upgrade stopped with "permission denied" (nothing was changed). The installer now sets both to 0755. An agent installed by 0.1.1-rc.1 on such a host: run `install.sh --agent` again once (it repairs the directories).
 - **Docker › Images, Volumes and Networks no longer crash** ("Something went wrong") when an object is not used by any container. The server sent `used_by.names` as `null` for an unused object and the page read its length; it now sends `[]`, and the page treats `null` as "Not used". The bug was in v0.1.0 too.
 
 ### Breaking changes
@@ -51,7 +56,7 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 
 ### Server updates from the panel (plan 0030, ADR 0028)
 - **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.
-- Root does the work in three static systemd units behind dormant path units (no idle cost). `sudo serverdock upgrade` installs the new units; opt out with `--no-host-updates` or `sudo serverdock host-updates disable`. Uninstall removes the units and keeps `/var/lib/serverdock-host/updates/`.
+- Root does the work in three static systemd units behind dormant path units (no idle cost). On a new install, and after `sudo serverdock upgrade` on an install that updated itself from the panel, the units are in place; opt out with `--no-host-updates` or `sudo serverdock host-updates disable`. Uninstall removes the units and keeps `/var/lib/serverdock-host/updates/`.
 - New actions `host.updates_status`, `host.updates_packages`, `host.updates_log`, `host.updates_check`, `host.updates_upgrade` and `host.reboot` (session only except the status read); new alert kind "Server update"; `serverdock status` shows the state.
 - This supersedes plan 0023's "ServerDock never runs `apt` or reboots" for upgrade and reboot ([ADR 0028](docs/decisions/0028-host-updates-from-the-panel.md) amends ADR 0019 decision 3).
 

@@ -416,7 +416,20 @@ func TestPreflightHasAnUpgradeLeg(t *testing.T) {
 		"leg: [fresh, upgrade]",
 		"gh release list --exclude-drafts",
 		"no earlier release: upgrade leg skipped",
-		"serverdock upgrade --version \"$version\" --base-url http://127.0.0.1:18999 --yes",
+		// The upgrade leg takes the self-update path (plan 0035): the earlier release refuses `serverdock upgrade`.
+		"\"self-update\"",
+		"--release-base-url http://127.0.0.1:18999",
+		"/api/v1/setup/enroll",
+		"/api/v1/actions/system.update",
+		"/api/v1/actions/system.maintenance",
+		"python3 -I - <<'PY'",
+		"install -d -m 0700",
+		"trap 'rm -rf \"$sd\"' EXIT",
+		"sudo rm -f /var/lib/serverdock/setup-token",
+		"the update job failed",
+		"http.client.HTTPException",
+		"strict=False",
+		"the self-update rolled back",
 		"is not listening on TCP $want",
 		"serverdock holds a UDP socket",
 		"for want in 80 443",
@@ -425,8 +438,37 @@ func TestPreflightHasAnUpgradeLeg(t *testing.T) {
 			t.Errorf("the install job lacks %q", want)
 		}
 	}
+	if strings.Contains(b, "serverdock upgrade --version") || strings.Contains(b, "serverdock upgrade --") {
+		t.Error("the install job must not run `serverdock upgrade` (the earlier release refuses it, and it would mutate)")
+	}
 	if strings.Contains(b, ": write") {
 		t.Error("the install job must hold no write permission")
+	}
+	// A root job on a throwaway runner that handles a setup token: no tracing, no expression in a script, no
+	// checkout, Go or secret, and the token only ever goes to a private file.
+	if strings.Contains(b, "set -x") || strings.Contains(b, "xtrace") {
+		t.Error("the install job must not trace commands")
+	}
+	for _, bad := range []string{"actions/checkout@", "setup-go", "secrets."} {
+		if strings.Contains(b, bad) {
+			t.Errorf("the install job must not use %q", bad)
+		}
+	}
+	for _, rb := range runBlocks(b) {
+		if strings.Contains(rb, "${{") {
+			t.Errorf("an expression inside a run: script of the install job:\n%s", rb)
+		}
+	}
+	for _, line := range strings.Split(b, "\n") {
+		if !strings.Contains(line, "setup-token") {
+			continue
+		}
+		if strings.Contains(line, "echo") || strings.Contains(line, "printf") {
+			t.Errorf("a line names the setup token and prints: %q", line)
+		}
+		if !strings.Contains(line, "rm -f") && !strings.Contains(line, "test -s") && !strings.Contains(line, `"$sd/setup-token"`) {
+			t.Errorf("the setup token may only be removed, tested or written to the private directory: %q", line)
+		}
 	}
 	if strings.Contains(strings.ToLower(pre), "not here yet") || strings.Contains(pre, "gains the leg") {
 		t.Error("the header still says the upgrade leg is deferred")

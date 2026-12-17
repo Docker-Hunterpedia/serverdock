@@ -1144,7 +1144,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			cpErr <- api.Serve(cpCtx, agentLn, mux, shutdownGrace,
 				api.WithReadHeaderTimeout(agentHeaderTimeout), api.WithoutKeepAlives())
 		}()
-		log.Info("agent listener (TLS 1.3; enrolled servers and the shared token; remote agents are read-only)", "addr", addrs.Agent)
+		log.Info("agent listener (TLS 1.3; enrolled servers; remote agents are read-only)", "addr", addrs.Agent)
 	}
 	if debugLn != nil {
 		cpRunning++

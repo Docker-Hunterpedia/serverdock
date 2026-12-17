@@ -687,6 +687,40 @@ func TestInstallWritesRootKeySetAndNeverReaddsRetiredKey(t *testing.T) {
 	}
 }
 
+// The key directories are 0755 even when root's umask is 077 (hardened hosts): the agent user must
+// reach keys/ for its own upgrades. A re-run repairs directories an older installer left at 0700.
+func TestInstallKeyDirsAreReadableWhateverTheUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	f := newFake(t)
+	check := func(when string) {
+		t.Helper()
+		for _, d := range []string{EtcDir, KeysDir} {
+			st, err := os.Stat(filepath.Join(f.Root, d))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Mode().Perm() != 0o755 {
+				t.Errorf("%s: %s is %v, want 0755", when, d, st.Mode().Perm())
+			}
+		}
+	}
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	check("fresh install under umask 077")
+	for _, d := range []string{KeysDir, EtcDir} {
+		if err := os.Chmod(filepath.Join(f.Root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.out.Reset()
+	if code := RunInstall(context.Background(), f.Host, Shape{}, f.opts(t, false)); code != 0 {
+		t.Fatalf("%d %s", code, f.out.String())
+	}
+	check("re-run over 0700 directories")
+}
+
 // Q2: a re-run during or after a cut-off upgrade removes the leftovers of both names and the other
 // shape's program, and settles upgrade.json; a finished upgrade's record stays.
 func TestInstallRerunSettlesALeftoverUpgrade(t *testing.T) {
