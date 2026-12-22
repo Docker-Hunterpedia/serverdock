@@ -100,6 +100,35 @@ test('Jobs: commands around a deploy are saved and read back; recent runs show t
 	await expect(page.getByRole('textbox', { name: 'After the new version is live' })).toHaveValue('');
 });
 
+test('Run a command once: a refused form, the running one with Stop, its end and its output', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	const id = seed(server);
+	await signIn(page, server, admin);
+	await open(page, server, 'jobs', 'Run a command once');
+	const line = page.getByRole('textbox', { name: 'Command to run' });
+	const go = page.getByRole('button', { name: 'Run command' });
+	await go.click();
+	await expect(line).toBeFocused();
+	await expect(line).toHaveAccessibleDescription(/Enter the command to run\./);
+	// This server has no Docker: the refusal is said, and nothing is claimed to run.
+	await line.fill('npm run migrate && echo ok');
+	await go.click();
+	await expect(alert(page)).not.toBeEmpty();
+	expect(server.query('SELECT state, exit_code FROM task_runs')).toEqual([{ state: 'failed', exit_code: null }]);
+
+	server.sql('DELETE FROM task_runs');
+	server.sql(`INSERT INTO task_runs(id, service_id, kind, state, version, command_json, started_at) VALUES (77, ?, 'run', 'running', 1, '["/bin/sh","-c","sleep 60"]', 1796083200)`, id);
+	await page.reload();
+	await expect(row(page, '77')).toContainText('Running');
+	await expect(page.getByRole('button', { name: 'Stop sleep 60' })).toBeVisible();
+	await sound(page, 'a command that runs');
+	server.sql(`UPDATE task_runs SET state = 'failed', exit_code = 2, reason = 'The command ended with exit code 2.', finished_at = 1796083205, output = '<b>no</b>' WHERE id = 77`);
+	await expect(row(page, '77')).toContainText('Failed'); // it is asked again while one runs
+	await page.getByRole('button', { name: /^Show output of sleep 60/ }).click();
+	await expect(dialog(page, 'Output of the command').getByTestId('run-output')).toHaveText('<b>no</b>');
+	await sound(page, "a command's output");
+});
+
 test('.env import: a preview first, then the list, and only Save variables saves', async ({ page, server, admin }) => {
 	seed(server);
 	await signIn(page, server, admin);

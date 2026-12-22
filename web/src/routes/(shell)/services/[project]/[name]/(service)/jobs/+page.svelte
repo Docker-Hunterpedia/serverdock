@@ -1,5 +1,6 @@
 <script lang="ts">
-	// Service > Jobs (plan 0037): scheduled jobs, the commands around a deploy, and the recent runs with their output.
+	// Service > Jobs (plan 0037): scheduled jobs, the commands around a deploy, the recent runs with their output,
+	// and a command run once (plan 0038).
 	// Loaded on navigation and by Refresh; asked again every 3 s only while a job runs and the page is visible.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { ApiError, runAction } from '../../../../../../../lib/api';
@@ -13,12 +14,13 @@
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import { intField, loadErrorMessage, mutationMessage, type ServiceChange } from '../../../../../../../lib/services';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
-	import { DAYS, argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf, type CommandLine, type CronJob, type TaskRun } from '../../../../../../../lib/tasks';
+	import { DAYS, argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf, type CommandLine, type CronJob, type OneOff, type TaskRun } from '../../../../../../../lib/tasks';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
 	let jobs: CronJob[] | undefined = $state();
 	let runs: TaskRun[] = $state([]);
+	let once: OneOff[] = $state([]);
 	let loadError = $state('');
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let output: RunOutput | undefined = $state();
@@ -31,17 +33,18 @@
 		const c = (ctrl = new AbortController());
 		const service = ctx.ref;
 		try {
-			const [j, r] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal)]);
+			const [j, r, o] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal), runAction<{ runs: OneOff[] }>('services.command_runs', { service }, c.signal)]);
 			if (c !== ctrl) return;
-			[jobs, runs, loadError] = [j.jobs, r.runs, ''];
+			[jobs, runs, once, loadError] = [j.jobs, r.runs, o.runs, ''];
 		} catch (e) {
 			const m = await loadErrorMessage(e);
 			if (c !== ctrl || m === undefined) return;
 			loadError = m;
 		}
-		if (jobs?.some((j) => j.running) && document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
+		if (going() && document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
 	}
-	const seen = () => document.visibilityState !== 'hidden' && jobs?.some((j) => j.running) && void load();
+	const going = () => jobs?.some((j) => j.running) || once.some((o) => o.state === 'running');
+	const seen = () => document.visibilityState !== 'hidden' && going() && void load();
 	onMount(() => {
 		ctx.extraRefresh = () => void load();
 		document.addEventListener('visibilitychange', seen);
@@ -56,7 +59,7 @@
 	$effect(() => {
 		void ctx.ref;
 		untrack(() => {
-			jobs = undefined;
+			[jobs, runs, once] = [undefined, [], []];
 			void load();
 		});
 	});
@@ -176,14 +179,25 @@
 		}
 	}
 
+	// ---- a command run once ----
+	let cmd: CommandLine = $state({ text: '', shell: true });
+	let cmdErr = $state('');
+	async function runOnce(e: SubmitEvent) {
+		e.preventDefault();
+		const command = argvOf(cmd);
+		cmdErr = !command ? 'A quote is not closed.' : command.length ? '' : 'Enter the command to run.';
+		if (cmdErr) return document.getElementById('once-command')?.focus();
+		await act('Starting…', 'services.run_command', { command }, 'The command is running. Its result shows below when it ends.');
+	}
+
 	const columns = [
 		{ key: 'job', label: 'Job' },
 		{ key: 'when', label: 'When' },
 		{ key: 'last', label: 'Last run' },
 		{ key: 'acts', label: 'Actions' }
 	];
-	const runColumns = [
-		{ key: 'job', label: 'Job' },
+	const runColumns = (what: string) => [
+		{ key: 'job', label: what },
 		{ key: 'result', label: 'Result' },
 		{ key: 'at', label: 'Started' },
 		{ key: 'out', label: 'Output' }
@@ -242,7 +256,7 @@
 
 {#if runs.length}
 	<Card id="runs" title="Recent runs">
-		<ResponsiveTable caption="Recent runs of the jobs of {ctx.name}" hideCaption columns={runColumns} rows={runs} rowKey={(r: TaskRun) => r.id} rowLabel={(r: TaskRun) => `${r.job}, ${absolute(r.started_at)}`} empty="No runs yet.">
+		<ResponsiveTable caption="Recent runs of the jobs of {ctx.name}" hideCaption columns={runColumns('Job')} rows={runs} rowKey={(r: TaskRun) => r.id} rowLabel={(r: TaskRun) => `${r.job}, ${absolute(r.started_at)}`} empty="No runs yet.">
 			{#snippet cell(r: TaskRun, key: string)}
 				{#if key === 'job'}{r.job}{#if r.manual}<span class="small">by hand</span>{/if}
 				{:else if key === 'result'}{@render result(r)}
@@ -253,6 +267,26 @@
 		</ResponsiveTable>
 	</Card>
 {/if}
+
+<Card id="once" title="Run a command once">
+	<form novalidate onsubmit={runOnce}>
+		<p class="hint">Runs in its own short-lived copy of the live version, with the same variables, volumes and limits. Nothing can be typed into it. It is stopped after one hour.</p>
+		<CommandField id="once-command" label="Command to run" bind:line={cmd} error={cmdErr} hint="For example: npm run migrate" />
+		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Run command</button></div>
+	</form>
+	{#if once.length}
+		<ResponsiveTable caption="Commands run once in {ctx.name}" columns={runColumns('Command')} rows={once} rowKey={(r: OneOff) => r.id} rowLabel={(r: OneOff) => lineOf(r.command).text} empty="None yet.">
+			{#snippet cell(r: OneOff, key: string)}
+				{#if key === 'job'}<code class="cmd">{lineOf(r.command).text}</code>
+				{:else if key === 'result'}{@render result(r)}
+				{:else if key === 'at'}{absolute(r.started_at)}{#if took(r)}<span class="small">took {took(r)}</span>{/if}
+				{:else if r.state === 'running'}<button type="button" onclick={() => act('Stopping…', 'services.command_stop', { run: r.id }, 'The command was told to stop.')}>Stop<span class="sr"> {lineOf(r.command).text}</span></button>
+				{:else if r.has_output}<button type="button" onclick={() => output?.show(ctx.ref, r, 'the command')}>Show output<span class="sr"> of {lineOf(r.command).text}, {absolute(r.started_at)}</span></button>
+				{:else}<span class="small">None kept</span>{/if}
+			{/snippet}
+		</ResponsiveTable>
+	{/if}
+</Card>
 
 <Dialog bind:this={form} title={was ? `Edit ${was.name}` : 'Add a scheduled job'}>
 	<form novalidate onsubmit={save}>

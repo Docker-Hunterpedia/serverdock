@@ -2053,8 +2053,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What one run of a scheduled job or of a command around a deploy printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited. */
+        /** What one run of a scheduled job, of a command around a deploy or of a one-off command printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited. */
         post: operations["services.command_output"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.command_runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The last 20 one-off commands of an app, newest first, or one of them. A command line can hold something private, so an API token needs write scope. */
+        post: operations["services.command_runs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.command_stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a one-off command that is running. It gets 10 seconds to end. */
+        post: operations["services.command_stop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2310,6 +2344,23 @@ export interface paths {
         put?: never;
         /** Run an earlier version again (only a deploy that was once live), pinned to its image. */
         post: operations["services.rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.run_command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a command once, in a short-lived container of the app's live version, with its variables, volumes, networks and limits. It has no terminal and no input. The answer comes at once with the run's id; follow it with services.command_runs and read what it printed with services.command_output. */
+        post: operations["services.run_command"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4164,7 +4215,7 @@ export interface components {
                     id: number;
                     /** @description the scheduled job's name */
                     job?: string;
-                    /** @description cron, before_deploy or after_deploy */
+                    /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                     kind: string;
                     /** @description started by hand, not by the schedule */
                     manual?: boolean;
@@ -4205,7 +4256,7 @@ export interface components {
                     id: number;
                     /** @description the scheduled job's name */
                     job?: string;
-                    /** @description cron, before_deploy or after_deploy */
+                    /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                     kind: string;
                     /** @description started by hand, not by the schedule */
                     manual?: boolean;
@@ -4257,7 +4308,7 @@ export interface components {
                     id: number;
                     /** @description the scheduled job's name */
                     job?: string;
-                    /** @description cron, before_deploy or after_deploy */
+                    /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                     kind: string;
                     /** @description started by hand, not by the schedule */
                     manual?: boolean;
@@ -4299,7 +4350,7 @@ export interface components {
                 id: number;
                 /** @description the scheduled job's name */
                 job?: string;
-                /** @description cron, before_deploy or after_deploy */
+                /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                 kind: string;
                 /** @description started by hand, not by the schedule */
                 manual?: boolean;
@@ -4332,7 +4383,7 @@ export interface components {
                     id: number;
                     /** @description the scheduled job's name */
                     job?: string;
-                    /** @description cron, before_deploy or after_deploy */
+                    /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                     kind: string;
                     /** @description started by hand, not by the schedule */
                     manual?: boolean;
@@ -4387,7 +4438,7 @@ export interface components {
                     id: number;
                     /** @description the scheduled job's name */
                     job?: string;
-                    /** @description cron, before_deploy or after_deploy */
+                    /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                     kind: string;
                     /** @description started by hand, not by the schedule */
                     manual?: boolean;
@@ -4506,7 +4557,7 @@ export interface components {
                 id: number;
                 /** @description the scheduled job's name */
                 job?: string;
-                /** @description cron, before_deploy or after_deploy */
+                /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                 kind: string;
                 /** @description started by hand, not by the schedule */
                 manual?: boolean;
@@ -6601,7 +6652,7 @@ export interface components {
                 id: number;
                 /** @description the scheduled job's name */
                 job?: string;
-                /** @description cron, before_deploy or after_deploy */
+                /** @description cron, before_deploy, after_deploy or run (a one-off command) */
                 kind: string;
                 /** @description started by hand, not by the schedule */
                 manual?: boolean;
@@ -6616,6 +6667,68 @@ export interface components {
             };
             /** @description the end of what the command printed (at most 32 KiB), its secret values removed; show it as plain text */
             text: string;
+        };
+        ServicesCommandRunsInput: {
+            /** @description only this run */
+            run?: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesCommandRunsOutput: {
+            runs: {
+                command: string[];
+                exit_code?: number | null;
+                finished_at?: string;
+                /** @description its output is kept: read it with services.command_output */
+                has_output: boolean;
+                id: number;
+                /** @description the scheduled job's name */
+                job?: string;
+                /** @description cron, before_deploy, after_deploy or run (a one-off command) */
+                kind: string;
+                /** @description started by hand, not by the schedule */
+                manual?: boolean;
+                /** @description why it did not end well, in ServerDock's words */
+                reason?: string;
+                scheduled_at?: string;
+                started_at: string;
+                /** @description running, succeeded, failed, timed_out, cancelled, skipped (the run before it had not ended, or there was no live version) or missed (ServerDock was not running at that time) */
+                state: string;
+                /** @description the number of the version it ran in */
+                version?: number;
+            }[];
+            service: string;
+        };
+        ServicesCommandStopInput: {
+            /** @description the run's id */
+            run: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesCommandStopOutput: {
+            notice?: string;
+            run: {
+                command: string[];
+                exit_code?: number | null;
+                finished_at?: string;
+                /** @description its output is kept: read it with services.command_output */
+                has_output: boolean;
+                id: number;
+                /** @description the scheduled job's name */
+                job?: string;
+                /** @description cron, before_deploy, after_deploy or run (a one-off command) */
+                kind: string;
+                /** @description started by hand, not by the schedule */
+                manual?: boolean;
+                /** @description why it did not end well, in ServerDock's words */
+                reason?: string;
+                scheduled_at?: string;
+                started_at: string;
+                /** @description running, succeeded, failed, timed_out, cancelled, skipped (the run before it had not ended, or there was no live version) or missed (ServerDock was not running at that time) */
+                state: string;
+                /** @description the number of the version it ran in */
+                version?: number;
+            };
         };
         ServicesCreateInput: {
             container_port?: number | null;
@@ -7961,6 +8074,42 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+        };
+        ServicesRunCommandInput: {
+            /**
+             * Format: password
+             * @description the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line. The audit log keeps only the program's name
+             */
+            command: string[];
+            /** @description <project>/<service> */
+            service: string;
+            /** @description how long it may take, 10 to 86400 seconds (default 3600); it is stopped then */
+            timeout_s?: number;
+        };
+        ServicesRunCommandOutput: {
+            notice?: string;
+            run: {
+                command: string[];
+                exit_code?: number | null;
+                finished_at?: string;
+                /** @description its output is kept: read it with services.command_output */
+                has_output: boolean;
+                id: number;
+                /** @description the scheduled job's name */
+                job?: string;
+                /** @description cron, before_deploy, after_deploy or run (a one-off command) */
+                kind: string;
+                /** @description started by hand, not by the schedule */
+                manual?: boolean;
+                /** @description why it did not end well, in ServerDock's words */
+                reason?: string;
+                scheduled_at?: string;
+                started_at: string;
+                /** @description running, succeeded, failed, timed_out, cancelled, skipped (the run before it had not ended, or there was no live version) or missed (ServerDock was not running at that time) */
+                state: string;
+                /** @description the number of the version it ran in */
+                version?: number;
+            };
         };
         ServicesRuntimeInput: {
             /** @description <project>/<service> */
@@ -25137,6 +25286,240 @@ export interface operations {
             };
         };
     };
+    "services.command_runs": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesCommandRunsInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesCommandRunsOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.command_stop": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesCommandStopInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesCommandStopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.create": {
         parameters: {
             query?: never;
@@ -26805,6 +27188,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesRollbackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.run_command": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesRunCommandInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesRunCommandOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

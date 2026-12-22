@@ -5,6 +5,7 @@ import type { Mark } from './mark';
 type Schemas = components['schemas'];
 export type CronJob = Schemas['CronListOutput']['jobs'][number];
 export type TaskRun = Schemas['CronRunsOutput']['runs'][number];
+export type OneOff = Schemas['ServicesCommandRunsOutput']['runs'][number];
 export type TaskOutput = Schemas['ServicesCommandOutputOutput'];
 
 const SHELL = ['/bin/sh', '-c'];

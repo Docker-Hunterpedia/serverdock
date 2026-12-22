@@ -243,7 +243,8 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		return RunCommandOut{}, err
 	}
 	if !d.Cron.startOneOff(id, r.id, in.Command, timeout, now.Add(timeout)) {
-		if err := finishTask(ctx, d.DB, id, taskEnd{State: TaskFailed, Reason: "it was not started: ServerDock is starting or stopping, or the app is being deleted"}, d.Now()); err != nil {
+		// Settled even when the caller has gone: an open row holds a place.
+		if err := finishTask(context.WithoutCancel(ctx), d.DB, id, taskEnd{State: TaskFailed, Reason: "it was not started: ServerDock is starting or stopping, or the app is being deleted"}, d.Now()); err != nil {
 			return RunCommandOut{}, err
 		}
 		return RunCommandOut{}, actions.Unavailable("commands can't start right now; try again in a moment")

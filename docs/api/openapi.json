@@ -3281,7 +3281,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "cron, before_deploy or after_deploy",
+                    "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                     "type": "string"
                   },
                   "manual": {
@@ -3412,7 +3412,7 @@
                       "type": "string"
                     },
                     "kind": {
-                      "description": "cron, before_deploy or after_deploy",
+                      "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                       "type": "string"
                     },
                     "manual": {
@@ -3580,7 +3580,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "cron, before_deploy or after_deploy",
+                    "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                     "type": "string"
                   },
                   "manual": {
@@ -3709,7 +3709,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "cron, before_deploy or after_deploy",
+                  "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                   "type": "string"
                 },
                 "manual": {
@@ -3811,7 +3811,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "cron, before_deploy or after_deploy",
+                    "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                     "type": "string"
                   },
                   "manual": {
@@ -3975,7 +3975,7 @@
                     "type": "string"
                   },
                   "kind": {
-                    "description": "cron, before_deploy or after_deploy",
+                    "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                     "type": "string"
                   },
                   "manual": {
@@ -4342,7 +4342,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "cron, before_deploy or after_deploy",
+                  "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                   "type": "string"
                 },
                 "manual": {
@@ -10928,7 +10928,7 @@
                 "type": "string"
               },
               "kind": {
-                "description": "cron, before_deploy or after_deploy",
+                "description": "cron, before_deploy, after_deploy or run (a one-off command)",
                 "type": "string"
               },
               "manual": {
@@ -10971,6 +10971,201 @@
         "required": [
           "run",
           "text"
+        ],
+        "type": "object"
+      },
+      "ServicesCommandRunsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "description": "only this run",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "ServicesCommandRunsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "runs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "exit_code": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "finished_at": {
+                  "type": "string"
+                },
+                "has_output": {
+                  "description": "its output is kept: read it with services.command_output",
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "job": {
+                  "description": "the scheduled job's name",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "cron, before_deploy, after_deploy or run (a one-off command)",
+                  "type": "string"
+                },
+                "manual": {
+                  "description": "started by hand, not by the schedule",
+                  "type": "boolean"
+                },
+                "reason": {
+                  "description": "why it did not end well, in ServerDock's words",
+                  "type": "string"
+                },
+                "scheduled_at": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, succeeded, failed, timed_out, cancelled, skipped (the run before it had not ended, or there was no live version) or missed (ServerDock was not running at that time)",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "the number of the version it ran in",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "state",
+                "started_at",
+                "has_output",
+                "command"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "runs"
+        ],
+        "type": "object"
+      },
+      "ServicesCommandStopInput": {
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "description": "the run's id",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "run"
+        ],
+        "type": "object"
+      },
+      "ServicesCommandStopOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "run": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exit_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "has_output": {
+                "description": "its output is kept: read it with services.command_output",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "job": {
+                "description": "the scheduled job's name",
+                "type": "string"
+              },
+              "kind": {
+                "description": "cron, before_deploy, after_deploy or run (a one-off command)",
+                "type": "string"
+              },
+              "manual": {
+                "description": "started by hand, not by the schedule",
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "why it did not end well, in ServerDock's words",
+                "type": "string"
+              },
+              "scheduled_at": {
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, succeeded, failed, timed_out, cancelled, skipped (the run before it had not ended, or there was no live version) or missed (ServerDock was not running at that time)",
+                "type": "string"
+              },
+              "version": {
+                "description": "the number of the version it ran in",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "state",
+              "started_at",
+              "has_output",
+              "command"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "run"
         ],
         "type": "object"
       },
@@ -15050,6 +15245,111 @@
           "deploy",
           "job",
           "status"
+        ],
+        "type": "object"
+      },
+      "ServicesRunCommandInput": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "description": "the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line. The audit log keeps only the program's name",
+            "format": "password",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "writeOnly": true
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "timeout_s": {
+            "description": "how long it may take, 10 to 86400 seconds (default 3600); it is stopped then",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "command"
+        ],
+        "type": "object"
+      },
+      "ServicesRunCommandOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "run": {
+            "additionalProperties": false,
+            "properties": {
+              "command": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exit_code": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "has_output": {
+                "description": "its output is kept: read it with services.command_output",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "job": {
+                "description": "the scheduled job's name",
+                "type": "string"
+              },
+              "kind": {
+                "description": "cron, before_deploy, after_deploy or run (a one-off command)",
+                "type": "string"
+              },
+              "manual": {
+                "description": "started by hand, not by the schedule",
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "why it did not end well, in ServerDock's words",
+                "type": "string"
+              },
+              "scheduled_at": {
+                "type": "string"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, succeeded, failed, timed_out, cancelled, skipped (the run before it had not ended, or there was no live version) or missed (ServerDock was not running at that time)",
+                "type": "string"
+              },
+              "version": {
+                "description": "the number of the version it ran in",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "state",
+              "started_at",
+              "has_output",
+              "command"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "run"
         ],
         "type": "object"
       },
@@ -46252,13 +46552,377 @@
             "bearerAuth": []
           }
         ],
-        "summary": "What one run of a scheduled job or of a command around a deploy printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited.",
+        "summary": "What one run of a scheduled job, of a command around a deploy or of a one-off command printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited.",
         "tags": [
           "services"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.command_runs": {
+      "post": {
+        "operationId": "services.command_runs",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesCommandRunsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesCommandRunsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The last 20 one-off commands of an app, newest first, or one of them. A command line can hold something private, so an API token needs write scope.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.command_stop": {
+      "post": {
+        "operationId": "services.command_stop",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesCommandStopInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesCommandStopOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Stop a one-off command that is running. It gets 10 seconds to end.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
@@ -48998,6 +49662,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.run_command": {
+      "post": {
+        "operationId": "services.run_command",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesRunCommandInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesRunCommandOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run a command once, in a short-lived container of the app's live version, with its variables, volumes, networks and limits. It has no terminal and no input. The answer comes at once with the run's id; follow it with services.command_runs and read what it printed with services.command_output.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
