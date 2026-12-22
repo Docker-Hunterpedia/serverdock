@@ -41,7 +41,7 @@ const groups: { title: string; rows: Row[] }[] = [
 	{
 		title: 'Servers and teams',
 		rows: [
-			{ label: 'Multiple servers', sd: n('Not yet (next phase)'), coolify: y('Yes, over SSH'), dokploy: y('Yes, over SSH, and Swarm'), sources: [COOLIFY, { name: 'Dokploy remote servers', href: 'https://docs.dokploy.com/docs/core/remote-servers' }] },
+			{ label: 'Multiple servers', sd: y('Yes, through an outbound agent'), coolify: y('Yes, over SSH'), dokploy: y('Yes, over SSH, and Swarm'), sources: [COOLIFY, { name: 'Dokploy remote servers', href: 'https://docs.dokploy.com/docs/core/remote-servers' }] },
 			{ label: 'Teams and roles', sd: n('Not yet (planned, free)'), coolify: y('Yes, free'), dokploy: p('Roles yes; SSO, custom roles and audit logs are paid'), sources: [COOLIFY, LIC] },
 		],
 	},

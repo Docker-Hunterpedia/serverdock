@@ -11,7 +11,7 @@ const rules = [
 	['02', 'Safe by design, not by patch', 'No shell strings, ever. ServerDock talks to Docker through typed API calls, so there’s no command to inject. Dangerous actions need fresh 2FA, every action is audited, and releases are signed.'],
 	['03', 'Honest about state', 'The panel shows what is really happening. It says “unknown” when it doesn’t know, and it never reports success before the work is done. When something fails, you get the evidence and a next step.'],
 	['04', 'Simple to start, simple to leave', 'One command installs it. Your apps are plain Docker containers, so uninstalling ServerDock leaves them running in Docker, though nothing manages them and their domains stop answering until you put another proxy in front. No account and no telemetry. Apart from services you set up (Let’s Encrypt, your registries, GitHub, S3, alerts), its one outbound call is a daily check for a newer signed release, which you can turn off.'],
-	['05', 'Fully open, no paid tier', 'AGPL-3.0, all of it. Features teams need later, like roles, SSO and multiple servers, are planned for the open project, not an enterprise edition.'],
+	['05', 'Fully open, no paid tier', 'AGPL-3.0, all of it. Multiple servers are included. Features teams need later, like roles and SSO, are planned for the open project, not an enterprise edition.'],
 	['06', 'AI with guardrails', 'Your AI tools can read your servers through a read-only MCP endpoint, with secrets removed. When write actions come, each one is a dry run that you approve in the panel.'],
 ];
 const wont = [
@@ -48,10 +48,10 @@ const wont = [
 				<li><strong class="stat">{IDLE_RAM_MB}&nbsp;MB</strong><span>idle memory, measured in CI</span></li>
 				<li><strong class="stat">{IDLE_CPU}</strong><span>idle CPU, measured in CI</span></li>
 				{RELEASE
-					? <li><strong class="stat">v{RELEASE.version}</strong><span>the first release; one server</span></li>
+					? <li><strong class="stat">v{RELEASE.version}</strong><span>the current release; more than one server</span></li>
 					: <li><strong class="stat">Pre-release</strong><span>the first release is not published yet; one server</span></li>}
 			</ul>
-			<p class="muted">Multiple servers, templates and team roles are next. <a href="/roadmap/">See the roadmap</a> and <a href="/benchmarks/">how we measure</a>.</p>
+			<p class="muted">Templates, a web terminal and team roles are next. <a href="/roadmap/">See the roadmap</a> and <a href="/benchmarks/">how we measure</a>.</p>
 		</section>
 	</div>
 </Base>

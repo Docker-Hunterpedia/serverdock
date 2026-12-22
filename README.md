@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-brightgreen.svg" alt="Release: v0.1.0"></a>
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.1"><img src="https://img.shields.io/badge/release-v0.1.1-brightgreen.svg" alt="Release: v0.1.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/idle%20RAM-54%20MB-c8f36a.svg" alt="Idle RAM: 54 MB">
   <img src="https://img.shields.io/badge/idle%20CPU-0.00%25-c8f36a.svg" alt="Idle CPU: 0.00%">
@@ -16,7 +16,7 @@
   <a href="https://serverdock.oday-bakkour.com/docs/">Docs</a> ·
   <a href="https://serverdock.oday-bakkour.com/philosophy/">Philosophy</a> ·
   <a href="docs/roadmap.md">Roadmap</a> ·
-  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0">Release notes</a>
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.1">Release notes</a>
 </p>
 
 # ServerDock
@@ -31,7 +31,7 @@ On a fresh Debian or Ubuntu server, as a user who can use sudo:
 
 Then open the address it prints, sign in with the one-time setup token, and deploy your first app. The panel itself runs in about 54 MB of RAM.
 
-> **Status: early.** v0.1.0, the first release, was published on 2026-12-12. Use it for apps whose data is backed up elsewhere. See [what works today](#what-works-today).
+> **Status: early.** v0.1.1 was published on 2026-12-22; it is the first release that manages more than one server. Use it for apps whose data is backed up elsewhere. See [what works today](#what-works-today).
 
 <details>
 <summary>Prefer to verify before running anything?</summary>
@@ -56,7 +56,7 @@ Self-hosting is meant to save you money and give you control. A panel that needs
 | **Safe by design** | No shell strings, ever: typed Docker API calls, so there is no command to inject. Dangerous actions need a fresh 2FA code, every action is audited, and releases are signed. |
 | **Honest about state** | The panel says `unknown` when it doesn't know and never reports success before the work is done. Failures come with the evidence and a next step. |
 | **Simple to start, simple to leave** | One command installs it. Your apps are plain Docker containers. No account and no telemetry. |
-| **Fully open** | AGPL-3.0, all of it. Roles, SSO and multiple servers are planned for the open project, not a paid edition. |
+| **Fully open** | AGPL-3.0, all of it. Multiple servers are included; roles and SSO are planned for the open project, not a paid edition. |
 | **AI with guardrails** | AI tools read your server through a read-only MCP endpoint with secrets removed. Future write actions run as a dry run you approve in the panel. |
 
 ### The evidence
@@ -70,11 +70,12 @@ Self-hosting is meant to save you money and give you control. A panel that needs
 
 ## What works today
 
-In v0.1.0, for one server:
+In v0.1.1:
 
 - **Install in one command** on Debian 12 or 13 and Ubuntu 22.04, 24.04 or 26.04 (amd64 and arm64). The installer checks the host first and installs only a signed release.
 - **Deploy from an image, a git repository or a Compose file**: blue-green or stop-first, a health gate, automatic rollback, one-click rollback, live logs and progress. Git builds run with memory, CPU and process caps; GitHub push-to-deploy sets commit statuses.
 - **Domains with automatic HTTPS** through the embedded Caddy proxy, and your own certificates (for example a Cloudflare Origin CA certificate), stored once and used by any domain they cover.
+- **More than one server**: enroll a server with one printed command. It connects out to your panel, gets its own certificate, which renews by itself, and runs its own apps, and its own domains if you install it with `--proxy` ([guide](docs/guides/add-a-server.md)).
 - **Databases**: PostgreSQL, MySQL and Redis with encrypted, verified S3 backups and a restore you confirm by typing.
 - **Service settings**: encrypted environment variables and secrets, private registries, volumes, per-project networks and CPU and RAM limits.
 - **Sign-in** with passkeys, or a password with TOTP and recovery codes. Dangerous actions need a fresh two-factor code, and every action is in the audit log.
@@ -85,17 +86,17 @@ In v0.1.0, for one server:
 - **REST API** with an [OpenAPI document](docs/api/openapi.json), and a read-only MCP endpoint for Claude and other AI clients, with secrets removed.
 - **A web UI** that works on desktop and phone, in dark and light.
 
-Limits: one server only, and no browser terminal yet. Details: the [v0.1.0 release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.0).
+Limits: no browser terminal yet, and a fresh install that is interrupted near its end needs one manual step before you run it again. Details: the [v0.1.1 release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.1).
 
 ## What's next
 
-Phase 2, multi-server and builds (planned, not built): remote servers through an outbound agent, a web terminal, templates, PR previews, GitLab, Gitea and Bitbucket, Cloudflare Tunnel and DNS integration, AI write actions that run as a dry run you approve in the panel, ShieldDock app protection, volume backups with restore tests, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
+Phase 2, multi-server and builds, has started: remote servers are in v0.1.1. Still planned, not built: a web terminal, templates, PR previews, GitLab, Gitea and Bitbucket, Cloudflare Tunnel and DNS integration, AI write actions that run as a dry run you approve in the panel, ShieldDock app protection, volume backups with restore tests, and a minimal second user. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
 
 ```mermaid
 flowchart LR
     P0["<b>Phase 0</b><br/>Foundations<br/>✓ done"]
     P1["<b>Phase 1</b><br/>Solo on one server<br/>v0.1.0 released"]
-    P2["<b>Phase 2</b><br/>Multi-server and builds<br/>next"]
+    P2["<b>Phase 2</b><br/>Multi-server and builds<br/>started in v0.1.1"]
     P3["<b>Phase 3</b><br/>Light built-in AI"]
     P4["<b>Phase 4</b><br/>Teams"]
     P5["<b>Phase 5</b><br/>Company scale"]

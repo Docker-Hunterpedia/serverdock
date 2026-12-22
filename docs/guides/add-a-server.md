@@ -1,6 +1,6 @@
 # Add a server
 
-ServerDock can watch more than one server. The main server (the **hub**) runs the panel; every other server runs `serverdock agent`, which dials out to the hub, so it opens no port. In this version a remote server is **read-only**: the panel can show its containers' logs. Deploying to it comes later (roadmap, Phase 2).
+ServerDock can manage more than one server. The main server (the **hub**) runs the panel; every other server runs `serverdock agent`, which dials out to the hub, so it opens no port. You can deploy apps to it from the panel; with `--proxy` it also serves its own domains.
 
 Each server gets its own identity: a one-time **enrollment token** is used once to get a client certificate for that one name. The key never leaves the server. ([ADR 0027](../decisions/0027-server-enrollment.md) explains the design.)
 
