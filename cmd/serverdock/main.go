@@ -1,4 +1,4 @@
-// Command serverdock is the single ServerDock binary: server | agent | audit | admin | servers | state | install | upgrade | update | uninstall | doctor | status | start | stop | bench | verify-manifest | version.
+// Command serverdock is the single ServerDock binary: server | app | agent | audit | admin | servers | state | install | upgrade | update | uninstall | doctor | status | start | stop | bench | verify-manifest | version.
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appcli"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
@@ -28,6 +29,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return versionMain(args[1:], stdout, stderr)
 	case "server":
 		return serverMain(args[1:], stderr)
+	case "app":
+		restrictUmask()
+		return appcli.Main(args[1:], stdout, stderr)
 	case "agent":
 		return agentMain(args[1:], stderr)
 	case "audit":
@@ -77,5 +81,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|access|servers|state|install|upgrade|update|uninstall|host-updates|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|app|agent|audit|admin|access|servers|state|install|upgrade|update|uninstall|host-updates|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }
