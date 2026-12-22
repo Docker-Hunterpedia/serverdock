@@ -84,6 +84,12 @@ var m10bExcluded = []struct{ Strategy, Point, Reason string }{
 	{"blue_green", "maintenance:after", "not reached by blue-green"},
 	{"blue_green", "stop_old_first:before", "not reached by blue-green"},
 	{"blue_green", "stop_old_first:after", "not reached by blue-green"},
+	// Plan 0037: reached only by an app that has a command around its deploys. A command waits in the
+	// agent like a pull does, and its own tests cover a lost connection and an interrupted run.
+	{"both", "before_deploy:before", "the same state as check:after: nothing was started or stopped yet"},
+	{"both", "before_deploy:after", "the same state as the next point (maintenance:before or start:before); no op between them"},
+	{"both", "after_deploy:before", "after the commit: whatever happens is a warning on a deploy that succeeded"},
+	{"both", "after_deploy:after", "after the job's last op, as stop_old:after"},
 	{"stop_first", "drain:before", "not reached by stop-first (as in stopFirstKillStages); if the code reaches it, add a row"},
 }
 

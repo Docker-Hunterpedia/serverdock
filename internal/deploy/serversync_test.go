@@ -39,7 +39,8 @@ type fakeBox struct {
 	applyCount int
 	failList   error // container_list answers this, when set
 	applies    []agentops.ApplyArgs
-	trusted    bool // cert_status says every asked host has a trusted certificate
+	extra      map[string]agent.Handler // more ops than the box has
+	trusted    bool                     // cert_status says every asked host has a trusted certificate
 
 	// The renewal ops (plan 0033): the agent's own identity files behind them, an identity_csr that
 	// waits for csrBlock, and an identity_install that fails with installErr.
@@ -261,6 +262,9 @@ func (b *fakeBox) handlers() map[string]agent.Handler {
 			}
 			return res, nil
 		}
+	}
+	for op, f := range b.extra {
+		h[op] = f
 	}
 	return h
 }

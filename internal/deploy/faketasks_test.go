@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +61,38 @@ func (f *fakeTasks) TaskStart(ctx context.Context, a agentops.TaskStartArgs) (st
 	}
 	f.tasks[id] = t
 	return id, nil
+}
+
+// handlers serves f as an enrolled agent's ops.
+func (f *fakeTasks) handlers() map[string]agent.Handler {
+	return map[string]agent.Handler{
+		agent.OpTaskStart: func(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.TaskStartArgs
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			id, err := f.TaskStart(ctx, a)
+			return agentops.TaskStartResult{ID: id}, err
+		},
+		agent.OpTaskWait: func(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.TaskWaitArgs
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			return f.TaskWait(ctx, a.ID, time.Duration(a.WaitS)*time.Second)
+		},
+		agent.OpTaskEnd: func(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.GraceArgs
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return nil, err
+			}
+			return f.TaskEnd(ctx, a.ID, a.Grace)
+		},
+		agent.OpTaskList: func(ctx context.Context, _ json.RawMessage, _ *agent.Out) (any, error) {
+			l, err := f.TaskList(ctx)
+			return agentops.TaskListResult{Tasks: l}, err
+		},
+	}
 }
 
 // finish ends a running task.

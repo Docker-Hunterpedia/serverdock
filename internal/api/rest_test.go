@@ -174,6 +174,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		VALUES (1, 1, 1, 'deploy', '{}', 'failed', 'user', '1', 'x')`)
 	st.W.Exec(`INSERT OR IGNORE INTO builds(id, service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
 		VALUES (1, 1, 1, 'failed', 'user', 'main', 'user', '1', 'x')`)
+	st.W.Exec(`INSERT OR IGNORE INTO task_runs(id, service_id, kind, deploy_id, state, started_at, finished_at) VALUES (1, 1, 'before_deploy', 1, 'failed', 1, 1)`)
 	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
@@ -381,6 +382,27 @@ func validInput(name string) string {
 		return `{"service":"p/x","no_new_privileges":false}`
 	case "services.set_command":
 		return `{"service":"p/x","command":["app"]}`
+	// Scheduled jobs, deploy commands and site rules (plan 0037).
+	case "services.set_deploy_commands":
+		return `{"service":"p/x","before":{"command":["app"]}}`
+	case "services.command_output":
+		return `{"service":"p/x","run":1}`
+	case "services.site", "cron.list", "cron.runs":
+		return `{"service":"p/x"}`
+	case "services.set_maintenance":
+		return `{"service":"p/x","on":true}`
+	case "services.set_login":
+		return `{"service":"p/x","username":"ana","password":"12345678"}`
+	case "services.remove_login":
+		return `{"service":"p/x","username":"ana"}`
+	case "services.set_redirects":
+		return `{"service":"p/x","redirects":[]}`
+	case "domains.set_redirect":
+		return `{"name":"www.example.com","to":"app.example.com"}`
+	case "cron.create", "cron.update":
+		return `{"service":"p/x","name":"n","schedule":"@daily","command":["app"]}`
+	case "cron.remove", "cron.run", "cron.stop":
+		return `{"service":"p/x","name":"n"}`
 	case "backups.target_set":
 		return `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"bkt","access_key":"AKID","secret_key":"12345678"}`
 	case "backups.schedule_set":
