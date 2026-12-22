@@ -1,11 +1,12 @@
 // Package notify sends ServerDock's notifications (plan 0011 step 2, M8): a signed
-// webhook, a Telegram bot message and an e-mail over SMTP with TLS required. Every
+// webhook, a Telegram bot message, an e-mail over SMTP with TLS required, and Discord,
+// Slack, ntfy, Gotify and Pushover messages (plan 0038 C). Every
 // connection is dialled through netpolicy (rule 10): only public addresses, never this
 // host or a network it reaches directly, checked again by the dialer at connect time.
 //
 // Nothing here runs in the background: a send is one short connection (10 s at most,
 // no keep-alive), made by the caller's goroutine. The secret parts of a channel (the
-// webhook URL and signing key, the bot token, the SMTP password) never appear in an
+// webhook URL and signing key, the tokens, the SMTP password) never appear in an
 // error, a log line or a returned value: every failure is mapped to a fixed text.
 package notify
 
@@ -45,6 +46,11 @@ const (
 	KindWebhook  = "webhook"
 	KindTelegram = "telegram"
 	KindEmail    = "email"
+	KindDiscord  = "discord"
+	KindSlack    = "slack"
+	KindNtfy     = "ntfy"
+	KindGotify   = "gotify"
+	KindPushover = "pushover"
 )
 
 // Limits.
@@ -99,6 +105,9 @@ type Public struct {
 	Username string   `json:"username,omitempty"`
 	From     string   `json:"from,omitempty"`
 	To       []string `json:"to,omitempty"`
+	// ntfy and Gotify: the server's address; ntfy: the topic.
+	Server string `json:"server,omitempty"`
+	Topic  string `json:"topic,omitempty"`
 }
 
 // Secret is the sealed part of a channel.
@@ -107,12 +116,14 @@ type Secret struct {
 	SigningKey string `json:"signing_key,omitempty"`
 	BotToken   string `json:"bot_token,omitempty"`
 	Password   string `json:"password,omitempty"`
+	Token      string `json:"token,omitempty"`    // ntfy, Gotify, Pushover
+	UserKey    string `json:"user_key,omitempty"` // Pushover
 }
 
 // Values lists the secret values (for a redactor).
 func (s Secret) Values() []string {
 	var out []string
-	for _, v := range []string{s.URL, s.SigningKey, s.BotToken, s.Password} {
+	for _, v := range []string{s.URL, s.SigningKey, s.BotToken, s.Password, s.Token, s.UserKey} {
 		if v != "" {
 			out = append(out, v)
 		}
@@ -167,8 +178,10 @@ func ParseWebhookURL(raw string) (string, error) {
 	if u.Fragment != "" {
 		return "", errors.New("the webhook URL must not have a #fragment")
 	}
+	// Checked before lowercasing: a few non-ASCII letters lowercase to ASCII ones, and the
+	// request would go to another host than the one that was checked.
 	host := strings.ToLower(u.Hostname())
-	if !ValidHost(host) {
+	if !ValidHost(u.Hostname()) {
 		return "", errors.New("the webhook URL's host is not valid")
 	}
 	if p := u.Port(); p != "" {
@@ -242,8 +255,10 @@ func Validate(kind string, pub Public, sec Secret, secretSet bool) error {
 				return errors.New("every recipient must be one plain e-mail address")
 			}
 		}
+	case KindDiscord, KindSlack, KindNtfy, KindGotify, KindPushover:
+		return validateProvider(kind, pub, sec, secretSet)
 	default:
-		return errors.New("kind must be webhook, telegram or email")
+		return errors.New("kind must be webhook, telegram, email, discord, slack, ntfy, gotify or pushover")
 	}
 	return nil
 }
@@ -261,6 +276,7 @@ type Sender struct {
 	dial         func(ctx context.Context, network, addr string) (net.Conn, error)
 	roots        *x509.CertPool
 	telegramBase string
+	pushoverBase string
 }
 
 // SendError is a failed delivery. Msg is a fixed text, safe to store and show.
@@ -305,6 +321,8 @@ func (s *Sender) Send(ctx context.Context, kind string, pub Public, sec Secret, 
 		err = s.telegram(ctx, pub, sec, m)
 	case KindEmail:
 		err = s.email(ctx, pub, sec, m)
+	case KindDiscord, KindSlack, KindNtfy, KindGotify, KindPushover:
+		err = s.provider(ctx, kind, pub, sec, m)
 	default:
 		return sendErr("unknown channel kind")
 	}

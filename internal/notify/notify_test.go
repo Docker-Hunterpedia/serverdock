@@ -325,7 +325,7 @@ func newRig(t *testing.T, s *Sender) *rig {
 	reg := actions.New(al, log)
 	ns := &Store{DB: st, Box: box, Sender: s, Log: log, Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
 		switch host {
-		case "hooks.example.com", "smtp.example.com":
+		case "hooks.example.com", "smtp.example.com", "discord.com", "hooks.slack.com", "push.example.com", "push2.example.com":
 			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 		case "lan.example.com":
 			return []netip.Addr{netip.MustParseAddr("10.0.0.7")}, nil

@@ -27,7 +27,7 @@ type DigestResult string
 const (
 	// DigestSent: at least one channel accepted it.
 	DigestSent DigestResult = "sent"
-	// DigestNoChannels: no channel is enabled, so nothing was sent.
+	// DigestNoChannels: no enabled channel is for every alert, so nothing was sent.
 	DigestNoChannels DigestResult = "no_channels"
 	// DigestCapped: the hourly cap (without the loud reserve) is used up.
 	DigestCapped DigestResult = "capped"
@@ -69,7 +69,8 @@ func (e *Engine) submit(ctx context.Context, fn func(context.Context)) bool {
 	}
 }
 
-// SendDigest sends one quiet digest message to every enabled channel and waits for the
+// SendDigest sends one quiet digest message to every enabled channel that is for every
+// alert (the digest is about the whole server) and waits for the
 // result. It queues one work item on the alert worker, which takes a non-reserved slot
 // of the hourly cap with takeSlot. ctx bounds the wait (the housekeeping task's
 // context); a send that is still running when ctx ends is a possible duplicate, never a
@@ -92,9 +93,15 @@ func (e *Engine) sendDigest(ctx context.Context, m notify.Message) (DigestResult
 	if m.At.IsZero() {
 		m.At = now
 	}
-	chans, err := e.Sender.Enabled(ctx)
+	enabled, err := e.Sender.Enabled(ctx)
 	if err != nil {
 		return DigestFailed, errors.New("the notification channels could not be read")
+	}
+	var chans []notify.Channel
+	for _, c := range enabled {
+		if len(c.Projects) == 0 {
+			chans = append(chans, c)
+		}
 	}
 	if len(chans) == 0 {
 		return DigestNoChannels, nil
@@ -161,7 +168,7 @@ func (e *Engine) RunDigest(ctx context.Context) (string, error) {
 		if err := e.markDigested(ctx, handled, now, resolved); err != nil {
 			return "", errors.New("the digest was not recorded")
 		}
-		return "No notification channel: shown in the panel only.", nil
+		return "No notification channel for every alert: shown in the panel only.", nil
 	case DigestCapped:
 		return "Held: the hourly notification cap was reached. The alerts go into the next digest.", nil
 	default:
