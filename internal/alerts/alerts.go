@@ -107,8 +107,11 @@ type Alert struct {
 	Kind       string
 	Service    int64  // 0: not about one service
 	ServiceRef string // "<project>/<service>"
-	Title      string
-	Detail     string
+	// Also lists further services the alert is about (a certificate that several services
+	// use), so it reaches the channels of their projects too.
+	Also   []int64
+	Title  string
+	Detail string
 	// Quiet marks an alert known not to need action at once: it is sent silently.
 	// Handled marks one that healed itself: it is not sent on its own and goes into the
 	// daily digest. Both zero is loud, so a code path that forgets to say never
@@ -421,6 +424,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.log().Warn("alerts: the channels could not be read", "err", err.Error())
 		return
 	}
+	chans = e.route(ctx, a, chans)
 	if len(chans) == 0 {
 		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
 		return
@@ -450,6 +454,45 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	e.outcome(ctx, a.Key, SendSent, sentTo, failures, now.Unix())
+}
+
+// route keeps the channels an alert goes to: those for every alert, and those for the
+// project of a service it is about. An alert about no project goes to every channel,
+// and so does one whose project cannot be read (a database error): too many messages
+// rather than none. An alert about a service that was just deleted goes to the channels
+// for every alert, never to other projects' channels unless there is no other.
+func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []notify.Channel {
+	var projects []int64
+	for _, service := range append([]int64{a.Service}, a.Also...) {
+		if service < 1 {
+			continue
+		}
+		var p int64
+		err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p)
+		if errors.Is(err, sql.ErrNoRows) {
+			var all []notify.Channel
+			for _, c := range chans {
+				if len(c.Projects) == 0 {
+					all = append(all, c)
+				}
+			}
+			if len(all) == 0 {
+				return chans
+			}
+			return all
+		}
+		if err != nil {
+			return chans
+		}
+		projects = append(projects, p)
+	}
+	var out []notify.Channel
+	for _, c := range chans {
+		if c.Gets(projects) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Send states (alerts.send_state): what became of the alert's last delivery.
@@ -831,6 +874,7 @@ func (e *Engine) Certs(cs []Cert) {
 			name     string
 			notAfter time.Time
 			service  int64
+			also     []int64
 			domains  []string
 		}
 		stored := map[int64]*group{}
@@ -847,6 +891,7 @@ func (e *Engine) Certs(cs []Cert) {
 				order = append(order, c.StoredID)
 			}
 			g.domains = append(g.domains, c.Domain)
+			g.also = append(g.also, c.Service)
 		}
 		for _, c := range cp {
 			if c.StoredID != 0 {
@@ -909,7 +954,7 @@ func (e *Engine) Certs(cs []Cert) {
 				d = "The certificate " + g.name + " expires on " + g.notAfter.UTC().Format("2006-01-02") + ". It is used by " + strings.Join(list, ", ") + more + "."
 			}
 			d += " It is a stored certificate: replace it in Settings > Certificates."
-			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: g.service, Title: title, Detail: d})
+			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: g.service, Also: g.also, Title: title, Detail: d})
 		}
 		// The resolve rule: an open stored-certificate alert whose certificate is unused or gone.
 		e.loadOpen(ctx)
@@ -944,7 +989,7 @@ type AlertOut struct {
 	LastAt      string   `json:"last_at"`
 	Count       int      `json:"count" doc:"how many times it happened"`
 	LastSentAt  string   `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
-	SendState   string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
+	SendState   string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel for it), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
 	SentTo      []string `json:"sent_to,omitempty" doc:"the channels that accepted the last send"`
 	SendError   string   `json:"send_error,omitempty" doc:"why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply)"`
 	Suppressed  int      `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -31,6 +32,9 @@ import (
 
 // MaxChannels bounds the channels (every alert is sent to each enabled one).
 const MaxChannels = 10
+
+// maxProjects bounds the projects one channel names.
+const maxProjects = 100
 
 var nameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$`) })
 
@@ -74,24 +78,85 @@ type Channel struct {
 	Enabled bool
 	Public  Public
 	Secret  Secret
+	// Projects are the ids of the projects whose alerts the channel gets; empty: every
+	// alert. A project that was deleted is not in it.
+	Projects []int64
 	// Sealed is false when no secret is stored (it cannot send).
 	Sealed bool
+}
+
+// Gets reports whether the channel receives an alert about the given projects. An alert
+// about no project (the server, a disk, sign-ins) goes to every channel.
+func (c Channel) Gets(projects []int64) bool {
+	return len(c.Projects) == 0 || len(projects) == 0 ||
+		slices.ContainsFunc(projects, func(p int64) bool { return slices.Contains(c.Projects, p) })
+}
+
+// liveProjects reads a stored projects_json and keeps the projects that still exist. A
+// channel whose projects are all deleted (or whose list cannot be read) gets every
+// alert rather than none. names is in the same order as ids.
+func liveProjects(ctx context.Context, q queryer, stored sql.NullString) (ids []int64, names []string, err error) {
+	var all []int64
+	if !stored.Valid || json.Unmarshal([]byte(stored.String), &all) != nil {
+		return nil, nil, nil
+	}
+	for _, id := range all {
+		var name string
+		err := q.QueryRowContext(ctx, `SELECT name FROM projects WHERE id = ?`, id).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		ids, names = append(ids, id), append(names, name)
+	}
+	return ids, names, nil
+}
+
+// projectIDs turns project names into their ids, sorted and without duplicates.
+func projectIDs(ctx context.Context, q queryer, names []string) ([]int64, []string, error) {
+	var ids []int64
+	byID := map[int64]string{}
+	for _, n := range names {
+		var id int64
+		var name string
+		err := q.QueryRowContext(ctx, `SELECT id, name FROM projects WHERE name = ?`, n).Scan(&id, &name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, actions.NotFound("no project %s: nothing was saved", n)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, ok := byID[id]; !ok {
+			ids = append(ids, id)
+			byID[id] = name
+		}
+	}
+	slices.Sort(ids)
+	var out []string
+	for _, id := range ids {
+		out = append(out, byID[id])
+	}
+	return ids, out, nil
 }
 
 // Enabled returns the enabled channels with their secrets opened. A channel whose
 // secret cannot be opened is returned with Sealed false (the caller records why).
 func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT id, name, kind, config_json, secret FROM notify_channels WHERE enabled = 1 ORDER BY id`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT id, name, kind, config_json, secret, projects_json FROM notify_channels WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Channel
+	var scopes []sql.NullString
 	for rows.Next() {
 		var c Channel
 		var cfg string
 		var ct []byte
-		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &cfg, &ct); err != nil {
+		var scope sql.NullString
+		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &cfg, &ct, &scope); err != nil {
 			return nil, err
 		}
 		c.Enabled = true
@@ -104,8 +169,18 @@ func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
 			}
 		}
 		out = append(out, c)
+		scopes = append(scopes, scope)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	_ = rows.Close() // before the next queries: one read connection at a time
+	for i := range out {
+		if out[i].Projects, _, err = liveProjects(ctx, s.DB.R, scopes[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Record stores the outcome of a send on a channel: the time it was tried, the time on
@@ -143,15 +218,16 @@ func (s *Store) SendTo(ctx context.Context, c Channel, m Message) error {
 
 // ChannelOut is one channel as notify.list shows it. Never a secret.
 type ChannelOut struct {
-	Name          string `json:"name"`
-	Kind          string `json:"kind" doc:"webhook, telegram or email"`
-	Enabled       bool   `json:"enabled"`
-	Public        Public `json:"settings" doc:"the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients"`
-	HasSecret     bool   `json:"has_secret" doc:"whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned"`
-	LastAttemptAt string `json:"last_attempt_at,omitempty" doc:"when a send (an alert or a test) was last tried, whatever the outcome"`
-	LastSentAt    string `json:"last_sent_at,omitempty" doc:"when a send last succeeded"`
-	LastError     string `json:"last_error,omitempty" doc:"why the last send failed (a fixed text); absent when the last send succeeded"`
-	UpdatedAt     string `json:"updated_at"`
+	Name          string   `json:"name"`
+	Kind          string   `json:"kind" doc:"webhook, telegram, email, discord, slack, ntfy, gotify or pushover"`
+	Enabled       bool     `json:"enabled"`
+	Public        Public   `json:"settings" doc:"the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server"`
+	HasSecret     bool     `json:"has_secret" doc:"whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned"`
+	Projects      []string `json:"projects,omitempty" doc:"the channel gets the alerts of these projects (and those about no project); absent: every alert"`
+	LastAttemptAt string   `json:"last_attempt_at,omitempty" doc:"when a send (an alert or a test) was last tried, whatever the outcome"`
+	LastSentAt    string   `json:"last_sent_at,omitempty" doc:"when a send last succeeded"`
+	LastError     string   `json:"last_error,omitempty" doc:"why the last send failed (a fixed text); absent when the last send succeeded"`
+	UpdatedAt     string   `json:"updated_at"`
 }
 
 // ListOut is the output of notify.list.
@@ -162,10 +238,12 @@ type ListOut struct {
 // SetIn is the input of notify.set.
 type SetIn struct {
 	Name     string `json:"name" doc:"a short name: lowercase letters, digits and -, 1 to 32 characters"`
-	Kind     string `json:"kind" doc:"webhook, telegram or email"`
+	Kind     string `json:"kind" doc:"webhook, telegram, email, discord, slack, ntfy, gotify or pushover"`
 	Disabled bool   `json:"disabled,omitempty" doc:"keep the channel but send nothing to it"`
-	// Webhook.
-	URL        string `json:"url,omitempty" sd:"secret" doc:"webhook: the https:// URL to POST to; it is sealed (many services put a token in it) and never returned"`
+	// Projects narrows the channel. It is the whole list: left out, the channel gets every alert.
+	Projects []string `json:"projects,omitempty" doc:"names of the projects whose alerts go to this channel; empty or left out: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert"`
+	// Webhook, Discord, Slack.
+	URL        string `json:"url,omitempty" sd:"secret" doc:"webhook: the https:// URL to POST to; discord and slack: the webhook URL (on discord.com or hooks.slack.com); it is sealed (it holds a token) and never returned"`
 	SigningKey string `json:"signing_key,omitempty" sd:"secret" doc:"webhook: 16 to 256 characters; each request carries X-ServerDock-Signature: sha256=<hex HMAC-SHA256 of \"<X-ServerDock-Timestamp>.<body>\">"`
 	// Telegram.
 	BotToken string `json:"bot_token,omitempty" sd:"secret" doc:"telegram: the bot token from BotFather; sealed, never returned"`
@@ -177,8 +255,13 @@ type SetIn struct {
 	Password string   `json:"password,omitempty" sd:"secret" doc:"email: the SMTP password; sealed, never returned"`
 	From     string   `json:"from,omitempty" doc:"email: the sender address"`
 	To       []string `json:"to,omitempty" doc:"email: 1 to 5 recipient addresses"`
+	// ntfy, Gotify, Pushover.
+	Server  string `json:"server,omitempty" doc:"ntfy and gotify: the https:// address of the server, at a public address"`
+	Topic   string `json:"topic,omitempty" sd:"secret" doc:"ntfy: the topic; sealed, never returned (without an access token, whoever knows it can read and send)"`
+	Token   string `json:"token,omitempty" sd:"secret" doc:"ntfy: the access token (optional); gotify and pushover: the application token; sealed, never returned"`
+	UserKey string `json:"user_key,omitempty" sd:"secret" doc:"pushover: the user or group key; sealed, never returned"`
 	// KeepSecret keeps the stored secret part (to change only the public settings).
-	KeepSecret bool `json:"keep_secret,omitempty" doc:"keep the stored URL and signing key, bot token or password unchanged"`
+	KeepSecret bool `json:"keep_secret,omitempty" doc:"keep the stored URL and signing key, tokens, ntfy topic or password unchanged (not across a change of the ntfy or Gotify server)"`
 }
 
 func (in SetIn) public() Public {
@@ -187,16 +270,35 @@ func (in SetIn) public() Public {
 		return Public{ChatID: in.ChatID}
 	case KindEmail:
 		return Public{SMTPHost: in.SMTPHost, SMTPPort: in.SMTPPort, Username: in.Username, From: in.From, To: in.To}
+	case KindNtfy:
+		return Public{Server: strings.TrimRight(in.Server, "/")}
+	case KindGotify:
+		return Public{Server: strings.TrimRight(in.Server, "/")}
 	}
 	return Public{}
 }
 
 func (in SetIn) secret() Secret {
-	return Secret{URL: in.URL, SigningKey: in.SigningKey, BotToken: in.BotToken, Password: in.Password}
+	return Secret{URL: in.URL, SigningKey: in.SigningKey, BotToken: in.BotToken, Password: in.Password, Token: in.Token, UserKey: in.UserKey, Topic: in.Topic}
 }
 
 func (in SetIn) hasSecret() bool {
-	return in.URL != "" || in.SigningKey != "" || in.BotToken != "" || in.Password != ""
+	return in.URL != "" || in.SigningKey != "" || in.BotToken != "" || in.Password != "" || in.Token != "" || in.UserKey != "" || in.Topic != ""
+}
+
+// kindTakes names the fields a kind takes, and says so when another one is given.
+var kindTakes = map[string]struct {
+	fields string // space separated, with a space at both ends
+	says   string
+}{
+	KindWebhook:  {" url signing_key ", "a webhook takes url and signing_key only"},
+	KindTelegram: {" bot_token chat_id ", "a Telegram channel takes bot_token and chat_id only"},
+	KindEmail:    {" smtp_host smtp_port username password from to ", "an e-mail channel takes the SMTP settings only"},
+	KindDiscord:  {" url ", "a Discord channel takes url only"},
+	KindSlack:    {" url ", "a Slack channel takes url only"},
+	KindNtfy:     {" server topic token ", "an ntfy channel takes server, topic and token only"},
+	KindGotify:   {" server token ", "a Gotify channel takes server and token only"},
+	KindPushover: {" token user_key ", "a Pushover channel takes token and user_key only"},
 }
 
 // Validate implements actions.Validator. It never echoes a secret.
@@ -207,19 +309,25 @@ func (in SetIn) Validate() error {
 	if in.KeepSecret && in.hasSecret() {
 		return errors.New("keep_secret and a new secret together: choose one")
 	}
+	if len(in.Projects) > maxProjects {
+		return fmt.Errorf("choose at most %d projects", maxProjects)
+	}
+	for _, p := range in.Projects {
+		if !printable(p, 64) {
+			return errors.New("every entry of projects must be a project's name")
+		}
+	}
 	// Fields of another kind are refused, so nothing is silently dropped.
-	switch in.Kind {
-	case KindWebhook:
-		if in.BotToken != "" || in.ChatID != "" || in.SMTPHost != "" || in.SMTPPort != 0 || in.Username != "" || in.Password != "" || in.From != "" || len(in.To) > 0 {
-			return errors.New("a webhook takes url and signing_key only")
-		}
-	case KindTelegram:
-		if in.URL != "" || in.SigningKey != "" || in.SMTPHost != "" || in.SMTPPort != 0 || in.Username != "" || in.Password != "" || in.From != "" || len(in.To) > 0 {
-			return errors.New("a Telegram channel takes bot_token and chat_id only")
-		}
-	case KindEmail:
-		if in.URL != "" || in.SigningKey != "" || in.BotToken != "" || in.ChatID != "" {
-			return errors.New("an e-mail channel takes the SMTP settings only")
+	if k, ok := kindTakes[in.Kind]; ok {
+		for field, given := range map[string]bool{
+			"url": in.URL != "", "signing_key": in.SigningKey != "", "bot_token": in.BotToken != "", "chat_id": in.ChatID != "",
+			"smtp_host": in.SMTPHost != "", "smtp_port": in.SMTPPort != 0, "username": in.Username != "", "password": in.Password != "",
+			"from": in.From != "", "to": len(in.To) > 0, "server": in.Server != "", "topic": in.Topic != "",
+			"token": in.Token != "", "user_key": in.UserKey != "",
+		} {
+			if given && !strings.Contains(k.fields, " "+field+" ") {
+				return errors.New(k.says)
+			}
 		}
 	}
 	secretSet := !in.KeepSecret
@@ -261,12 +369,12 @@ func Register(r *actions.Registry, s *Store) {
 		panic("notify: Register needs a store with a database and a sender")
 	}
 	actions.Register(r, actions.Def[actions.None, ListOut]{
-		Name: "notify.list", Summary: "The notification channels (webhook, Telegram, e-mail) with their public settings and the outcome of their last send. Secrets are never returned.",
+		Name: "notify.list", Summary: "The notification channels (webhook, Telegram, e-mail, Discord, Slack, ntfy, Gotify, Pushover) with their public settings and the outcome of their last send. Secrets are never returned.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) { return s.list(ctx) },
 	})
 	actions.Register(r, actions.Def[SetIn, SetOut]{
-		Name: "notify.set", Summary: "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
+		Name: "notify.set", Summary: "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target:  func(in SetIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in SetIn) (SetOut, error) { return s.set(ctx, in) },
@@ -293,26 +401,38 @@ func fmtUnix(v sql.NullInt64) string {
 }
 
 func (s *Store) list(ctx context.Context) (ListOut, error) {
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at FROM notify_channels ORDER BY name`)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT name, kind, enabled, config_json, secret IS NOT NULL, last_attempt_at, last_sent_at, last_error, updated_at, projects_json FROM notify_channels ORDER BY name`)
 	if err != nil {
 		return ListOut{}, err
 	}
 	defer rows.Close()
 	out := ListOut{Channels: []ChannelOut{}}
+	var scopes []sql.NullString
 	for rows.Next() {
+		var scope sql.NullString
 		var c ChannelOut
 		var cfg string
 		var enabled, has int
 		var tried, sent, upd sql.NullInt64
 		var lastErr sql.NullString
-		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd); err != nil {
+		if err := rows.Scan(&c.Name, &c.Kind, &enabled, &cfg, &has, &tried, &sent, &lastErr, &upd, &scope); err != nil {
 			return ListOut{}, err
 		}
 		_ = json.Unmarshal([]byte(cfg), &c.Public)
 		c.Enabled, c.HasSecret, c.LastAttemptAt, c.LastSentAt, c.LastError, c.UpdatedAt = enabled == 1, has == 1, fmtUnix(tried), fmtUnix(sent), lastErr.String, fmtUnix(upd)
 		out.Channels = append(out.Channels, c)
+		scopes = append(scopes, scope)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return ListOut{}, err
+	}
+	_ = rows.Close()
+	for i := range out.Channels {
+		if _, out.Channels[i].Projects, err = liveProjects(ctx, s.DB.R, scopes[i]); err != nil {
+			return ListOut{}, err
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -351,19 +471,19 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		return SetOut{}, actions.Unavailable("notification secrets cannot be stored right now (the master key)")
 	}
 	pub := in.public()
-	switch in.Kind {
-	case KindWebhook:
-		if !in.KeepSecret {
-			host, _ := ParseWebhookURL(in.URL)
-			pub.Host = host
-		}
-	case KindEmail:
-		if err := s.checkHost(ctx, in.SMTPHost); err != nil {
-			return SetOut{}, err
-		}
+	// The host the channel connects to, when this request names it (Pushover's is fixed).
+	var host string
+	switch {
+	case urlKind(in.Kind) && !in.KeepSecret:
+		host, _ = ParseWebhookURL(in.URL)
+		pub.Host = host
+	case serverKind(in.Kind):
+		_, host, _ = parseServerURL(in.Kind, pub.Server)
+	case in.Kind == KindEmail:
+		host = in.SMTPHost
 	}
-	if in.Kind == KindWebhook && !in.KeepSecret {
-		if err := s.checkHost(ctx, pub.Host); err != nil {
+	if host != "" {
+		if err := s.checkHost(ctx, host); err != nil {
 			return SetOut{}, err
 		}
 	}
@@ -379,7 +499,20 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 	if before.exists && before.kind != in.Kind {
 		return SetOut{}, actions.Conflict("channel %s is a %s channel: delete it to make it a %s one", in.Name, before.kind, in.Kind)
 	}
-	next := storedChannel{exists: true, kind: in.Kind, enabled: !in.Disabled, public: pub}
+	// A saved secret never follows the channel to another server. The stored one is not
+	// looked at: it may be one that cannot be opened now and can be again later.
+	if in.KeepSecret && serverKind(in.Kind) && before.exists && before.public.Server != pub.Server {
+		return SetOut{}, errServerChanged()
+	}
+	projects, _, err := projectIDs(ctx, s.DB.R, in.Projects)
+	if err != nil {
+		var ue *actions.UserError
+		if errors.As(err, &ue) {
+			return SetOut{}, err
+		}
+		return SetOut{}, s.dbFail("set", err)
+	}
+	next := storedChannel{exists: true, kind: in.Kind, enabled: !in.Disabled, public: pub, projects: projects}
 	sec := in.secret()
 	if in.KeepSecret {
 		sec = before.secret // kept: the same secret
@@ -388,7 +521,7 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		}
 	}
 	if next.target == "" {
-		if in.Kind == KindWebhook && in.KeepSecret {
+		if urlKind(in.Kind) && in.KeepSecret {
 			next.public.Host = before.public.Host
 		}
 		next.target = targetHash(in.Kind, pub, sec)
@@ -407,6 +540,11 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		if cur.exists != before.exists || cur.updatedAt != before.updatedAt {
 			return errChangedMeanwhile()
 		}
+		ids, names, err := projectIDs(ctx, tx, in.Projects)
+		if err != nil {
+			return err
+		}
+		next.projects = ids
 		if v := shield.Classify(delivery(in.Name, cur), delivery(in.Name, next)); v.Weakens && !announced {
 			return errChangedMeanwhile() // a weakening nobody was told about is never applied
 		}
@@ -436,7 +574,14 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 				return actions.InvalidInput("keep_secret: no secret is stored for channel %s", in.Name)
 			}
 			secret = curSecret
-			if in.Kind == KindWebhook {
+			if serverKind(in.Kind) {
+				var old Public
+				_ = json.Unmarshal([]byte(cfg), &old)
+				if old.Server != pub.Server {
+					return errServerChanged()
+				}
+			}
+			if urlKind(in.Kind) {
 				var old Public
 				_ = json.Unmarshal([]byte(cfg), &old)
 				pub.Host = old.Host
@@ -454,20 +599,28 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 		if err != nil {
 			return err
 		}
+		var scope any // NULL: every alert
+		if len(ids) > 0 {
+			b, err := json.Marshal(ids)
+			if err != nil {
+				return err
+			}
+			scope = string(b)
+		}
 		enabled := 1
 		if in.Disabled {
 			enabled = 0
 		}
 		if exists {
-			_, err = tx.ExecContext(ctx, `UPDATE notify_channels SET enabled = ?, config_json = ?, secret = ?, updated_at = ?, last_error = NULL WHERE id = ?`, enabled, string(pj), secret, now, id)
+			_, err = tx.ExecContext(ctx, `UPDATE notify_channels SET enabled = ?, config_json = ?, secret = ?, projects_json = ?, updated_at = ?, last_error = NULL WHERE id = ?`, enabled, string(pj), secret, scope, now, id)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO notify_channels(name, kind, enabled, config_json, secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				in.Name, in.Kind, enabled, string(pj), secret, now, now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO notify_channels(name, kind, enabled, config_json, secret, projects_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				in.Name, in.Kind, enabled, string(pj), secret, scope, now, now)
 		}
 		if err != nil {
 			return err
 		}
-		out = ChannelOut{Name: in.Name, Kind: in.Kind, Enabled: enabled == 1, Public: pub, HasSecret: true, UpdatedAt: time.Unix(now, 0).UTC().Format(time.RFC3339)}
+		out = ChannelOut{Name: in.Name, Kind: in.Kind, Enabled: enabled == 1, Public: pub, HasSecret: true, Projects: names, UpdatedAt: time.Unix(now, 0).UTC().Format(time.RFC3339)}
 		return nil
 	})
 	if err != nil {
@@ -574,6 +727,18 @@ func targetHash(kind string, pub Public, sec Secret) string {
 	case KindWebhook:
 		w(sec.URL)
 		w(sec.SigningKey)
+	case KindDiscord, KindSlack:
+		w(sec.URL)
+	case KindNtfy:
+		w(pub.Server)
+		w(sec.Topic)
+		w(sec.Token)
+	case KindGotify:
+		w(pub.Server)
+		w(sec.Token)
+	case KindPushover:
+		w(sec.Token)
+		w(sec.UserKey)
 	case KindTelegram:
 		w(pub.ChatID)
 		w(sec.BotToken)
@@ -607,7 +772,8 @@ type storedChannel struct {
 	enabled   bool
 	public    Public
 	target    string
-	secret    Secret // opened; empty when none is stored or it cannot be opened
+	secret    Secret  // opened; empty when none is stored or it cannot be opened
+	projects  []int64 // the live ones; empty: every alert
 	updatedAt int64
 }
 
@@ -621,7 +787,8 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 	var enabled int
 	var cfg string
 	var ct []byte
-	err := q.QueryRowContext(ctx, `SELECT kind, enabled, config_json, secret, updated_at FROM notify_channels WHERE name = ?`, name).Scan(&c.kind, &enabled, &cfg, &ct, &c.updatedAt)
+	var scope sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT kind, enabled, config_json, secret, updated_at, projects_json FROM notify_channels WHERE name = ?`, name).Scan(&c.kind, &enabled, &cfg, &ct, &c.updatedAt, &scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedChannel{}, nil
 	}
@@ -629,6 +796,9 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 		return storedChannel{}, err
 	}
 	c.exists, c.enabled = true, enabled == 1
+	if c.projects, _, err = liveProjects(ctx, q, scope); err != nil {
+		return storedChannel{}, err
+	}
 	_ = json.Unmarshal([]byte(cfg), &c.public)
 	var sec Secret
 	readable := true
@@ -654,7 +824,7 @@ func (s *Store) readChannel(ctx context.Context, q queryer, name string) (stored
 func delivery(name string, c storedChannel) shield.Settings {
 	st := shield.DeliveryState{DigestOn: true}
 	if c.exists {
-		st.Channels = []shield.DeliveryChannel{{Name: name, Kind: c.kind, Enabled: c.enabled, Target: c.target}}
+		st.Channels = []shield.DeliveryChannel{{Name: name, Kind: c.kind, Enabled: c.enabled, Target: c.target, Projects: c.projects}}
 	}
 	return shield.Settings{Delivery: st}
 }
@@ -669,6 +839,8 @@ func announceText(name string, v shield.Verdict) (title, detail string) {
 		what = "disabled"
 	case slices.Contains(v.Reasons, shield.ReasonChannelRetargeted):
 		what = "pointed at another destination"
+	case slices.Contains(v.Reasons, shield.ReasonChannelNarrowed):
+		what = "limited to fewer projects"
 	}
 	return "Alert channel '" + name + "' is being " + what,
 		"A signed-in admin is changing where ServerDock alerts go: the channel '" + name + "' is being " + what +
@@ -688,6 +860,10 @@ func (s *Store) announceBefore(ctx context.Context, name string, v shield.Verdic
 		}
 	}
 	return true
+}
+
+func errServerChanged() error {
+	return actions.InvalidInput("the server changed: type the channel's secrets again, the saved ones are only sent to the old server")
 }
 
 // errChangedMeanwhile is the refusal when the stored channel moved between the check

@@ -463,3 +463,28 @@ func TestAllowlistChangesAlwaysStepUp(t *testing.T) {
 		t.Fatal("the refused write changed the state")
 	}
 }
+
+// Plan 0038 C: a channel that no longer receives all it received weakens delivery.
+func TestClassifyChannelProjects(t *testing.T) {
+	ch := func(enabled bool, p ...int64) Settings {
+		return Settings{Delivery: DeliveryState{DigestOn: true, Channels: []DeliveryChannel{{Name: "a", Kind: "slack", Enabled: enabled, Target: "t", Projects: p}}}}
+	}
+	for _, c := range []struct {
+		name              string
+		was, next         Settings
+		weakens, tightens bool
+	}{
+		{"everything to one", ch(true), ch(true, 1), true, false},
+		{"one fewer", ch(true, 1, 2), ch(true, 1), true, false},
+		{"swapped", ch(true, 1), ch(true, 2), true, true},
+		{"one more", ch(true, 1), ch(true, 1, 2), false, true},
+		{"to everything", ch(true, 1), ch(true), false, true},
+		{"same", ch(true, 1, 2), ch(true, 2, 1), false, false},
+		{"was off", ch(false), ch(false, 1), false, false},
+	} {
+		v := Classify(c.was, c.next)
+		if v.Weakens != c.weakens || v.Tightens != c.tightens || (c.weakens && !slices.Contains(v.Reasons, ReasonChannelNarrowed)) {
+			t.Errorf("%s: %+v", c.name, v)
+		}
+	}
+}

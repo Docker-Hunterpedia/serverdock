@@ -26,6 +26,7 @@ const (
 	ReasonChannelRemoved      = "delivery.channel_removed"
 	ReasonChannelDisabled     = "delivery.channel_disabled"
 	ReasonChannelRetargeted   = "delivery.channel_retargeted"
+	ReasonChannelNarrowed     = "delivery.channel_narrowed"
 	ReasonDigestOff           = "delivery.digest_off"
 	ReasonUnknown             = "unknown"
 	maxVerdictReasonsRendered = 8
@@ -65,6 +66,17 @@ type DeliveryChannel struct {
 	Kind    string
 	Enabled bool
 	Target  string
+	// Projects are the ids of the projects whose alerts it gets; empty: every alert.
+	Projects []int64
+}
+
+// narrowed reports whether a channel that received the alerts of was no longer receives
+// all of them with next.
+func narrowed(was, next []int64) bool {
+	if len(next) == 0 {
+		return false
+	}
+	return len(was) == 0 || slices.ContainsFunc(was, func(p int64) bool { return !slices.Contains(next, p) })
 }
 
 // DeliveryState is how alerts reach the admin: the channels and the daily digest switch.
@@ -289,6 +301,14 @@ func ruleDelivery(stored, proposed Settings) result {
 			res.reasons = append(res.reasons, ReasonChannelDisabled)
 		case n.Kind != c.Kind || n.Target != c.Target:
 			res.reasons = append(res.reasons, ReasonChannelRetargeted)
+		}
+		if ok && n.Enabled {
+			if narrowed(c.Projects, n.Projects) {
+				res.reasons = append(res.reasons, ReasonChannelNarrowed)
+			}
+			if narrowed(n.Projects, c.Projects) {
+				res.tightens = true // it gets more than before
+			}
 		}
 	}
 	was := make(map[string]bool, len(s.Channels))
