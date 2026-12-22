@@ -43,7 +43,10 @@
 // Raised to 355.5 KB for plan 0037 (jobs, deploy commands, .env import, redirects, logins, maintenance page): 345.5 -> 354.9 KB
 // measured. ADR 0035 has the reason. The maintainer approved it in writing (2026-12-22). Sharing the Svelte and SvelteKit modules
 // in one chunk (vite.config.ts) then took the total to 350.8 KB on an arm64 Mac and 351.8 KB on the CI's x64 machines.
-export const BUDGET = 355_500;
+//
+// Raised to 366 KB for plan 0038 (operator tools): one-off commands, change requests, alert channels, git providers, config files,
+// promote and clone, restore tests. ADR 0036 has the reason and the measured size. The maintainer approved it in writing (2026-12-22).
+export const BUDGET = 366_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
