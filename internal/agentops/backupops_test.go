@@ -44,7 +44,7 @@ func (f *fakeDocker) putArchive(dir string, body []byte) {
 
 const s3Secret = "agent-side-S3-secret-sentinel"
 
-func backupRig(t *testing.T) (*rig, *s3test.Fake, BackupArgs) {
+func backupRig(t *testing.T, mods ...func(*Deps)) (*rig, *s3test.Fake, BackupArgs) {
 	t.Helper()
 	bucket := s3test.New()
 	srv := httptest.NewServer(bucket)
@@ -54,6 +54,9 @@ func backupRig(t *testing.T) (*rig, *s3test.Fake, BackupArgs) {
 			return func(ctx context.Context, n, a string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, n, a)
 			}
+		}
+		for _, m := range mods {
+			m(d)
 		}
 	})
 	c := r.fd.add(&fakeContainer{Name: "sd-shop-db-d1-a1", Labels: ours(nil)})

@@ -51,6 +51,12 @@ const (
 	OpBackupRun     = "backup_run"
 	OpBackupVerify  = "backup_verify"
 	OpBackupRestore = "backup_restore"
+	// Plan 0038 G: a backup restored into a throwaway database container and read back.
+	// Local-only: the load carries the S3 secret and the data key.
+	OpRestoreTestStart = "restore_test_start"
+	OpRestoreTestLoad  = "restore_test_load"
+	OpRestoreTestCheck = "restore_test_check"
+	OpRestoreTestEnd   = "restore_test_end"
 	// Plan 0037: task containers (scheduled jobs, commands before and after a deploy).
 	OpTaskStart = "task_start"
 	OpTaskWait  = "task_wait"
@@ -166,6 +172,11 @@ var opSpecs = []OpSpec{
 	{Name: OpBackupRun, Timeout: BackupOpTimeout},
 	{Name: OpBackupVerify, Timeout: BackupOpTimeout},
 	{Name: OpBackupRestore, Timeout: BackupOpTimeout},
+	// Plan 0038 G. The hub ends a test after 30 minutes; each op's own bound is a little more.
+	{Name: OpRestoreTestStart, Timeout: restoreTestOpTimeout},
+	{Name: OpRestoreTestLoad, Timeout: restoreTestOpTimeout},
+	{Name: OpRestoreTestCheck, Timeout: restoreTestOpTimeout},
+	{Name: OpRestoreTestEnd, Timeout: 5 * time.Minute},
 	// Plan 0011 (M8). Local-only: removal changes Docker state, and the list and the
 	// digest check read it widely.
 	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
@@ -188,7 +199,8 @@ var opSpecs = []OpSpec{
 const (
 	// BackupOpTimeout bounds one backup, verify or restore op (plan 0008): a large
 	// database over a slow link, with a margin. The job's own timeout is longer.
-	BackupOpTimeout = 6 * time.Hour
+	BackupOpTimeout      = 6 * time.Hour
+	restoreTestOpTimeout = 35 * time.Minute
 	// MaxTaskWait is the longest one task_wait blocks.
 	MaxTaskWait = 10 * time.Minute
 	// ProxyApplyTimeout bounds proxy_apply.

@@ -51,12 +51,16 @@ type NewJob struct {
 
 func (n NewJob) validate() error {
 	switch n.Kind {
+	case KindRestoreTest:
+		if n.LockKey != RestoreTestLockKey {
+			return invalid("the lock key of a restore test must be " + RestoreTestLockKey)
+		}
 	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore:
+		if !lockKeyRe().MatchString(n.LockKey) {
+			return invalid("lock key must be service:<id>")
+		}
 	default:
 		return invalid("unknown job kind %q", n.Kind)
-	}
-	if !lockKeyRe().MatchString(n.LockKey) {
-		return invalid("lock key must be service:<id>")
 	}
 	if err := n.Actor.validate(); err != nil {
 		return err
@@ -471,9 +475,9 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 }
 
 // longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
-// restore, the daily housekeeping): at most one of them runs at a time, so of the two
+// restore, a restore test, the daily housekeeping): at most one of them runs at a time, so of the two
 // workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping', 'autoupdate')"
+const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'restore_test', 'restore_test_scheduled', 'housekeeping', 'autoupdate')"
 
 // Pick moves the next due job to running, or returns (zero, false). A job is due
 // when its run_after has passed, no job with the same lock key is running and, for a

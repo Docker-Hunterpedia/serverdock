@@ -30,7 +30,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	shield: 'ShieldDock',
 	host_restart: 'Restart check',
 	host_update: 'Server update',
-	task_failed: 'Command failed'
+	task_failed: 'Command failed',
+	restore_test_failed: 'Restore test failed'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

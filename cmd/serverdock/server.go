@@ -762,7 +762,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		switch j.Kind {
 		case jobs.KindBuild:
 			return builds.engine.Run(ctx, j)
-		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled:
+		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
 			return backupRunner.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
@@ -931,6 +931,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
 	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
+		OnTested: alertEngine.RestoreTestFinished, MemAvailable: memAvailable,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
@@ -1002,8 +1003,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return err
 		},
 		Report: func(r deploy.RestartCheckReport) { alertEngine.RestartChecked(restartAlert(r)) }})
+	gateOpen := make(chan struct{}) // closed once the agent has answered and the job queue runs
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
-		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
+		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
 		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
 	deploy.RegisterReconcilerActions(reg, rec)
@@ -1200,6 +1202,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bctx, cancel := context.WithTimeout(schedCtx, 2*time.Minute)
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
+			// The container of a restore test that was cut off is found by its label, once the
+			// agent answers.
+			select {
+			case <-gateOpen:
+				backupRunner.SweepRestoreTests(schedCtx)
+			case <-schedCtx.Done():
+			}
 		})
 		// One housekeeping row on the scheduler's timer (no new timer): queued only when
 		// none is, so a restart never moves the daily run.

@@ -56,11 +56,17 @@ func Live(ctx context.Context, db *store.Store, box *secretbox.Box, service int6
 // check it. Like delete_interrupted it never overwrites a safety flag.
 const AttentionRestoreInterrupted = "restore_interrupted"
 
+// RestoreTestInterrupted is what a restore test that a stop of ServerDock cut off says.
+const RestoreTestInterrupted = "ServerDock stopped while it was running"
+
 // settleBackupJob is the boot pass's rule for the backup jobs (plan 0002, systems
 // Revision 1): their run rows end failed, and a restore flags its service.
 func settleBackupJob(ctx context.Context, tx *sql.Tx, job int64, kind, ts string) error {
 	switch kind {
 	case "backup", "backup_scheduled", "restore":
+	case "restore_test", "restore_test_scheduled":
+		_, err := tx.ExecContext(ctx, `UPDATE restore_tests SET state = 'failed', detail = ?, finished_at = ? WHERE job_id = ? AND state = 'running'`, RestoreTestInterrupted, ts, job)
+		return err
 	default:
 		return nil
 	}

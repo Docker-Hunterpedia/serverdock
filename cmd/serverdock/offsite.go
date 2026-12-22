@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
@@ -574,4 +575,14 @@ func (m *maintenance) setup(ctx context.Context) (housekeeping.SetupOut, error) 
 		out.Facts = &facts
 	}
 	return out, nil
+}
+
+// memAvailable is the memory a restore test may count on (/proc/meminfo).
+func memAvailable() (uint64, bool) {
+	b, err := checks.OSFS{}.ReadFile("/proc/meminfo", 64<<10)
+	if err != nil {
+		return 0, false
+	}
+	m := checks.ParseMeminfo(b)
+	return m.MemAvailable, m.HasMemAvailable
 }

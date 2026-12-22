@@ -45,7 +45,10 @@ const (
 	KindUpdateAvailable = "update_available"
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
-	KindShield       = "shield"
+	// KindRestoreTestFailed is a backup that a restore test could not restore, or a test that
+	// could not run (plan 0038 G).
+	KindRestoreTestFailed = "restore_test_failed"
+	KindShield            = "shield"
 	// Plan 0037: a scheduled job, or the command after a deploy, that failed.
 	KindTaskFailed = "task_failed"
 	// Plan 0021: an auto-update's result (loud on a failure) and a change of a policy
@@ -627,6 +630,28 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 	})
 }
 
+// RestoreTestFinished is the backup runner's hook for restore tests. A test that fails opens
+// one alert per database, which a test that passes clears; reason is ServerDock's own words,
+// never what the database printed.
+func (e *Engine) RestoreTestFinished(service int64, reason string, failed bool) {
+	if e == nil || service < 1 {
+		return
+	}
+	key := fmt.Sprintf("%s:%d", KindRestoreTestFailed, service)
+	if !failed {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindRestoreTestFailed, Service: service, ServiceRef: ref, Title: "Restore test failed: " + ref,
+			Detail: "A test restore of a backup of " + ref + " failed: " + strings.TrimSuffix(reason, ".") + ". The live database was not touched. Open the database in the panel to test again.", Event: true})
+	})
+}
+
 // TaskFinished is the hook of a scheduled job (name is the job's) or of the command after a
 // deploy (name is empty). A failure opens one alert per job, which stays open until a run
 // ends well; reason is ServerDock's fixed words, never what the command printed.
@@ -981,7 +1006,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

@@ -22,7 +22,7 @@ type Event struct {
 	Deploy   string // serverdock.deploy label
 	ExitCode string // exitCode attribute on die
 	Time     int64  // unix seconds
-	Task     bool   // the container carries serverdock.task (a scheduled job or a deploy command)
+	Task     bool   // the container carries serverdock.task (a scheduled job or a deploy command) or serverdock.restore_test
 }
 
 // Events streams container events whose labels match (each "key" or
@@ -94,7 +94,7 @@ func (c *Client) EventsOpen(ctx context.Context, labels []string, onOpen func(),
 			Deploy:   agent.CleanText(m.Actor.Attributes["serverdock.deploy"], 64),
 			ExitCode: agent.CleanText(m.Actor.Attributes["exitCode"], 16),
 			Time:     m.Time,
-			Task:     m.Actor.Attributes["serverdock.task"] != "",
+			Task:     m.Actor.Attributes["serverdock.task"] != "" || m.Actor.Attributes["serverdock.restore_test"] != "",
 		}
 		if err := fn(ev); err != nil {
 			return err

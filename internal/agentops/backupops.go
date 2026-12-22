@@ -321,6 +321,18 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	key, err := a.checkRestore()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
+		return nil, err
+	}
+	return h.restoreInto(ctx, a, key, true)
+}
+
+// checkRestore is check for the args of a restore.
+func (a BackupArgs) checkRestore() ([]byte, error) {
 	key, err := a.check(true)
 	if err != nil {
 		return nil, err
@@ -331,9 +343,13 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 	if a.Dump.Engine != "redis" && len(a.Dump.Cmd) == 0 {
 		return nil, opErr(agent.CodeInvalid, "restore needs a restore command")
 	}
-	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
-		return nil, err
-	}
+	return key, nil
+}
+
+// restoreInto streams a backup into a.Container, whose ownership the caller has checked. For
+// the live database a failed command's error quotes the start of its stderr; for a restore
+// test it does not, because a restore error can quote rows.
+func (h *handlers) restoreInto(ctx context.Context, a BackupArgs, key []byte, live bool) (any, error) {
 	r, dump, _, closeAll, err := h.open(ctx, a, key)
 	if err != nil {
 		return nil, err
@@ -356,6 +372,9 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 		perr := h.Docker.PutFile(ctx, a.Container, "/data", file, checked)
 		if perr == nil {
 			_, perr = io.Copy(io.Discard, checked) // the end of the stream must authenticate too
+		}
+		if perr != nil && !live {
+			return nil, restoreErr(perr)
 		}
 		if perr != nil {
 			return nil, restoreErr(fmt.Errorf("%w; the database is left stopped so the partial file is not loaded", perr))
@@ -383,6 +402,9 @@ func (h *handlers) backupRestore(ctx context.Context, raw json.RawMessage, _ *ag
 	code, err := h.Docker.ExecExitCode(ctx, execID)
 	if err != nil {
 		return nil, h.fail(ctx, "exec_inspect", err)
+	}
+	if code != 0 && !live {
+		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d)", code)
 	}
 	if code != 0 {
 		return nil, opErr(agent.CodeDocker, "the restore command failed (exit %d): %s", code, execText(stderr.String()))
