@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -41,6 +42,10 @@ type Ops interface {
 	BackupRun(ctx context.Context, a agentops.BackupArgs) (agentops.BackupResult, error)
 	BackupVerify(ctx context.Context, a agentops.BackupArgs) (agentops.BackupResult, error)
 	BackupRestore(ctx context.Context, a agentops.BackupArgs) (agentops.BackupResult, error)
+	RestoreTestStart(ctx context.Context, a agentops.RestoreTestStartArgs) (string, error)
+	RestoreTestLoad(ctx context.Context, a agentops.RestoreTestLoadArgs) error
+	RestoreTestCheck(ctx context.Context, a agentops.RestoreTestCheckArgs) (int64, error)
+	RestoreTestEnd(ctx context.Context, test int64) (int, error)
 	ContainerList(ctx context.Context) (agentops.ListResult, error)
 	ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error)
 }
@@ -50,6 +55,7 @@ type Queue interface {
 	Enqueue(ctx context.Context, n jobs.NewJob) (int64, error)
 	EnqueueScheduledBackup(ctx context.Context, service int64, at time.Time) (int64, bool, error)
 	DropScheduledBackup(ctx context.Context, service int64) error
+	EnqueueScheduledRestoreTest(ctx context.Context, p jobs.RestoreTestPayload) (int64, bool, error)
 }
 
 // Deps is what the package needs.
@@ -71,6 +77,12 @@ type Deps struct {
 	// OnFinished, if set, hears how each backup job ended (manual or scheduled; not a
 	// restore): the M8 alert engine (Phase 1 integration). It must not block.
 	OnFinished func(service int64, scheduled, failed bool)
+	// OnTested, if set, hears how each restore test ended; reason is ServerDock's own words.
+	// It must not block.
+	OnTested func(service int64, reason string, failed bool)
+	// MemAvailable is the memory the server can use without swapping; false when it cannot be
+	// read, and then no restore test starts.
+	MemAvailable func() (uint64, bool)
 
 	inv *actions.SystemInvoker
 }
@@ -115,7 +127,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (TestOut, error) { return d.targetTest(ctx) },
 	})
 	actions.Register(r, actions.Def[ScheduleIn, ScheduleOut]{
-		Name: "backups.schedule_set", Summary: "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep. The next run is queued on the job scheduler; no timer of its own.",
+		Name: "backups.schedule_set", Summary: "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep, and how often a scheduled backup is restored as a test. The next run is queued on the job scheduler; no timer of its own.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ScheduleIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in ScheduleIn) (ScheduleOut, error) {
 			return d.scheduleSet(ctx, in)
@@ -164,6 +176,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 			return run.runBackup(ctx, in.Job, "scheduled")
 		},
 	})
+	registerRestoreTests(r, d, run)
 	return run
 }
 
@@ -178,6 +191,8 @@ type ScheduleIn struct {
 	Schedule string `json:"schedule" doc:"5-field cron (minute hour day-of-month month day-of-week) or @daily, @weekly...; empty clears the schedule"`
 	Timezone string `json:"timezone,omitempty" doc:"IANA timezone the schedule is read in (default UTC)"`
 	Keep     int    `json:"keep,omitempty" doc:"how many scheduled and manual backups to keep, 1 to 90 (default 7)"`
+	// RestoreTestDays is a pointer: 0 turns the tests off, left out changes nothing.
+	RestoreTestDays *int `json:"restore_test_days,omitempty" doc:"test-restore a scheduled backup when the last test is this many days old, 1 to 90; 0 turns the tests off (left out: unchanged)"`
 }
 
 // Validate implements actions.Validator.
@@ -187,6 +202,9 @@ func (in ScheduleIn) Validate() error {
 	}
 	if in.Keep != 0 && (in.Keep < 1 || in.Keep > 90) {
 		return errors.New("keep must be 1 to 90")
+	}
+	if n := in.RestoreTestDays; n != nil && (*n < 0 || *n > MaxRestoreTestDays) {
+		return errors.New("restore_test_days must be 1 to 90, or 0 for no tests")
 	}
 	if in.Schedule != "" {
 		if _, err := cron.Parse(in.Schedule, in.Timezone); err != nil {
@@ -203,6 +221,8 @@ type ScheduleOut struct {
 	Timezone string `json:"timezone"`
 	Keep     int    `json:"keep"`
 	NextRun  string `json:"next_run,omitempty" doc:"UTC; empty when there is no schedule"`
+	// RestoreTestDays is the stored interval.
+	RestoreTestDays int `json:"restore_test_days" doc:"days between restore tests; 0: off"`
 }
 
 // ListIn is the input of backups.list.
@@ -253,6 +273,9 @@ type ListOut struct {
 	Target   bool         `json:"target" doc:"whether an S3 target is saved"`
 	Backups  []BackupOut  `json:"backups"`
 	Restores []RestoreOut `json:"restores"`
+	// RestoreTestDays and RestoreTest are plan 0038 G.
+	RestoreTestDays int             `json:"restore_test_days" doc:"days between restore tests of the scheduled backups; 0: off"`
+	RestoreTest     *RestoreTestOut `json:"restore_test,omitempty" doc:"the newest restore test; absent: never tested"`
 	// Attention is the service's needs_attention code when it is restore_interrupted.
 	Attention string `json:"attention,omitempty"`
 }
@@ -356,10 +379,14 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (ScheduleOut, err
 		}
 		expr = sql.NullString{String: sched.String(), Valid: true}
 	}
-	if _, err := d.DB.W.ExecContext(ctx, `UPDATE databases SET schedule_cron = ?, schedule_tz = ?, keep = ? WHERE service_id = ?`, expr, tz, keep, info.ServiceID); err != nil {
+	days := info.RestoreTestDays
+	if in.RestoreTestDays != nil {
+		days = *in.RestoreTestDays
+	}
+	if _, err := d.DB.W.ExecContext(ctx, `UPDATE databases SET schedule_cron = ?, schedule_tz = ?, keep = ?, restore_test_days = ? WHERE service_id = ?`, expr, tz, keep, days, info.ServiceID); err != nil {
 		return ScheduleOut{}, err
 	}
-	out := ScheduleOut{Service: in.Service, Schedule: expr.String, Timezone: tz, Keep: keep}
+	out := ScheduleOut{Service: in.Service, Schedule: expr.String, Timezone: tz, Keep: keep, RestoreTestDays: days}
 	if sched == nil {
 		return out, d.Jobs.DropScheduledBackup(ctx, info.ServiceID)
 	}
@@ -421,6 +448,7 @@ func (d *Deps) EnsureSchedules(ctx context.Context) error {
 // multipart upload each one left in the bucket is aborted (its parts would otherwise
 // stay stored). It runs once, after an update trial has passed; S3 errors are logged.
 func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
+	d.settleTests(ctx, since)
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, COALESCE(service_id, 0), kind, object_key FROM backups
 		WHERE state = 'failed' AND error = 'interrupted by restart' AND finished_at >= ?`, since.UTC().Format(timeLayout))
 	if err != nil {
@@ -475,7 +503,7 @@ func (d *Deps) list(ctx context.Context, in ListIn) (ListOut, error) {
 	if err != nil {
 		return ListOut{}, err
 	}
-	out := ListOut{Service: in.Service, Engine: info.Engine, Schedule: info.Cron, Timezone: info.TZ, Keep: info.Keep, Backups: []BackupOut{}, Restores: []RestoreOut{}}
+	out := ListOut{Service: in.Service, Engine: info.Engine, Schedule: info.Cron, Timezone: info.TZ, Keep: info.Keep, RestoreTestDays: info.RestoreTestDays, Backups: []BackupOut{}, Restores: []RestoreOut{}}
 	var n int
 	_ = d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM backup_target`).Scan(&n)
 	out.Target = n == 1
@@ -483,6 +511,9 @@ func (d *Deps) list(ctx context.Context, in ListIn) (ListOut, error) {
 	_ = d.DB.R.QueryRowContext(ctx, `SELECT needs_attention FROM services WHERE id = ?`, info.ServiceID).Scan(&att)
 	if att.String == deploy.AttentionRestoreInterrupted {
 		out.Attention = att.String
+	}
+	if out.RestoreTest, err = d.lastTest(ctx, info.ServiceID); err != nil {
+		return out, err
 	}
 	if js, ok := d.Jobs.(interface{ Store() *jobs.Store }); ok {
 		if t, ok, err := js.Store().QueuedScheduledBackup(ctx, info.ServiceID); err == nil && ok {
@@ -581,14 +612,16 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 
 // ---- the runs ----
 
-// Runner runs backup, restore and scheduled backup jobs.
+// Runner runs backup, restore, scheduled backup and restore test jobs.
 type Runner struct {
 	d *Deps
 	// openKeyFn replaces openKey in tests (which have no S3 to read a header from).
 	openKeyFn func(ctx context.Context, t target, key string) ([]byte, error)
+	// testMu is held by a running restore test, so the sweep at a start cannot remove its container.
+	testMu sync.Mutex
 }
 
-// Run is the jobs.RunFunc for the three backup kinds. User jobs run as the actor that
+// Run is the jobs.RunFunc for the backup and restore test kinds. User jobs run as the actor that
 // queued it, re-checked now (like a deploy); a scheduled backup runs as the system and
 // queues the next run when it ends, whatever its outcome.
 func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
@@ -606,11 +639,18 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		r.finished(p.Service, true, err)
 		return err
 	}
+	if j.Kind == jobs.KindRestoreTestScheduled {
+		raw, _ := json.Marshal(jobIn{Job: j.ID})
+		_, err := d.inv.Invoke(ctx, "backups.run_scheduled_test", raw, actions.Options{RequestID: reqID})
+		return err
+	}
 	name := "jobs.run_backup"
 	raw, _ := json.Marshal(jobIn{Job: j.ID})
 	if j.Kind == jobs.KindRestore {
 		name = "jobs.run_restore"
 		raw, _ = json.Marshal(restoreJobIn{Job: j.ID, Service: j.Confirm})
+	} else if j.Kind == jobs.KindRestoreTest {
+		name = "jobs.run_restore_test"
 	} else if j.Kind != jobs.KindBackup {
 		return fmt.Errorf("backup: jobs of kind %q are not supported", j.Kind)
 	}
@@ -690,6 +730,9 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	}
 	r.checkMissing(ctx, p.Service, id) // before retention, so it keeps N copies that really exist
 	r.prune(ctx, p.Service)
+	if kind == "scheduled" {
+		r.queueDueTest(ctx, p.Service, id)
+	}
 	return runOut{Backup: id, State: "verified"}, nil
 }
 
@@ -1074,7 +1117,8 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM backups WHERE service_id = ? AND state = 'verified' AND kind IN ('scheduled', 'manual') ORDER BY id DESC LIMIT ?))
 		OR (kind = 'pre_restore' AND started_at < ?)
 		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_update')))
-		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')`, service, service, info.Keep, cutoff, cutoff, service)
+		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')
+		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, cutoff, service)
 	if err != nil {
 		return
 	}

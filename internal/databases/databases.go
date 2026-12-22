@@ -328,6 +328,8 @@ type Info struct {
 	User      string
 	Cron, TZ  string
 	Keep      int
+	// RestoreTestDays is the interval of the restore tests (0: off).
+	RestoreTestDays int
 }
 
 // Lookup reads one database by service id (sql.ErrNoRows when it is not one).
@@ -336,9 +338,9 @@ func Lookup(ctx context.Context, q interface {
 }, service int64) (Info, error) {
 	var i Info
 	var project, name string
-	err := q.QueryRowContext(ctx, `SELECT x.service_id, p.name, s.name, x.engine, x.db_name, x.db_user, COALESCE(x.schedule_cron, ''), x.schedule_tz, x.keep
+	err := q.QueryRowContext(ctx, `SELECT x.service_id, p.name, s.name, x.engine, x.db_name, x.db_user, COALESCE(x.schedule_cron, ''), x.schedule_tz, x.keep, x.restore_test_days
 		FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id WHERE x.service_id = ?`, service).
-		Scan(&i.ServiceID, &project, &name, &i.Engine, &i.DBName, &i.User, &i.Cron, &i.TZ, &i.Keep)
+		Scan(&i.ServiceID, &project, &name, &i.Engine, &i.DBName, &i.User, &i.Cron, &i.TZ, &i.Keep, &i.RestoreTestDays)
 	i.Ref = project + "/" + name
 	return i, err
 }

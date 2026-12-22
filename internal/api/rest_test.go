@@ -407,7 +407,7 @@ func validInput(name string) string {
 		return `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"bkt","access_key":"AKID","secret_key":"12345678"}`
 	case "backups.schedule_set":
 		return `{"service":"p/x","schedule":"@daily"}`
-	case "backups.list", "backups.run":
+	case "backups.list", "backups.run", "backups.test_restore":
 		return `{"service":"p/x"}`
 	case "backups.restore":
 		return `{"service":"p/x","backup":1}`

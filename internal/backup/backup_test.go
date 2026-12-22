@@ -56,6 +56,7 @@ type fakeOps struct {
 	restErr   error
 	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
 	onRun func(key string)
+	fakeTests
 }
 
 func (f *fakeOps) BackupRun(_ context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
