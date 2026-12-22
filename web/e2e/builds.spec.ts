@@ -292,7 +292,12 @@ test.describe('Builds tab: other git hosts', () => {
 		await page.getByLabel('Commit statuses').selectOption('bitbucket');
 		await expect(page.getByLabel('Commit statuses')).toHaveAccessibleDescription(/only when the panel has its own domain/);
 		await page.getByLabel('Commit statuses').selectOption('gitea');
-		await expect(page.getByLabel('Status token')).toHaveAccessibleDescription(/build never gets it/);
+		await expect(page.getByLabel('Status token')).toHaveAccessibleDescription(/different token from the one that fetches/);
+		// The token that fetches is not offered for the statuses.
+		await page.getByRole('radio', { name: 'A stored git token' }).check();
+		await page.getByLabel('Git token', { exact: true }).selectOption('gitea-write');
+		await expect(page.getByLabel('Status token').getByRole('option', { name: /gitea-write/ })).toHaveCount(0);
+		await page.getByRole('radio', { name: 'Public repository, no sign-in' }).check();
 		await page.getByRole('button', { name: 'Save source' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: '1 problem. Nothing was saved.' })).toBeFocused();
 		await expect(page.getByLabel('Status token')).toHaveAttribute('aria-invalid', 'true');

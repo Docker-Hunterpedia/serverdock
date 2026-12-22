@@ -255,7 +255,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	}
 	e.finishOK(b, depID, log)
 	// GitLab refuses to set a status to the state it already has.
-	if b.statusRepo != "" && !(known && b.statusProvider == webhook.ProviderGitLab) {
+	if b.statusRepo != "" && (!known || b.statusProvider != webhook.ProviderGitLab) {
 		e.report(b, commitstatus.Running, fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
 	}
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
@@ -315,6 +315,48 @@ func (e *BuildEngine) storeLogTx(ctx context.Context, tx *sql.Tx, b buildRow, lo
 	return err
 }
 
+// queueStatus sends one status of a build in the background, after the ones queued
+// before it: a build's statuses arrive in the order they were made. One that says the
+// work goes on is dropped when the build or its deploy has ended by then. Each send is
+// bounded; nothing runs while no status is queued.
+func (e *BuildEngine) queueStatus(buildID int64, state string, send func(context.Context)) {
+	done := make(chan struct{})
+	e.statusMu.Lock()
+	if e.statusTail == nil {
+		e.statusTail = map[int64]chan struct{}{}
+	}
+	before := e.statusTail[buildID]
+	e.statusTail[buildID] = done
+	e.statusMu.Unlock()
+	go func() {
+		defer func() {
+			e.statusMu.Lock()
+			if e.statusTail[buildID] == done {
+				delete(e.statusTail, buildID)
+			}
+			e.statusMu.Unlock()
+			close(done)
+		}()
+		if before != nil {
+			<-before
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if (state == commitstatus.Pending || state == commitstatus.Running) && e.ended(ctx, buildID) {
+			return
+		}
+		send(ctx)
+	}()
+}
+
+// ended reports whether a build failed or was stopped, or its deploy is over.
+func (e *BuildEngine) ended(ctx context.Context, buildID int64) bool {
+	var over bool
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.status IN ('failed', 'cancelled', 'superseded') OR COALESCE(d.status IN ('succeeded', 'failed', 'cancelled', 'superseded'), 0)
+		FROM builds b LEFT JOIN deploys d ON d.id = b.deploy_id WHERE b.id = ?`, buildID).Scan(&over)
+	return errors.Is(err, sql.ErrNoRows) || over
+}
+
 // sendStatus posts a GitHub commit status in the background (bounded), so a slow
 // GitHub never holds a build, a request or the scheduler's done hook. It runs only
 // for GitHub-triggered builds; nothing runs while no build does.
@@ -322,9 +364,7 @@ func (e *BuildEngine) sendStatus(buildID, inst int64, repo, sha, state, desc str
 	if e.GitHub == nil || repo == "" || sha == "" {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+	e.queueStatus(buildID, state, func(ctx context.Context) {
 		if err := e.GitHub.SetStatus(ctx, inst, repo, sha, state, desc, ""); err != nil {
 			e.Log.Warn("a GitHub commit status could not be sent", "build", buildID, "state", state, "err", agent.CleanText(err.Error(), 200))
 			return
@@ -333,7 +373,7 @@ func (e *BuildEngine) sendStatus(buildID, inst int64, repo, sha, state, desc str
 			_, err := tx.ExecContext(ctx, `UPDATE builds SET status_sent = ? WHERE id = ?`, state, buildID)
 			return err
 		})
-	}()
+	})
 }
 
 // report sends a build's commit status where it was frozen to go. GitHub has no
@@ -356,9 +396,7 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 	if e.Statuses == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+	e.queueStatus(buildID, state, func(ctx context.Context) {
 		st := commitstatus.Status{State: state, Description: desc}
 		var sha, project, name string
 		var cred int64
@@ -392,7 +430,7 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 			_, err := tx.ExecContext(ctx, `UPDATE builds SET status_sent = ? WHERE id = ?`, state, buildID)
 			return err
 		})
-	}()
+	})
 }
 
 // DeployDone is called (from the scheduler's done hook) when a deploy job ends: if

@@ -13,8 +13,9 @@ import (
 
 // Git tokens (plan 0007 D7): git_tokens.list, git_tokens.set and git_tokens.delete.
 // A token is sealed with the master key (AAD "git_credentials/<id>/token"), sent
-// only to its own host, only inside a build's exec environment, and never returned,
-// like a registry password (M3b).
+// only to its own host and never returned, like a registry password (M3b). A fetch
+// token goes only into a build's exec environment; a status token (plan 0038 D) is
+// used by the control plane alone, and no token is both.
 
 const (
 	// MinGitToken and MaxGitToken bound a token (a short one would blank ordinary
@@ -223,7 +224,7 @@ func registerGitTokenActions(r *actions.Registry, e *BuildEngine) {
 		},
 	})
 	actions.Register(r, actions.Def[GitTokenSetIn, GitTokenOut]{
-		Name: "git_tokens.set", Summary: "Store or replace a git token for private repositories. It is sealed with the master key, sent only to its own host inside a build, and never returned.",
+		Name: "git_tokens.set", Summary: "Store or replace a git token for private repositories. It is sealed with the master key, sent only to its own host (to fetch, inside a build; for commit statuses, by ServerDock itself), and never returned. A token that fetches cannot also send statuses.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in GitTokenSetIn) string { return "git_token:" + in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in GitTokenSetIn) (GitTokenOut, error) {
 			return e.gitTokenSet(ctx, in)

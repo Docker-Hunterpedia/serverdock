@@ -146,7 +146,7 @@ func (c *Client) Send(ctx context.Context, s Status) error {
 	if err != nil {
 		return fmt.Errorf("commit status: %s did not answer", s.Host)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("commit status: %s answered %d", s.Host, resp.StatusCode)

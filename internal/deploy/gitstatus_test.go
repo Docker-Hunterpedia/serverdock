@@ -18,12 +18,16 @@ import (
 // Commit statuses and webhooks of GitLab, Gitea and Bitbucket (plan 0038 D).
 
 type fakeStatuses struct {
+	gate chan struct{} // when set, a send waits until it is closed
 	mu   sync.Mutex
 	sent []commitstatus.Status
 	err  error
 }
 
 func (f *fakeStatuses) Send(_ context.Context, s commitstatus.Status) error {
+	if f.gate != nil {
+		<-f.gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, s)
@@ -219,6 +223,94 @@ func TestBitbucketStatusNeedsAPanelDomain(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.sent) != 0 {
 		t.Fatalf("%d sent", len(f.sent))
+	}
+}
+
+// No build fetches with a token that writes statuses, whichever call or service
+// would make the two one.
+func TestFetchAndStatusTokensStayApart(t *testing.T) {
+	g, _ := statusRig(t)
+	refused := func(name string, extra m) {
+		t.Helper()
+		if _, err := setSource(g, extra); err == nil || !strings.Contains(err.Error(), "store the status token separately") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused("one call", m{"status_provider": "gitea", "status_credential": "read"})
+	if _, err := setSource(g, m{"status_provider": "gitea", "status_credential": "write"}); err != nil {
+		t.Fatal(err)
+	}
+	refused("the kept status token becomes the fetch token", m{"credential": "write"})
+	refused("swapped", m{"credential": "write", "status_provider": "gitea", "status_credential": "read"})
+
+	g.createGit("other", m{"git": m{"repo_url": statusOther, "branch": "main"}})
+	other := func(extra m) error {
+		git := m{"repo_url": statusOther, "branch": "main"}
+		for k, v := range extra {
+			git[k] = v
+		}
+		_, err := callAs[ServiceChangeOut](g.svcRig, adminActor(), "services.set_git_source", m{"service": "p/other", "git": git})
+		return err
+	}
+	for name, c := range map[string]m{
+		"another service's status token fetches":    {"credential": "write"},
+		"another service's fetch token as statuses": {"status_provider": "gitea", "status_credential": "read"},
+	} {
+		if err := other(c); err == nil || !strings.Contains(err.Error(), "store the status token separately") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Sharing one status token, or one fetch token, is fine.
+	if err := other(m{"credential": "read", "status_provider": "gitea", "status_credential": "write"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A build's statuses arrive in the order they were made, and none that says it goes on
+// follows its end.
+func TestStatusOrder(t *testing.T) {
+	for name, c := range map[string]struct {
+		fail, deployed bool
+		want           []string
+	}{
+		"in order":         {want: []string{"pending", "running", "running"}},
+		"the build failed": {fail: true, want: []string{"pending", "failure"}},
+		"deployed already": {deployed: true, want: []string{"pending", "success"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, f := statusRig(t)
+			if _, err := setSource(g, m{"status_provider": "gitea", "status_credential": "write"}); err != nil {
+				t.Fatal(err)
+			}
+			f.gate = make(chan struct{})
+			q := queue(t, g, strings.Repeat("c", 40))
+			// The first send is under way (held) before anything else happens.
+			time.Sleep(100 * time.Millisecond)
+			if c.fail {
+				g.fb.err = &build.Failure{Code: build.CodeBuild, Msg: "no"}
+			}
+			if err := g.runJob(q.Job); (err != nil) != c.fail {
+				t.Fatal(err)
+			}
+			if c.deployed {
+				var job int64
+				if err := g.st.R.QueryRow(`SELECT job_id FROM deploys`).Scan(&job); err != nil {
+					t.Fatal(err)
+				}
+				mustExec(t, g.st, `UPDATE deploys SET status = 'succeeded'`)
+				g.e.DeployDone(jobs.Job{ID: job, Kind: jobs.KindDeploy})
+			}
+			close(f.gate)
+			f.wait(t, len(c.want))
+			time.Sleep(200 * time.Millisecond)
+			var got []string
+			for _, s := range f.wait(t, len(c.want)) {
+				got = append(got, s.State)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(c.want) {
+				t.Fatalf("%v, want %v", got, c.want)
+			}
+		})
 	}
 }
 

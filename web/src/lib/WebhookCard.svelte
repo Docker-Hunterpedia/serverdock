@@ -23,7 +23,7 @@
 	let provider = $state('generic');
 	const NAMES: Record<string, string> = { generic: 'Your own signed calls', gitlab: 'GitLab', gitea: 'Gitea or Forgejo', bitbucket: 'Bitbucket Cloud' };
 	const SETUP: Record<string, string> = {
-		gitlab: 'In the project, Settings, Webhooks: paste the URL, put the secret in Secret token, and choose Push events. GitLab 17.4 or newer.',
+		gitlab: 'In the project, Settings, Webhooks: paste the URL, put the secret in Secret token, and choose Push events. It needs GitLab 17.4 or newer, which sends the Idempotency-Key header.',
 		gitea: 'In the repository, Settings, Webhooks: add a Gitea (or Forgejo) webhook with the URL and the secret, content type application/json, push events.',
 		bitbucket: 'In the repository, Repository settings, Webhooks: add the URL with the secret and the Repository push trigger.'
 	};

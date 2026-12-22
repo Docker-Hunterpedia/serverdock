@@ -77,6 +77,9 @@ type BuildEngine struct {
 
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
+
+	statusMu   sync.Mutex
+	statusTail map[int64]chan struct{} // build id -> closed when its last queued status is sent
 }
 
 // KeepBuildLogs is how many build logs are kept per service; KeepBuilds is how many
@@ -458,6 +461,9 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		}
 		statusProvider, statusCred = g.statusProvider(), id
 	}
+	if err := separateTokens(ctx, tx, cred, statusCred); err != nil {
+		return err
+	}
 	auto := g.AutoDeploy == nil || *g.AutoDeploy
 	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, status_provider, status_credential_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -467,6 +473,21 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at`,
 		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now)
 	return err
+}
+
+// separateTokens keeps the fetch tokens and the status tokens apart, over every
+// source: a Dockerfile can read the fetch token (G18), so it must never be one that
+// writes statuses. Each argument is a token's id, or nil.
+func separateTokens(ctx context.Context, tx *sql.Tx, fetch, status any) error {
+	var shared bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE status_credential_id = ?) OR EXISTS (SELECT 1 FROM git_sources WHERE credential_id = ?)`,
+		fetch, status).Scan(&shared); err != nil {
+		return err
+	}
+	if shared || (fetch != nil && fetch == status) {
+		return actions.InvalidInput("a Dockerfile can read the token a build fetches with; store the status token separately")
+	}
+	return nil
 }
 
 // sameRepo compares two repository addresses by host and path.

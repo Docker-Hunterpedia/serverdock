@@ -35,7 +35,7 @@ func providerRig(t *testing.T) (*Resolver, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	box, _ := secretbox.New(bytes.Repeat([]byte{4}, 32))
 	exec := func(q string, a ...any) {
 		if _, err := st.W.Exec(q, a...); err != nil {
@@ -180,9 +180,9 @@ func TestProviderDeliveries(t *testing.T) {
 			if calls[0].ActorID != "hook:"+pub || calls[0].Action != "builds.start" || in.Service != "p/"+provider || in.Commit != sha {
 				t.Fatalf("%+v %+v", calls[0], in)
 			}
-			// A repeat, under the same id or a new one, starts nothing and is no error.
+			// A repeat, under the same id or a new one, starts nothing and is no refusal.
 			for _, id := range []string{"delivery-1", "delivery-2"} {
-				if calls, err := r.Generic(ctx, pub, sign(provider, id, body), body); err != nil || calls != nil {
+				if calls, err := r.Generic(ctx, pub, sign(provider, id, body), body); !ignored(err, "already received") || calls != nil {
 					t.Errorf("repeat %s: %v %v", id, calls, err)
 				}
 			}
@@ -191,22 +191,27 @@ func TestProviderDeliveries(t *testing.T) {
 			}
 			// The same id with another body is a repeat too.
 			again := push(provider, "refs/heads/main", strings.Repeat("9", 40), "x", repo)
-			if calls, err := r.Generic(ctx, pub, sign(provider, "delivery-1", again), again); err != nil || calls != nil {
+			if calls, err := r.Generic(ctx, pub, sign(provider, "delivery-1", again), again); !ignored(err, "already received") || calls != nil {
 				t.Errorf("reused id: %v %v", calls, err)
 			}
 
 			host := strings.TrimSuffix(repo, "app.git")
 			host = strings.TrimSuffix(host, "app")
-			for i, b := range [][]byte{
-				push(provider, "refs/heads/main", sha, "x", host+"fork"),
-				push(provider, "refs/heads/dev", sha, "x", repo),
-				push(provider, "refs/tags/main", sha, "x", repo),
-				push(provider, "refs/heads/main", zeroCommit, "x", repo),
-				push(provider, "refs/heads/main", sha, "x [skip ci]", repo),
-				push(provider, "refs/heads/main", sha, "[Skip Deploy] x", repo),
+			// Bitbucket names no branch for a deletion, so there is nothing to say.
+			deleted := ""
+			for i, c := range []struct {
+				body   []byte
+				reason string
+			}{
+				{push(provider, "refs/heads/main", sha, "x", host+"fork"), "another repository"},
+				{push(provider, "refs/heads/dev", sha, "x", repo), "another branch"},
+				{push(provider, "refs/tags/main", sha, "x", repo), "another branch"},
+				{push(provider, "refs/heads/main", zeroCommit, "x", repo), deleted},
+				{push(provider, "refs/heads/main", sha, "x [skip ci]", repo), "skipped by the commit message"},
+				{push(provider, "refs/heads/main", sha, "[Skip Deploy] x", repo), "skipped by the commit message"},
 			} {
-				calls, err := r.Generic(ctx, pub, sign(provider, fmt.Sprint("delivery-case-", i), b), b)
-				if err != nil || calls != nil {
+				calls, err := r.Generic(ctx, pub, sign(provider, fmt.Sprint("delivery-case-", i), c.body), c.body)
+				if (c.reason == "" && err != nil) || (c.reason != "" && !ignored(err, c.reason)) || calls != nil {
 					t.Errorf("case %d: %v %v", i, calls, err)
 				}
 			}
@@ -225,6 +230,35 @@ func TestProviderDeliveries(t *testing.T) {
 				t.Errorf("junk: %v", err)
 			}
 		})
+	}
+}
+
+func ignored(err error, reason string) bool {
+	var i Ignored
+	return errors.As(err, &i) && string(i) == reason
+}
+
+// A source that cannot be read leaves the delivery unspent: the sender's retry builds.
+func TestProviderSourceReadFailureSpendsNothing(t *testing.T) {
+	ctx := context.Background()
+	r, st := providerRig(t)
+	body := push(ProviderGitea, "refs/heads/main", sha, "x", providerRepos[ProviderGitea])
+	pub := providerHooks[ProviderGitea]
+	exec := func(q string) {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`ALTER TABLE git_sources RENAME COLUMN branch TO branch_gone`)
+	if _, err := r.Generic(ctx, pub, sign(ProviderGitea, "delivery-1", body), body); err == nil {
+		t.Fatal("no error")
+	}
+	if n := rows(t, st); n != 0 {
+		t.Fatalf("%d rows", n)
+	}
+	exec(`ALTER TABLE git_sources RENAME COLUMN branch_gone TO branch`)
+	if calls, err := r.Generic(ctx, pub, sign(ProviderGitea, "delivery-1", body), body); err != nil || len(calls) != 1 {
+		t.Fatalf("%v %v", calls, err)
 	}
 }
 

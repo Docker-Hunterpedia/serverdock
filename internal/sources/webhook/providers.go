@@ -67,10 +67,25 @@ func proven(provider string, secret []byte, h http.Header, body []byte) (deliver
 	return "", false
 }
 
+// Ignored says why a verified delivery starts nothing. Its text is one of the fixed
+// reasons below, told only to a sender whose proof held.
+type Ignored string
+
+func (i Ignored) Error() string { return "webhook: " + string(i) }
+
+// The reasons a verified delivery is ignored.
+const (
+	IgnoredRepeat     Ignored = "already received"
+	IgnoredRepository Ignored = "another repository"
+	IgnoredBranch     Ignored = "another branch"
+	IgnoredSkipped    Ignored = "skipped by the commit message"
+)
+
 // pushed is a push as the providers' payloads say it.
 type pushed struct {
 	repo    string // host[:port]/path of the repository, as repoKey writes it
 	commit  string // the branch's new head; "" when there is nothing to build
+	other   bool   // the push is of another branch, or of a tag
 	message string // the head commit's message
 }
 
@@ -124,7 +139,8 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 		if p.repo == "" {
 			p.repo = repoKey(in.Repo.HTMLURL)
 		}
-		if in.Ref == ref {
+		p.other = in.Ref != ref
+		if !p.other {
 			p.commit, p.message = in.After, in.Head.Message
 			for _, c := range in.All {
 				if p.message == "" && c.ID == in.After {
@@ -153,7 +169,8 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 		if p.repo == "" {
 			p.repo = repoKey(in.Project.WebURL)
 		}
-		if in.Kind == "push" && in.Ref == ref {
+		p.other = in.Ref != ref
+		if in.Kind == "push" && !p.other {
 			p.commit = in.After
 			for _, c := range in.All {
 				if c.ID == in.After {
@@ -186,11 +203,17 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 			return p, false, bad
 		}
 		p.repo = repoKey("https://bitbucket.org/" + in.Repo.FullName)
+		mine := false
 		for _, c := range in.Push.Changes {
-			if c.New != nil && c.New.Type == "branch" && c.New.Name == branch {
-				p.commit, p.message = c.New.Target.Hash, c.New.Target.Message
+			switch {
+			case c.New == nil:
+			case c.New.Type == "branch" && c.New.Name == branch:
+				mine, p.commit, p.message = true, c.New.Target.Hash, c.New.Target.Message
+			default:
+				p.other = true
 			}
 		}
+		p.other = p.other && !mine
 	default:
 		return p, false, nil
 	}
@@ -201,32 +224,44 @@ func readPush(provider, branch string, h http.Header, body []byte) (p pushed, ok
 }
 
 // provider verifies a delivery of GitLab, Gitea or Bitbucket. A verified repeat, another
-// event, repository or branch and a skipped commit all answer with no call.
+// repository or branch and a skipped commit answer with no call and an Ignored reason;
+// another event or a deleted branch with neither.
 func (r *Resolver) provider(ctx context.Context, publicID, provider string, secret []byte, known bool, project, service string, h http.Header, body []byte, now time.Time) ([]Call, error) {
 	delivery, ok := proven(provider, secret, h, body)
 	if !ok || !known || len(delivery) < 8 || len(delivery) > 64 {
 		return nil, ErrUnauthorized
 	}
+	// Read before the delivery is remembered: a failure here leaves it to be sent again.
+	var repoURL, branch string
+	err := r.DB.R.QueryRowContext(ctx, `SELECT g.repo_url, g.branch FROM webhooks w JOIN git_sources g ON g.service_id = w.service_id WHERE w.public_id = ?`, publicID).Scan(&repoURL, &branch)
+	noSource := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !noSource {
+		return nil, err
+	}
 	sum := sha256.Sum256(body)
-	err := r.Cache.AddAll(ctx, "hook:"+publicID, []string{"body:" + hex.EncodeToString(sum[:]), "id:" + delivery}, ProviderReplayTTL, ProviderQuota, now)
+	err = r.Cache.AddAll(ctx, "hook:"+publicID, []string{"body:" + hex.EncodeToString(sum[:]), "id:" + delivery}, ProviderReplayTTL, ProviderQuota, now)
 	if errors.Is(err, ErrUnauthorized) {
-		return nil, nil // a repeat of a verified delivery: GitLab switches a hook off after refusals
+		return nil, IgnoredRepeat // not a refusal: GitLab switches a hook off after those
 	}
 	if err != nil {
 		return nil, err
 	}
 	r.used(ctx, publicID, now)
-	var repoURL, branch string
-	err = r.DB.R.QueryRowContext(ctx, `SELECT g.repo_url, g.branch FROM webhooks w JOIN git_sources g ON g.service_id = w.service_id WHERE w.public_id = ?`, publicID).Scan(&repoURL, &branch)
-	if errors.Is(err, sql.ErrNoRows) {
+	if noSource {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
 	p, ok, err := readPush(provider, branch, h, body)
-	if err != nil || !ok || p.commit == "" || p.repo == "" || p.repo != repoKey(repoURL) || SkipsBuild(p.message) {
+	switch {
+	case err != nil || !ok:
 		return nil, err
+	case p.repo == "" || p.repo != repoKey(repoURL):
+		return nil, IgnoredRepository
+	case p.other:
+		return nil, IgnoredBranch
+	case p.commit == "":
+		return nil, nil
+	case SkipsBuild(p.message):
+		return nil, IgnoredSkipped
 	}
 	return []Call{buildCall(publicID, project, service, p.commit)}, nil
 }
