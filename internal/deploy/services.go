@@ -214,6 +214,8 @@ type ServiceOut struct {
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
 	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	// FilesLost is the same for the config files (plan 0038).
+	FilesLost bool `json:"files_lost,omitempty" doc:"the service's config files were lost with the master key; save them again before deploying"`
 	// DNSName is the name the project's other services reach this one at (its service
 	// name: the alias on the project's network). A service gets it at its next deploy.
 	DNSName string `json:"dns_name,omitempty" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
@@ -746,6 +748,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	})
 	registerSetCommand(r, d)
 	registerDeployCommandActions(r, d)
+	registerFileActions(r, d)
 	registerSiteActions(r, d)
 	registerCronActions(r, d)
 	registerOneOffActions(r, d)
@@ -797,7 +800,8 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
-	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id)`
+	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
+	s.file_version_id, s.files_lost`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -844,6 +848,9 @@ type svcRow struct {
 	maintenanceMsg            string
 	beforeDeploy, afterDeploy sql.NullString
 	logins                    int
+	// Plan 0038: the config files.
+	fileID    sql.NullInt64
+	filesLost bool
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -862,7 +869,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
-		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins)
+		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	return r, err
 }
@@ -946,7 +953,8 @@ type DetachedVolumeOut struct {
 func frozenOf(r svcRow, mounts []SnapMount) frozen {
 	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
 		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command),
-		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy)}
+		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy),
+		fileID: r.fileID.Int64, filesLost: r.filesLost}
 }
 
 // outWith is out with the service's mounts already read (services.list reads them
@@ -971,7 +979,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.Metrics = "not_available"
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
-	o.EnvLost = r.envLost
+	o.EnvLost, o.FilesLost = r.envLost, r.filesLost
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy
@@ -1037,6 +1045,9 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	}
 	if f.envID != snap.EnvVersionID {
 		out = append(out, "environment")
+	}
+	if f.fileID != snap.FileVersionID {
+		out = append(out, "files")
 	}
 	same := len(f.mounts) == len(snap.Mounts)
 	for i := 0; same && i < len(f.mounts); i++ {

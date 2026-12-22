@@ -12,7 +12,7 @@ import (
 
 // ResetArgs are the input of auth.admin_reset.
 type ResetArgs struct {
-	// ForgetAppSecrets allows the reset to delete app environment variables,
+	// ForgetAppSecrets allows the reset to delete app environment variables, config files,
 	// registry credentials and stored certificate keys whose master key is lost. It does nothing when the key
 	// is present and matches: app secrets are then never touched.
 	ForgetAppSecrets bool `json:"forget_app_secrets,omitempty"`
@@ -23,17 +23,19 @@ func (ResetArgs) Validate() error { return nil }
 
 // ErrAppSecretsAtRisk is returned when app ciphertexts exist and the master key is
 // missing or does not match, and --forget-app-secrets was not given.
-var ErrAppSecretsAtRisk = errors.New("app environment variables, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
+var ErrAppSecretsAtRisk = errors.New("app environment variables, config files, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist, but the master key is missing or is not the one they were sealed with; a reset would orphan them. Restore the key from a backup, or run `serverdock admin reset --forget-app-secrets` to list and delete them")
 
 // ErrKeyUnusable is returned when app ciphertexts exist and the key file is
 // damaged, the wrong size or too open: nothing is changed.
-var ErrKeyUnusable = errors.New("app environment variables, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
+var ErrKeyUnusable = errors.New("app environment variables, config files, registry credentials, stored certificate keys, build credentials, the backup target secret or notification channel secrets exist and the master key file cannot be used (damaged, wrong size or readable by others); fix it or move it aside, then run the reset again")
 
-// LostService is one service whose environment versions the master key protected.
+// LostService is one service whose environment or config file versions the master key protected.
 type LostService struct {
 	Project  string `json:"project"`
 	Service  string `json:"service"`
 	Versions int    `json:"versions"`
+	// FileVersions counts the versions of its config files (plan 0038).
+	FileVersions int `json:"file_versions,omitempty"`
 }
 
 // AppSecretsReport says whether app ciphertexts exist, whether the key on disk can
@@ -69,14 +71,15 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 	if !rep.Exist {
 		return rep, nil
 	}
-	rows, err := s.st.R.QueryContext(ctx, `SELECT p.name, s.name, count(*) FROM service_env_versions v
-		JOIN services s ON s.id = v.service_id JOIN projects p ON p.id = s.project_id GROUP BY s.id ORDER BY p.name, s.name`)
+	rows, err := s.st.R.QueryContext(ctx, `SELECT p.name, s.name, (SELECT count(*) FROM service_env_versions WHERE service_id = s.id) AS envs,
+		(SELECT count(*) FROM service_file_versions WHERE service_id = s.id) AS files
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE envs + files > 0 ORDER BY p.name, s.name`)
 	if err != nil {
 		return rep, err
 	}
 	for rows.Next() {
 		var l LostService
-		if err := rows.Scan(&l.Project, &l.Service, &l.Versions); err != nil {
+		if err := rows.Scan(&l.Project, &l.Service, &l.Versions, &l.FileVersions); err != nil {
 			rows.Close()
 			return rep, err
 		}
@@ -149,6 +152,9 @@ type ResetResult struct {
 	EnvVersionsDeleted int64 `json:"env_versions_deleted,omitempty"`
 	ServicesFlagged    int64 `json:"services_flagged,omitempty"`
 	RegistriesCleared  int64 `json:"registries_cleared,omitempty"`
+	// Config files (plan 0038): versions deleted, and the services flagged files_lost.
+	FileVersionsDeleted int64 `json:"file_versions_deleted,omitempty"`
+	FilesFlagged        int64 `json:"files_flagged,omitempty"`
 	// Uploaded certificates (plan 0006): rows deleted, and the domains flagged cert_key_lost.
 	CertificatesDeleted int64 `json:"certificates_deleted,omitempty"`
 	DomainsFlagged      int64 `json:"domains_flagged,omitempty"`
@@ -190,11 +196,12 @@ func RegisterAdminReset(r *actions.Registry, s *Store) {
 // file is absent (the checks that refuse a start without it now pass). It keeps the
 // panel leaf, the hub CA, the agent token and an existing key.
 //
-// App secrets (env versions, registry credentials, stored certificate keys): with the right key present
+// App secrets (env versions, config files, registry credentials, stored certificate keys): with the right key present
 // they are never touched. With app ciphertexts and a missing or wrong key the reset
 // is refused (ErrAppSecretsAtRisk), unless forgetApp is set; then, in the same
 // transaction, every service loses its env version pointer and is flagged
-// env_lost = 1 (needs_attention is not touched), the env versions are deleted and every registry
+// env_lost = 1 (needs_attention is not touched), the env versions are deleted, the config files
+// go the same way (files_lost = 1) and every registry
 // loses its username and secret; every domain with an uploaded certificate gets
 // cert_key_lost = 1 and the certificate row (chain and sealed key) is deleted, so the
 // domain serves the fallback leaf until a new upload or a switch to automatic. A key file
@@ -266,6 +273,16 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.EnvVersionsDeleted, _ = r.RowsAffected()
+			// Config files (plan 0038): the same, with their own flag and the same refusals.
+			if r, err = tx.ExecContext(ctx, `UPDATE services SET file_version_id = NULL, files_lost = 1
+				WHERE file_version_id IS NOT NULL OR id IN (SELECT service_id FROM service_file_versions)`); err != nil {
+				return err
+			}
+			res.FilesFlagged, _ = r.RowsAffected()
+			if r, err = tx.ExecContext(ctx, `DELETE FROM service_file_versions`); err != nil {
+				return err
+			}
+			res.FileVersionsDeleted, _ = r.RowsAffected()
 			if r, err = tx.ExecContext(ctx, `UPDATE registries SET username = NULL, secret = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE secret IS NOT NULL`); err != nil {
 				return err
 			}

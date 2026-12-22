@@ -151,7 +151,7 @@ func BuildTask(in CreateInput, task int64, command []string) (agentops.TaskStart
 	}); err != nil {
 		return agentops.TaskStartArgs{}, fmt.Errorf("the task was refused by policy: %w", err)
 	}
-	return agentops.TaskStartArgs{Name: TaskName(in.ProjectName, in.ServiceName, task), Spec: spec, ImageID: in.ImageID}, nil
+	return agentops.TaskStartArgs{Name: TaskName(in.ProjectName, in.ServiceName, task), Spec: spec, ImageID: in.ImageID, Files: in.Files}, nil
 }
 
 // ---- the rows ----
@@ -276,8 +276,8 @@ func (r *Runner) startTask(ctx context.Context, id int64, s taskSpec) (string, *
 	defer cancel()
 	cid, err := r.cfg.Ops.TaskStart(sctx, args)
 	if err != nil {
-		if !definite(err) {
-			r.endUnknown(ctx, id) // the answer was lost: the container may exist
+		if !definite(err) || len(args.Files) > 0 {
+			r.endUnknown(ctx, id) // the answer was lost, or a file was refused: the container may exist
 		}
 		return fail("it could not be started: " + taskErrText(err, s.Redact, s.Withhold))
 	}

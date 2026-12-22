@@ -52,7 +52,7 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	fs.SetOutput(stderr)
 	data := fs.String("data", "/var/lib/serverdock", "data directory")
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
-	forget := fs.Bool("forget-app-secrets", false, "if the master key is lost, delete the app environment variables, registry credentials and stored certificate keys it protected (they are listed first)")
+	forget := fs.Bool("forget-app-secrets", false, "if the master key is lost, delete the app environment variables, config files, registry credentials and stored certificate keys it protected (they are listed first)")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -134,8 +134,16 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		return 1
 	case rep.AtRisk():
 		fmt.Fprintf(stdout, "The master key is %s. These app secrets can never be opened again and will be deleted:\n", keyStateWord(rep.Key))
+		envs, files := false, false
 		for _, l := range rep.Services {
-			fmt.Fprintf(stdout, "  service %s/%s: %d environment version(s), plain values included\n", l.Project, l.Service, l.Versions)
+			if l.Versions > 0 {
+				envs = true
+				fmt.Fprintf(stdout, "  service %s/%s: %d environment version(s), plain values included\n", l.Project, l.Service, l.Versions)
+			}
+			if l.FileVersions > 0 {
+				files = true
+				fmt.Fprintf(stdout, "  service %s/%s: %d version(s) of its config files, plain files included\n", l.Project, l.Service, l.FileVersions)
+			}
 		}
 		for _, h := range rep.Registries {
 			fmt.Fprintf(stdout, "  registry credential for %s\n", h)
@@ -149,8 +157,11 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		for _, c := range rep.Channels {
 			fmt.Fprintf(stdout, "  notification channel %s (its URL, token or password; the channel is disabled)\n", c)
 		}
-		if len(rep.Services) > 0 {
+		if envs {
 			fmt.Fprintln(stdout, "Each of those services will be flagged \"environment lost\" and cannot be deployed until its variables are saved again. Running containers keep running.")
+		}
+		if files {
+			fmt.Fprintln(stdout, "A service with config files cannot be deployed until its files are saved again. Running containers keep running.")
 		}
 		if len(rep.Certificates) > 0 {
 			fmt.Fprintln(stdout, "Each of those domains will serve a placeholder certificate (a browser warning) until you upload its certificate again or switch it to automatic HTTPS.")
@@ -199,6 +210,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	if out.EnvVersionsDeleted+out.RegistriesCleared > 0 {
 		fmt.Fprintf(stdout, ", %d environment version(s) deleted on %d service(s), %d registry credential(s) cleared", out.EnvVersionsDeleted, out.ServicesFlagged, out.RegistriesCleared)
+	}
+	if out.FileVersionsDeleted > 0 {
+		fmt.Fprintf(stdout, ", %d config file version(s) deleted on %d service(s)", out.FileVersionsDeleted, out.FilesFlagged)
 	}
 	if out.CertificatesDeleted > 0 {
 		fmt.Fprintf(stdout, ", %d uploaded certificate(s) deleted on %d domain(s)", out.CertificatesDeleted, out.DomainsFlagged)

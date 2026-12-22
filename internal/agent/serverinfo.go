@@ -22,6 +22,8 @@ const (
 	// CapRestoreTest is the capability of the restore test ops. They are local-only, like the
 	// backup ops, so only an agent that has the S3 dialer lists it.
 	CapRestoreTest = "restore_test/1"
+	// CapFiles is the capability of files_put, task_create and task_begin (config files).
+	CapFiles = "files/1"
 	// CapRules is the capability of the site rules in proxy_apply (redirects, logins,
 	// maintenance), listed when the proxy is on.
 	CapRules = "rules/1"

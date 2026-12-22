@@ -1,8 +1,10 @@
 package agentops
 
 import (
+	"archive/tar"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -45,6 +47,10 @@ type fakeContainer struct {
 	IP, Configured  string
 	Ports           []map[string]any
 	OOM             bool
+	// Plan 0038: who the container runs as, its mounts, and whether it ever ran.
+	User    string
+	Mounts  []map[string]any
+	Started string
 }
 
 // fakeDocker is a small stateful dockerd on a unix socket.
@@ -98,6 +104,20 @@ type fakeDocker struct {
 	execReply  func(cmd []string) (out string, code int) // when set, answers instead of execOut and execCode
 	execCut    int                                       // execs whose input was cut short (the connection closed without a clean end)
 	archives   map[string][]byte                         // "<dir>/<name>" -> content, from PUT archive
+
+	// Plan 0038: what is at a path of every container (a link has a target), and what the
+	// archive API was asked to write.
+	fs      map[string]fakePath
+	user    string // Config.User of a container that is created
+	putDirs []string
+	puts    []tar.Header
+	putErr  string
+}
+
+// fakePath is one path of the image.
+type fakePath struct {
+	mode os.FileMode
+	link string
 }
 
 type fakeVolume struct {
@@ -378,7 +398,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_ = json.Unmarshal(body, &req)
-		c := &fakeContainer{Name: name, ID: containerID(name), Image: req.Image, Labels: req.Labels, State: "created",
+		c := &fakeContainer{Name: name, ID: containerID(name), Image: req.Image, Labels: req.Labels, State: "created", User: f.user,
 			Configured: req.NetworkingConfig.EndpointsConfig[testNet].IPAMConfig.IPv4Address}
 		f.containers = append(f.containers, c)
 		w.WriteHeader(201)
@@ -419,8 +439,9 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			running := c.State == "running"
 			json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.ID, "Name": "/" + c.Name, "Image": c.Image, "RestartCount": 0,
-				"State":      map[string]any{"Status": c.State, "Running": running, "OOMKilled": c.OOM},
-				"Config":     map[string]any{"Labels": c.Labels},
+				"State":      map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM},
+				"Config":     map[string]any{"Labels": c.Labels, "User": c.User},
+				"Mounts":     c.Mounts,
 				"HostConfig": map[string]string{"NetworkMode": testNet},
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{
 					"IPAddress": c.IP, "IPAMConfig": map[string]string{"IPv4Address": c.Configured}}}},
@@ -431,6 +452,16 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.execs = append(f.execs, execCall{Container: c.ID, Cmd: x.Cmd, Env: x.Env})
 			w.WriteHeader(201)
 			json.NewEncoder(w).Encode(map[string]string{"Id": containerID(fmt.Sprint("exec", len(f.execs)))})
+		case action == "archive" && r.Method == http.MethodHead:
+			p, ok := f.fs[r.URL.Query().Get("path")]
+			if !ok {
+				w.WriteHeader(404)
+				return
+			}
+			b, _ := json.Marshal(map[string]any{"name": "x", "mode": uint32(p.mode), "linkTarget": p.link})
+			w.Header().Set("X-Docker-Container-Path-Stat", base64.StdEncoding.EncodeToString(b))
+		case action == "archive" && r.Method == http.MethodPut && f.putErr != "":
+			jerr(500, f.putErr)
 		case action == "archive" && r.Method == http.MethodPut:
 			f.putArchive(r.URL.Query().Get("path"), body)
 		case action == "start":
@@ -438,7 +469,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(304)
 				return
 			}
-			c.State = "running"
+			c.State, c.Started = "running", "2026-01-01T00:00:00Z"
 			c.IP = c.Configured
 			w.WriteHeader(204)
 		case action == "wait":

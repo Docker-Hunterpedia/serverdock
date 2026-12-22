@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -306,18 +307,18 @@ func TestAppSecretValuesFromARealDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(vals, "\n")
-	if !strings.Contains(got, "secret-sentinel-value") || !strings.Contains(got, appRegPass) {
+	if !strings.Contains(got, "secret-sentinel-value") || !strings.Contains(got, appRegPass) || !slices.Contains(vals, "pass = file-sentinel-value") {
 		t.Fatalf("secret values missing: %q", got)
 	}
 	if strings.Contains(got, "plain-sentinel-value") {
-		t.Fatal("a plain variable is not a secret")
+		t.Fatal("a plain variable or file is not a secret")
 	}
 	// The journal of that install is checked against them, end to end.
-	journal := "x password ok " + "secret-sentinel-value" + " and " + appRegPass + "\n"
+	journal := "x password ok " + "secret-sentinel-value" + " and " + appRegPass + ", read pass = file-sentinel-value\n"
 	h := bundleHost{Run: journalRun{journal}, DataDir: a.data, Root: t.TempDir()}
 	_, b := makeBundle(t, h)
 	files, _ := untar(t, b)
-	if _, ok := files["journal.txt"]; !ok || strings.Contains(files["journal.txt"], "secret-sentinel-value") || strings.Contains(files["journal.txt"], appRegPass) {
+	if _, ok := files["journal.txt"]; !ok || strings.Contains(files["journal.txt"], "secret-sentinel-value") || strings.Contains(files["journal.txt"], appRegPass) || strings.Contains(files["journal.txt"], "file-sentinel-value") {
 		t.Fatalf("journal: %q", files["journal.txt"])
 	}
 	// Without the master key the sealed values cannot be checked for: the journal is left out.

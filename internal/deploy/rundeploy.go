@@ -115,6 +115,9 @@ type RunnerOps interface {
 	ImagePullAuth(ctx context.Context, ref, auth string, allowPrivate bool, stall time.Duration, onProgress func(agentops.PullProgress)) (agentops.PullResult, error)
 	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
 	ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, imageID string) (agentops.CreateResult, error)
+	// FilesPut writes config files into a container that was created and never started
+	// (plan 0038).
+	FilesPut(ctx context.Context, id string, files []agentops.FileMount) error
 	ContainerStart(ctx context.Context, id string) error
 	ContainerStop(ctx context.Context, id string, grace int) error
 	ContainerRemove(ctx context.Context, id string) error
@@ -436,6 +439,9 @@ func (rn *run) execute(ctx context.Context) *failure {
 	defer cancelS()
 	began := time.Now()
 	if f := rn.needTasks(); f != nil {
+		return f
+	}
+	if f := rn.needFiles(sctx); f != nil {
 		return f
 	}
 
@@ -994,6 +1000,11 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
+	files, f := rn.loadFiles(ctx) // read again now: its first read was before the pull
+	if f != nil {
+		return f
+	}
+
 	// The mounts the snapshot froze: bind sources judged by the bind rules and the
 	// overlap rule (before any volume is made), then each named volume ensured. The
 	// service lock is held, so no other volume operation of this service runs.
@@ -1015,7 +1026,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
-		Command: rn.snap.Command,
+		Command: rn.snap.Command, Files: files,
 	}
 	args, err := BuildCreate(rn.input)
 	if err != nil {
@@ -1218,6 +1229,9 @@ func (rn *run) start(ctx context.Context) *failure {
 	// agent (a project's network is never removed while one of its containers exists).
 	rn.releaseProject()
 	rn.cid = res.ID
+	if f := rn.putFiles(ctx); f != nil {
+		return f
+	}
 	if err := ops.ContainerStart(ctx, rn.cid); err != nil {
 		rn.op(ctx, err)
 		if ctx.Err() != nil {

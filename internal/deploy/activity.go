@@ -41,7 +41,7 @@ import (
 //	auth.sessions_revoke                  "all_others" or a session's public id: not shown
 //	tokens.create                         the token's name (validated): shown if it passes the allowlist
 //	tokens.revoke                         the numeric token id: not shown
-//	services.create, services.delete, services.env_set, services.set_resources, services.set_volumes,
+//	services.create, services.delete, services.env_set, services.files_set, services.set_resources, services.set_volumes,
 //	services.set_source, services.set_public_port, services.restart, services.rollback
 //	                                      <project>/<service> (validated names)
 //	domains.add, domains.remove, domains.move, domains.use_certificate, domains.record_cert_event
@@ -63,7 +63,7 @@ import (
 // It is written out, not built at load; a test checks it equals activityAudit plus the
 // two sign-in actions.
 const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
-	`'tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.set_resources','services.set_volumes','services.set_source',` +
+	`'tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.files_set','services.set_resources','services.set_volumes','services.set_source',` +
 	`'services.set_public_port','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','certificates.add','certificates.replace','certificates.delete','domains.use_certificate','certificates.moved','domains.record_cert_event',` +
 	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded','system.restart_recorded','system.restart_check'`
 
@@ -104,7 +104,7 @@ func plainName(s string) bool {
 
 // ActivityItem is one entry of Recent activity.
 type ActivityItem struct {
-	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down"`
+	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down"`
 	At           string `json:"at" doc:"when, RFC 3339 UTC"`
 	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
 	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
@@ -147,6 +147,7 @@ var activityAudit = map[string]auditKind{
 	"services.create":            {"service_created", true},
 	"services.delete":            {"service_deleted", true},
 	"services.env_set":           {"environment_changed", true},
+	"services.files_set":         {"files_changed", true},
 	"services.set_resources":     {"resources_changed", true},
 	"services.set_volumes":       {"volumes_changed", true},
 	"services.set_source":        {"source_changed", true},

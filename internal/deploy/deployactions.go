@@ -458,7 +458,7 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	// now, or run with other variables (including secrets an admin has replaced since).
 	// All are "what runs / where it is exposed" decisions: admin only.
 	admin := c.Actor.Scope() >= actions.ScopeAdmin
-	tokenRules := func(imageRef string, publicPort, containerPort sql.NullInt64, currentEnv int64) error {
+	tokenRules := func(imageRef string, publicPort, containerPort sql.NullInt64, now frozen) error {
 		if admin {
 			return nil
 		}
@@ -468,12 +468,15 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if publicPort.Valid && (!containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort)) {
 			return &actions.DeniedError{Reason: "that version listens on another container port than the exposed service's current one: rolling back to it needs an admin token or a signed-in session"}
 		}
-		if snap.EnvVersionID != currentEnv {
+		if snap.EnvVersionID != now.envID {
 			return &actions.DeniedError{Reason: "that version ran with other environment variables than the service's current ones: rolling back to it needs an admin token or a signed-in session"}
+		}
+		if snap.FileVersionID != now.fileID {
+			return &actions.DeniedError{Reason: "that version ran with other config files than the service's current ones: rolling back to it needs an admin token or a signed-in session"}
 		}
 		return nil
 	}
-	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort, f.envID); err != nil {
+	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort, f); err != nil {
 		return DeployOut{}, err
 	}
 	// QM3b-11: a rollback to another repository is an image swap; for a service with a
@@ -483,19 +486,28 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 			return DeployOut{}, err
 		}
 	}
-	// The variables of the target must still exist (only the newest versions are kept).
-	envKept := func(ctx context.Context, q rowQuerier) error {
+	// The variables and files of the target must still exist (only the newest versions are kept).
+	kept := func(ctx context.Context, q rowQuerier) error {
+		var one int
+		if snap.FileVersionID != 0 {
+			err := q.QueryRowContext(ctx, `SELECT 1 FROM service_file_versions WHERE id = ? AND service_id = ?`, snap.FileVersionID, r.id).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return actions.Conflict("the config files that deploy #%d ran with were removed (only the newest %d versions are kept), so it cannot be rolled back to; deploy with the current files instead", in.To, KeepFileVersions)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if snap.EnvVersionID == 0 {
 			return nil
 		}
-		var one int
 		err := q.QueryRowContext(ctx, `SELECT 1 FROM service_env_versions WHERE id = ? AND service_id = ?`, snap.EnvVersionID, r.id).Scan(&one)
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.Conflict("the variables that deploy #%d ran with were removed (only the newest %d versions are kept), so it cannot be rolled back to; deploy with the current variables instead", in.To, KeepEnvVersions)
 		}
 		return err
 	}
-	if err := envKept(ctx, d.DB.R); err != nil {
+	if err := kept(ctx, d.DB.R); err != nil {
 		return DeployOut{}, err
 	}
 	return d.queueFrom(ctx, c, r, "rollback", src.id, snap, f, false, func(ctx context.Context, tx *sql.Tx, cur frozen) error {
@@ -509,7 +521,7 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if !committed.Valid {
 			return actions.InvalidInput("deploy #%d was never live, so it cannot be rolled back to", in.To)
 		}
-		if err := envKept(ctx, tx); err != nil {
+		if err := kept(ctx, tx); err != nil {
 			return err
 		}
 		// The token rules again, on what the service is NOW: a concurrent admin
@@ -522,7 +534,7 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 			}
 			return err
 		}
-		return tokenRules(imageRef, publicPort, containerPort, cur.envID)
+		return tokenRules(imageRef, publicPort, containerPort, cur)
 	})
 }
 

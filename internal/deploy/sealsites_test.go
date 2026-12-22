@@ -15,6 +15,7 @@ func TestEveryExistingSealSiteRegisters(t *testing.T) {
 		parts              []string
 	}{
 		{envAAD(7, 3), "service_env_versions", "ciphertext", []string{"7", "3"}},
+		{fileAAD(7, 3), "service_file_versions", "ciphertext", []string{"7", "3"}},
 		{registryAAD("ghcr.io"), "registries", "secret", []string{"ghcr.io"}},
 		{gitTokenAAD(5), "git_credentials", "token", []string{"5"}},
 	} {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
@@ -17,6 +18,7 @@ import (
 //   - the secret variables of the env version the deploy's snapshot names;
 //   - the secret variables of the service's CURRENT version (a rollback or a
 //     redeploy runs an old or a new version, and a log can be read later);
+//   - the lines of the secret config files of the same two versions and of the live one;
 //   - the registry password of the image's host.
 //
 // Plain variables are not secrets and are not redacted. Nothing is cached: the
@@ -58,11 +60,13 @@ func (s *Secrets) values(ctx context.Context, deploy int64) ([]string, error) {
 	// version this build does not know, a row an older build wrote). A value that is not
 	// JSON at all is an error (fail closed).
 	var service int64
-	var snapEnv, current sql.NullInt64
+	var snapEnv, current, snapFile, curFile, liveFile sql.NullInt64
 	var snapImage sql.NullString
 	var image string
 	err := s.DB.R.QueryRowContext(ctx, `SELECT d.service_id, json_extract(d.snapshot_json, '$.env_version_id'), json_extract(d.snapshot_json, '$.image_ref'),
-		s.env_version_id, s.image_ref FROM deploys d JOIN services s ON s.id = d.service_id WHERE d.id = ?`, deploy).Scan(&service, &snapEnv, &snapImage, &current, &image)
+		s.env_version_id, s.image_ref, json_extract(d.snapshot_json, '$.file_version_id'), s.file_version_id,
+		(SELECT json_extract(l.snapshot_json, '$.file_version_id') FROM deploys l WHERE l.id = s.active_deploy_id)
+		FROM deploys d JOIN services s ON s.id = d.service_id WHERE d.id = ?`, deploy).Scan(&service, &snapEnv, &snapImage, &current, &image, &snapFile, &curFile, &liveFile)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +80,7 @@ func (s *Secrets) values(ctx context.Context, deploy int64) ([]string, error) {
 	if snapImage.Valid { // the image this deploy ran; the service's own only when the snapshot names none
 		image = snapImage.String
 	}
-	return s.gather(ctx, service, ids, image)
+	return s.gather(ctx, service, ids, []sql.NullInt64{snapFile, curFile, liveFile}, image)
 }
 
 // ServiceSecretsFunc returns the Redactor of one service, for the work that has no
@@ -99,10 +103,11 @@ func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, e
 		return nil, errors.New("no database")
 	}
 	var image string
-	var current, liveEnv sql.NullInt64
+	var current, liveEnv, curFile, liveFile sql.NullInt64
 	var liveImage sql.NullString
-	err := s.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, s.env_version_id, json_extract(d.snapshot_json, '$.env_version_id'), json_extract(d.snapshot_json, '$.image_ref')
-		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&image, &current, &liveEnv, &liveImage)
+	err := s.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, s.env_version_id, json_extract(d.snapshot_json, '$.env_version_id'), json_extract(d.snapshot_json, '$.image_ref'),
+		s.file_version_id, json_extract(d.snapshot_json, '$.file_version_id')
+		FROM services s LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, service).Scan(&image, &current, &liveEnv, &liveImage, &curFile, &liveFile)
 	if err != nil {
 		return nil, err
 	}
@@ -117,13 +122,30 @@ func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, e
 	if liveImage.Valid {
 		images = append(images, liveImage.String)
 	}
-	return s.gather(ctx, service, ids, images...)
+	return s.gather(ctx, service, ids, []sql.NullInt64{curFile, liveFile}, images...)
 }
 
-// gather decrypts the secret variables of the env versions ids (of service) and the
-// registry passwords of the images' hosts.
-func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool, images ...string) ([]string, error) {
+// gather decrypts the secret variables of the env versions ids and the secret files of the
+// file versions (both of service), and the registry passwords of the images' hosts.
+func (s *Secrets) gather(ctx context.Context, service int64, ids map[int64]bool, files []sql.NullInt64, images ...string) ([]string, error) {
 	var out []string
+	for i, id := range files {
+		if id.Int64 == 0 || slices.Contains(files[:i], id) {
+			continue
+		}
+		_, doc, err := openFileVersion(ctx, s.DB.R, s.Box, service, id.Int64)
+		if errors.Is(err, errFilesGone) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range doc {
+			if f.Secret {
+				out = append(out, redact.FileLines(f.Content)...)
+			}
+		}
+	}
 	for id := range ids {
 		_, doc, err := openEnvVersion(ctx, s.DB.R, s.Box, service, id)
 		if errors.Is(err, errEnvGone) {

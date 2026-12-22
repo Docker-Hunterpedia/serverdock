@@ -121,6 +121,7 @@ type PullProgressOut struct {
 // version 2 snapshots has none of it.
 type DeployConfigOut struct {
 	EnvVersion      int        `json:"env_version,omitempty" doc:"the number of the environment variables version this deploy runs with; 0 or absent: none"`
+	FileVersion     int        `json:"file_version,omitempty" doc:"the number of the config files version this deploy runs with; 0 or absent: none"`
 	StrategyForced  bool       `json:"strategy_forced,omitempty" doc:"the service's setting was blue_green, but a writable mount made this deploy stop_first"`
 	Mounts          []MountOut `json:"mounts,omitempty"`
 	MemoryMB        int        `json:"memory_mb,omitempty"`
@@ -315,7 +316,7 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 	var raw string
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT snapshot_json FROM deploys WHERE id = ?`, r.id).Scan(&raw); err == nil {
 		if snap, err := ParseSnapshot(raw); err == nil && snap.hasV2Fields() {
-			c := &DeployConfigOut{EnvVersion: snap.EnvVersion, StrategyForced: snap.StrategyForced, MemoryMB: snap.MemoryMB, CPUsMilli: snap.CPUsMilli, NoNewPrivileges: snap.NoNewPrivileges}
+			c := &DeployConfigOut{EnvVersion: snap.EnvVersion, FileVersion: snap.FileVersion, StrategyForced: snap.StrategyForced, MemoryMB: snap.MemoryMB, CPUsMilli: snap.CPUsMilli, NoNewPrivileges: snap.NoNewPrivileges}
 			for _, m := range snap.Mounts {
 				c.Mounts = append(c.Mounts, MountOut{Kind: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 			}

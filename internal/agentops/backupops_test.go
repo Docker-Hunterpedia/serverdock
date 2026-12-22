@@ -32,12 +32,14 @@ func dockerFrame(kind byte, p []byte) []byte {
 
 func (f *fakeDocker) putArchive(dir string, body []byte) {
 	tr := tar.NewReader(bytes.NewReader(body))
+	f.putDirs = append(f.putDirs, dir)
 	for {
 		h, err := tr.Next()
 		if err != nil {
 			return
 		}
 		b, _ := io.ReadAll(tr)
+		f.puts = append(f.puts, *h)
 		f.archives[dir+"/"+h.Name] = b
 	}
 }

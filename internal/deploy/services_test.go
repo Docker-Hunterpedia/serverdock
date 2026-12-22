@@ -918,6 +918,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.auto_update_off": {actions.RiskMutate, actions.ScopeWrite},
 		// Plan 0037: what runs, who may open the app and where it sends visitors are admin;
 		// maintenance, a run now and a stop are write. Output needs write, as deploys.log does.
+		"services.files_get": {actions.RiskRead, actions.ScopeWrite}, "services.files_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.file_reveal": {actions.RiskRead, actions.ScopeAdmin},
 		"services.set_deploy_commands": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_output": {actions.RiskRead, actions.ScopeWrite},
 		"services.site": {actions.RiskRead, actions.ScopeRead}, "services.set_maintenance": {actions.RiskMutate, actions.ScopeWrite},
 		"services.set_login": {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
@@ -926,7 +927,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"cron.create": {actions.RiskMutate, actions.ScopeAdmin}, "cron.update": {actions.RiskMutate, actions.ScopeAdmin}, "cron.remove": {actions.RiskMutate, actions.ScopeAdmin},
 		"cron.run": {actions.RiskMutate, actions.ScopeWrite}, "cron.stop": {actions.RiskMutate, actions.ScopeWrite},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly || info.System != "" {
