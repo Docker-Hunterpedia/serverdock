@@ -131,7 +131,9 @@
 	   link inside does not scroll it sideways by itself in every browser. */
 	.table-wrap {
 		overflow-x: auto;
-		max-inline-size: 100%;
+		/* Room for the focus ring of a link in the first or last column, which the scrolling box would cut. */
+		margin-inline: -0.375rem;
+		padding-inline: 0.375rem;
 	}
 	.tables {
 		position: relative;
@@ -139,6 +141,8 @@
 	.tight .table-wrap {
 		position: absolute;
 		inset-inline: 0;
+		margin: 0;
+		padding: 0;
 		block-size: 0;
 		overflow: hidden;
 		visibility: hidden;
@@ -182,8 +186,8 @@
 	th,
 	td {
 		text-align: left;
-		vertical-align: top;
-		padding: 0.5rem 0.75rem;
+		vertical-align: middle;
+		padding: 0.625rem 0.75rem;
 		border-bottom: 1px solid var(--line);
 		/* Break between words; "anywhere" would also shrink the column's minimum width and split headings mid-word. */
 		overflow-wrap: break-word;
@@ -197,9 +201,21 @@
 	td :global(code) {
 		overflow-wrap: break-word;
 	}
+	th:first-child,
+	td:first-child {
+		padding-inline-start: 0;
+	}
+	th:last-child,
+	td:last-child {
+		padding-inline-end: 0;
+	}
 	thead th {
-		background: var(--surface);
+		padding-block: 0 0.5rem;
 		border-bottom-color: var(--line-2);
+		font-size: 0.8125rem;
+	}
+	tbody tr:last-child > * {
+		border-bottom: 0;
 	}
 	.cards {
 		display: none;

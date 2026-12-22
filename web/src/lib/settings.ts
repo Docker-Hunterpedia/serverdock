@@ -2,6 +2,7 @@
 // "Needs action" strip and the redirects of the old URLs. A leaf file with no runtime imports, so a plain node test can
 // load it. Every figure comes from the server as a count or a date; the words are made here.
 import type { IconName } from './mark';
+import type { NavIcon } from './Icon.svelte';
 
 export type Tone = 'ok' | 'info' | 'warn' | 'error';
 export type Status = { icon: IconName; text: string; tone: Tone };
@@ -25,7 +26,7 @@ export type SectionKey = keyof Summary;
 
 // 'servers' has no field in settings.summary: its status line is fixed text and the page reads its own data (plan 0029).
 export type CardKey = SectionKey | 'servers';
-export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: string };
+export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: NavIcon };
 export type GroupDef = { id: string; title: string; cards: CardDef[] };
 
 export const GROUPS: GroupDef[] = [

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, target } from './fixtures';
 import { deployGetFixture, deployStates, mockAction, mockDeployGet, mockDeployLog, logText, seedService, stageRows } from './seed';
 
 // Plan 0004 step 14, the tester's tests for the live Deploy detail page: screen states
@@ -569,8 +569,8 @@ test.describe('Deploy detail: sizes', () => {
 				if (!(await t.isVisible())) continue;
 				const box = (await t.boundingBox())!;
 				const label = (await t.textContent())?.trim();
-				expect(box.height, `${label} is at least 44 px high`).toBeGreaterThanOrEqual(43.5);
-				expect(box.width, `${label} is at least 44 px wide`).toBeGreaterThanOrEqual(43.5);
+				expect(box.height, `${label} is at least 44 px high`).toBeGreaterThanOrEqual(target(page) - 0.5);
+				expect(box.width, `${label} is at least 44 px wide`).toBeGreaterThanOrEqual(target(page) - 0.5);
 			}
 			const over = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
 			expect(over.scroll, 'no sideways scrolling of the page (a long log line scrolls inside its box)').toBeLessThanOrEqual(over.inner);

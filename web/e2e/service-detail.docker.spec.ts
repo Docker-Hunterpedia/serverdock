@@ -10,7 +10,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
 
-/** Opens a service's page; `sub` is "" (Deploys) or "/settings". */
+/** Opens a service's page; `sub` is "" (General), "/deploys" or "/settings". */
 async function open(page: Page, baseURL: string, ref: string, sub = '') {
 	await page.goto(`${baseURL}/services/${ref}${sub}`);
 	await expect(page.getByRole('heading', { level: 1 })).toContainText(ref.split('/')[1]);
@@ -29,7 +29,7 @@ test.describe('Service detail with real Docker', () => {
 			const ref = `${project}/web`;
 			await callAction(page, server, 'services.create', { project, name: 'web', image_ref: TEST_APP_IMAGE, container_port: 8080, deploy: true, drain_s: 10, stop_grace_s: 2 });
 			await waitForDeploy(server, ref, 1);
-			await open(page, server.baseURL, ref);
+			await open(page, server.baseURL, ref, '/deploys');
 			await expect(page.getByRole('heading', { level: 1 })).toContainText('Running');
 			await expect(page.locator('[data-row="1"]:visible')).toContainText('● Live');
 			await expect(page.locator('[data-row="1"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
@@ -206,7 +206,7 @@ test.describe('Service detail with real Docker', () => {
 			expect(containers()).toBe(2);
 			expect((await svc()).active_deploy).toBe(2);
 
-			await open(page, server.baseURL, ref);
+			await open(page, server.baseURL, ref, '/deploys');
 			await expect(page.getByRole('heading', { level: 1 })).toContainText('Running');
 			await expect(row(1)).toContainText('○ Replaced');
 			await expect(row(2)).toContainText('● Live');

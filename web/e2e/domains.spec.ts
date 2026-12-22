@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target } from './fixtures';
 import { dom, makeCert, mockAction, mockDomains, msg, PANEL_IDLE, refusal, type FakeDomain } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -25,11 +25,11 @@ const UNICODE = { name: 'xn--bcher-kva.example', unicode: 'bücher.example', sta
 const seedApi = (server: Parameters<typeof seedService>[0]) => seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
 const status = (page: Page) => page.getByRole('status').filter({ visible: true }).first();
 
-async function expectTargets(loc: Locator, what: string) {
+async function expectTargets(page: Page, loc: Locator, what: string) {
 	for (const el of await loc.all()) {
 		const box = await el.boundingBox();
 		if (!box) continue;
-		expect(box.height, `${what}: ${await el.innerText().catch(() => '')} is at least 44 px high`).toBeGreaterThanOrEqual(43.5);
+		expect(box.height, `${what}: ${await el.innerText().catch(() => '')} is at least 44 px high`).toBeGreaterThanOrEqual(target(page) - 0.5);
 	}
 }
 
@@ -39,7 +39,7 @@ test.describe('Service > Domains', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		await expect(page.getByRole('heading', { name: 'No domains yet' })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['Deploys', 'Logs', 'Environment', 'Domains', 'Builds', 'Settings']);
+		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Builds', 'Settings']);
 		await expect(page.getByRole('link', { name: 'Domains' }).and(page.locator('[aria-current=page]'))).toBeVisible();
 		await expectNoAxeViolations(page, 'Domains, empty');
 		await page.getByRole('link', { name: 'Add domain' }).first().click();
@@ -173,7 +173,7 @@ test.describe('Service > Domains', () => {
 		for (const n of ['shop.example.com', 'blog.example.com', 'd1.example.com']) await expect(row(n).getByRole('link', { name: `Details for ${n}` })).toBeVisible();
 		if (isPhone(page)) await expect(page.getByRole('list', { name: 'Domains of api' })).toBeVisible();
 		else await expect(page.getByRole('table', { name: 'Domains of api' })).toBeVisible();
-		await expectTargets(page.locator('main button:visible, main a.button:visible'), 'Domains');
+		await expectTargets(page, page.locator('main button:visible, main a.button:visible'), 'Domains');
 		await expectNoAxeViolations(page, 'Domains, every state');
 	});
 
@@ -219,7 +219,7 @@ test.describe('Service > Domains', () => {
 		});
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		const b = page.locator('[data-row="blog.example.com"]:visible').getByRole('button', { name: 'Try again now for blog.example.com' });
-		expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		await b.focus();
 		await expect(b).toBeFocused();
 		await page.keyboard.press('Enter');

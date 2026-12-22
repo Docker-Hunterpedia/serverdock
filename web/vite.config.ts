@@ -51,22 +51,23 @@ function announcerWithoutInlineStyle(): Plugin {
 	};
 }
 
-// One shared chunk for the panel's own library (src/lib) modules that three or more route
+// One shared chunk for the panel's own library (src/lib) modules that two or more route
 // chunks use. Left to itself Rolldown made a chunk for nearly every shared module (Alerts,
 // Field, Card, api, ...): about 40 files, most under 2 KB, each compressed on its own and each
 // adding an import line to every page that uses it. Together they compress far better, which
 // cut about 9 KB of gzip from the embedded total (size gate, plan 0016 R5). Only src/lib modules
 // go in (includeDependenciesRecursively: false keeps the Svelte and SvelteKit runtime chunks as
 // they were), so the first load (index.html's preloads) does not grow. The cost: the first
-// signed-in page fetches the whole chunk (about 21 KB of gzip) once, and the browser caches it.
-// Modules used by one or two routes stay in or next to those routes. includeDependenciesRecursively
+// signed-in page fetches the whole chunk (about 57 KB of gzip) once, and the browser caches it.
+// It was three routes until the December 2026 dashboard clean-up; two took the total from 346.5 to 340.6 KB (77 files
+// instead of 90) and the first load from 45.4 to 45.2 KB. Modules used by one route stay in or next to that route. includeDependenciesRecursively
 // needs preserveEntrySignatures other than SvelteKit's 'strict'; 'allow-extension' lets a route
 // chunk export more than SvelteKit reads, which SvelteKit ignores. The client build only.
 const clientChunks = {
 	preserveEntrySignatures: 'allow-extension' as const,
 	output: {
 		codeSplitting: {
-			groups: [{ name: 'lib', test: /\/src\/lib\//, minShareCount: 3, includeDependenciesRecursively: false }]
+			groups: [{ name: 'lib', test: /\/src\/lib\//, minShareCount: 2, includeDependenciesRecursively: false }]
 		}
 	}
 };

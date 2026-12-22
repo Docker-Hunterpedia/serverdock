@@ -197,11 +197,10 @@
 <div class="head">
 	<div>
 		<PageHeading>Services</PageHeading>
-		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · relative times are from {utcClock(loadedAt)}, when the list was loaded</p>{/if}
+		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · loaded {utcClock(loadedAt)}</p>{/if}
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		<a class="button" href="/compose">Compose stack</a>
 		<a class="primary" href="/services/new">New service</a>
 	</div>
 </div>
@@ -326,7 +325,7 @@
 		flex-wrap: wrap;
 		gap: 0.625rem;
 		align-items: center;
-		margin: 0 0 0.5rem;
+		margin: 0 0 1rem;
 	}
 	.search {
 		flex: 1 1 15rem;
@@ -362,10 +361,9 @@
 		color: var(--text);
 	}
 	.chip[aria-pressed='true'] {
-		border-width: 2px;
-		background: var(--accent);
-		color: var(--on-accent);
-		border-color: var(--accent-border);
+		background: var(--surface-2);
+		color: var(--text);
+		border-color: var(--text);
 	}
 	.chip .n {
 		font-family: var(--mono);
@@ -401,7 +399,7 @@
 	details.proj {
 		background: var(--surface);
 		border: 1px solid var(--line);
-		border-radius: 0.875rem;
+		border-radius: 0.75rem;
 		margin-bottom: 0.875rem;
 	}
 	summary {
@@ -412,7 +410,7 @@
 		flex-wrap: wrap;
 		min-height: var(--target);
 		padding: 0.5rem 1.125rem;
-		border-radius: 0.875rem;
+		border-radius: 0.75rem;
 	}
 	summary::-webkit-details-marker {
 		display: none;
@@ -422,7 +420,7 @@
 	}
 	details[open] > summary {
 		border-bottom: 1px solid var(--line);
-		border-radius: 0.875rem 0.875rem 0 0;
+		border-radius: 0.75rem 0.875rem 0 0;
 	}
 	.chev {
 		width: 1.25rem;
@@ -464,9 +462,9 @@
 		color: var(--muted);
 		white-space: nowrap;
 	}
-	/* A problem keeps a 2 px border in the text colour, so a collapsed project never hides it. */
+	/* A problem keeps its word, its icon and a red border, so a collapsed project never hides it. */
 	.pill.bad {
-		border: 2px solid var(--text);
+		border-color: var(--red);
 		color: var(--text);
 	}
 	.tw {
@@ -486,8 +484,13 @@
 	.svc :global(col.c-last) {
 		width: 27%;
 	}
-	.svc :global(thead th) {
-		white-space: nowrap;
+	/* The same four columns under every project: the header row is said to screen readers, not repeated on screen. */
+	.svc :global(thead) {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
 	}
 	.svc :global(tbody th),
 	.svc :global(tbody td) {

@@ -1,11 +1,11 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, isPhone, test } from './fixtures';
+import { expect, expectNoAxeViolations, isPhone, test, target } from './fixtures';
 
 // Plan 0020 D3 and D4: the theme switch, its no-flash script under the CSP, and the /settings redirect.
 
 const token = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
-const LIGHT_BG = '#f5f7fa';
-const DARK_BG = '#090d12';
+const LIGHT_BG = '#fafafa';
+const DARK_BG = '#0a0a0b';
 
 async function openMenuIfPhone(page: Page) {
 	if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
@@ -93,8 +93,8 @@ test.describe('theme switch', () => {
 		await expect(group(page).getByRole('radio', { name: 'Dark' })).toBeChecked();
 		for (const label of await group(page).locator('label').all()) {
 			const box = await label.boundingBox();
-			expect(box!.height).toBeGreaterThanOrEqual(43.5);
-			expect(box!.width).toBeGreaterThanOrEqual(43.5);
+			expect(box!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
+			expect(box!.width).toBeGreaterThanOrEqual(target(page) - 0.5);
 		}
 	});
 

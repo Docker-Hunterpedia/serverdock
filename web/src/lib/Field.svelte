@@ -1,5 +1,5 @@
 <script lang="ts">
-	// One labelled input: a visible label, a hint paragraph (never placeholder text)
+	// One labelled input: a visible label, the input, a hint paragraph under it (never placeholder text)
 	// and an error, both linked with aria-describedby.
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
@@ -26,7 +26,6 @@
 
 <div class="field">
 	<label for={id}>{label}</label>
-	{#if hint}<p id="{id}-hint" class="hint">{hint}</p>{/if}
 	<input
 		bind:this={el}
 		{id}
@@ -43,5 +42,6 @@
 		aria-describedby={describedBy}
 		aria-invalid={error ? 'true' : undefined}
 	/>
+	{#if hint}<p id="{id}-hint" class="hint">{hint}</p>{/if}
 	{#if error}<p id="{id}-error" class="error">{error}</p>{/if}
 </div>

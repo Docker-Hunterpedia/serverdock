@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, target } from './fixtures';
 import { mockAction } from './domains-helpers';
 
 // Plan 0013 (M4b): the passkey screens. The e2e server answers on 127.0.0.1, which can never be a
@@ -62,7 +62,7 @@ test.describe('sign-in', () => {
 		await expect(btn).toBeVisible();
 		await expectNoAxeViolations(page, 'sign-in with a passkey offered');
 		const box = await btn.boundingBox();
-		expect(box!.height).toBeGreaterThanOrEqual(44);
+		expect(box!.height).toBeGreaterThanOrEqual(target(page));
 		await btn.click();
 		await expect(page).toHaveURL(`${server.baseURL}/`);
 		const sent = seen[0] as { assertion: Record<string, string> };

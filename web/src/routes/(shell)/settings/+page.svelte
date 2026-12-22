@@ -38,11 +38,12 @@
 <svelte:head>
 	<title>Settings · ServerDock</title>
 </svelte:head>
-<PageHeading>Settings</PageHeading>
-<p class="lede">How you sign in, how the panel is reached, where apps come from, and how ServerDock keeps itself backed up and tidy.</p>
-<div class="bar">
-	<button type="button" onclick={() => void load()} aria-disabled={loading ? 'true' : undefined}>Refresh status</button>
-	<span role="status" class="hint">{loading ? 'Reading the status…' : failed ? 'The status could not be read. The cards still open.' : ''}</span>
+<div class="head">
+	<div>
+		<PageHeading>Settings</PageHeading>
+		<p class="sub" role="status">{loading ? 'Reading the status…' : failed ? 'The status could not be read. The cards still open.' : 'Everything about this panel, its server and your account'}</p>
+	</div>
+	<div class="actions"><button type="button" onclick={() => void load()} aria-disabled={loading ? 'true' : undefined}>Refresh status</button></div>
 </div>
 {#if strip}
 	<div class="attn" role="note" class:err={strip.status.tone === 'error'}>
@@ -62,17 +63,6 @@
 {/each}
 
 <style>
-	.lede {
-		margin: 0.125rem 0 0.75rem;
-		max-width: 72ch;
-		color: var(--muted);
-	}
-	.bar {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-		align-items: center;
-	}
 	.attn {
 		display: flex;
 		gap: 0.625rem;

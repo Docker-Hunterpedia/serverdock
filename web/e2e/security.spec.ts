@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, tab, test } from './fixtures';
+import { CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, tab, test, target } from './fixtures';
 import { PASSWORD, signInWithRecoveryCode, totp, type Admin, type TestServer } from './server';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -487,7 +487,7 @@ test.describe('sizes', () => {
 		const heights = async (names: (string | RegExp)[]) => {
 			for (const name of names) {
 				const b = (await page.getByRole('button', { name }).first().boundingBox())!;
-				expect(b.height, String(name)).toBeGreaterThanOrEqual(44);
+				expect(b.height, String(name)).toBeGreaterThanOrEqual(target(page));
 			}
 		};
 		await openSecurity(page, server, 'sessions');
@@ -495,7 +495,7 @@ test.describe('sizes', () => {
 		await page.getByRole('button', { name: /^Sign out this device/ }).first().click();
 		for (const name of ['Cancel', 'Sign out this device']) {
 			const b = (await dialog(page, 'Sign out this device?').getByRole('button', { name }).boundingBox())!;
-			expect(b.height, name).toBeGreaterThanOrEqual(44);
+			expect(b.height, name).toBeGreaterThanOrEqual(target(page));
 		}
 		await page.keyboard.press('Escape');
 		await openSecurity(page, server, 'tokens');
@@ -503,7 +503,7 @@ test.describe('sizes', () => {
 		await page.getByRole('button', { name: 'Create a token…' }).click();
 		for (const name of ['Cancel', 'Create token…']) {
 			const b = (await formDialog(page, 'Create a token').getByRole('button', { name }).boundingBox())!;
-			expect(b.height, name).toBeGreaterThanOrEqual(44);
+			expect(b.height, name).toBeGreaterThanOrEqual(target(page));
 		}
 		await openSecurity(page, server, 'sign-in');
 		await heights(['Change password…', 'Replace authenticator…', 'Make new recovery codes…']);

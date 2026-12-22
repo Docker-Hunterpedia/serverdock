@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, target } from './fixtures';
 import { logText, mockActionError, mockDeployLog, seedDeployLog, seedService, stageRows } from './seed';
 
 // Plan 0004 step 14, the tester's tests for the container log on the Deploy detail page:
@@ -123,7 +123,7 @@ test.describe('Deploy detail: reading the log', () => {
 		await skip.focus();
 		await expect(skip).toBeInViewport();
 		const box = (await skip.boundingBox())!;
-		expect(box.height).toBeGreaterThanOrEqual(43.5);
+		expect(box.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		await page.keyboard.press('Enter');
 		await expect(page.getByTestId('show-full-log')).toBeFocused();
 		expect(page.url(), 'the skip link does not leave the page or change its address').toBe(url(server.baseURL, 3));
@@ -245,7 +245,7 @@ test.describe('Deploy detail: when there is no log to show', () => {
 		await expect(page.getByTestId('log-tail')).toHaveCount(0);
 		const retry = page.getByTestId('log-retry');
 		await expect(retry).toBeVisible();
-		expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		await expectNoAxeViolations(page, 'deploy page: log 503');
 		await retry.click(); // still busy: honest again, the button is still there
 		await expect(message).toContainText('try again in a moment');

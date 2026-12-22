@@ -1,4 +1,4 @@
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test, target } from './fixtures';
 import { attentionKind, mockAction, mockExposure, mockServices } from './seed';
 
 // ShieldDock (plan 0015 P1-4): the Overview card and the ShieldDock page. The card's states are
@@ -203,7 +203,7 @@ test.describe('ShieldDock', () => {
 		const save = access.getByRole('button', { name: 'Save anyway' });
 		await expect(save).toHaveAttribute('aria-disabled', 'true');
 		const box = await region.locator('label.chk').boundingBox();
-		expect(box!.height).toBeGreaterThanOrEqual(44);
+		expect(box!.height).toBeGreaterThanOrEqual(target(page));
 		await expectNoAxeViolations(page, 'ShieldDock, allowlist warnings');
 		await save.click({ force: true }); // not acknowledged: refused with a message, nothing sent
 		await expect(page.getByRole('alert')).toContainText('Tick "I understand"');

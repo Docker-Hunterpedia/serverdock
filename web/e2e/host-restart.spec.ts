@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, target } from './fixtures';
 import { attentionKind, mockAction, mockActivity, mockExposure, mockServices } from './seed';
 
 // Host update awareness (plan 0023 D2, D4, D7, D10): the Restart needed row, its guide link, the Overview entry,
@@ -86,7 +86,7 @@ test.describe('Restart needed', () => {
 		await expect(guide).toHaveAttribute('href', GUIDE);
 		await expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
 		await expect(entry.getByRole('button')).toHaveCount(0);
-		for (const l of await entry.getByRole('link').all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		for (const l of await entry.getByRole('link').all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(target(page));
 		await expectNoHorizontalScroll(page);
 		await expectNoAxeViolations(page, 'Overview, Restart needed entry');
 		for (const state of ['ok', 'unknown']) {

@@ -40,8 +40,8 @@ export const VIEWS: View[] = [
 	{ id: 'overview', route: '(shell)', viewport: 'desktop', title: 'the overview', clipHeight: 900 },
 	{ id: 'deploy-live', route: '(shell)/services/[project]/[name]/deploys/[number]', viewport: 'desktop', title: 'the live deploy page', clipHeight: 900 },
 	{ id: 'services', route: '(shell)/services', viewport: 'desktop', title: 'the services list', clipHeight: 900 },
-	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 900, scrollTo: 'Deploys' },
-	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 900 },
+	{ id: 'service-detail', route: '(shell)/services/[project]/[name]/(service)/deploys', viewport: 'desktop', title: 'a service with its deploy history', clipHeight: 900 },
+	{ id: 'rollback-dialog', route: '(shell)/services/[project]/[name]/(service)/deploys', viewport: 'desktop', title: 'the roll back confirmation', clipHeight: 900 },
 	{ id: 'new-service', route: '(shell)/services/new', viewport: 'desktop', title: 'deploy from an image', clipHeight: 900 },
 	{ id: 'docker-containers', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the Docker page, Containers tab', clipHeight: 900 },
 	{ id: 'docker-prune', route: '(shell)/docker/containers', viewport: 'desktop', title: 'the stopped-containers clean-up preview', clipHeight: 900 },
@@ -881,7 +881,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
-			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
+			await page.goto(`${server.baseURL}/services/${DEMO.project}/api/deploys`);
 			await expect(page.locator('[data-row="5"]:visible')).toBeVisible();
 			await capture(page, server, secrets, byId('service-detail'));
 		} finally {
@@ -901,7 +901,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
 			const secrets = await open(page, server);
-			await page.goto(`${server.baseURL}/services/${DEMO.project}/api`);
+			await page.goto(`${server.baseURL}/services/${DEMO.project}/api/deploys`);
 			await page.locator('[data-row="5"]:visible').getByRole('button', { name: 'Roll back to #5' }).click();
 			const dialog = page.getByRole('dialog');
 			await expect(dialog.getByRole('button', { name: 'Roll back to #5' })).toBeVisible();
@@ -939,7 +939,7 @@ test.describe('desktop views', () => {
 					}
 					return n;
 				});
-				expect(replaced, 'the shared-address note shows the address the panel was opened on').toBeGreaterThan(0);
+				expect(replaced, 'only the Advanced part, closed here, names the address the panel was opened on').toBe(0);
 			});
 		} finally {
 			await server.stop();

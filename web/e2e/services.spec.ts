@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, signIn, tab, test } from './fixtures';
+import { countApiRequests, CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, signIn, tab, test, target } from './fixtures';
 import { attentionKind, mockAction, mockActivity, mockExposure, mockServices, seedService, seedThreeServices, serviceFixture } from './seed';
 
 // Plan 0004 step 12: Services list, New service, Overview. The implementer's smoke
@@ -64,9 +64,11 @@ const MOCK_FOUR = () => [
 	serviceFixture({ project: 'blog', name: 'cache', state: 'unknown', image_ref: 'redis:7' })
 ];
 
-async function openNew(page: Page, server: { baseURL: string }) {
+async function openNew(page: Page, server: { baseURL: string }, advanced = false) {
 	await page.goto(`${server.baseURL}/services/new`);
 	await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeVisible();
+	// The public port, the health check, the strategy and the timings are behind Advanced.
+	if (advanced) await page.getByText('Advanced', { exact: true }).click();
 }
 
 test.describe('Services list screen states', () => {
@@ -149,7 +151,7 @@ test.describe('Services list screen states', () => {
 		await expect(row).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 		const box = await row.getByRole('link', { name }).first().boundingBox();
-		expect(box!.height).toBeGreaterThanOrEqual(43.5);
+		expect(box!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 	});
 
 	test('the four columns have the same x and width in every project, at 920 and 1456 px', async ({ page, server, admin }, testInfo) => {
@@ -261,7 +263,7 @@ test.describe('New service screen states', () => {
 
 	test('field errors and the error summary: focus, links to the fields, no axe violations', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openNew(page, server);
+		await openNew(page, server, true);
 		await page.getByLabel('Project').fill('Bad Project');
 		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByLabel('Public port (optional)').fill('80');
@@ -282,7 +284,7 @@ test.describe('New service screen states', () => {
 
 	test('public-port hints: visible, linked to the field, with the docs link', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await openNew(page, server);
+		await openNew(page, server, true);
 		const field = page.locator('#f-public-port');
 		await expect(field).toHaveAttribute('aria-describedby', /\bf-public-port-hint\b/);
 		// the long SEC6 paragraph is part of the description only once a public port is set
@@ -348,7 +350,7 @@ test.describe('New service screen states', () => {
 	test('typed input is kept on a browser-side error and on a server-side one', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 });
 		await signIn(page, server, admin);
-		await openNew(page, server);
+		await openNew(page, server, true);
 		await page.getByLabel('Project').fill('shop');
 		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByLabel('Image', { exact: true }).fill('registry.example.com/shop/api:2.4.1');
@@ -357,7 +359,6 @@ test.describe('New service screen states', () => {
 		await page.getByRole('radio', { name: /^HTTP/ }).check();
 		await page.getByLabel('Health check path').fill('/up');
 		await page.getByRole('radio', { name: /Stop-first/ }).check();
-		await page.getByText('Advanced', { exact: true }).click();
 		await page.getByLabel('Health passes').fill('4');
 		await page.getByLabel('Drain time (seconds)').fill('30');
 		const kept = async (name: string) => {
@@ -583,10 +584,12 @@ test.describe('keyboard and targets', () => {
 		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/services\/new$/);
 		await expect(page.getByRole('heading', { name: 'Deploy a Docker image', level: 1 })).toBeFocused();
-		// The kind radio (Docker image, the only one that exists yet) is the first stop; then the order follows the visual order of the fields
-		await tab(page);
-		await expect(page.getByRole('radio', { name: /^Docker image/ })).toBeFocused();
-		const order = ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-public-port'];
+		// The four kinds are links and come first; then the order follows the visual order of the fields
+		for (const kind of ['Docker image', 'Git repository', 'Docker Compose', 'Database']) {
+			await tab(page);
+			await expect(page.getByRole('navigation', { name: 'What to add' }).getByRole('link', { name: kind })).toBeFocused();
+		}
+		const order = ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-domain'];
 		for (const id of order) {
 			await tab(page);
 			await expect(page.locator(`#${id}`), id).toBeFocused();
@@ -603,15 +606,15 @@ test.describe('keyboard and targets', () => {
 		await expect(page.getByRole('button', { name: 'Use port 80' })).toBeFocused();
 		await page.keyboard.press('Enter');
 		await expect(page.locator('#f-container-port')).toHaveValue('80');
-		// radios, Advanced (opens with Space), then submit
+		// Advanced (opens with Space), its radios, then submit
+		await tabTo(page.getByText('Advanced', { exact: true }), 'Advanced');
+		await page.keyboard.press('Space');
+		await expect(page.locator('#f-timeout')).toBeVisible();
 		await tabTo(page.getByRole('radio', { name: /^TCP/ }), 'the health radios');
 		await page.keyboard.press('ArrowDown');
 		await expect(page.getByRole('radio', { name: /^HTTP/ })).toBeChecked();
 		await page.keyboard.press('ArrowDown');
 		await expect(page.getByRole('radio', { name: /^Stays running/ })).toBeChecked();
-		await tabTo(page.getByText('Advanced', { exact: true }), 'Advanced');
-		await page.keyboard.press('Space');
-		await expect(page.locator('#f-timeout')).toBeVisible();
 		await tabTo(page.getByRole('button', { name: 'Create and deploy' }), 'Create and deploy');
 		await page.keyboard.press('Enter');
 		const alert = page.getByRole('alert').filter({ hasText: 'needs fixing' });
@@ -633,8 +636,8 @@ test.describe('keyboard and targets', () => {
 		const big = async (loc: ReturnType<Page['locator']>, what: string) => {
 			const box = await loc.first().boundingBox();
 			expect(box, what).not.toBeNull();
-			expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(44);
-			expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(44);
+			expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(target(page));
+			expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(target(page));
 		};
 		await page.goto(`${server.baseURL}/services`);
 		await expect(page.locator('[data-row]:visible')).toHaveCount(3);
@@ -648,13 +651,13 @@ test.describe('keyboard and targets', () => {
 		await big(page.getByRole('link', { name: 'All 3 services' }), 'All services link');
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
-		for (const id of ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-public-port']) await big(page.locator(`#${id}`), id);
+		await big(page.getByText('Advanced', { exact: true }), 'Advanced summary');
+		await page.getByText('Advanced', { exact: true }).click();
+		for (const id of ['f-project', 'f-name', 'f-image', 'f-container-port', 'f-domain', 'f-public-port']) await big(page.locator(`#${id}`), id);
 		await big(page.getByRole('button', { name: 'Use port 80' }), 'Use port 80');
 		await big(page.getByRole('button', { name: 'Create and deploy' }), 'Create and deploy');
 		await big(page.getByRole('link', { name: 'Cancel' }), 'Cancel');
-		await big(page.getByText('Advanced', { exact: true }), 'Advanced summary');
 		for (const re of [/TCP:/, /HTTP:/, /Stays running/, /Blue-green/, /Stop-first/]) await big(page.locator('.choice').filter({ hasText: re }), `radio ${re}`);
-		await page.getByText('Advanced', { exact: true }).click();
 		for (const id of ['f-timeout', 'f-passes', 'f-drain', 'f-grace']) await big(page.locator(`#${id}`), id);
 	});
 
@@ -696,6 +699,7 @@ test.describe('review fixes', () => {
 		await page.getByLabel('Name', { exact: true }).fill('web');
 		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');
+		await page.getByText('Advanced', { exact: true }).click();
 		await page.getByLabel('Public port (optional)').fill('18090');
 		const draft = (await page.locator('#public-sec6').innerText()).replace(/\s+/g, ' ');
 		const created = page.waitForResponse((r) => r.url().endsWith('/actions/services.create'));
@@ -744,6 +748,7 @@ test.describe('review fixes', () => {
 	test('the health radio says it was chosen for you until you pick one', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
+		await page.getByText('Advanced', { exact: true }).click();
 		await expect(page.locator('#health-hint')).toContainText('Chosen for you');
 		await page.getByRole('radio', { name: /^HTTP/ }).check();
 		await expect(page.locator('#health-hint')).not.toContainText('Chosen for you');
@@ -804,7 +809,7 @@ test.describe('Services list, plan 0020 D1', () => {
 		await expect(page.locator('[data-row="shop/web"]:visible')).toContainText('Plain HTTP, public port');
 		await expect(page.locator('[data-row="blog/cache"]:visible')).toContainText('Not exposed');
 		await expect(page.locator('[data-row="shop/web"]:visible time')).toHaveText('2 h ago');
-		await expect(page.locator('.sub')).toContainText('relative times are from 12:23 UTC, when the list was loaded');
+		await expect(page.locator('.sub')).toContainText('loaded 12:23 UTC');
 		await expectNoAxeViolations(page, 'Services list, redesigned');
 	});
 
@@ -852,7 +857,7 @@ test.describe('Services list, plan 0020 D1', () => {
 		await expect(page.locator('[data-row="shop/api"]:visible')).toHaveCount(0);
 		await expect(summary).toContainText('1 failed deploy');
 		await expect(summary).toContainText('1 out of memory');
-		expect(await summary.locator('.pill.bad').first().evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('2px');
+		expect(await summary.locator('.pill.bad').first().evaluate((el) => getComputedStyle(el).borderTopColor === getComputedStyle(el).color)).toBe(false); // a red border, not only a word
 		await page.reload();
 		await expect(page.locator('details[data-project="shop"]')).not.toHaveAttribute('open', '');
 		await expect(page.locator('details[data-project="blog"]')).toHaveAttribute('open', '');
@@ -915,7 +920,7 @@ test.describe('Services list, plan 0020 D1', () => {
 			page.getByRole('button', { name: 'Collapse all projects' }),
 			page.locator('details[data-project="shop"] summary')
 		];
-		for (const t of targets) expect((await t.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		for (const t of targets) expect((await t.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		expect(await pageOverflow(page)).toBeLessThanOrEqual(0);
 	});
 

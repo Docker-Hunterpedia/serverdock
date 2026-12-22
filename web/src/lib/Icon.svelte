@@ -1,9 +1,12 @@
+<script lang="ts" module>
+	export type NavIcon = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk';
+</script>
+
 <script lang="ts">
-	// A fixed set of icons for the navigation (plan 0016 D3). Decoration only: hidden from the accessibility
+	// A fixed set of icons for the navigation and the Settings cards (plan 0016 D3). Decoration only: hidden from the accessibility
 	// tree, and every item that uses one keeps its visible text. Drawn with currentColor so forced colours
 	// and the dark variant change them too.
-	type Name = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers';
-	let { name }: { name: Name } = $props();
+	let { name }: { name: NavIcon } = $props();
 </script>
 
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -53,6 +56,28 @@
 	{:else if name === 'expand'}
 		<rect x="3" y="4" width="18" height="16" rx="2" />
 		<path d="M9 4v16M13 9l3 3-3 3" />
+	{:else if name === 'lockshield'}
+		<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z" /><rect x="9" y="11" width="6" height="5" rx="1" /><path d="M10 11V9.5a2 2 0 0 1 4 0V11" />
+	{:else if name === 'key'}
+		<circle cx="8" cy="15" r="4" /><path d="m11 12 9-9M16 7l3 3M13.5 9.5l2 2" />
+	{:else if name === 'globe'}
+		<circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" />
+	{:else if name === 'lock'}
+		<rect x="5" y="10.5" width="14" height="10" rx="2" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+	{:else if name === 'cert'}
+		<path d="M14 3H6v17h7" /><path d="M14 3l5 5v4M14 3v5h5" /><circle cx="17.5" cy="16" r="3" /><path d="m16 18.6-.6 2.9 2.1-1.1 2.1 1.1-.6-2.9" />
+	{:else if name === 'bell'}
+		<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" />
+	{:else if name === 'pkg'}
+		<path d="M4 7h16v13H4zM4 7l2-3h12l2 3M9.5 11h5" />
+	{:else if name === 'wrench'}
+		<path d="M14.5 5.5a4 4 0 0 0-5.3 5.3L4 16v4h4l5.2-5.2a4 4 0 0 0 5.3-5.3l-2.6 2.6-2.4-.4-.4-2.4z" />
+	{:else if name === 'archive'}
+		<rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+	{:else if name === 'refresh'}
+		<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5" />
+	{:else if name === 'disk'}
+		<rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5 13 7.5 5h9L19 13M16.5 16.5h.01" />
 	{:else}
 		<path d="M6 6l12 12M18 6L6 18" />
 	{/if}

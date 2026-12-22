@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, OWN_FIGURES, test } from './fixtures';
+import { expect, expectNoAxeViolations, OWN_FIGURES, test, target } from './fixtures';
 import { request } from '@playwright/test';
 import { PASSWORD, totp, type TestServer } from './server';
 import { mockAction, msg } from './domains-helpers';
@@ -624,10 +624,10 @@ test.describe('sign in', () => {
 		await page.goto(url(server, '/setup'));
 		for (const name of ['Continue', 'Copy command']) {
 			const b = (await page.getByRole('button', { name }).boundingBox())!;
-			expect(b.height, name).toBeGreaterThanOrEqual(44);
+			expect(b.height, name).toBeGreaterThanOrEqual(target(page));
 		}
 		const f = (await page.getByLabel('Setup token').boundingBox())!;
-		expect(f.height).toBeGreaterThanOrEqual(44);
+		expect(f.height).toBeGreaterThanOrEqual(target(page));
 	});
 });
 

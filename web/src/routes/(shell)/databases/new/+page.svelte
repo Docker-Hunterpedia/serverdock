@@ -7,6 +7,7 @@
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
+	import NewKinds from '../../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ENGINES, type CreateDatabaseOutput } from '../../../../lib/databases';
@@ -90,19 +91,23 @@
 	</div>
 </div>
 
+<NewKinds current="database" />
+
 <Alerts error={alert} {links} {status} bind:this={alerts} />
 
-<div class="stack">
+<div class="stack narrow">
 	<Card id="new-db" title="Details">
 		<form onsubmit={create} novalidate>
-			<Field id="db-project" label="Project" bind:value={project} error={errors.project} hint="The project of the services that use it (a new project is created if needed)." autocomplete="off" />
-			<Field id="db-name" label="Name" bind:value={name} error={errors.name} hint="The host name other services connect to, for example db." autocomplete="off" />
 			<fieldset class="engines">
 				<legend>Engine</legend>
 				{#each ENGINES as e (e.id)}
 					<label class="chk eng"><input type="radio" name="engine" value={e.id} bind:group={engine} /> {e.label}</label>
 				{/each}
 			</fieldset>
+			<div class="formgrid">
+			<Field id="db-project" label="Project" bind:value={project} error={errors.project} hint="The project of the services that use it." autocomplete="off" />
+			<Field id="db-name" label="Name" bind:value={name} error={errors.name} hint="The host name other services connect to, for example db." autocomplete="off" />
+			</div>
 			{#if engine !== 'redis'}
 				<Field id="db-dbname" label="Database name (optional)" bind:value={dbName} error={errors.dbname} hint="Default app." autocomplete="off" />
 			{/if}
@@ -119,13 +124,16 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
+	.formgrid {
+		margin: 0;
+	}
 	.engines {
 		border: 0;
 		margin: 0 0 1rem;
 		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0 1.25rem;
+		gap: 0.5rem;
 	}
 	.engines legend {
 		font-weight: 600;

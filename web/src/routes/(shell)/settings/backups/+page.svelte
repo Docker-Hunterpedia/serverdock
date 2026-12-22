@@ -126,7 +126,7 @@
 	{#if !view.error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => view.load()}>Try again</button></div>{/if}
 {:else}
 	<div class="stack">
-		<Card id="backups" title="Daily panel backup" strong>
+		<Card id="backups" title="Daily panel backup">
 			{#snippet actions()}
 				<button type="button" onclick={() => view.load(true)}>Refresh</button>
 			{/snippet}

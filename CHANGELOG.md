@@ -2,6 +2,14 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## Unreleased
+
+### Dashboard
+- **A calmer, easier panel.** Neutral colours, one clear primary button per page, smaller controls with a mouse (phones keep 44 px), and usage bars in place of the rings.
+- **Every page is in the sidebar**, the settings pages included, in three groups: Apps, Infrastructure and Settings.
+- **A service opens on General** (what runs now, traffic, container, usage). The deploy history and the kept versions have their own **Deploys** tab, at `/services/<project>/<name>/deploys`.
+- **Adding something is shorter.** Four choices (Docker image, Git repository, Docker Compose, Database) and a short form; public port, health check, strategy and timings are under **Advanced**. A service can now be created from a git repository in one step.
+
 ## v0.1.1-rc.3 — 2026-12-15
 
 Third release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.2: the agent installer makes its key directories readable whatever root's umask is, so the agent can upgrade itself on hardened hosts. rc.2 was not published.

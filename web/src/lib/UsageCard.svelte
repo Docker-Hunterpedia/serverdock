@@ -130,8 +130,9 @@
 		margin-inline-end: 0.4em;
 	}
 	.ranges button[aria-pressed='true'] {
-		font-weight: 700;
-		border: 2px solid var(--text);
+		font-weight: 650;
+		background: var(--surface-2);
+		border-color: var(--text);
 	}
 	.now {
 		display: grid;

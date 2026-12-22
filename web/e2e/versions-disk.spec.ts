@@ -42,7 +42,7 @@ const history = () => [
 ];
 async function openService(page: Page, baseURL: string) {
 	await mockServiceDetail(page, detail(), history());
-	await page.goto(`${baseURL}/services/shop/api`);
+	await page.goto(`${baseURL}/services/shop/api/deploys`);
 	await expect(page.getByRole('heading', { level: 2, name: 'Kept versions' })).toBeVisible();
 }
 const row = (page: Page, image: string) => page.locator(`[data-row="${image}"]:visible`);
@@ -278,7 +278,7 @@ test.describe('Kept versions card', () => {
 		await mockActionError(page, 'services.versions', 503, 'unavailable', 'the image list could not be read from Docker');
 		await signIn(page, server, admin);
 		await mockServiceDetail(page, detail(), history());
-		await page.goto(`${server.baseURL}/services/shop/api`);
+		await page.goto(`${server.baseURL}/services/shop/api/deploys`);
 		await expect(card(page)).toContainText('Status unknown: the kept versions could not be read. the image list could not be read from Docker');
 		await expect(card(page).getByRole('button', { name: /Delete/ })).toHaveCount(0);
 	});

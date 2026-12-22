@@ -8,6 +8,7 @@
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import Field from '../../../lib/Field.svelte';
+	import NewKinds from '../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { COMPOSE_DOCS_URL, type StackCheck, type StackDeploy } from '../../../lib/databases';
@@ -126,9 +127,11 @@
 	</div>
 </div>
 
+<NewKinds current="compose" />
+
 <Alerts error={alert} {status} bind:this={alerts} />
 
-<div class="stack">
+<div class="stack narrow">
 	<Card id="stack" title="The stack">
 		<form onsubmit={runCheck} novalidate>
 			<Field id="c-project" label="Stack name (project)" bind:value={project} error={projectError} autocomplete="off" />
@@ -204,7 +207,7 @@
 		font-size: 0.9375rem;
 		color: var(--text);
 		background: var(--surface);
-		border: 2px solid var(--field);
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		resize: vertical;
 	}

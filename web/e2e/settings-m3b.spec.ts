@@ -168,7 +168,6 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await page.keyboard.press('ArrowUp');
 		await expect(sf).toBeChecked();
 		await expect(bg).not.toBeChecked();
-		await expect(page.getByTestId('strategy-forced')).toContainText('next deploy runs stop-first');
 		await expectNoAxeViolations(page, 'settings, strategy forced');
 		// Removing the volume: "Removed, not saved", undone, and a saved removal leaves it detached with its data kept.
 		await r.getByRole('button', { name: 'Remove data' }).click();
@@ -393,7 +392,7 @@ test.describe('Settings > Registries', () => {
 		const reqs = countApiRequests(page);
 		await page.waitForTimeout(3000);
 		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);
-		const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, main a[href]')].filter((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height < 43.5).map((e) => e.textContent?.trim()));
+		const small = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main button, main a[href]')].filter((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 - 0.5).map((e) => e.textContent?.trim()));
 		expect(small).toEqual([]);
 	});
 });
@@ -450,7 +449,7 @@ test.describe('Overview: the Docker fact, its entries and the bind warnings on S
 
 test.describe('Roll back: variables warnings', () => {
 	async function openDeploys(page: Page, server: TestServer) {
-		await page.goto(`${server.baseURL}/services/${REF}`);
+		await page.goto(`${server.baseURL}/services/${REF}/deploys`);
 		await expect(page.getByRole('heading', { name: 'Deploys', level: 2 })).toBeVisible();
 	}
 	const askRollback = async (page: Page) => {

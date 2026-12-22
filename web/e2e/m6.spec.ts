@@ -165,7 +165,8 @@ test.describe('Compose stack', () => {
 	test('a refused file lists every problem; a good one shows the plan; axe', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services`);
-		await page.getByRole('link', { name: 'Compose stack' }).click();
+		await page.getByRole('link', { name: 'New service' }).first().click();
+		await page.getByRole('navigation', { name: 'What to add' }).getByRole('link', { name: 'Docker Compose' }).click();
 		await expect(page.getByRole('heading', { name: 'Deploy a Compose stack', level: 1 })).toBeVisible();
 		await expectNoAxeViolations(page, 'compose, empty');
 
