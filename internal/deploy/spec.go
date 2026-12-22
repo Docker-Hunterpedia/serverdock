@@ -45,6 +45,9 @@ type CreateInput struct {
 	// Command is the service's stored argv (plan 0008): its $(NAME) references are
 	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
 	Command []string
+	// Files are the config files to write before the container starts (plan 0038). They are
+	// not part of the create request.
+	Files []FileMount
 }
 
 // ContainerName is sd-<project>-<service>-d<deploy id>-a<attempt> (plan 0002).

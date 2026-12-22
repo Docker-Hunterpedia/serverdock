@@ -82,6 +82,9 @@ type fakeOps struct {
 	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen   []map[string]string
 	specs        []dockerapi.CreateSpec // every create the runner sent
+	// Config files (plan 0038): what files_put wrote into each container, and its error.
+	files    map[string][]agentops.FileMount
+	filesErr error
 	// afterNetInspect, if set, runs after a successful network_inspect.
 	afterNetInspect func()
 	// removeHook, if set, runs at the start of every container_remove.
@@ -231,6 +234,26 @@ func (f *fakeOps) find(id string) *fcont {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cs[id]
+}
+
+func (f *fakeOps) FilesPut(ctx context.Context, id string, files []agentops.FileMount) error {
+	f.rec(ctx, "files_put", id[:8])
+	if err := dead(ctx); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.filesErr != nil {
+		return f.filesErr
+	}
+	if c := f.cs[id]; c == nil || c.running {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "files are written only into a container that was never started"}
+	}
+	if f.files == nil {
+		f.files = map[string][]agentops.FileMount{}
+	}
+	f.files[id] = append(f.files[id], files...)
+	return nil
 }
 
 func (f *fakeOps) ContainerStart(ctx context.Context, id string) error {

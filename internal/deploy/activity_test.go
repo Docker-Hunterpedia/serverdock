@@ -379,7 +379,7 @@ func TestActivityTheWindowHolds(t *testing.T) {
 
 func TestActivityOnlyTheAllowlistAppears(t *testing.T) {
 	g := newActRig(t)
-	for _, a := range []string{"auth.setup", "auth.session_info", "services.deploy", "services.redeploy", "jobs.run_deploy", "tokens.list", "system.checks", "audit.verify", "services.env_reveal", "deploys.cancel"} {
+	for _, a := range []string{"auth.setup", "auth.session_info", "services.deploy", "services.redeploy", "jobs.run_deploy", "tokens.list", "system.checks", "audit.verify", "services.env_reveal", "services.file_reveal", "deploys.cancel"} {
 		g.ok(a, "shop/web")
 	}
 	g.row("services.restart", "user", "user:1", "shop/web", audit.ResultError, `{}`, "boom")

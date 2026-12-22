@@ -78,6 +78,11 @@ type Snapshot struct {
 	// Before and After are the commands around this deploy (plan 0037); a rollback has none.
 	Before *DeployCommand `json:"before_deploy,omitempty"`
 	After  *DeployCommand `json:"after_deploy,omitempty"`
+	// FileVersion and FileVersionID name the service's config files the deploy runs with
+	// (plan 0038); both are zero for a deploy with none. A ServerDock from before them refuses
+	// the unknown field: it never runs the deploy without its files.
+	FileVersion   int   `json:"file_version,omitempty"`
+	FileVersionID int64 `json:"file_version_id,omitempty"`
 }
 
 func pinDigestShape(d string) bool {
@@ -105,7 +110,8 @@ func (s Snapshot) HasWritableMount() bool {
 
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
-		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil
+		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
+		s.FileVersion != 0 || s.FileVersionID != 0
 }
 
 // Settings are the values that decide the job's timeout.
@@ -216,6 +222,9 @@ func (s Snapshot) validateV2() error {
 	}
 	if (s.EnvVersion == 0) != (s.EnvVersionID == 0) || s.EnvVersion < 0 || s.EnvVersionID < 0 {
 		return errors.New("env_version and env_version_id are both set or both absent")
+	}
+	if (s.FileVersion == 0) != (s.FileVersionID == 0) || s.FileVersion < 0 || s.FileVersionID < 0 {
+		return errors.New("file_version and file_version_id are both set or both absent")
 	}
 	if len(s.Mounts) > policy.MaxMounts {
 		return fmt.Errorf("at most %d mounts", policy.MaxMounts)

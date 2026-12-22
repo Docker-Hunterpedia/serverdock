@@ -33,6 +33,10 @@ type frozen struct {
 	command   []string // services.command_json (plan 0008); nil = the image's own
 	// before and after are the commands around a deploy (plan 0037).
 	before, after *DeployCommand
+	// The config files (plan 0038): services.file_version_id, 0 = none.
+	fileID     int64
+	fileNumber int
+	filesLost  bool
 }
 
 type queryer interface {
@@ -43,12 +47,14 @@ type queryer interface {
 // loadFrozen reads the configuration of one service.
 func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	var f frozen
-	var env, mem, cpus, number sql.NullInt64
-	var lost, nnp int
+	var env, mem, cpus, number, file, fileNumber sql.NullInt64
+	var lost, nnp, filesLost int
 	var cmd, before, after sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.before_deploy_json, s.after_deploy_json
-		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id WHERE s.id = ?`, service).
-		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after)
+	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.before_deploy_json, s.after_deploy_json,
+		s.file_version_id, fv.version, s.files_lost
+		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id
+		LEFT JOIN service_file_versions fv ON fv.id = s.file_version_id AND fv.service_id = s.id WHERE s.id = ?`, service).
+		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, actions.NotFound("the service no longer exists")
 	}
@@ -57,6 +63,7 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	}
 	f.envID, f.envNumber, f.lost = env.Int64, int(number.Int64), lost == 1
 	f.memoryMB, f.cpusMilli, f.nnp = int(mem.Int64), int(cpus.Int64), nnp == 1
+	f.fileID, f.fileNumber, f.filesLost = file.Int64, int(fileNumber.Int64), filesLost == 1
 	if cmd.Valid {
 		if f.command, err = ParseCommandJSON(cmd.String); err != nil {
 			return f, err
@@ -130,22 +137,25 @@ func scanMount(rows *sql.Rows) (SnapMount, error) {
 	return m, nil
 }
 
-// refuseLost is the refusal of a service whose variables were lost.
+// refuseLost is the refusal of a service whose variables or config files were lost.
 func (f frozen) refuseLost() error {
 	if f.lost {
 		return actions.Conflict("%s", EnvLostMessage)
+	}
+	if f.filesLost {
+		return actions.Conflict("%s", FilesLostMessage)
 	}
 	return nil
 }
 
 // equal reports whether two readings are the same configuration. withEnv leaves the
-// env version and the commands around a deploy out when false (a rollback takes its env
-// version from its target and runs no command).
+// env version, the config files and the commands around a deploy out when false (a rollback
+// takes its variables and files from its target and runs no command).
 func (f frozen) equal(g frozen, withEnv bool) bool {
-	if f.lost != g.lost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) {
+	if f.lost != g.lost || f.filesLost != g.filesLost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) {
 		return false
 	}
-	if withEnv && (f.envID != g.envID || !f.before.equal(g.before) || !f.after.equal(g.after)) {
+	if withEnv && (f.envID != g.envID || f.fileID != g.fileID || !f.before.equal(g.before) || !f.after.equal(g.after)) {
 		return false
 	}
 	for i := range f.mounts {
@@ -158,7 +168,7 @@ func (f frozen) equal(g frozen, withEnv bool) bool {
 
 // changedMessage is what a request is told when the configuration changed between
 // the moment it was read and the moment the deploy was queued.
-const changedMessage = "the service's variables, storage or limits were changed while this deploy was being queued; try again"
+const changedMessage = "the service's variables, files, storage or limits were changed while this deploy was being queued; try again"
 
 // effectiveStrategy is the strategy a deploy runs with: a writable mount forces
 // stop-first (two containers must never write to one volume). forced says the
@@ -180,13 +190,14 @@ func strategySetting(s Snapshot) string {
 	return s.Strategy
 }
 
-// apply records the configuration in s: the env version (unless keepEnv, which a
-// rollback uses for its target's), the mounts, the limits, and the effective
+// apply records the configuration in s: the env version and the config files (unless
+// keepEnv, which a rollback uses for its target's), the mounts, the limits, and the effective
 // strategy computed from the strategy setting and the recorded mounts. The
 // timeout the queue derives from s.Settings follows the effective strategy.
 func (f frozen) apply(s *Snapshot, setting string, keepEnv bool) {
 	if !keepEnv {
 		s.EnvVersion, s.EnvVersionID = f.envNumber, f.envID
+		s.FileVersion, s.FileVersionID = f.fileNumber, f.fileID
 		s.Before, s.After = f.before, f.after
 	} else {
 		s.Before, s.After = nil, nil

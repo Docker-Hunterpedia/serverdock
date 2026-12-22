@@ -418,6 +418,9 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 				return err
 			}
 		}
+		if err := d.checkMountsKeepFiles(ctx, tx, cur.id); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET updated_at = ? WHERE id = ?`, now, cur.id)
 		return err
 	})

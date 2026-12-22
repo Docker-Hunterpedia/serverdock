@@ -183,7 +183,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		panic(err)
 	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
-		Exposure: stubPorts{}, Now: now, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
+		Exposure: stubPorts{}, Now: now, Box: box, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
@@ -323,10 +323,14 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.auto_update_off":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
+	case "services.files_set":
+		return `{"service":"p/x","base_version":0,"files":[]}`
+	case "services.file_reveal":
+		return `{"service":"p/x","path":"/etc/app.conf"}`
 	case "services.env_reveal":
 		return `{"service":"p/x","name":"A"}`
 	case "registries.set", "registries.delete", "registries.set_servers":
@@ -444,8 +448,8 @@ func runsForReal(info actions.Info) bool {
 	if strings.HasPrefix(info.Name, "t.") {
 		return true
 	}
-	// env_reveal is run for real by its own tests, never by a matrix that has no secret to show; delete_result needs a finished delete job (its own tests make one).
-	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal" && info.Name != "services.delete_result"
+	// env_reveal and file_reveal are run for real by their own tests, never by a matrix that has no secret to show; delete_result needs a finished delete job (its own tests make one).
+	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal" && info.Name != "services.file_reveal" && info.Name != "services.delete_result"
 }
 
 // expectedStatus is the status the policy table prescribes for an HTTP actor

@@ -607,6 +607,9 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// covers that rule, and the deploy package tests the action.)
 		{"services.env_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
 		{"services.env_set", `{"service":"p/nosuch","base_version":0,"vars":[]}`, actions.ScopeAdmin, 404, "not_found"},
+		// Config files (plan 0038): the same rules. (file_reveal is Sensitive, like env_reveal.)
+		{"services.files_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
+		{"services.files_set", `{"service":"p/nosuch","base_version":0,"files":[]}`, actions.ScopeAdmin, 404, "not_found"},
 		{"registries.list", `{}`, actions.ScopeWrite, 200, ""},
 		// localhost needs --allow-loopback-registry, which the fixture does not set: refused, and nothing is stored.
 		{"registries.set", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 400, "invalid_input"},

@@ -430,12 +430,16 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	if f != nil {
 		return s, srv, "", f
 	}
+	files, f := rn.loadFiles(ctx)
+	if f != nil {
+		return s, srv, "", f
+	}
 	rd, ok := rn.redactor()
 	s.Redact, s.Withhold = rd, !ok
 	s.In = CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: j.service, DeployID: rn.deploy,
 		ImageID: image.String, Env: env, FQDN: rn.fqdn(ctx), Commit: rn.snap.Commit,
-		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
+		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges, Files: files,
 	}
 	for _, m := range rn.snap.Mounts {
 		me := policy.MountExpect{Type: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
@@ -468,6 +472,8 @@ func (c *Cron) startOn(ctx context.Context, srv Server, id int64, s *taskSpec) (
 		return failed(rr.pickErr.Error())
 	case !rr.canRunTasks():
 		return failed("the agent on " + srv.String() + " is too old to run one: upgrade it on the Servers page")
+	case len(s.In.Files) > 0 && !rr.canWriteFiles():
+		return failed("the app has config files, and the agent on " + srv.String() + " is too old to write them: upgrade it on the Servers page")
 	}
 	subnet, err := rr.cfg.AppNet.Subnet(ctx)
 	if err != nil {
