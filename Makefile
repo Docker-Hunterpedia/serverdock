@@ -8,13 +8,16 @@ VERSION_STAMP := $(patsubst v%,%,$(VERSION))
 FLOOR := $(shell tr -d ' \t\r\n' < build/FLOOR)
 LDFLAGS := -s -w -X main.version=$(VERSION_STAMP) -X main.floor=$(FLOOR)
 DIST ?= dist
+comma := ,
 GOVULNCHECK_VERSION := v1.10.0
 
 .PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-build release-manifest release-install-script release-verify
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
+# The other tags are Caddy's own release tags: its certificate library then links no Badger, MySQL or PostgreSQL
+# driver, which ServerDock never opens (ADR 0036: 1.9 MB less, gzip -9).
 build:
-	CGO_ENABLED=0 go build $(if $(wildcard web/build/index.html),-tags spa) -trimpath -ldflags "$(LDFLAGS)" -o bin/serverdock ./cmd/serverdock
+	CGO_ENABLED=0 go build -tags $(if $(wildcard web/build/index.html),spa$(comma))nobadger,nomysql,nopgx -trimpath -ldflags "$(LDFLAGS)" -o bin/serverdock ./cmd/serverdock
 	@bin/serverdock version
 
 test:

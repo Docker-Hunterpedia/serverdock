@@ -12,7 +12,7 @@ ARG VERSION=bench
 # build fails unless the binary reports ui=spa.
 RUN test -f web/build/index.html || { echo "web/build is missing: run 'make web' (or download the web artifact)"; exit 1; }
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -tags spa -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/serverdock ./cmd/serverdock \
+    CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/serverdock ./cmd/serverdock \
  && /out/serverdock version | grep -q ' ui=spa$' \
  && mkdir -p /out/data /out/debug && chmod 700 /out/debug
 # The slim worker agent (plan 0032, scenario 3): same release flags, and its version must be the

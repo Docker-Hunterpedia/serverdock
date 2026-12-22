@@ -194,7 +194,7 @@ jobs:
           path: web/build
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
         working-directory: web
@@ -254,7 +254,7 @@ jobs:
           path: web/build
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
         working-directory: web
@@ -426,7 +426,7 @@ jobs:
           path: web/build
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
         working-directory: web
@@ -544,12 +544,12 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
-        run: go build -tags spa -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" -o serverdock-linux-${{ matrix.goarch }} ./cmd/serverdock
+        run: go build -tags spa,nobadger,nomysql,nopgx -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" -o serverdock-linux-${{ matrix.goarch }} ./cmd/serverdock
       - if: needs.changes.outputs.go == 'true'
         name: assert the app is embedded (ui=spa)
         run: |
           f=serverdock-linux-${{ matrix.goarch }}
-          go version -m "$f" | grep -q -- '-tags=spa' || { echo "built without -tags spa"; exit 1; }
+          go version -m "$f" | grep -q -- '-tags=spa,nobadger,nomysql,nopgx$' || { echo "built without -tags spa,nobadger,nomysql,nopgx"; exit 1; }
           if [ "${{ matrix.goarch }}" = amd64 ]; then ./"$f" version | tee /dev/stderr | grep -q ' ui=spa$'; fi
       - if: needs.changes.outputs.go == 'true'
         name: report sizes
@@ -1155,7 +1155,7 @@ jobs:
         working-directory: web
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | grep -q ' ui=spa$'
       - name: cache Playwright browsers (the UI step below)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0, the same pin as site.yml

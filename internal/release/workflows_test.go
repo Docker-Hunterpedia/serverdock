@@ -278,7 +278,7 @@ func TestReleaseBuildImagePins(t *testing.T) {
 	}
 	// The build itself is read-only on go.mod and trimmed, and the Makefile and script use the image.
 	inner := repoFile(t, "build/release-inner.sh")
-	for _, want := range []string{"-mod=readonly", "-trimpath", "-tags spa", "npm ci --ignore-scripts", "main.version=$VERSION_STAMP", "main.floor=$FLOOR"} {
+	for _, want := range []string{"-mod=readonly", "-trimpath", "-tags spa,nobadger,nomysql,nopgx", "npm ci --ignore-scripts", "main.version=$VERSION_STAMP", "main.floor=$FLOOR"} {
 		if !strings.Contains(inner, want) {
 			t.Errorf("release-inner.sh lacks %q", want)
 		}
@@ -361,8 +361,8 @@ func TestReleaseDryRunSkipsOnlyTheManifest(t *testing.T) {
 		t.Error("the manifest is no longer built")
 	}
 	// The SBOM is built the way the binary is.
-	if !strings.Contains(jobBlock(t, rel, "sbom"), "GOFLAGS='-mod=readonly -tags=spa'") {
-		t.Error("the SBOM must be built with -mod=readonly -tags=spa, like the binary")
+	if !strings.Contains(jobBlock(t, rel, "sbom"), "GOFLAGS='-mod=readonly -tags=spa,nobadger,nomysql,nopgx'") {
+		t.Error("the SBOM must be built with -mod=readonly -tags=spa,nobadger,nomysql,nopgx, like the binary")
 	}
 }
 
@@ -612,14 +612,14 @@ func TestReleasingRunbookKeepsTheReviewedPoints(t *testing.T) {
 // SERVERDOCK_TESTHOOK needle; the slim agent is built with no tags at all.
 func TestReleaseGateCoversBothBinariesAndTheTestHook(t *testing.T) {
 	smoke := jobBlock(t, wfText(t, "release.yml"), "smoke")
-	i := strings.Index(smoke, "- name: the release binary was built with exactly -tags=spa")
+	i := strings.Index(smoke, "- name: the release binary was built with exactly -tags=spa,nobadger,nomysql,nopgx")
 	j := strings.Index(smoke, "- name: the slim agent binary was built with no tags")
 	if i < 0 || j < i {
 		t.Fatal("the smoke job lacks the full binary's gate and then the slim agent's gate")
 	}
 	full, slim := smoke[i:j], smoke[j:]
-	if !strings.Contains(full, "-tags=spa") || !strings.Contains(full, "SERVERDOCK_TESTHOOK") {
-		t.Error("the full binary's gate must require exactly -tags=spa and look for SERVERDOCK_TESTHOOK")
+	if !strings.Contains(full, "-tags=spa,nobadger,nomysql,nopgx") || !strings.Contains(full, "SERVERDOCK_TESTHOOK") {
+		t.Error("the full binary's gate must require exactly -tags=spa,nobadger,nomysql,nopgx and look for SERVERDOCK_TESTHOOK")
 	}
 	for _, want := range []string{`dist/serverdock-agent-linux-$ARCH`, `if [ -n "$tags" ]`, "SERVERDOCK_TESTHOOK", "grep -a -q -F"} {
 		if !strings.Contains(slim, want) {
