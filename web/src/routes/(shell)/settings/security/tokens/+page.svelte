@@ -30,6 +30,7 @@
 	let dlgStatus = $state('');
 	let tokenName = $state('');
 	let tokenScope = $state('read');
+	let canAsk = $state(false);
 	let preset = $state('90');
 	let customDays = $state('');
 	let tokenErrors: Record<string, string> = $state({});
@@ -50,6 +51,7 @@
 		created = undefined; // the token is gone from memory with the dialog
 		tokenName = '';
 		tokenScope = 'read';
+		canAsk = false;
 		preset = '90';
 		customDays = '';
 		tokenErrors = {};
@@ -75,7 +77,7 @@
 		busyToken = true;
 		dlgStatus = 'Creating the token…';
 		try {
-			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days }));
+			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}) }));
 			dlgStatus = 'Token created. It is shown once.';
 			view.tokens = (await runAction<{ tokens: TokenRow[] }>('tokens.list')).tokens;
 			await tick();
@@ -113,7 +115,7 @@
 <section aria-labelledby="tokens-heading" data-table="tokens">
 	<h2 id="tokens-heading" tabindex="-1">API tokens</h2>
 	<p class="hint">A token lets a script or an AI client call ServerDock without your password. It can never change credentials or run destructive actions.</p>
-	<p class="hint">For an AI client, create a Read token and use the read-only MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens GitHub)</a></p>
+	<p class="hint">For an AI client, create a Read token and use the MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens GitHub)</a></p>
 	<p><button type="button" class="primary" onclick={openCreate}>Create a token…</button></p>
 	<ResponsiveTable
 		caption="API tokens"
@@ -135,7 +137,7 @@
 		{#snippet cell(t, key)}
 			{#if key === 'name'}{t.name}
 			{:else if key === 'prefix'}<code>sd_{t.prefix}…</code>
-			{:else if key === 'scope'}{t.scope}
+			{:else if key === 'scope'}{t.scope}{t.can_propose ? ', may ask for changes' : ''}
 			{:else if key === 'expires'}{absolute(t.expires_at)}
 			{:else if key === 'used'}{absolute(t.last_used_at)}
 			{:else if key === 'state'}<Mark symbol={tokenState(t).symbol} icon={tokenState(t).icon} /> {tokenState(t).word}
@@ -167,6 +169,10 @@
 					<p id="scope-{v}-h" class="hint">{hint}</p>
 				{/each}
 			</fieldset>
+			{#if tokenScope === 'read'}
+				<label class="radio"><input type="checkbox" bind:checked={canAsk} aria-describedby="can-ask-h" /> May ask for changes</label>
+				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart and the like. Nothing happens before you approve it on Change requests.</p>
+			{/if}
 			<div class="field">
 				<label for="token-expiry">Expires</label>
 				<select id="token-expiry" bind:value={preset}>

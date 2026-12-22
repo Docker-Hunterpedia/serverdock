@@ -135,7 +135,7 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 		}
 		f.tokens = map[string]string{}
 		mk := func(name, scope string) {
-			secret, _, err := f.as.CreateToken(ctx, f.userID, name, scope, 30)
+			secret, _, err := f.as.CreateToken(ctx, f.userID, name, scope, 30, false)
 			if err != nil {
 				t.Fatal(err)
 			}

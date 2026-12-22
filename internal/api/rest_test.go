@@ -26,6 +26,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/changes"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
@@ -198,6 +199,11 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	if err != nil {
 		panic(err)
 	}
+	asked, err := changes.New(context.Background(), st, reg, slogDiscard(), now)
+	if err != nil {
+		panic(err)
+	}
+	changes.Register(reg, asked)
 	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
 }
@@ -391,6 +397,13 @@ func validInput(name string) string {
 	case "services.run_command":
 		return `{"service":"p/x","command":["app"]}`
 	case "services.command_runs":
+		return `{"service":"p/x"}`
+	// Change requests and investigation (plan 0038).
+	case "changes.approve":
+		return `{"id":1,"digest":"` + strings.Repeat("a", 64) + `"}`
+	case "changes.reject":
+		return `{"id":1}`
+	case "investigate.deploy", "investigate.changes":
 		return `{"service":"p/x"}`
 	case "services.site", "cron.list", "cron.runs":
 		return `{"service":"p/x"}`

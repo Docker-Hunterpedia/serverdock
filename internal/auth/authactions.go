@@ -81,11 +81,12 @@ type TokenCreateIn struct {
 	Name          string `json:"name" doc:"what the token is for" sd:"audit"`
 	Scope         string `json:"scope" doc:"read, write or admin" sd:"audit"`
 	ExpiresInDays int    `json:"expires_in_days,omitempty" doc:"1 to 365; default 90"`
+	CanPropose    bool   `json:"can_propose,omitempty" sd:"audit" doc:"read scope only: an AI client with this token may ask for changes over MCP. Nothing is done before an admin approves it in the panel"`
 }
 
 // Validate implements actions.Validator.
 func (i TokenCreateIn) Validate() error {
-	_, err := ValidateTokenRequest(i.Name, i.Scope, i.ExpiresInDays)
+	_, err := ValidateTokenRequest(i.Name, i.Scope, i.ExpiresInDays, i.CanPropose)
 	return err
 }
 
@@ -108,6 +109,7 @@ type TokenInfo struct {
 	ExpiresAt  time.Time  `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	Revoked    bool       `json:"revoked"`
+	CanPropose bool       `json:"can_propose,omitempty" doc:"it may ask for changes over MCP, which an admin approves or rejects"`
 }
 
 // TokenListOut is the output of tokens.list.
@@ -468,7 +470,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if err != nil {
 				return TokenCreateOut{}, err
 			}
-			secret, t, err := s.CreateToken(ctx, uid, in.Name, in.Scope, in.ExpiresInDays)
+			secret, t, err := s.CreateToken(ctx, uid, in.Name, in.Scope, in.ExpiresInDays, in.CanPropose)
 			return TokenCreateOut{ID: t.ID, Token: secret, Prefix: t.Prefix, Scope: t.Scope, ExpiresAt: t.ExpiresAt}, err
 		},
 	})
@@ -484,7 +486,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			list, err := s.ListTokens(ctx, uid)
 			out := TokenListOut{Tokens: []TokenInfo{}}
 			for _, t := range list {
-				ti := TokenInfo{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, Revoked: t.Revoked}
+				ti := TokenInfo{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, Revoked: t.Revoked, CanPropose: t.CanPropose}
 				if !t.LastUsedAt.IsZero() {
 					lu := t.LastUsedAt
 					ti.LastUsedAt = &lu

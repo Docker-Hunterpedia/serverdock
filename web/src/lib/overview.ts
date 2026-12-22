@@ -106,6 +106,8 @@ export type AttentionInput = {
 	shield?: ShieldStatus;
 	/** The servers (plan 0031): one entry per server that needs attention. */
 	servers?: ServerRow[];
+	/** How many change requests of AI clients wait for a decision (plan 0038). */
+	requests?: number;
 };
 
 /**
@@ -136,6 +138,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
 	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', icon: 'warn', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
+	if (i.requests) out.push({ key: 'requests', kind: 'panel', symbol: '◆', text: `${i.requests} change ${i.requests === 1 ? 'request' : 'requests'} from an AI client ${i.requests === 1 ? 'waits' : 'wait'} for your decision.`, href: '/changes', hrefText: 'Open Change requests' });
 	if ((i.exposed ?? 0) > 0) {
 		out.push({ key: 'exposure', kind: 'exposure', icon: 'warn', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
 	}

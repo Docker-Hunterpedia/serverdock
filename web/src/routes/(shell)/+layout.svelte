@@ -76,7 +76,8 @@
 	const NAV: { id: string; title: string; items: Item[] }[] = [
 		{ id: 'g-apps', title: 'Apps', items: [
 			{ href: '/services', label: 'Services', icon: 'services', also: ['/compose'] },
-			{ href: '/databases', label: 'Databases', icon: 'databases' }
+			{ href: '/databases', label: 'Databases', icon: 'databases' },
+			{ href: '/changes', label: 'Change requests', icon: 'key' }
 		] },
 		{ id: 'g-infra', title: 'Infrastructure', items: [
 			{ href: '/docker', label: 'Docker', icon: 'docker' },

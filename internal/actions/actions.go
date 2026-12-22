@@ -188,6 +188,7 @@ type Sink interface {
 
 type prepared struct {
 	target string
+	input  any // the decoded input
 	args   string
 	rd     *redact.Redactor
 	exec   func(context.Context, Call) (any, error)
@@ -430,7 +431,7 @@ func register(r *Registry, d *erased) {
 				}
 			}
 		}
-		p := &prepared{args: args, rd: redact.ForInput(in)}
+		p := &prepared{input: in, args: args, rd: redact.ForInput(in)}
 		if d.target != nil {
 			p.target = d.target(in)
 		}
@@ -629,6 +630,33 @@ func (r *Registry) Authorize(ctx context.Context, actor Actor, name string, raw 
 	}
 	return r.check(ctx, actor, "", act, p, opts)
 }
+
+// Checked is what Check says about an action and its input.
+type Checked struct {
+	Info   Info
+	Target string
+	// Input is the decoded input written again: what would run, without a field that was given
+	// twice or spelled in another case. It holds the input's secrets, if the action has any.
+	Input json.RawMessage
+}
+
+// Check decodes and validates an input, and does nothing else: no policy, no audit and no way
+// to run it. It is for a request that a person decides on later (plan 0038).
+func (r *Registry) Check(name string, raw json.RawMessage) (Checked, error) {
+	_, p, err := r.prep(name, raw)
+	if err != nil {
+		return Checked{}, err
+	}
+	in, err := json.Marshal(p.input)
+	if err != nil {
+		return Checked{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	info, _ := r.Lookup(name)
+	return Checked{Info: info, Target: p.target, Input: in}, nil
+}
+
+// WritesClosed reports whether changes are refused now (an update is running).
+func (r *Registry) WritesClosed() bool { return r.writesAreClosed() }
 
 func (r *Registry) prep(name string, raw json.RawMessage) (*action, *prepared, error) {
 	act, err := r.lookup(name)

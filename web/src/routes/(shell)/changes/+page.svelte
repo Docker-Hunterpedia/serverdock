@@ -1,0 +1,204 @@
+<script lang="ts">
+	// Change requests (plan 0038): what an AI client asked for over MCP. Nothing here has happened yet: a person reads what
+	// would run and approves or rejects it. The client's own words are shown as a quote and never in a title, button or dialog.
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../lib/api';
+	import type { components } from '../../../lib/api-types';
+	import Alerts from '../../../lib/Alerts.svelte';
+	import Card from '../../../lib/Card.svelte';
+	import FormDialog from '../../../lib/FormDialog.svelte';
+	import ConfirmDialog from '../../../lib/ConfirmDialog.svelte';
+	import Mark from '../../../lib/Mark.svelte';
+	import type { Mark as MarkInfo } from '../../../lib/mark';
+	import PageHeading from '../../../lib/PageHeading.svelte';
+	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
+	import { MCP_DOCS_URL, loadErrorMessage } from '../../../lib/services';
+	import StatusIcon from '../../../lib/StatusIcon.svelte';
+	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
+	import { absolute } from '../../../lib/time';
+
+	type Request = components['schemas']['ChangesListOutput']['requests'][number];
+	type Decision = components['schemas']['ChangesApproveOutput'];
+
+	let requests: Request[] | undefined = $state();
+	let error: string | null = $state(null);
+	let status = $state('');
+	let busy = $state(false);
+	let alerts: Alerts | undefined = $state();
+	let form: FormDialog | undefined = $state();
+	let confirm: ConfirmDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	let why = '';
+	let ctrl: AbortController | undefined;
+
+	const open = $derived((requests ?? []).filter((r) => r.plan));
+	const settled = $derived((requests ?? []).filter((r) => !r.plan));
+	const MARKS: Record<string, MarkInfo> = {
+		running: { symbol: '…', word: 'Being carried out' },
+		done: { symbol: '●', word: 'Approved' },
+		failed: { icon: 'error', word: 'Approved, did not work' },
+		rejected: { symbol: '◌', word: 'Rejected' },
+		expired: { symbol: '◌', word: 'Expired' }
+	};
+	const mark = (r: Request): MarkInfo => MARKS[r.state] ?? { symbol: '◌', word: r.state };
+
+	async function load(announce = false) {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		try {
+			const out = await runAction<{ requests: Request[] }>('changes.list', {}, c.signal);
+			if (c !== ctrl) return;
+			requests = out.requests;
+			error = null;
+			if (announce) status = `Updated. ${open.length} waiting.`;
+		} catch (e) {
+			if (c !== ctrl) return;
+			error = (await loadErrorMessage(e)) ?? null;
+		}
+	}
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(why, 'Approve'));
+		void load();
+	});
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
+
+	const line = (l: NonNullable<Request['plan']>['lines'][number]) => `${l.label}: ${l.now && l.then ? `${l.now} → ${l.then}` : (l.then ?? l.now)}`;
+
+	async function decide(name: 'changes.approve' | 'changes.reject', input: Record<string, unknown>, said: (d: Decision) => string) {
+		busy = true;
+		error = null;
+		status = 'Sending your decision…';
+		let failed: string | null = null;
+		let done = '';
+		try {
+			const d = await withStepUp(() => runAction<Decision>(name, input));
+			if (d.state === 'failed') failed = `Approved, but it did not work: ${d.result}`;
+			else done = said(d);
+		} catch (e) {
+			if (e instanceof Cancelled) done = 'Cancelled. Nothing was changed.';
+			else failed = (await loadErrorMessage(e)) ?? null;
+		}
+		await load(); // also after a refusal: it may say that something changed
+		busy = false;
+		status = done;
+		error = failed ?? error;
+		await tick();
+		if (error) alerts?.focus();
+		else alerts?.focusStatus();
+	}
+	async function approve(r: Request) {
+		if (busy || !r.plan) return;
+		const title = r.plan.title;
+		why = `to approve “${title}”`;
+		const lines = [...r.plan.lines.map(line), 'It runs at once, as you.'];
+		const ok = r.confirm
+			? (await form?.ask({
+					title: `${title}?`,
+					lines: [...lines, 'This cannot be undone.'],
+					label: `Type ${r.confirm} to confirm`,
+					value: '',
+					match: r.confirm,
+					invalid: `Type ${r.confirm} exactly as shown.`,
+					confirm: 'Approve and run',
+					danger: true
+				}))?.ok
+			: await confirm?.ask({ title: `${title}?`, lines, confirm: 'Approve and run' });
+		if (ok) await decide('changes.approve', { id: r.id, digest: r.digest, ...(r.confirm ? { confirm: r.confirm } : {}) }, (d) => `${title}: ${d.result}.`);
+	}
+	async function reject(r: Request) {
+		if (!busy) await decide('changes.reject', { id: r.id }, () => `${r.plan?.title}: rejected. Nothing was changed.`);
+	}
+</script>
+
+<svelte:head><title>Change requests · ServerDock</title></svelte:head>
+
+<div class="head">
+	<PageHeading>Change requests</PageHeading>
+	<button type="button" onclick={() => load(true)}>Refresh</button>
+</div>
+<p class="hint">An AI client can ask for a change here if its token may. Nothing happens before you approve it. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How it works (opens GitHub)</a></p>
+<Alerts {error} {status} bind:this={alerts} />
+
+{#if requests}
+	{#each open as r (r.id)}
+		<Card id="request-{r.id}" title={r.plan!.title} landmark={false} testid="request">
+			<dl class="kv wide">
+				{#each r.plan!.lines as l, i (i)}
+					<dt>{l.label}</dt>
+					<dd>{l.now}{#if l.now && l.then}{' '}<span aria-hidden="true">→</span><span class="sr">becomes</span>{' '}{/if}{#if l.then}<strong>{l.then}</strong>{/if}</dd>
+				{/each}
+				{#if r.plan!.state}<dt>State now</dt><dd>{r.plan!.state}</dd>{/if}
+				<dt>Asked by</dt>
+				<dd>API token “{r.token}”, {absolute(r.created_at)}. Expires {absolute(r.expires_at)}.</dd>
+				<dt>Its reason</dt>
+				<dd><q>{r.reason}</q><br /><span class="hint">Text from an AI client, not checked.</span></dd>
+			</dl>
+			<details>
+				<summary>Exactly what would run</summary>
+				<p><code>{r.action}</code> <code>{r.input}</code></p>
+			</details>
+			{#if r.risk === 'destructive'}<p><StatusIcon name="warn" /> This removes something for good.</p>{/if}
+			{#if r.blocked}<p><StatusIcon name="warn" /> It can't be approved: {r.blocked}.</p>{/if}
+			<div class="actions">
+				{#if !r.blocked}<button type="button" class={r.confirm ? 'danger-confirm' : 'primary'} aria-disabled={busy} onclick={() => approve(r)}>Approve…<span class="sr"> {r.plan!.title}</span></button>{/if}
+				<button type="button" aria-disabled={busy} onclick={() => reject(r)}>Reject<span class="sr"> {r.plan!.title}</span></button>
+			</div>
+		</Card>
+	{:else}
+		<p>Nothing is waiting for you.</p>
+	{/each}
+
+	{#if settled.length > 0}
+		<Card id="decided" title="Decided">
+			<ResponsiveTable
+				caption="Decided change requests"
+				hideCaption
+				columns={[
+					{ key: 'what', label: 'Request' },
+					{ key: 'by', label: 'Asked by' },
+					{ key: 'when', label: 'When' },
+					{ key: 'state', label: 'Result' }
+				]}
+				rows={settled}
+				rowKey={(r) => r.id}
+				rowLabel={(r) => r.target}
+				empty=""
+			>
+				{#snippet cell(r, key)}
+					{#if key === 'what'}<code>{r.action}</code> <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
+					{:else if key === 'by'}{r.token}
+					{:else if key === 'when'}{absolute(r.decided_at ?? r.created_at)}
+					{:else}<Mark symbol={mark(r).symbol} icon={mark(r).icon} /> {mark(r).word}{r.result ? `: ${r.result}` : ''}
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+		</Card>
+	{/if}
+{:else if !error}
+	<p>Loading…</p>
+{/if}
+
+<ConfirmDialog bind:this={confirm} />
+<FormDialog bind:this={form} />
+<StepUpDialog bind:this={stepUp} />
+
+<style>
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+	summary {
+		min-height: var(--target);
+		padding-block: 0.625rem;
+		cursor: pointer;
+	}
+	code {
+		overflow-wrap: anywhere;
+	}
+</style>

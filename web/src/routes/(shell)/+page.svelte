@@ -92,6 +92,7 @@
 	let activityFailed = $state(false);
 	let shield: ShieldStatus | undefined = $state();
 	let serverRows: ServerRow[] | undefined = $state();
+	let requests: number | undefined = $state();
 	let setup: Setup | undefined = $state();
 	let passkeys: PasskeyState | undefined = $state();
 	let ackBusy = $state(false);
@@ -122,7 +123,7 @@
 		clearTimeout(clearTimer);
 		status = announce ? 'Refreshing the overview…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp, svr] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp, svr, chg] = await Promise.all([
 				listServices(c.signal),
 				soft(getExposure(c.signal)),
 				soft(getDocker(c.signal)),
@@ -142,7 +143,8 @@
 				soft(listDatabases(c.signal)),
 				soft(getTop(c.signal)),
 				soft(getSetup(c.signal)),
-				soft(listServers(c.signal))
+				soft(listServers(c.signal)),
+				soft(runAction<{ pending: number }>('changes.list', { brief: true }, c.signal))
 			]);
 			// The panel's own certificate date is read only when there is no panel domain (a domain's date is in panel.status).
 			const cert = pn && !pn.domain ? await soft(runAction<{ not_after?: string }>('system.panel_cert', {}, c.signal)) : undefined;
@@ -166,10 +168,11 @@
 			maintenance = mnt.x;
 			shield = shd.x;
 			serverRows = svr.x?.servers;
+			requests = chg.x?.pending;
 			setup = stp.x;
 			loadedAt = new Date().toISOString();
 			if (announce) {
-				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x, servers: svr.x?.servers }).length;
+				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x, servers: svr.x?.servers, requests: chg.x?.pending }).length;
 				const n = list.length;
 				status =
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
@@ -300,7 +303,7 @@
 	}
 	const steps = $derived(setupSteps(setup, passkeys));
 
-	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield, servers: serverRows }));
+	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield, servers: serverRows, requests }));
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {

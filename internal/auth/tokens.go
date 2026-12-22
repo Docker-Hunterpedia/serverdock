@@ -46,6 +46,7 @@ type APIToken struct {
 	ExpiresAt  time.Time
 	LastUsedAt time.Time // zero when never used
 	Revoked    bool
+	CanPropose bool
 }
 
 // TokenCheck is what a verified token grants.
@@ -59,7 +60,7 @@ func validTokenScope(s string) bool { return s == "read" || s == "write" || s ==
 
 // ValidateTokenRequest checks the inputs of a new token and returns the lifetime
 // in days (0 means the default).
-func ValidateTokenRequest(name, scope string, days int) (int, error) {
+func ValidateTokenRequest(name, scope string, days int, canPropose bool) (int, error) {
 	bad := func(msg string) (int, error) { return 0, errors.Join(ErrInvalidToken, errors.New(msg)) }
 	if name == "" || len(name) > maxTokenNameBytes || !utf8.ValidString(name) {
 		return bad("a token name has 1 to 64 characters")
@@ -72,6 +73,9 @@ func ValidateTokenRequest(name, scope string, days int) (int, error) {
 	if !validTokenScope(scope) {
 		return bad("the scope is read, write or admin")
 	}
+	if canPropose && scope != "read" {
+		return bad("only a token with read scope can ask for changes")
+	}
 	if days < 0 || days > MaxTokenDays {
 		return bad(fmt.Sprintf("a token lasts 1 to %d days (default %d)", MaxTokenDays, DefaultTokenDays))
 	}
@@ -83,8 +87,8 @@ func ValidateTokenRequest(name, scope string, days int) (int, error) {
 
 // CreateToken makes a token for the user and returns its secret ONCE. Only the
 // hash is stored.
-func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope string, days int) (string, APIToken, error) {
-	days, err := ValidateTokenRequest(name, scope, days)
+func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope string, days int, canPropose bool) (string, APIToken, error) {
+	days, err := ValidateTokenRequest(name, scope, days, canPropose)
 	if err != nil {
 		return "", APIToken{}, err
 	}
@@ -94,7 +98,7 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope strin
 	}
 	secret := TokenPrefix + raw
 	now := s.now()
-	t := APIToken{Name: name, Prefix: raw[:prefixLen], Scope: scope, CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour)}
+	t := APIToken{Name: name, Prefix: raw[:prefixLen], Scope: scope, CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour), CanPropose: canPropose}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		// Lazy cleanup, no timer: drop up to 100 tokens that were revoked or have
 		// been expired for more than 30 days.
@@ -102,8 +106,8 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope strin
 		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE (revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ? LIMIT 100)`, cutoff, cutoff); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			userID, name, t.Prefix, hashSecret(secret), scope, now.Unix(), t.ExpiresAt.Unix())
+		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			userID, name, t.Prefix, hashSecret(secret), scope, now.Unix(), t.ExpiresAt.Unix(), canPropose)
 		if err != nil {
 			return err
 		}
@@ -160,7 +164,7 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 
 // ListTokens returns the user's tokens, newest first. Never a hash.
 func (s *Store) ListTokens(ctx context.Context, userID int64) ([]APIToken, error) {
-	rows, err := s.st.R.QueryContext(ctx, `SELECT id, name, prefix, scope, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC`, userID)
+	rows, err := s.st.R.QueryContext(ctx, `SELECT id, name, prefix, scope, created_at, expires_at, last_used_at, revoked_at, can_propose FROM api_tokens WHERE user_id = ? ORDER BY id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +174,7 @@ func (s *Store) ListTokens(ctx context.Context, userID int64) ([]APIToken, error
 		var t APIToken
 		var created, expires int64
 		var last, rev sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &expires, &last, &rev); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &expires, &last, &rev, &t.CanPropose); err != nil {
 			return nil, err
 		}
 		t.CreatedAt, t.ExpiresAt, t.Revoked = time.Unix(created, 0), time.Unix(expires, 0), rev.Valid

@@ -1,6 +1,6 @@
 # Read-only MCP for AI clients
 
-ServerDock has a read-only [MCP](https://modelcontextprotocol.io) endpoint, so an AI client such as Claude Code or Claude Desktop can look at your server: services, deploys, domains, checks and host facts. **Nothing it can call changes anything** (plan [0012](../plans/0012-m9-api-mcp-docs.md), ADR [0006](../decisions/0006-mcp-first-ai.md)).
+ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI client such as Claude Code or Claude Desktop can look at your server: services, deploys, domains, checks and host facts. Nothing it can call changes your apps or your server. If you allow it, a client can also **ask** for a change, which waits until you approve it in the panel (plans [0012](../plans/0012-m9-api-mcp-docs.md) and [0038](../plans/0038-operator-tools.md), ADR [0006](../decisions/0006-mcp-first-ai.md)).
 
 ## Set it up
 
@@ -29,3 +29,24 @@ ServerDock has a read-only [MCP](https://modelcontextprotocol.io) endpoint, so a
 | A session or a stronger token used by mistake | Refused: MCP accepts only a bearer token with read scope |
 
 Revoke the token in Settings › Security when you stop using the client.
+
+## Finding out what is wrong
+
+Three tools answer the usual first questions in one call each: `investigate_overview` (what is failing, and since when), `investigate_deploy` (the stage a deploy failed at, ServerDock's reason, and which settings differ from the last version that went live) and `investigate_changes` (the deploys and builds of the last hours). They name settings, never their values, and carry no log line.
+
+## Letting a client ask for changes
+
+1. In Settings > Security > API tokens create a **Read** token and tick **May ask for changes**. No other token can ask, not even an Admin one.
+2. The client gets two more tools: `describe_change` lists what can be asked for, and `propose_change` asks.
+3. The request appears on **Change requests** and on the Overview. You see what would run, what it changes, the exact input and the client's reason. The reason is the client's own text: ServerDock did not check it.
+4. **Approve** runs it at once, as you: it needs whatever the same button in the panel needs, such as a fresh two-factor code or the service's name typed for a delete. **Reject** changes nothing.
+
+What can be asked for: deploy, redeploy, restart, roll back or delete a service, change its limits or its maintenance mode, start or cancel a build, cancel a deploy, run or stop a scheduled job, and run a backup. Variables, secrets, volumes, domains, users and tokens can't be asked for.
+
+Good to know:
+
+- A request ends after one hour. At most 5 of one token and 20 in all can wait.
+- If the service or its settings changed after you opened the page, the approval is refused and the page shows the request as it is now.
+- Revoking the token, or a token that expired, ends its waiting requests.
+- A branch's newest commit is what it is when the build starts. A commit that the client names is not checked against the branch before you approve.
+- Requests, approvals and what ran are all in the audit log.
