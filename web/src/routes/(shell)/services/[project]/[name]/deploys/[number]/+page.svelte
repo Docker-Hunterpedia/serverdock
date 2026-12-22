@@ -337,6 +337,7 @@
 				<dd>{strategyWord(strategy)}{cfg?.strategy_forced ? ' (forced by a writable mount)' : ''}</dd>
 				<dt>Environment</dt>
 				<dd data-testid="deploy-env">{#if cfg?.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of its own.{/if}</dd>
+				{#if cfg?.file_version}<dt>Config files</dt><dd>Version {cfg.file_version}</dd>{/if}
 				<dt>Memory limit</dt>
 				<dd data-testid="deploy-memory">{!cfg ? 'Not recorded for this deploy' : cfg.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
 				<dt>CPU limit</dt>

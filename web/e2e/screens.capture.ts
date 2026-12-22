@@ -900,6 +900,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'updates.list', UPDATES);
 			await mockAction(page, 'services.versions', VERSIONS);
 			await mockAction(page, 'services.env_get', ENV);
+			await mockAction(page, 'services.files_get', { service: `${DEMO.project}/api`, version: 0, applied: true, lost: false, files: [] });
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/services/${DEMO.project}/api/deploys`);
 			await page.locator('[data-row="5"]:visible').getByRole('button', { name: 'Roll back to #5' }).click();

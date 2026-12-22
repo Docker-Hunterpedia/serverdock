@@ -8,6 +8,7 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import ConfigFiles from '../../../../../../../lib/ConfigFiles.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import EnvImport from '../../../../../../../lib/EnvImport.svelte';
 	import EnvEditor from '../../../../../../../lib/EnvEditor.svelte';
@@ -375,6 +376,8 @@
 		{/if}
 	</Card>
 </div>
+
+<ConfigFiles {ctx} why={(text) => (stepUpFor = text)} />
 
 <div class="stack">
 	<Card id="env-ctx" title="Set by ServerDock" landmark={false}>

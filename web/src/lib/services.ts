@@ -610,6 +610,7 @@ export const REGISTRY_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdo
 /** What changed since the live deploy, in words (services.get's pending_changes). */
 const PENDING_WORDS: Record<string, string> = {
 	environment: 'variables',
+	files: 'config files',
 	storage: 'storage',
 	memory: 'memory limit',
 	cpus: 'CPU limit',

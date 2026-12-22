@@ -120,6 +120,7 @@ const READS = {
 		return { service: b.service, keep_versions: 10, live_image_id: sha(1), note: 'Sizes include layers shared with other images, so deleting frees at most this much.', total_bytes: refs.length * 160 * MIB, versions: refs.map((d, i) => ({ image_id: sha(i + 1), refs: [d.image_ref], deploys: [d.number], size: (164 - i * 4) * MIB, state: d.active ? 'live' : 'kept', deletable: !d.active, if_deleted: 'pull_again', ...(d.active ? { why_not: 'Live versions are never deleted.' } : { rollback: 'ready' }) })) };
 	},
 	'services.env_get': (b) => ({ service: b.service, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'DATABASE_URL', secret: true }, { name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'NODE_ENV', secret: false, value: 'production' }, { name: 'SESSION_KEY', secret: true }] }),
+	'services.files_get': (b) => ({ service: b.service, version: 2, applied: true, lost: false, files: [{ path: '/etc/app/config.yml', mode: '0444', size: 38, secret: false, content: 'log:\n  level: info\nupload_limit: 20MB\n' }, { path: '/etc/app/license.key', mode: '0400', size: 451, secret: true }] }),
 	'cron.list': (b) => ({ service: b.service, jobs: b.service === 'shop/web' ? JOBS : [] }),
 	'cron.runs': (b) => ({ service: b.service, runs: b.service === 'shop/web' ? RUNS : [] }),
 	'services.command_output': (b) => ({ run: RUNS.find((x) => x.id === b.run) ?? taskRun(b.run, undefined, 42, { kind: 'before_deploy' }), text: 'Connecting to the database\nRemoving carts older than 30 days\n1,204 rows removed\nDone in 13.8 s\n' }),
