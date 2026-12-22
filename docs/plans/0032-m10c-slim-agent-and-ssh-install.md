@@ -389,14 +389,14 @@ Release blockers for M10c: nothing is tagged until each is done and its result i
 
 | Blocker | State | Owner |
 |---|---|---|
-| `TestGuardRollbackBeforeStartLimit` (privileged systemd container, `SERVERDOCK_CONTAINER_TESTS=1`) | written, **not run** (no Docker or systemd where it was written) | tester |
-| release-check upgrade legs: worker and edge, amd64 and arm64, upgrade from the previous release to this one and the guard rollback | written (`.github/scripts/agent-legs.sh`, the `agent` job of `release-check.yml`; [plan 0034](0034-m10c-release-blocker-tests.md)), not yet run. Closed only by a green, non-skipped run (URL here): the v0.1.1 release check, upgrading from v0.1.1-rc.1 | CI/release maintainer |
-| the preflight agent legs (CI) | written (the `agent` job of `release-preflight.yml`; [plan 0034](0034-m10c-release-blocker-tests.md)), not yet run. Closed only by a green, non-skipped run (URL here): the v0.1.1 draft's preflight, which gates publishing | CI/release maintainer |
-| the `install.sh --agent` container tests (worker, edge, tampered manifest, Docker only with `--install-docker`) | written, **not run** | tester (Docker needed) |
-| sshd container tests (`serverdock servers install` against a real `sshd`) and the fish/csh login-shell test | written (`cmd/serverdock/serversinstall_sshd_test.go`, runs in `install-scripts`; [plan 0034](0034-m10c-release-blocker-tests.md)). Closes with the green `install-scripts` run on PR #77 (URL to be added) | tester |
+| `TestGuardRollbackBeforeStartLimit` (privileged systemd container, `SERVERDOCK_CONTAINER_TESTS=1`) | **done**: PASS in [CI](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51029835412), 2026-12-22 | tester |
+| release-check upgrade legs: worker and edge, amd64 and arm64, upgrade from the previous release to this one and the guard rollback | written (`.github/scripts/agent-legs.sh`, the `agent` job of `release-check.yml`; [plan 0034](0034-m10c-release-blocker-tests.md)), green and not skipped for v0.1.1-rc.3, from rc.1 ([run](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/50028089713), 2026-12-17). Closed only by the same run for v0.1.1 (URL here) | CI/release maintainer |
+| the preflight agent legs (CI) | written (the `agent` job of `release-preflight.yml`; [plan 0034](0034-m10c-release-blocker-tests.md)), green and not skipped for v0.1.1-rc.3, from rc.1 ([run](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/50024018981), 2026-12-17). Closed only by the v0.1.1 draft's preflight (URL here), which gates publishing | CI/release maintainer |
+| the `install.sh --agent` container tests (worker, edge, tampered manifest, Docker only with `--install-docker`) | **done**: PASS in [CI](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51029835412), 2026-12-22 | tester (Docker needed) |
+| sshd container tests (`serverdock servers install` against a real `sshd`) and the fish/csh login-shell test | written (`cmd/serverdock/serversinstall_sshd_test.go`, runs in `install-scripts`; [plan 0034](0034-m10c-release-blocker-tests.md)). **Done**: PASS in [CI](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51029835412), 2026-12-22 | tester |
 | real-host check of install and upgrade | not done | maintainer |
-| S3 CI bench (Docker needed) | not run | footprint |
-| screenshots refreshed from the CI artifact (`web/src` changed) | not done | maintainer |
+| S3 CI bench (Docker needed) | **done**: median 12.0 MB, idle CPU 0.00 % ([CI](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51029835412), 2026-12-22) | footprint |
+| screenshots refreshed from the CI artifact (`web/src` changed) | **done** (#86) | maintainer |
 
 Known limits:
 - A process stuck in D state can keep the `upgrade.lock` flock after systemd has given up on it. The guard and the start-time reconcile then skip (the lock is held), and a skipped start is not counted toward `MaxAttempts`. This is bounded and only possible in pathological cases (a hung disk or mount).

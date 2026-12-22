@@ -4,6 +4,16 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+## v0.1.1 — 2026-12-22
+
+The first multi-server release (Phase 2, M10a–M10d): one panel now manages more than one server, with a cleaner dashboard.
+
+**What you get.** Add a server from Settings › Servers and run the printed command on it (or `serverdock servers install --ssh`); each server gets its own certificate, which renews by itself. Remote servers run their own apps through the slim `serverdock-agent`, or the full binary as `serverdock agent --proxy` on an edge server, and upgrade from the panel with a signed manifest. Linux package updates can be checked and installed from Settings › Updates. `serverdock admin rekey-master` re-seals every stored secret with a new master key.
+
+**Breaking changes.** The shared agent token is removed: a server that used `SD_AGENT_TOKEN` or `agent.token` must be enrolled before it connects again. The steps are under "Breaking changes" below. An install of `v0.1.0` updates itself: open Settings › Updates and choose **Update now** (it asks for a two-factor code); `sudo serverdock upgrade` refuses on it and changes nothing. After that update, run `sudo serverdock upgrade` once on the server to set up server updates from the panel. A server running only ServerDock's own local agent needs nothing else.
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
 ### Dashboard
 - **A calmer, easier panel.** Neutral colours, one clear primary button per page, smaller controls with a mouse (phones keep 44 px), and usage bars in place of the rings.
 - **Every page is in the sidebar**, the settings pages included, in three groups: Apps, Infrastructure and Settings.
@@ -14,28 +24,6 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **A remote server can pull from a registry on a private address** when that registry has "Allow private addresses" on. The hub never passed the setting to the agent, so every such pull was refused.
 - **Revoking a server ends its running deploy at once**, with the reason "revoked"; it used to wait for the health check to time out. The app keeps running on that server.
 - **Five integration tests against real agents** now run in CI (plan 0036): deploy with a domain, an agent killed at each stage of a deploy, the hub being down, a revoke during a deploy, and two installs on one Docker daemon.
-
-## v0.1.1-rc.3 — 2026-12-15
-
-Third release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.2: the agent installer makes its key directories readable whatever root's umask is, so the agent can upgrade itself on hardened hosts. rc.2 was not published.
-
-## v0.1.1-rc.2 — 2026-12-14
-
-Second release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.1: the Docker Images, Volumes and Networks pages no longer crash when an object is not used by any container.
-
-## v0.1.1-rc.1 — 2026-12-14
-
-Release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. It is also the first release with agent files, so the agent upgrade legs of `v0.1.1` start from it.
-
-## v0.1.1 — 2026-12-14
-
-The first multi-server release (Phase 2, M10a–M10d): one panel now manages more than one server.
-
-**What you get.** Add a server from Settings › Servers and run the printed command on it (or `serverdock servers install --ssh`); each server gets its own certificate, which renews by itself. Remote servers run their own apps through the slim `serverdock-agent`, or the full binary as `serverdock agent --proxy` on an edge server, and upgrade from the panel with a signed manifest. Linux package updates can be checked and installed from Settings › Updates. `serverdock admin rekey-master` re-seals every stored secret with a new master key.
-
-**Breaking changes.** The shared agent token is removed: a server that used `SD_AGENT_TOKEN` or `agent.token` must be enrolled before it connects again. The steps are under "Breaking changes" below. An install of `v0.1.0` updates itself: open Settings › Updates and choose **Update now** (it asks for a two-factor code); `sudo serverdock upgrade` refuses on it and changes nothing. After that update, run `sudo serverdock upgrade` once on the server to set up server updates from the panel. A server running only ServerDock's own local agent needs nothing else.
-
-**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
 ### Certificate renewal and master key re-key (M10d, plan 0033)
 - **Agent certificates renew by themselves** from 120 days before expiry: the hub asks a connected agent for a new key pair (`identity_csr`, the key never leaves the server), signs it and installs it (`identity_install`). The agent tries the new certificate first and keeps the old one until the hub has seen it. An expired certificate is never renewed. **Renew certificate** on the server page does it at once and names the reason when it cannot. Renewals pause for 24 hours on a takeover signal (new alerts `server_session_takeover`, `server_old_cert_in_use`; `server_cert_expiring` at 30 days, as a warning that renewal has not happened).
@@ -58,14 +46,14 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 
 ### Footprint of remote operations (M10b, plan 0031)
 - **Binary:** 22,891,627 B gzip (`-tags spa -trimpath -ldflags "-s -w"`, `gzip -9`), from a **local build**; it must be **confirmed with the release container build** against the 23,000,000 B ceiling ([ADR 0029](docs/decisions/0029-raise-binary-ceiling-23mb.md)) before tagging. Panel JS grows by 10,467 B (total 342.7 KB of 350 KB; approved).
-- **Required before release, not run:** the integration tests and the benches S2, S4 (median of at least 3), S4d and S12 need Docker and were not run. A remote agent's live heap must also be checked against its 20 MiB soft limit (`GOMEMLIMIT` without `--proxy`): the GC can thrash if the heap approaches it.
+- **Checked before release (CI, 2026-12-22, commit 1dd7329):** the five remote integration tests pass (9 of the 23 agent-kill rows; all 23 passed on the maintainer's machine), and the four bench scenarios are inside their gates: median RAM 62.7, 58.8, 49.9 and 12.0 MB, idle CPU at most 0.01 %. Binary 23.08 MB gzip.
 
 ### Slim agent, SSH install and agent upgrade (M10c, plan 0032)
 - **Slim agent:** `serverdock-agent` (no Caddy, SQLite or SPA), 9,650,439 B raw and 3,916,380 B gzip from a local build. An edge server runs the full binary as `serverdock agent --proxy`. A separate signed agent manifest is published with each release.
 - **Install:** `install.sh --agent`, and `serverdock servers install --ssh USER@HOST --server URL --ca-fingerprint FP --enroll-token-file FILE [--host-key SHA256:...] [--proxy]` (system `ssh`, no key stored; `--host-key` pins a key). The panel's Add server dialog prints the right command.
 - **Upgrade:** Servers › server › Upgrade agent (admin, fresh 2FA). The hub sends only its own version; the agent verifies the signed manifest and that its signing key is in the root-owned key set (`/etc/serverdock-agent/keys/`, with a retired list), swaps its binary and rolls back if it does not come back. A swap cut off at any point is settled when the old program starts. When the agent does not answer, the panel says the outcome is not known. The server is unreachable for a short time, and an edge server's sites with it.
 - **Binary:** main binary 23,035,233 B gzip from a local build (ceiling 23,500,000 B, ADR 0034); the release container build also embeds `install.sh` and must confirm it. Panel JS 344.4 KB of 350 KB (+1.7 KB).
-- **Release blockers for M10c (owners in plan 0032), not run:** `TestGuardRollbackBeforeStartLimit` (systemd container; tester), the release-check upgrade legs and the preflight agent legs (CI/release maintainer), the `install.sh --agent` container tests, the sshd container tests and the fish/csh login-shell test (tester), the real-host check (maintainer), and the S3 bench (footprint). **Release blocker for M10d:** `TestOldS3BackupRestoresAfterRekey` (`-tags integration`, `internal/backup`, run by the CI integration job) must pass, and the idle RSS of the slim agent must be measured on an enrolled host. Screenshots are refreshed from the CI artifact (maintainer).
+- **Checked before release:** the guard rollback under systemd, the `install.sh --agent` and `sshd` container tests (CI, 2026-12-22), and the agent install, upgrade and rollback legs on amd64 and arm64 for worker and edge agents (rc.1 to rc.3, 2026-12-17). The open items are listed in [plan 0032](docs/plans/0032-m10c-slim-agent-and-ssh-install.md).
 
 ### Server updates from the panel (plan 0030, ADR 0028)
 - **Settings › Updates › Server (Linux) updates**: check for updates, install them (`apt-get upgrade`, never removing a package, keeping the configuration files you edited) and restart the server, from the panel, with a live log. Each needs a fresh two-factor code; an install or a restart also needs the server's name typed. The panel never says done before the run has ended, and after a restart it reconnects by itself.
@@ -84,6 +72,18 @@ The first multi-server release (Phase 2, M10a–M10d): one panel now manages mor
 - **Passkeys from password managers.** Registering a passkey in a password manager that does not give the browser's public-key helpers (for example Bitwarden) now works: the server reads the key from the attestation object (ADR 0020 note).
 - **Two-factor code input.** Clicking any digit box now focuses the code field, and the field is focused when the page opens.
 
+
+## v0.1.1-rc.3 — 2026-12-15
+
+Third release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.2: the agent installer makes its key directories readable whatever root's umask is, so the agent can upgrade itself on hardened hosts. rc.2 was not published.
+
+## v0.1.1-rc.2 — 2026-12-14
+
+Second release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.1: the Docker Images, Volumes and Networks pages no longer crash when an object is not used by any container.
+
+## v0.1.1-rc.1 — 2026-12-14
+
+Release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. It is also the first release with agent files, so the agent upgrade legs of `v0.1.1` start from it.
 
 ## v0.1.0 — 2026-12-12
 
