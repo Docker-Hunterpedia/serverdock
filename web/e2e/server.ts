@@ -28,8 +28,10 @@ export function totp(secret: string, at = Date.now()): string {
 	return (n % 1_000_000).toString().padStart(6, '0');
 }
 
+const given = new Set<number>();
+/** A free port, never the same twice: the system may hand out again the one it just got back. */
 export async function freePort(): Promise<number> {
-	return new Promise((res, rej) => {
+	const port = await new Promise<number>((res, rej) => {
 		const s = createServer();
 		s.once('error', rej);
 		s.listen(0, '127.0.0.1', () => {
@@ -37,6 +39,9 @@ export async function freePort(): Promise<number> {
 			s.close(() => res(port));
 		});
 	});
+	if (given.has(port)) return freePort();
+	given.add(port);
+	return port;
 }
 
 export type Admin = { secret: string; recoveryCodes: string[]; cookies: string; username: string };
@@ -89,7 +94,7 @@ export type ServerOptions = {
  * flight (net::ERR_NETWORK_CHANGED). So the server gets a Docker socket that does
  * not exist, unless a test opts in with `dockerSocket`.
  */
-export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
+export async function startServer(fixed?: ServerOptions, tries = 3): Promise<TestServer> {
 	const bin = resolve(process.env.SERVERDOCK_BIN ?? '../bin/serverdock');
 	const v = spawnSync(bin, ['version'], { encoding: 'utf8' });
 	if (v.status !== 0 || !v.stdout.includes('ui=spa')) {
@@ -137,15 +142,17 @@ export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
 		rmSync(dir, { recursive: true, force: true });
 	};
 	let ready = false;
-	for (let i = 0; i < 160 && !ready; i++) {
+	for (let i = 0; i < 160 && !ready && child.exitCode === null; i++) {
 		try {
-			ready = (await api.get('/api/v1/setup/status')).ok();
+			ready = (await api.get('/api/v1/setup/status', { timeout: 5_000 })).ok() && child.exitCode === null; // not another server's answer
 		} catch {
 			await new Promise((r) => setTimeout(r, 250));
 		}
 	}
 	if (!ready) {
 		await stop();
+		// Another program (often the browser itself) took a free port between freePort and the server's start.
+		if (tries > 1 && !(fixed?.https && fixed.http) && log.includes('address already in use')) return startServer(fixed, tries - 1);
 		throw new Error('the server did not come up:\n' + log.slice(-2000));
 	}
 	const tokenFile = join(data, 'setup-token');
