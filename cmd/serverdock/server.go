@@ -909,7 +909,17 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	shield.Register(reg, shieldDeps)
 	// The daily digest (plan 0018 N-2) rides the housekeeping job: no timer of its own.
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
+	// The scheduled jobs of the apps (plan 0037): one timer, armed only while a job is on. It
+	// gets its runner below, once that exists.
+	taskEnded := func(ev deploy.TaskEvent) {
+		id := ev.Service
+		if ev.Kind == deploy.TaskCron {
+			id = ev.Cron
+		}
+		alertEngine.TaskFinished(deploy.TaskAlertKey(ev.Kind, id), ev.Service, ev.Name, ev.Reason, ev.Failed)
+	}
+	cronJobs := deploy.NewCron(deploy.CronConfig{Resolver: resolver, OnTask: taskEnded, Log: log})
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1007,7 +1017,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
-		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+		}, OnSynced: cronJobs.SweepServer, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
 	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
@@ -1017,7 +1027,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss})
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold})
+	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
@@ -1233,7 +1244,24 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// then Sync, which opens the route gate. One short-lived goroutine, joined
 	// below; if Docker is down it logs and ends, and the actions retry it lazily.
 	var boot sync.WaitGroup
+	bootDone := make(chan struct{})
+	// The scheduled jobs start after the boot run (or its failure): before that the local agent
+	// may not answer yet. They stop after the scheduler (a delete holds them) and before the
+	// local agent; the runs that are going stay, and the next start waits for them again.
+	cronCtx, cronCancel := context.WithCancel(context.Background())
+	defer cronCancel()
+	cronDone := make(chan struct{})
+	go func() {
+		defer close(cronDone)
+		select {
+		case <-bootDone:
+		case <-cronCtx.Done():
+			return
+		}
+		cronJobs.Run(cronCtx)
+	}()
 	boot.Go(func() {
+		defer close(bootDone)
 		select {
 		case <-panelUp:
 		case <-agentCtx.Done():
@@ -1320,6 +1348,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	case <-schedDone:
 	case <-time.After(shutdownGrace):
 		log.Error("the job scheduler did not stop in time")
+	}
+	cronCancel()
+	select {
+	case <-cronDone:
+	case <-time.After(shutdownGrace):
+		log.Error("the scheduled jobs did not stop in time")
 	}
 	recCancel()
 	select {

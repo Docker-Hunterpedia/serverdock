@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // The domain actions (plan 0006 steps 6 and 7). Each one that changes what the proxy
@@ -52,6 +53,9 @@ type DomainOut struct {
 	RouteError       string `json:"route_error,omitempty" doc:"why the proxy leaves this name out"`
 	// Message is the copy for Code: heading, what happened, what to do (plain text).
 	Message *domains.Message `json:"message,omitempty"`
+	// RedirectTo is the domain this one sends its visitors to ("" serves the app).
+	RedirectTo        string `json:"redirect_to,omitempty" doc:"the domain of the same service this one sends its visitors to; absent: it serves the app"`
+	RedirectPermanent bool   `json:"redirect_permanent,omitempty"`
 	// DNS is the main finding of the last domains.check on this domain; domains.list
 	// never runs one. The whole result is what domains.check returns.
 	DNS *DNSSummaryOut `json:"dns,omitempty"`
@@ -300,6 +304,27 @@ func (d *svcDeps) serviceNames(ctx context.Context) (map[int64]string, error) {
 	return out, rs.Err()
 }
 
+// domainRedirects maps each domain that sends its visitors away to where it sends them.
+func (d *svcDeps) domainRedirects(ctx context.Context) (map[string]proxyspec.HostRedirect, error) {
+	rs, err := d.DB.R.QueryContext(ctx, `SELECT f.name, t.name, f.redirect_permanent FROM domains f JOIN domains t ON t.id = f.redirect_to_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	out := map[string]proxyspec.HostRedirect{}
+	for rs.Next() {
+		var from string
+		var to proxyspec.HostRedirect
+		var permanent int
+		if err := rs.Scan(&from, &to.Host, &permanent); err != nil {
+			return nil, err
+		}
+		to.Permanent = permanent == 1
+		out[from] = to
+	}
+	return out, rs.Err()
+}
+
 func noSystemRoots() bool {
 	p, err := x509.SystemCertPool()
 	return err != nil || p == nil || p.Equal(x509.NewCertPool())
@@ -382,10 +407,17 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		return st
 	}
 	now := d.Now().UTC()
+	away, err := d.domainRedirects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The primary domain is the oldest one that serves the app itself (what SD_FQDN is).
 	primary := map[int64]string{}
-	for _, r := range rows {
-		if _, ok := primary[r.ServiceID]; !ok && r.Kind == domainstore.KindApp {
-			primary[r.ServiceID] = r.Name
+	for _, serving := range []bool{true, false} {
+		for _, r := range rows {
+			if _, ok := primary[r.ServiceID]; !ok && r.Kind == domainstore.KindApp && (away[r.Name].Host == "") == serving {
+				primary[r.ServiceID] = r.Name
+			}
 		}
 	}
 	out := make([]DomainOut, 0, len(rows))
@@ -393,7 +425,8 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		server := srvOf[r.ServiceID]
 		stat := statOf(server)
 		o := DomainOut{Name: r.Name, Service: svc[r.ServiceID], Source: "automatic", Test: r.TestCerts, Detail: r.CertErrorDetail,
-			ObtainedAt: r.CertObtainedAt, RouteError: r.RouteError, Primary: primary[r.ServiceID] == r.Name}
+			ObtainedAt: r.CertObtainedAt, RouteError: r.RouteError, Primary: primary[r.ServiceID] == r.Name,
+			RedirectTo: away[r.Name].Host, RedirectPermanent: away[r.Name].Permanent}
 		if n, err := domains.ParseName(r.Name); err == nil && n.Differs() {
 			o.Unicode = n.Unicode
 		}

@@ -75,6 +75,9 @@ type SyncConfig struct {
 	Resolve func(key string)
 	// QueueOffline queues the server_offline_check job (*jobs.Scheduler.EnqueueServerOfflineCheck).
 	QueueOffline func(ctx context.Context, server string) error
+	// OnSynced is told the name of a server that was synced (*Cron.SweepServer). It must not
+	// block. Nil: nothing.
+	OnSynced func(server string)
 	// Renew is the registry's renewal side, CAPEM the hub CA's certificate (public) and Disconnect
 	// closes a server's session with a reason (*hub.Hub.CloseSession); nil Renew: no renewal
 	// (plan 0033).
@@ -225,6 +228,9 @@ func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyAr
 		}
 		return agentops.ApplyResult{}, serr(a.srv.Name, ErrAgentTooOld)
 	}
+	if !l.HasCap(agent.CapRules) {
+		args = withoutRules(args)
+	}
 	return l.Ops.ProxyApplyArgs(ctx, args)
 }
 
@@ -344,6 +350,9 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 		s.SyncFailed(st.Err) // jobs waiting for this session's sync fail now, with the reason
 	}
 	ss.setStatus(s.ID, st)
+	if err == nil && ss.cfg.OnSynced != nil {
+		ss.cfg.OnSynced(s.ID)
+	}
 	return err
 }
 

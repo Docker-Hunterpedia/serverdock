@@ -94,7 +94,11 @@ func (rn *run) afterHealth(ctx context.Context) *failure {
 		return f
 	}
 	pausePoint("commit:after")
-	return rn.afterCommit(ctx)
+	if f := rn.afterCommit(ctx); f != nil {
+		return f
+	}
+	rn.after(ctx)
+	return nil
 }
 
 // ---- entering the switch ----
@@ -365,6 +369,9 @@ func (rn *run) commitTx(ctx context.Context) error {
 		switch {
 		case !rn.svc.hasActive:
 			next = StageDone // nothing to drain or stop
+			if rn.snap.After != nil {
+				next = StageAfter
+			}
 		case rn.stopFirst:
 			next = StageStopOld // the previous container is already stopped: no drain stage
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // The domain part of the route code (plan 0006 steps 6 and 7). Everything here runs
@@ -183,7 +184,10 @@ func (p domainPart) hash() string {
 	ds := append([]agentops.DomainSpec(nil), p.specs...)
 	sort.Slice(ds, func(i, j int) bool { return ds[i].Host < ds[j].Host })
 	for _, d := range ds {
-		fmt.Fprintf(&b, "\n%s|%s|%s", d.Host, d.Upstream, d.Page)
+		fmt.Fprintf(&b, "\n%s|%s|%s|%d", d.Host, d.Upstream, d.Page, d.Rules)
+		if d.Redirect != nil {
+			fmt.Fprintf(&b, "|to %s %t", d.Redirect.Host, d.Redirect.Permanent)
+		}
 	}
 	if p.panel != nil {
 		fmt.Fprintf(&b, "\nkeep=%t", p.panel.KeepIP)
@@ -243,6 +247,8 @@ type domainRow struct {
 	ip            string
 	obtained      string
 	routeErr      string
+	redirectTo    string // the domain this one sends its visitors to
+	permanent     bool
 }
 
 // domainRows reads the app domains of this server's projects only (the panel domain is always
@@ -252,8 +258,9 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT dm.name, dm.cert_source, dm.test_certs, dm.acme_paused, dm.service_id,
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
-		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, '')
-		FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
+		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, ''),
+		       COALESCE(rt.name, ''), dm.redirect_permanent
+		FROM domains dm LEFT JOIN domains rt ON rt.id = dm.redirect_to_id AND rt.service_id = dm.service_id JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE dm.kind = 'app' AND ifnull(p.server_name, '') = ? COLLATE NOCASE ORDER BY dm.id`, r.server)
 	if err != nil {
 		return nil, err
@@ -262,11 +269,11 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	var out []domainRow
 	for rs.Next() {
 		var x domainRow
-		var test, paused int
-		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr); err != nil {
+		var test, paused, permanent int
+		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent); err != nil {
 			return nil, err
 		}
-		x.test, x.paused = test == 1, paused == 1
+		x.test, x.paused, x.permanent = test == 1, paused == 1, permanent == 1
 		out = append(out, x)
 	}
 	return out, rs.Err()
@@ -319,6 +326,10 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME}
 		if !boot {
 			spec.Upstream, spec.Page = r.domainTarget(containers, x)
+			spec.Rules = r.rules.at[x.service]
+			if x.redirectTo != "" {
+				spec.Redirect = &proxyspec.HostRedirect{Host: x.redirectTo, Permanent: x.permanent}
+			}
 		}
 		p.specs = append(p.specs, spec)
 		p.source[x.name] = x.source
@@ -846,7 +857,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	if err != nil {
 		return err
 	}
-	h := hashRoutes(routes) + "|" + part.hash()
+	h := hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
 	troubled := r.hasFailed() || d.configError() != ""
 	if h == r.lastHash && !(retry && troubled) {
 		return nil
@@ -863,12 +874,12 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 			// Nothing was sent: an unrecorded restart must not be taken.
 			return fmt.Errorf("recording the certificate restart budget: %w", err)
 		}
-		h = hashRoutes(routes) + "|" + part.hash()
+		h = hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
 	}
 	// RetryFailed asks the agent to try again what failed: a port it could not bind, or a
 	// domain part it could not load (D3's retry path).
 	args := agentops.ApplyArgs{Routes: routes, RetryFailed: retry && troubled, Domains: part.specs,
-		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded}
+		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded, Rules: r.rules.list}
 	res, err := d.px.ProxyApplyArgs(ctx, args)
 	if err != nil {
 		r.lastHash = ""

@@ -59,14 +59,30 @@ func TestTaskRunsWaitsAndEnds(t *testing.T) {
 	if err != nil || !r.Done || !r.Truncated || !strings.HasPrefix(r.Output, "a line of output\n") || !strings.HasSuffix(r.Output, "the end\uFFFD\n") || len(r.Output) > MaxTaskOutput+3 {
 		t.Fatalf("task_wait: done %v, %d bytes, cut %v, %v", r.Done, len(r.Output), r.Truncated, err)
 	}
-	if err := c.TaskEnd(ctx, id, 0); err != nil {
-		t.Fatal(err)
+	if r, err := c.TaskEnd(ctx, id, 0); err != nil || !r.Done || !strings.HasSuffix(r.Output, "the end\uFFFD\n") {
+		t.Fatalf("task_end: %+v %v", r, err)
 	}
 	if l, _ := c.TaskList(ctx); len(l) != 0 {
 		t.Fatalf("the container is still there: %+v", l)
 	}
-	if err := c.TaskEnd(ctx, id, 0); !IsCode(err, agent.CodeNotFound) {
+	if _, err := c.TaskEnd(ctx, id, 0); !IsCode(err, agent.CodeNotFound) {
 		t.Fatalf("ending it twice: %v", err)
+	}
+}
+
+// A command that is stopped (its time is up) still says what it had printed.
+func TestTaskEndReturnsTheOutputOfAStoppedTask(t *testing.T) {
+	r0 := newRig(t)
+	ctx := context.Background()
+	id, err := r0.cl.TaskStart(ctx, TaskStartArgs{Name: "sd-shop-web-t9", Spec: taskSpec(), ImageID: imgID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r0.fd.mu.Lock()
+	r0.fd.taskOut = []byte("half way\n")
+	r0.fd.mu.Unlock()
+	if r, err := r0.cl.TaskEnd(ctx, id, 1); err != nil || r.Done || r.Output != "half way\n" {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
 

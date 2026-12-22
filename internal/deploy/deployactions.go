@@ -573,7 +573,7 @@ func (d *svcDeps) cancel(ctx context.Context, in CancelIn) (CancelOut, error) {
 }
 
 // nonCancellableStages are the stages a cancel cannot reach.
-var nonCancellableStages = []string{StageSwitch, StageCommit, StageDrain, StageStopOld, StageDone}
+var nonCancellableStages = []string{StageSwitch, StageCommit, StageDrain, StageStopOld, StageAfter, StageDone}
 
 func registerDeployActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[ServiceDeployIn, DeployOut]{

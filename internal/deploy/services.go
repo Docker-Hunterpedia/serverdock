@@ -114,6 +114,8 @@ type ServiceDeps struct {
 	// ResolveAlert ends an open alert by key at once (plan 0027, D12: a certificate's expiry
 	// alert when it is deleted or its last domain leaves). Nil: the daily check does it.
 	ResolveAlert func(key string)
+	// Cron runs the scheduled jobs (plan 0037). Nil: they can be saved but do not run here.
+	Cron *Cron
 	// Gate is the queue-time look at an enrolled server (*Resolver.Check): a deploy, restart or
 	// delete of a service on a server that is offline, revoked, pending, too old, changed or
 	// still being checked answers 409 with the reason. Nil: a service on another server is refused.
@@ -260,9 +262,14 @@ type ServiceOut struct {
 	AutoUpdate *AutoUpdateOut `json:"auto_update,omitempty" doc:"the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result"`
 	// Git is the service's git source (plan 0007): set when it builds from a
 	// repository instead of deploying an image. services.get only.
-	Git       *GitSourceOut `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
-	CreatedAt string        `json:"created_at"`
-	UpdatedAt string        `json:"updated_at"`
+	// Plan 0037. The rest of the site rules is services.site's.
+	Maintenance  bool           `json:"maintenance,omitempty" doc:"maintenance mode is on: visitors see the maintenance page"`
+	Protected    bool           `json:"protected,omitempty" doc:"visitors must sign in to open the app"`
+	BeforeDeploy *DeployCommand `json:"before_deploy,omitempty" doc:"the command that runs in the new version before it takes traffic; when it fails the deploy stops"`
+	AfterDeploy  *DeployCommand `json:"after_deploy,omitempty" doc:"the command that runs once the new version is live; when it fails the version stays and you get an alert"`
+	Git          *GitSourceOut  `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
+	CreatedAt    string         `json:"created_at"`
+	UpdatedAt    string         `json:"updated_at"`
 }
 
 // OOMOut is the out-of-memory entry of a service. It makes no claim that the
@@ -737,6 +744,9 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerSetCommand(r, d)
+	registerDeployCommandActions(r, d)
+	registerSiteActions(r, d)
+	registerCronActions(r, d)
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
@@ -784,7 +794,8 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
+	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -826,6 +837,11 @@ type svcRow struct {
 	keepVersions int
 	// server is projects.server_name: null when the service runs on this server.
 	server sql.NullString
+	// Plan 0037: maintenance mode, the commands around a deploy, how many logins protect the app.
+	maintenance               bool
+	maintenanceMsg            string
+	beforeDeploy, afterDeploy sql.NullString
+	logins                    int
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -839,12 +855,13 @@ type rowScanner interface{ Scan(dest ...any) error }
 
 func scanService(s rowScanner) (svcRow, error) {
 	var r svcRow
-	var lost, nnp int
+	var lost, nnp, maint int
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server)
-	r.envLost, r.nnp = lost == 1, nnp == 1
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
+		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins)
+	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	return r, err
 }
 
@@ -926,7 +943,8 @@ type DetachedVolumeOut struct {
 // further query.
 func frozenOf(r svcRow, mounts []SnapMount) frozen {
 	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
-		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command)}
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command),
+		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy)}
 }
 
 // outWith is out with the service's mounts already read (services.list reads them
@@ -960,6 +978,8 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	o.PendingChanges = pendingChanges(f, r.activeSnap)
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
 	o.Command = f.command
+	o.Maintenance, o.Protected = r.maintenance, r.logins > 0
+	o.BeforeDeploy, o.AfterDeploy = f.before, f.after
 	if r.lastOOM.Valid {
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {

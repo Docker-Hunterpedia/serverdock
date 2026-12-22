@@ -916,6 +916,15 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Plan 0021: turning auto-update on and resuming it are sensitive; turning it off is write scope.
 		"services.auto_update_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.auto_update_resume": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.auto_update_off": {actions.RiskMutate, actions.ScopeWrite},
+		// Plan 0037: what runs, who may open the app and where it sends visitors are admin;
+		// maintenance, a run now and a stop are write. Output needs write, as deploys.log does.
+		"services.set_deploy_commands": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_output": {actions.RiskRead, actions.ScopeWrite},
+		"services.site": {actions.RiskRead, actions.ScopeRead}, "services.set_maintenance": {actions.RiskMutate, actions.ScopeWrite},
+		"services.set_login": {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_redirects": {actions.RiskMutate, actions.ScopeAdmin},
+		"cron.list":              {actions.RiskRead, actions.ScopeRead}, "cron.runs": {actions.RiskRead, actions.ScopeRead},
+		"cron.create": {actions.RiskMutate, actions.ScopeAdmin}, "cron.update": {actions.RiskMutate, actions.ScopeAdmin}, "cron.remove": {actions.RiskMutate, actions.ScopeAdmin},
+		"cron.run": {actions.RiskMutate, actions.ScopeWrite}, "cron.stop": {actions.RiskMutate, actions.ScopeWrite},
 	}
 	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true}
 	for name, w := range want {

@@ -145,7 +145,7 @@ var opSpecs = []OpSpec{
 	// again; its result carries at most 32 KiB of output (JSON may write a byte as six).
 	{Name: OpTaskStart, EnrolledOK: true, Timeout: 4 * shortOpTimeout},
 	{Name: OpTaskWait, EnrolledOK: true, MaxResult: 256 << 10, Timeout: MaxTaskWait + 2*shortOpTimeout},
-	{Name: OpTaskEnd, EnrolledOK: true, Timeout: stopOpTimeout + shortOpTimeout},
+	{Name: OpTaskEnd, EnrolledOK: true, MaxResult: 256 << 10, Timeout: stopOpTimeout + shortOpTimeout},
 	{Name: OpTaskList, EnrolledOK: true, MaxResult: 256 << 10, Timeout: shortOpTimeout},
 	{Name: OpEvents, MaxProgressLines: 1, Timeout: 0}, // one progress line: "the stream is open"
 	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},

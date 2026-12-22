@@ -143,6 +143,7 @@ type DeploysGetOut struct {
 	Stages      []StageItem      `json:"stages"`
 	Progress    *PullProgressOut `json:"progress,omitempty" doc:"the pull's latest progress, only while the deploy is pulling"`
 	Cancellable bool             `json:"cancellable" doc:"deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)"`
+	Commands    []TaskOut        `json:"commands,omitempty" doc:"the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output"`
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
 }
 
@@ -298,6 +299,10 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 		out.Stages = append(out.Stages, s)
 	}
 	if err := rows.Err(); err != nil {
+		return DeploysGetOut{}, err
+	}
+	rows.Close()
+	if out.Commands, err = tasksWhere(ctx, d.DB.R, `t.deploy_id = ? ORDER BY t.id`, r.id); err != nil {
 		return DeploysGetOut{}, err
 	}
 	live := r.item.Status == StatusQueued || r.item.Status == StatusRunning

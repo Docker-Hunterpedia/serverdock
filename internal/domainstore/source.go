@@ -168,7 +168,11 @@ func (s *Store) MoveTx(ctx context.Context, tx *sql.Tx, name string, serviceID i
 	if err := s.checkCaps(ctx, tx, serviceID); err != nil && !errors.Is(err, ErrTooMany) {
 		return err // the total does not grow with a move
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE domains SET service_id = ?, acme_pause_streak = 0 WHERE name = ?`, serviceID, key)
+	// A redirect stays inside one service: a moved domain takes none with it and leaves none behind.
+	if _, err := tx.ExecContext(ctx, `UPDATE domains SET redirect_to_id = NULL WHERE redirect_to_id = (SELECT id FROM domains WHERE name = ?)`, key); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE domains SET service_id = ?, acme_pause_streak = 0, redirect_to_id = NULL WHERE name = ?`, serviceID, key)
 	return err
 }
 

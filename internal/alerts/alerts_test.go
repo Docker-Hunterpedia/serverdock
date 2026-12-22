@@ -474,3 +474,26 @@ func TestUploadDomainWithoutAStoredCertificateResolvesItsOldAlert(t *testing.T) 
 		t.Errorf("open alerts: %s", got)
 	}
 }
+
+// Plan 0037: a failing scheduled job is one alert until it runs well again.
+func TestFailedTaskAlertsOnceAndSuccessClears(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	const key = "task_failed:cron:7"
+	e.TaskFinished(key, 1, "nightly", "it ended with exit code 1", true)
+	e.TaskFinished(key, 1, "nightly", "it ended with exit code 1", true)
+	e.Wait()
+	if f.count() != 1 || f.sent[0].Kind != KindTaskFailed || !strings.Contains(f.sent[0].Text, `"nightly" of shop/api failed: it ended with exit code 1`) {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.TaskFinished(key, 1, "nightly", "", false)
+	e.TaskFinished("task_failed:after_deploy:1", 1, "", "it ran longer than 1m0s", true)
+	e.Wait()
+	var open int
+	if err := st.R.QueryRow(`SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&open); err != nil || open != 1 {
+		t.Fatalf("%d open, %v", open, err)
+	}
+	if f.count() != 2 || !strings.Contains(f.sent[1].Text, "is live, but the command after its deploy failed") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}

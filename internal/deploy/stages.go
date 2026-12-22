@@ -19,6 +19,10 @@ const (
 	// the previous container is stopped (kept, not removed) before the new one starts.
 	StageMaintenance  = "maintenance"
 	StageStopOldFirst = "stop_old_first"
+
+	// Only in a deploy that has the command (plan 0037, deploycommands.go).
+	StageBefore = "before_deploy" // after check: nothing was started, stopped or routed yet
+	StageAfter  = "after_deploy"  // the last one: the new version is live
 )
 
 // blueGreenStages is the ordered stage list written (as pending) when a deploy
@@ -29,12 +33,23 @@ var (
 	stopFirstStages = []string{StagePull, StageCheck, StageMaintenance, StageStopOldFirst, StageStart, StageHealth, StageSwitch, StageCommit, StageStopOld}
 )
 
-// stagesFor is the stage list of a strategy.
-func stagesFor(strategy string) []string {
-	if strategy == "stop_first" {
-		return stopFirstStages
+// stagesFor is the stage list of a deploy.
+func stagesFor(snap Snapshot) []string {
+	list := blueGreenStages
+	if snap.Strategy == "stop_first" {
+		list = stopFirstStages
 	}
-	return blueGreenStages
+	out := make([]string, 0, len(list)+2)
+	for _, s := range list {
+		out = append(out, s)
+		if s == StageCheck && snap.Before != nil {
+			out = append(out, StageBefore)
+		}
+	}
+	if snap.After != nil {
+		out = append(out, StageAfter)
+	}
+	return out
 }
 
 // Stage states (deploy_stages.state).
@@ -52,7 +67,7 @@ const (
 // new version is live by then.
 func CancellableStage(s string) bool {
 	switch s {
-	case StageSwitch, StageCommit, StageDrain, StageStopOld, StageDone:
+	case StageSwitch, StageCommit, StageDrain, StageStopOld, StageAfter, StageDone:
 		return false
 	}
 	return true

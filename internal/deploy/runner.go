@@ -130,6 +130,14 @@ type RunnerConfig struct {
 	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
 	// runs on this server.
 	Servers JobServers
+	// OnTask, if set, is told how a command after a deploy or a scheduled job ended (plan
+	// 0037: the alert hook). It must not block.
+	OnTask func(TaskEvent)
+	// HoldTasks, if set, stops the scheduled jobs of a service that is being deleted and
+	// keeps new ones from starting until release is called (*Cron.Hold).
+	HoldTasks func(ctx context.Context, service int64) (release func())
+	// TaskRetry is the first pause after a failed look at a running command: 2 s.
+	TaskRetry time.Duration
 }
 
 // HostFactsSource is the Docker host's facts: *Engine.
@@ -324,6 +332,9 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	}
 	if cfg.CommitBound == 0 {
 		cfg.CommitBound = CommitBound
+	}
+	if cfg.TaskRetry == 0 {
+		cfg.TaskRetry = 2 * time.Second
 	}
 	if cfg.DrainUnit == 0 {
 		cfg.DrainUnit = time.Second

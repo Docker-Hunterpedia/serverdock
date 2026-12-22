@@ -127,6 +127,8 @@ type RunnerOps interface {
 	// that asked for it (never forced; a volume in use is a conflict).
 	VolumeEnsure(ctx context.Context, name string, service int64) (agentops.VolumeResult, error)
 	VolumeRemove(ctx context.Context, name string, service int64) error
+	// TaskOps are the commands around a deploy and the scheduled jobs (plan 0037).
+	TaskOps
 }
 
 // StateTracker records the candidate in the control plane's state map without
@@ -198,6 +200,7 @@ type run struct {
 	rdLoaded     bool
 	rdFailed     bool
 	create       agentops.CreateArgs
+	input        CreateInput // what create was built from: a command around the deploy runs in the same
 
 	// The candidate's restart count when its health gate began (plan 0005 step 10): with
 	// unless-stopped Docker restarts an OOM-killed container within about 100 ms and
@@ -431,6 +434,10 @@ func (rn *run) execute(ctx context.Context) *failure {
 	}
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
+	began := time.Now()
+	if f := rn.needTasks(); f != nil {
+		return f
+	}
 
 	// A deploy that records a bind mount while no bind root is configured is refused
 	// before anything is pulled.
@@ -449,6 +456,23 @@ func (rn *run) execute(ctx context.Context) *failure {
 		return f
 	}
 	pausePoint("check:after")
+	bound -= time.Since(began)
+	if rn.snap.Before != nil {
+		// The command has its own time limit: the shared bound does not count while it runs.
+		pausePoint("before_deploy:before")
+		if f := rn.before(pctx); f != nil {
+			return f
+		}
+		pausePoint("before_deploy:after")
+	}
+	return rn.goLive(pctx, bound)
+}
+
+// goLive is the second half of execute: from the first thing that changes what runs to the end.
+// bound is what is left of the time the pull, the check and the start share.
+func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
+	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
+	defer cancelS()
 	if rn.stopFirst {
 		pausePoint("maintenance:before")
 		if f := rn.maintenance(sctx); f != nil {
@@ -503,7 +527,7 @@ func (rn *run) begin(ctx context.Context) *failure {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_stages WHERE deploy_id = ?`, rn.deploy); err != nil {
 			return err
 		}
-		for _, s := range stagesFor(rn.snap.Strategy) {
+		for _, s := range stagesFor(rn.snap) {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_stages(deploy_id, stage, state) VALUES (?, ?, 'pending')`, rn.deploy, s); err != nil {
 				return err
 			}
@@ -984,20 +1008,16 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 	rn.ip = addr.String()
-	// SD_FQDN is the service's oldest app domain, read now (D20); domain changes apply
-	// at the next deploy. A read error leaves it empty rather than failing a deploy.
-	var fqdn string
-	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' ORDER BY id LIMIT 1`, rn.svc.id).Scan(&fqdn); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		fqdn = ""
-	}
-	args, err := BuildCreate(CreateInput{
+	fqdn := rn.fqdn(ctx)
+	rn.input = CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: rn.svc.id,
 		DeployID: rn.deploy, Attempt: rn.attempt, ImageID: rn.imageID, IP: rn.ip, ContainerPort: rn.snap.ContainerPort,
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 		Command: rn.snap.Command,
-	})
+	}
+	args, err := BuildCreate(rn.input)
 	if err != nil {
 		return &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
 	}
@@ -1007,6 +1027,17 @@ func (rn *run) check(ctx context.Context) *failure {
 		detail += "; " + rep.Warnings[0]
 	}
 	return rn.leave(ctx, StageCheck, detail)
+}
+
+// fqdn is SD_FQDN: the service's oldest app domain that serves the app itself (one that sends
+// its visitors to another domain comes last), read now (D20); domain changes apply at the next
+// deploy. A read error leaves it empty rather than failing a deploy.
+func (rn *run) fqdn(ctx context.Context) string {
+	var name string
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' ORDER BY redirect_to_id IS NOT NULL, id LIMIT 1`, rn.svc.id).Scan(&name); err != nil {
+		return ""
+	}
+	return name
 }
 
 // checkHostLimits refuses a memory or CPU limit that is more than the host has (plan

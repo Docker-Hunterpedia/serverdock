@@ -75,6 +75,9 @@ type Snapshot struct {
 	// ImageRef only while it is still FromRef.
 	PinDigest string `json:"pin_digest,omitempty"`
 	FromRef   string `json:"from_ref,omitempty"`
+	// Before and After are the commands around this deploy (plan 0037); a rollback has none.
+	Before *DeployCommand `json:"before_deploy,omitempty"`
+	After  *DeployCommand `json:"after_deploy,omitempty"`
 }
 
 func pinDigestShape(d string) bool {
@@ -102,12 +105,12 @@ func (s Snapshot) HasWritableMount() bool {
 
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
-		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != ""
+		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil
 }
 
 // Settings are the values that decide the job's timeout.
 func (s Snapshot) Settings() jobs.Settings {
-	return jobs.Settings{Strategy: s.Strategy, HealthTimeoutS: s.Health.TimeoutS, DrainS: s.DrainS, StopGraceS: s.StopGraceS}
+	return jobs.Settings{Strategy: s.Strategy, HealthTimeoutS: s.Health.TimeoutS, DrainS: s.DrainS, StopGraceS: s.StopGraceS, BeforeS: s.Before.seconds(), AfterS: s.After.seconds()}
 }
 
 // Marshal encodes the snapshot. It writes only the current version: a snapshot
@@ -207,6 +210,9 @@ func (s Snapshot) Validate() error {
 func (s Snapshot) validateV2() error {
 	if err := policy.ValidateCommand(s.Command); err != nil {
 		return err
+	}
+	if err := errors.Join(s.Before.Validate(), s.After.Validate()); err != nil {
+		return fmt.Errorf("the command around the deploy: %w", err)
 	}
 	if (s.EnvVersion == 0) != (s.EnvVersionID == 0) || s.EnvVersion < 0 || s.EnvVersionID < 0 {
 		return errors.New("env_version and env_version_id are both set or both absent")

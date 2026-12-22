@@ -50,6 +50,7 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
+	fakeTasks
 	mu          sync.Mutex
 	calls       []string
 	ctxErrs     map[string][]error         // ctx.Err() seen by an op, by op name (a fresh context has none)

@@ -46,6 +46,8 @@ const (
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
 	KindShield       = "shield"
+	// Plan 0037: a scheduled job, or the command after a deploy, that failed.
+	KindTaskFailed = "task_failed"
 	// Plan 0021: an auto-update's result (loud on a failure) and a change of a policy
 	// (always quiet). The keys are built by internal/autoupdate.
 	KindAutoUpdate       = "auto_update"
@@ -582,6 +584,34 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 	})
 }
 
+// TaskFinished is the hook of a scheduled job (name is the job's) or of the command after a
+// deploy (name is empty). A failure opens one alert per job, which stays open until a run
+// ends well; reason is ServerDock's fixed words, never what the command printed.
+func (e *Engine) TaskFinished(key string, service int64, name, reason string, failed bool) {
+	if e == nil || service < 1 || key == "" {
+		return
+	}
+	if !failed {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		a := Alert{Key: key, Kind: KindTaskFailed, Service: service, ServiceRef: ref}
+		if name != "" {
+			a.Title = "Scheduled job failed: " + ref
+			a.Detail = "The scheduled job \"" + name + "\" of " + ref + " failed: " + reason + ". It runs again at its next time. Open the app's scheduled jobs in the panel for the output."
+		} else {
+			a.Title = "Command after the deploy failed: " + ref
+			a.Detail = "The new version of " + ref + " is live, but the command after its deploy failed: " + reason + ". Open the deploy in the panel for the output."
+		}
+		e.raise(ctx, a)
+	})
+}
+
 // ShieldEpisode delivers a ShieldDock alert episode (plan 0015 D11; Phase 1
 // integration): episode is the episode's own key (it names the check and when the
 // episode opened), so each episode is recorded and sent once; title and detail are
@@ -906,7 +936,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

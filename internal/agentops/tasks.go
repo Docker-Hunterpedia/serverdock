@@ -212,12 +212,17 @@ func (h *handlers) taskWait(ctx context.Context, raw json.RawMessage, _ *agent.O
 		return nil, err
 	}
 	res := TaskWaitResult{Done: true, ExitCode: info.State.ExitCode, OOMKilled: info.State.OOMKilled}
+	res.Output, res.Truncated = h.taskTail(ctx, info.ID)
+	return res, nil
+}
+
+// taskTail is the end of what a task printed.
+func (h *handlers) taskTail(ctx context.Context, id string) (string, bool) {
 	var tail tailBuffer
-	if err := h.Docker.LogsFollow(ctx, info.ID, agent.MaxTail, false, &tail); err != nil {
+	if err := h.Docker.LogsFollow(ctx, id, agent.MaxTail, false, &tail); err != nil {
 		h.Log.Warn("a task's output could not be read", "err", opLogText(ctx, err))
 	}
-	res.Output, res.Truncated = tail.text()
-	return res, nil
+	return tail.text()
 }
 
 func (h *handlers) taskEnd(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -232,15 +237,18 @@ func (h *handlers) taskEnd(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if err != nil {
 		return nil, err
 	}
+	res := TaskWaitResult{Done: !info.State.Running, ExitCode: info.State.ExitCode, OOMKilled: info.State.OOMKilled}
 	if info.State.Running {
 		if err := h.Docker.Stop(ctx, info.ID, a.Grace); err != nil {
 			return nil, h.fail(ctx, agent.OpTaskEnd, err)
 		}
+		res.ExitCode, res.OOMKilled = 0, false
 	}
+	res.Output, res.Truncated = h.taskTail(ctx, info.ID)
 	if err := h.Docker.ContainerRemove(ctx, info.ID); err != nil {
 		return nil, h.fail(ctx, agent.OpTaskEnd, err)
 	}
-	return Empty{}, nil
+	return res, nil
 }
 
 func (h *handlers) taskList(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -317,15 +325,28 @@ func (c *Client) TaskWait(ctx context.Context, id string, wait time.Duration) (T
 	if err := c.call(ctx, agent.OpTaskWait, TaskWaitArgs{ID: id, WaitS: s}, &r, nil); err != nil {
 		return TaskWaitResult{}, err
 	}
-	if len(r.Output) > 3*MaxTaskOutput || r.ExitCode < -1 || r.ExitCode > 1<<31-1 {
-		return TaskWaitResult{}, bad(agent.OpTaskWait, "result")
-	}
-	return r, nil
+	return r, r.check(agent.OpTaskWait)
 }
 
-// TaskEnd stops a task container (with a grace, when it still runs) and removes it.
-func (c *Client) TaskEnd(ctx context.Context, id string, grace int) error {
-	return c.idOp(ctx, agent.OpTaskEnd, id, GraceArgs{ID: id, Grace: grace})
+// check bounds an agent's answer.
+func (r TaskWaitResult) check(op string) error {
+	if len(r.Output) > 3*MaxTaskOutput || r.ExitCode < -1 || r.ExitCode > 1<<31-1 {
+		return bad(op, "result")
+	}
+	return nil
+}
+
+// TaskEnd stops a task container (with a grace, when it still runs) and removes it. The
+// result says whether it had ended by itself (Done, with its exit code), and has its output.
+func (c *Client) TaskEnd(ctx context.Context, id string, grace int) (TaskWaitResult, error) {
+	var r TaskWaitResult
+	if !okID(id) {
+		return r, errors.New("agentops: id must be a full 64-character hex container id")
+	}
+	if err := c.call(ctx, agent.OpTaskEnd, GraceArgs{ID: id, Grace: grace}, &r, nil); err != nil {
+		return TaskWaitResult{}, err
+	}
+	return r, r.check(agent.OpTaskEnd)
 }
 
 // TaskList lists this install's task containers.

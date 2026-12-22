@@ -300,6 +300,15 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		}
 	}
 
+	// 0b. The commands of the service: its scheduled jobs are stopped and none starts until the
+	// delete has ended, and what an earlier process left behind goes too (it holds volumes).
+	if r.cfg.HoldTasks != nil {
+		defer r.cfg.HoldTasks(ctx, p.Service)()
+	}
+	if err := r.endServiceTasks(ctx, p.Service); err != nil {
+		return fail("a command of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, agent.CleanText(err.Error(), 160)))
+	}
+
 	// 1. Containers: labelled with this service and owned by this install (the list
 	// marks anything else unowned, and the agent refuses it again on stop and remove).
 	lctx, lcancel := step(RemoveBound)

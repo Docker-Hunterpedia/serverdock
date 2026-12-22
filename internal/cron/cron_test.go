@@ -1,4 +1,4 @@
-package backup
+package cron
 
 import (
 	"testing"
@@ -25,7 +25,7 @@ func TestScheduleNext(t *testing.T) {
 		{"0 0 * * 7", "UTC", "2026-12-10 00:00", "2026-12-13 00:00"},  // 7 is Sunday
 	}
 	for _, c := range cases {
-		s, err := ParseSchedule(c.expr, c.tz)
+		s, err := Parse(c.expr, c.tz)
 		if err != nil {
 			t.Fatalf("%s: %v", c.expr, err)
 		}
@@ -41,7 +41,7 @@ func TestScheduleTimezoneAndDST(t *testing.T) {
 	if err != nil {
 		t.Skip("no zoneinfo on this machine")
 	}
-	s, err := ParseSchedule("30 2 * * *", "Europe/Berlin")
+	s, err := Parse("30 2 * * *", "Europe/Berlin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestScheduleTimezoneAndDST(t *testing.T) {
 		t.Errorf("fall back: %v then %v", first, second)
 	}
 	// A daily 03:00 in Berlin is 02:00 UTC in winter.
-	s, _ = ParseSchedule("0 3 * * *", "Europe/Berlin")
+	s, _ = Parse("0 3 * * *", "Europe/Berlin")
 	got, _ = s.Next(time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
 	if got.UTC().Hour() != 2 {
 		t.Errorf("winter offset: %v", got.UTC())
@@ -70,7 +70,7 @@ func TestScheduleRefusals(t *testing.T) {
 		{"* * * *", "UTC"}, {"60 * * * *", "UTC"}, {"* 24 * * *", "UTC"}, {"0 0 31 2 *", "UTC"}, {"0 0 30 2 *", "UTC"},
 		{"*/0 * * * *", "UTC"}, {"5-1 * * * *", "UTC"}, {"0 0 * * *", "Mars/Olympus"}, {"0 0 * * *", "../../etc/passwd"}, {"x * * * *", "UTC"},
 	} {
-		if _, err := ParseSchedule(c.expr, c.tz); err == nil {
+		if _, err := Parse(c.expr, c.tz); err == nil {
 			t.Errorf("%q %q accepted", c.expr, c.tz)
 		}
 	}

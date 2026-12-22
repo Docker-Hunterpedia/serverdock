@@ -1,4 +1,5 @@
-package backup
+// Package cron parses the five-field schedules that backups and scheduled jobs run on.
+package cron
 
 import (
 	"errors"
@@ -27,8 +28,8 @@ var shortcuts = map[string]string{
 var monthNames = map[string]int{"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12}
 var dayNames = map[string]int{"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
 
-// ParseSchedule parses expr in the IANA timezone tz ("" is UTC).
-func ParseSchedule(expr, tz string) (*Schedule, error) {
+// Parse parses expr in the IANA timezone tz ("" is UTC).
+func Parse(expr, tz string) (*Schedule, error) {
 	if tz == "" {
 		tz = "UTC"
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -188,7 +189,7 @@ func (in ScheduleIn) Validate() error {
 		return errors.New("keep must be 1 to 90")
 	}
 	if in.Schedule != "" {
-		if _, err := ParseSchedule(in.Schedule, in.Timezone); err != nil {
+		if _, err := cron.Parse(in.Schedule, in.Timezone); err != nil {
 			return err
 		}
 	}
@@ -347,18 +348,18 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (ScheduleOut, err
 	if keep == 0 {
 		keep = info.Keep
 	}
-	var cron sql.NullString
-	var sched *Schedule
+	var expr sql.NullString
+	var sched *cron.Schedule
 	if in.Schedule != "" {
-		if sched, err = ParseSchedule(in.Schedule, tz); err != nil {
+		if sched, err = cron.Parse(in.Schedule, tz); err != nil {
 			return ScheduleOut{}, actions.InvalidInput("%v", err)
 		}
-		cron = sql.NullString{String: sched.String(), Valid: true}
+		expr = sql.NullString{String: sched.String(), Valid: true}
 	}
-	if _, err := d.DB.W.ExecContext(ctx, `UPDATE databases SET schedule_cron = ?, schedule_tz = ?, keep = ? WHERE service_id = ?`, cron, tz, keep, info.ServiceID); err != nil {
+	if _, err := d.DB.W.ExecContext(ctx, `UPDATE databases SET schedule_cron = ?, schedule_tz = ?, keep = ? WHERE service_id = ?`, expr, tz, keep, info.ServiceID); err != nil {
 		return ScheduleOut{}, err
 	}
-	out := ScheduleOut{Service: in.Service, Schedule: cron.String, Timezone: tz, Keep: keep}
+	out := ScheduleOut{Service: in.Service, Schedule: expr.String, Timezone: tz, Keep: keep}
 	if sched == nil {
 		return out, d.Jobs.DropScheduledBackup(ctx, info.ServiceID)
 	}
@@ -400,7 +401,7 @@ func (d *Deps) EnsureSchedules(ctx context.Context) error {
 				continue
 			}
 		}
-		sched, err := ParseSchedule(s.cron, s.tz)
+		sched, err := cron.Parse(s.cron, s.tz)
 		if err != nil {
 			d.Log.Warn("a backup schedule cannot be read; it does not run", "service", s.id, "err", err.Error())
 			continue
@@ -650,7 +651,7 @@ func (r *Runner) requeue(ctx context.Context, service int64) {
 	if err != nil || info.Cron == "" {
 		return
 	}
-	s, err := ParseSchedule(info.Cron, info.TZ)
+	s, err := cron.Parse(info.Cron, info.TZ)
 	if err != nil {
 		return
 	}

@@ -29,7 +29,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	auto_update_policy: 'Auto-update changed',
 	shield: 'ShieldDock',
 	host_restart: 'Restart check',
-	host_update: 'Server update'
+	host_update: 'Server update',
+	task_failed: 'Command failed'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */
