@@ -14,7 +14,7 @@ export type Housekeeping = Schemas['HousekeepingStatusOutput'];
 export type Update = Schemas['UpdatesListOutput']['services'][number];
 export type SearchResult = Schemas['LogsSearchOutput'];
 
-export const KIND_WORDS: Record<string, string> = { webhook: 'Webhook', telegram: 'Telegram', email: 'E-mail' };
+export const KIND_WORDS: Record<string, string> = { webhook: 'Webhook', telegram: 'Telegram', email: 'E-mail', discord: 'Discord', slack: 'Slack', ntfy: 'ntfy', gotify: 'Gotify', pushover: 'Pushover' };
 
 export const ALERT_WORDS: Record<string, string> = {
 	deploy_failed: 'Deploy failed',
@@ -43,8 +43,10 @@ export function channelTarget(c: Channel): string {
 			return s.chat_id ? `Chat ${s.chat_id}` : 'Telegram';
 		case 'email':
 			return `${(s.to ?? []).join(', ')} via ${s.smtp_host ?? '?'}:${s.smtp_port ?? '?'}`;
+		case 'ntfy':
+			return `${s.server}, topic ${s.topic}`;
 	}
-	return c.kind;
+	return s.server ?? s.host ?? KIND_WORDS[c.kind] ?? c.kind;
 }
 
 /** A size in words; undefined or a negative number is unknown, never 0. */

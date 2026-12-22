@@ -1,8 +1,8 @@
 <script lang="ts">
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	// Settings > Notifications (plan 0011 step 2): where alerts are sent (a signed webhook, a Telegram bot, e-mail)
-	// and the recent alerts. Secrets (the webhook URL and signing key, the bot token, the SMTP password) are stored
-	// encrypted and never shown again: Edit keeps them unless new ones are typed.
+	// Settings > Notifications (plan 0011 step 2, plan 0038 C): where alerts are sent, for which projects, and the
+	// recent alerts. Secrets (webhook URLs, keys, tokens, the SMTP password) are stored encrypted and never shown
+	// again: Edit keeps them unless new ones are typed.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
@@ -15,7 +15,7 @@
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { loadErrorMessage } from '../../../../lib/services';
+	import { listProjects, loadErrorMessage } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 	import { ALERT_WORDS, KIND_WORDS, channelTarget, type AlertRow, type Channel, type ChannelSet, type TestResult } from '../../../../lib/observe';
 
@@ -35,7 +35,7 @@
 	let ctrl: AbortController | undefined;
 
 	let mode = $state<'closed' | 'add' | 'edit'>('closed');
-	let kind = $state<'webhook' | 'telegram' | 'email'>('webhook');
+	let kind = $state('webhook');
 	let name = $state('');
 	let url = $state('');
 	let signingKey = $state('');
@@ -47,6 +47,12 @@
 	let password = $state('');
 	let from = $state('');
 	let to = $state('');
+	let server = $state('');
+	let topic = $state('');
+	let token = $state('');
+	let userKey = $state('');
+	let projects: string[] = $state([]);
+	let picked: string[] = $state([]);
 	let disabled = $state(false);
 	let hadSecret = $state(false);
 	let replaceSecret = $state(false);
@@ -59,13 +65,15 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const [l, r] = await Promise.all([
+			const [l, r, p] = await Promise.all([
 				runAction<{ channels: Channel[] }>('notify.list', {}, c.signal),
-				runAction<{ alerts: AlertRow[] }>('alerts.recent', {}, c.signal)
+				runAction<{ alerts: AlertRow[] }>('alerts.recent', {}, c.signal),
+				listProjects(c.signal)
 			]);
 			if (c !== ctrl) return;
 			channels = l.channels;
 			recent = r.alerts;
+			projects = p;
 			loadError = null;
 			if (announce) status = `Updated. ${l.channels.length} ${l.channels.length === 1 ? 'channel' : 'channels'}, ${r.alerts.length} recent ${r.alerts.length === 1 ? 'alert' : 'alerts'}.`;
 		} catch (e) {
@@ -104,16 +112,32 @@
 		username: 'User name',
 		password: 'Password',
 		from: 'Sender address',
-		to: 'Recipients'
+		to: 'Recipients',
+		server: 'Server address',
+		topic: 'Topic',
+		token: 'Token',
+		userKey: 'User key'
 	};
+	/** What the saved secret of each kind is called. */
+	const SECRET_WORDS: Record<string, string> = { webhook: 'URL and signing key', telegram: 'bot token', email: 'password', discord: 'URL', slack: 'URL', ntfy: 'token', gotify: 'token', pushover: 'token and user key' };
+	const HOOK_HOSTS: Record<string, string> = { discord: 'discord.com', slack: 'hooks.slack.com' };
+	/** The projects that no channel would get alerts of, with the form as it is now. */
+	const uncovered = $derived.by(() => {
+		const scopes = (channels ?? []).filter((c) => c.enabled && !(mode === 'edit' && c.name === name)).map((c) => c.projects ?? []);
+		if (!disabled) scopes.push(picked);
+		return scopes.some((s) => !s.length) ? [] : projects.filter((p) => !scopes.some((s) => s.includes(p)));
+	});
 	const idOf = (k: string) => `n-${k}`;
 
 	async function open(m: 'add' | 'edit', c?: Channel) {
 		opener = document.activeElement as HTMLElement | null;
 		mode = m;
-		kind = (c?.kind as typeof kind) ?? 'webhook';
+		kind = c?.kind ?? 'webhook';
 		name = c?.name ?? '';
-		url = signingKey = botToken = password = '';
+		url = signingKey = botToken = password = token = userKey = '';
+		server = c?.settings.server ?? '';
+		topic = c?.settings.topic ?? '';
+		picked = [...(c?.projects ?? [])];
 		chatID = c?.settings.chat_id ?? '';
 		smtpHost = c?.settings.smtp_host ?? '';
 		smtpPort = String(c?.settings.smtp_port ?? 587);
@@ -133,7 +157,7 @@
 	/** The dialog went away (Cancel, Escape or a saved channel): the form is wiped, the secrets with it. */
 	async function close() {
 		mode = 'closed';
-		url = signingKey = botToken = password = '';
+		url = signingKey = botToken = password = token = userKey = '';
 		errors = {};
 		alert = null;
 		links = [];
@@ -166,7 +190,7 @@
 		if (busy) return;
 		const errs: Record<string, string> = {};
 		if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name.trim())) errs.name = 'Use 1 to 32 lowercase letters, digits or -, starting with a letter, for example ops.';
-		const input: ChannelSet = { name: name.trim(), kind, disabled };
+		const input: ChannelSet = { name: name.trim(), kind, disabled, projects: picked };
 		if (kind === 'webhook') {
 			if (typingSecret) {
 				if (!/^https:\/\/[^\s/]+/.test(url.trim())) errs.url = 'Enter the full https:// address the alerts are posted to.';
@@ -180,6 +204,29 @@
 			if (typingSecret) {
 				if (!/^\d{1,20}:[A-Za-z0-9_-]{30,64}$/.test(botToken.trim())) errs.botToken = 'Paste the token BotFather gave, for example 123456789:AAH…';
 				input.bot_token = botToken.trim();
+			} else input.keep_secret = true;
+		} else if (HOOK_HOSTS[kind]) {
+			if (typingSecret) {
+				if (!url.trim().startsWith(`https://${HOOK_HOSTS[kind]}/`)) errs.url = `Paste the webhook address that starts with https://${HOOK_HOSTS[kind]}/`;
+				input.url = url.trim();
+			} else input.keep_secret = true;
+		} else if (kind === 'ntfy' || kind === 'gotify') {
+			if (!/^https:\/\/[^\s/?#@]+[^\s?#]*$/.test(server.trim())) errs.server = 'Enter the https:// address of the server.';
+			input.server = server.trim();
+			if (kind === 'ntfy') {
+				if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic.trim())) errs.topic = 'Use 1 to 64 letters, digits, - or _.';
+				input.topic = topic.trim();
+			}
+			if (typingSecret) {
+				if (kind === 'gotify' && !token.trim()) errs.token = 'Paste the token of the Gotify application.';
+				if (token.trim()) input.token = token.trim();
+			} else input.keep_secret = true;
+		} else if (kind === 'pushover') {
+			if (typingSecret) {
+				const key = /^[A-Za-z0-9]{30}$/;
+				if (!key.test(token.trim())) errs.token = 'Paste the application token (30 letters and digits).';
+				if (!key.test(userKey.trim())) errs.userKey = 'Paste the user or group key (30 letters and digits).';
+				Object.assign(input, { token: token.trim(), user_key: userKey.trim() });
 			} else input.keep_secret = true;
 		} else {
 			const port = Number(smtpPort);
@@ -208,7 +255,7 @@
 		try {
 			const out = await withStepUp(() => runAction<{ channel: Channel; notice?: string }>('notify.set', input));
 			const was = mode;
-			url = signingKey = botToken = password = '';
+			url = signingKey = botToken = password = token = userKey = '';
 			savedFocus = true;
 			dlg?.close();
 			await load();
@@ -353,7 +400,7 @@
 				{#snippet cell(c: Channel, key: string)}
 					{#if key === 'name'}{c.name}
 					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
-					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>
+					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}
 					{:else if key === 'state'}
 						{#if !c.has_secret}<Badge icon="error" word="Secret missing: save it again" tone="strong" />
 						{:else if !c.enabled}<Badge symbol="○" word="Off" />
@@ -408,14 +455,14 @@
 						{#if mode === 'add'}
 							<fieldset>
 								<legend>Kind</legend>
-								<label class="chk"><input type="radio" name="kind" value="webhook" bind:group={kind} /> Webhook (signed)</label>
-								<label class="chk"><input type="radio" name="kind" value="telegram" bind:group={kind} /> Telegram</label>
-								<label class="chk"><input type="radio" name="kind" value="email" bind:group={kind} /> E-mail</label>
+								{#each Object.entries(KIND_WORDS) as [value, word] (value)}
+									<label class="chk"><input type="radio" name="kind" {value} bind:group={kind} /> {word}{value === 'webhook' ? ' (signed)' : ''}</label>
+								{/each}
 							</fieldset>
 						{/if}
 						<Field id={idOf('name')} label="Name" bind:value={name} autocomplete="off" readonly={mode === 'edit'} error={errors.name} hint={mode === 'edit' ? 'The name cannot be changed.' : 'A short name for this channel, for example ops.'} />
 						{#if mode === 'edit' && hadSecret}
-							<label class="chk"><input type="checkbox" bind:checked={replaceSecret} /> Replace the saved {kind === 'webhook' ? 'URL and signing key' : kind === 'telegram' ? 'bot token' : 'password'}</label>
+							<label class="chk"><input type="checkbox" bind:checked={replaceSecret} /> Replace the saved {SECRET_WORDS[kind]}</label>
 						{/if}
 						{#if kind === 'webhook'}
 							{#if typingSecret}
@@ -427,6 +474,22 @@
 							{#if typingSecret}
 								<Field id={idOf('botToken')} label="Bot token" bind:value={botToken} type="password" autocomplete="new-password" error={errors.botToken} hint="From BotFather. Stored encrypted." />
 							{/if}
+						{:else if HOOK_HOSTS[kind]}
+							{#if typingSecret}
+								<Field id={idOf('url')} label="Webhook URL" bind:value={url} type="url" autocomplete="off" error={errors.url} hint="From {KIND_WORDS[kind]}, starting with https://{HOOK_HOSTS[kind]}/. Stored encrypted." />
+							{/if}
+							{#if kind === 'slack'}<p class="note">Slack has no silent messages: quiet alerts arrive like the others.</p>{/if}
+						{:else if kind === 'ntfy' || kind === 'gotify'}
+							<Field id={idOf('server')} label="Server address" bind:value={server} type="url" autocomplete="off" error={errors.server} hint={kind === 'ntfy' ? 'For example https://ntfy.sh. It must be public.' : 'The https:// address of your Gotify server. It must be public.'} />
+							{#if kind === 'ntfy'}<Field id={idOf('topic')} label="Topic" bind:value={topic} autocomplete="off" error={errors.topic} />{/if}
+							{#if typingSecret}
+								<Field id={idOf('token')} label={kind === 'ntfy' ? 'Access token (optional)' : 'Application token'} bind:value={token} type="password" autocomplete="new-password" error={errors.token} hint="Stored encrypted." />
+							{/if}
+						{:else if kind === 'pushover'}
+							{#if typingSecret}
+								<Field id={idOf('token')} label="Application token" bind:value={token} type="password" autocomplete="new-password" error={errors.token} hint="Stored encrypted." />
+								<Field id={idOf('userKey')} label="User or group key" bind:value={userKey} type="password" autocomplete="new-password" error={errors.userKey} hint="Stored encrypted." />
+							{/if}
 						{:else}
 							<Field id={idOf('smtpHost')} label="SMTP server" bind:value={smtpHost} autocomplete="off" error={errors.smtpHost} />
 							<Field id={idOf('smtpPort')} label="Port" bind:value={smtpPort} inputmode="numeric" error={errors.smtpPort} hint="587 needs STARTTLS (ServerDock never sends mail without TLS); 465 uses TLS from the start." />
@@ -436,6 +499,16 @@
 							{/if}
 							<Field id={idOf('from')} label="Sender address" bind:value={from} type="email" autocomplete="off" error={errors.from} />
 							<Field id={idOf('to')} label="Recipients" bind:value={to} autocomplete="off" error={errors.to} hint="1 to 5 addresses, separated by commas." />
+						{/if}
+						{#if projects.length}
+							<fieldset aria-describedby="n-projects-hint">
+								<legend>Only for these projects</legend>
+								<p id="n-projects-hint" class="hint">Tick none to get every alert. Alerts about no project (server, disk, sign-ins) go to every channel; the daily digest only to channels with none ticked.</p>
+								{#each projects as p (p)}
+									<label class="chk"><input type="checkbox" value={p} bind:group={picked} /> <span class="wrap">{p}</span></label>
+								{/each}
+								<p class="note wrap" role="status">{uncovered.length ? `No channel gets the alerts of: ${uncovered.join(', ')}.` : ''}</p>
+							</fieldset>
 						{/if}
 						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
 						<div class="actions">
