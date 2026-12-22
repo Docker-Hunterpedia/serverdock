@@ -9,13 +9,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // appSecretValues decrypts what the apps and the panel keep sealed in the database, so
 // the support bundle can look for those exact values in the journal: the secret
-// environment variables (every version), the registry passwords and the private keys of
+// environment variables and the lines of the secret config files (every version), the registry passwords and the private keys of
 // uploaded certificates. It uses the read-only database handle and the master key file,
 // never writes, and never returns an error that holds a value. An error means "the known
 // secrets could not be read", and the bundle then leaves the journal out.
@@ -73,6 +74,17 @@ func appSecretValues(data string) ([]string, error) {
 		}
 		return ct{"env", fmt.Sprintf("service_env_versions/%d/v%d", svc, ver), b}, nil
 	})
+	if err == nil {
+		err = collect("service_file_versions", `SELECT service_id, version, ciphertext FROM service_file_versions`, func(sc func(...any) error) (ct, error) {
+			var svc int64
+			var ver int
+			var b []byte
+			if err := sc(&svc, &ver, &b); err != nil {
+				return ct{}, err
+			}
+			return ct{"files", fmt.Sprintf("service_file_versions/%d/v%d", svc, ver), b}, nil
+		})
+	}
 	if err == nil {
 		err = collect("registries", `SELECT host, secret FROM registries WHERE secret IS NOT NULL`, func(sc func(...any) error) (ct, error) {
 			var host string
@@ -145,6 +157,21 @@ func appSecretValues(data string) ([]string, error) {
 			for _, v := range doc.Vars {
 				if v.Secret && v.Value != "" {
 					out = append(out, v.Value)
+				}
+			}
+		case "files":
+			var doc struct {
+				Files []struct {
+					Content string `json:"content"`
+					Secret  bool   `json:"secret"`
+				} `json:"files"`
+			}
+			if json.Unmarshal(pt, &doc) != nil {
+				return nil, errors.New("a sealed config file document was not understood")
+			}
+			for _, f := range doc.Files {
+				if f.Secret {
+					out = append(out, redact.FileLines(f.Content)...)
 				}
 			}
 		default:

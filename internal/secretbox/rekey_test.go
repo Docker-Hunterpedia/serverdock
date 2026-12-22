@@ -131,18 +131,18 @@ func (r *rk) fill() {
 			arg = encodeB64(ct)
 		}
 		if _, err := r.st.W.Exec(`UPDATE "`+s.col.Table+`" SET "`+s.col.Column+`" = ? WHERE rowid = ?`, arg, s.rowid); err != nil {
-			// service_env_versions is immutable
-			if !strings.Contains(err.Error(), "immutable") {
+			// the tables of versions are immutable
+			var trigger string
+			if !strings.Contains(err.Error(), "immutable") || r.st.W.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, s.col.Guard).Scan(&trigger) != nil {
 				r.t.Fatal(err)
 			}
-			r.st.W.Exec(`DROP TRIGGER service_env_versions_immutable`)
+			r.st.W.Exec(`DROP TRIGGER ` + s.col.Guard)
 			if _, err := r.st.W.Exec(`UPDATE "`+s.col.Table+`" SET "`+s.col.Column+`" = ? WHERE rowid = ?`, arg, s.rowid); err != nil {
 				r.t.Fatal(err)
 			}
-			r.st.W.Exec(`CREATE TRIGGER service_env_versions_immutable BEFORE UPDATE ON service_env_versions
-BEGIN
-	SELECT RAISE(ABORT, 'env versions are immutable');
-END`)
+			if _, err := r.st.W.Exec(trigger); err != nil {
+				r.t.Fatal(err)
+			}
 		}
 		r.want[fmt.Sprintf("%s.%s#%d", s.col.Table, s.col.Column, s.rowid)] = pt
 	}

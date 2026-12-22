@@ -69,21 +69,27 @@ func AdminColumns() []Column {
 	}
 }
 
-// AppColumns lists the ciphertext columns of app data (environment variables,
+// versioned is a table of immutable versions of a service, sealed as
+// <table>/<service id>/v<version>.
+func versioned(table string) Column {
+	return Column{Table: table, Column: "ciphertext", Class: table, Key: []string{"service_id", "version"},
+		AAD: func(k []string) string { return table + "/" + k[0] + "/v" + k[1] }, Guard: table + "_immutable",
+		Match: func(aad string) bool {
+			rest, ok := strings.CutPrefix(aad, table+"/")
+			i := strings.Index(rest, "/v")
+			return ok && i > 0 && len(rest) > i+2
+		}}
+}
+
+// AppColumns lists the ciphertext columns of app data (environment variables, config files,
 // registry credentials and the private keys of stored certificates). `admin reset`
 // never touches them unless the operator passes --forget-app-secrets and the master
 // key is lost. Every column here counts for the start and `admin reset` refusal.
 func AppColumns() []Column {
 	gh := func(what string) func([]string) string { return joinAAD("github_app/", "/"+what) }
 	return []Column{
-		{Table: "service_env_versions", Column: "ciphertext", Class: "service_env_versions", Key: []string{"service_id", "version"},
-			AAD: func(k []string) string { return "service_env_versions/" + k[0] + "/v" + k[1] }, Guard: "service_env_versions_immutable",
-			Match: func(aad string) bool {
-				// service_env_versions/<service id>/v<version>
-				rest, ok := strings.CutPrefix(aad, "service_env_versions/")
-				i := strings.Index(rest, "/v")
-				return ok && i > 0 && len(rest) > i+2
-			}},
+		versioned("service_env_versions"),
+		versioned("service_file_versions"), // plan 0038: config files
 		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret"), Match: shape("registries", "/secret")},
 		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
 		// release drops it, so the start check and `admin reset` see both.

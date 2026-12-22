@@ -332,7 +332,7 @@ func TestCheckKeyStatesAndLostKeyMessages(t *testing.T) {
 	}
 	// AppColumns are part of Columns, and Columns still has the admin ones. The uploaded
 	// certificate keys (plan 0006) are an app column: the start and `admin reset` refusal counts them.
-	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 11 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027)
+	if len(Columns()) != len(AdminColumns())+len(AppColumns()) || len(AppColumns()) != 12 { // M5 adds five build columns (plan 0007), M6 the backup target secret (plan 0008), M8 notify_channels.secret (plan 0011), stored certificates (plan 0027), config files (plan 0038)
 		t.Errorf("%v", Columns())
 	}
 	hasCertKey, hasLegacy := false, false
@@ -368,13 +368,14 @@ func TestSealRefusesUnregisteredClass(t *testing.T) {
 // formats in the migrations' comments), and nothing sealed in the database is outside SealedValues.
 func TestRegisteredAADFormats(t *testing.T) {
 	want := map[string][]string{
-		"service_env_versions.ciphertext": {"service_env_versions/3/v2", "3", "2"},
-		"registries.secret":               {"registries/ghcr.io/secret", "ghcr.io"},
-		"certificates.key_ciphertext":     {"certificates/9/key", "9"},
-		"github_app.private_key":          {"github_app/12/private_key", "12"},
-		"notify_channels.secret":          {"notify_channels/ops", "ops"},
-		"backup_target.secret":            {"backup_target/secret"},
-		"users.totp_seed":                 {"users/4/totp_seed", "4"},
+		"service_env_versions.ciphertext":  {"service_env_versions/3/v2", "3", "2"},
+		"service_file_versions.ciphertext": {"service_file_versions/3/v2", "3", "2"},
+		"registries.secret":                {"registries/ghcr.io/secret", "ghcr.io"},
+		"certificates.key_ciphertext":      {"certificates/9/key", "9"},
+		"github_app.private_key":           {"github_app/12/private_key", "12"},
+		"notify_channels.secret":           {"notify_channels/ops", "ops"},
+		"backup_target.secret":             {"backup_target/secret"},
+		"users.totp_seed":                  {"users/4/totp_seed", "4"},
 	}
 	for _, c := range SealedValues() {
 		w, ok := want[c.Table+"."+c.Column]
@@ -453,7 +454,7 @@ func TestRetiredKeyOpensOnlyBackups(t *testing.T) {
 // column name, or with no key part, is refused, and each column's own AAD matches that column only.
 func TestSealRefusesAShapeNoColumnHas(t *testing.T) {
 	b := newBox(t, 1)
-	for _, aad := range []string{"users/1/other", "users//totp_seed", "users/1", "service_env_versions/1/3", "service_env_versions//v3",
+	for _, aad := range []string{"users/1/other", "users//totp_seed", "users/1", "service_env_versions/1/3", "service_env_versions//v3", "service_file_versions/1/3", "service_file_versions//v3",
 		"registries/x", "meta/other", "backup_target/other", "github_app/1/other", "notify_channels/", "certificates/1"} {
 		if _, err := b.Seal(aad, []byte("v")); !errors.Is(err, ErrUnregisteredClass) {
 			t.Errorf("%q was sealed", aad)

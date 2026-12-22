@@ -16,14 +16,16 @@ import (
 )
 
 const (
-	appEnvDoc  = `{"v":1,"vars":[{"name":"PLAIN","value":"plain-sentinel-value","secret":false},{"name":"TOKEN","value":"secret-sentinel-value","secret":true}]}`
+	appEnvDoc = `{"v":1,"vars":[{"name":"PLAIN","value":"plain-sentinel-value","secret":false},{"name":"TOKEN","value":"secret-sentinel-value","secret":true}]}`
+	// A secret config file with a line of its own to look for, and a plain one.
+	appFileDoc = `{"v":1,"files":[{"path":"/etc/p.conf","mode":292,"content":"plain-sentinel-value","secret":false},{"path":"/etc/s.conf","mode":292,"content":"[db]\npass = file-sentinel-value\n","secret":true}]}`
 	appRegPass = "registry-sentinel-password"
 	appTS      = "2026-11-28T10:00:00.000Z"
 )
 
 // seedAppSecrets adds, to a data directory that has completed first run, one
-// service with two env versions (the second current) and one registry credential,
-// both sealed under the directory's own master key.
+// service with two env versions (the second current), one version of its config files and
+// one registry credential, all sealed under the directory's own master key.
 func seedAppSecrets(t *testing.T, data string) {
 	t.Helper()
 	ctx := context.Background()
@@ -57,6 +59,12 @@ func seedAppSecrets(t *testing.T, data string) {
 		exec(`INSERT INTO service_env_versions(id, service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (?, 1, ?, ?, '[]', 'user', '1', ?)`, v, v, ct, appTS)
 	}
 	exec(`UPDATE services SET env_version_id = 2 WHERE id = 1`)
+	fc, err := box.Seal("service_file_versions/1/v1", []byte(appFileDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO service_file_versions(id, service_id, version, ciphertext, paths_json, actor_kind, actor_id, created_at) VALUES (1, 1, 1, ?, '[]', 'user', '1', ?)`, fc, appTS)
+	exec(`UPDATE services SET file_version_id = 1 WHERE id = 1`)
 	rc, err := box.Seal("registries/registry.example.test/secret", []byte(appRegPass))
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +80,7 @@ func appCiphertexts(t *testing.T, data string) string {
 	}
 	defer ro.Close()
 	var sb strings.Builder
-	rows, err := ro.DB.Query(`SELECT hex(ciphertext) FROM service_env_versions ORDER BY id`)
+	rows, err := ro.DB.Query(`SELECT hex(ciphertext) FROM service_env_versions UNION ALL SELECT hex(ciphertext) FROM service_file_versions`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +115,7 @@ func dbString(t *testing.T, data, q string) string {
 func noSecretsIn(t *testing.T, outs ...string) {
 	t.Helper()
 	for _, o := range outs {
-		for _, s := range []string{"plain-sentinel-value", "secret-sentinel-value", appRegPass} {
+		for _, s := range []string{"plain-sentinel-value", "secret-sentinel-value", "file-sentinel-value", appRegPass} {
 			if strings.Contains(o, s) {
 				t.Errorf("the output contains %q", s)
 			}
@@ -228,7 +236,7 @@ func TestAdminResetForgetAppSecretsListsThenDropsAndFlagsEnvLost(t *testing.T) {
 	if li < 0 || di < 0 || li > di {
 		t.Errorf("the list must come before the result:\n%s", out)
 	}
-	for _, want := range []string{"2 environment version(s)", "plain values included", "registry credential for registry.example.test", "1 service(s)", "1 registry credential(s) cleared", "a new master key created"} {
+	for _, want := range []string{"2 environment version(s)", "plain values included", "registry credential for registry.example.test", "service demo/web: 1 version(s) of its config files", "until its files are saved again", "1 config file version(s) deleted on 1 service(s)", "1 service(s)", "1 registry credential(s) cleared", "a new master key created"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -236,6 +244,12 @@ func TestAdminResetForgetAppSecretsListsThenDropsAndFlagsEnvLost(t *testing.T) {
 	noSecretsIn(t, out, e.String())
 	if n := dbCount(t, a.data, `SELECT count(*) FROM service_env_versions`); n != 0 {
 		t.Errorf("%d env versions left", n)
+	}
+	if n := dbCount(t, a.data, `SELECT count(*) FROM service_file_versions`); n != 0 {
+		t.Errorf("%d file versions left", n)
+	}
+	if got := dbString(t, a.data, `SELECT COALESCE(CAST(file_version_id AS TEXT), '<null>') || '/' || files_lost FROM services WHERE id = 1`); got != "<null>/1" {
+		t.Errorf("file_version_id/files_lost %q", got)
 	}
 	if got := dbString(t, a.data, `SELECT COALESCE(CAST(env_version_id AS TEXT), '<null>') FROM services WHERE id = 1`); got != "<null>" {
 		t.Errorf("env_version_id %s", got)
@@ -286,6 +300,9 @@ func TestAdminResetWithTheKeyNeverTouchesAppSecrets(t *testing.T) {
 		}
 		if got := dbString(t, a.data, `SELECT COALESCE(CAST(env_version_id AS TEXT), '<null>') || '/' || env_lost || '/' || COALESCE(needs_attention, '<null>') FROM services WHERE id = 1`); got != "2/0/<null>" {
 			t.Errorf("%v: service row %q", extra, got)
+		}
+		if got := dbString(t, a.data, `SELECT file_version_id || '/' || files_lost FROM services WHERE id = 1`); got != "1/0" {
+			t.Errorf("%v: files %q", extra, got)
 		}
 		if got := dbString(t, a.data, `SELECT username FROM registries`); got != "ci" {
 			t.Errorf("%v: registry username %q", extra, got)
