@@ -458,7 +458,9 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 
 // route keeps the channels an alert goes to: those for every alert, and those for the
 // project of a service it is about. An alert about no project goes to every channel,
-// and so does one whose project cannot be read: too many messages rather than none.
+// and so does one whose project cannot be read (a database error): too many messages
+// rather than none. An alert about a service that was just deleted goes to the channels
+// for every alert, never to other projects' channels unless there is no other.
 func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []notify.Channel {
 	var projects []int64
 	for _, service := range append([]int64{a.Service}, a.Also...) {
@@ -466,7 +468,20 @@ func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []n
 			continue
 		}
 		var p int64
-		if err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p); err != nil {
+		err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p)
+		if errors.Is(err, sql.ErrNoRows) {
+			var all []notify.Channel
+			for _, c := range chans {
+				if len(c.Projects) == 0 {
+					all = append(all, c)
+				}
+			}
+			if len(all) == 0 {
+				return chans
+			}
+			return all
+		}
+		if err != nil {
 			return chans
 		}
 		projects = append(projects, p)

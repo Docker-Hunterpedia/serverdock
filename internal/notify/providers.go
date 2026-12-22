@@ -82,7 +82,7 @@ func validateProvider(kind string, pub Public, sec Secret, secretSet bool) error
 		if _, _, err := parseServerURL(kind, pub.Server); err != nil {
 			return err
 		}
-		if !topicRe().MatchString(pub.Topic) {
+		if secretSet && !topicRe().MatchString(sec.Topic) {
 			return errors.New("the topic must be 1 to 64 letters, digits, - or _")
 		}
 		if secretSet && sec.Token != "" && !validToken(sec.Token) {
@@ -145,7 +145,7 @@ func (s *Sender) provider(ctx context.Context, kind string, pub Public, sec Secr
 		if m.Quiet {
 			priority = 2
 		}
-		payload = map[string]any{"topic": pub.Topic, "title": title, "message": text, "priority": priority}
+		payload = map[string]any{"topic": sec.Topic, "title": title, "message": text, "priority": priority}
 		if sec.Token != "" {
 			hdr = map[string]string{"Authorization": "Bearer " + sec.Token}
 		}

@@ -29,6 +29,7 @@ const (
 	slackURL   = "https://hooks.slack.com/services/T/B/SECRET-SLACK-SENTINEL"
 	ntfyToken  = "tk_SECRET-NTFY-SENTINEL"
 	gotToken   = "SECRET-GOTIFY-SENTINEL"
+	ntfyTopic  = "SECRET-TOPIC-SENTINEL"
 	poToken    = "SENTINELpushoverapptoken000000"
 	poUser     = "SENTINELpushoveruserkey0000000"
 )
@@ -40,7 +41,7 @@ var providerCases = []struct {
 }{
 	{KindDiscord, Public{}, Secret{URL: discordURL}},
 	{KindSlack, Public{}, Secret{URL: slackURL}},
-	{KindNtfy, Public{Server: "https://example.com", Topic: "alerts"}, Secret{Token: ntfyToken}},
+	{KindNtfy, Public{Server: "https://example.com"}, Secret{Token: ntfyToken, Topic: ntfyTopic}},
 	{KindGotify, Public{Server: "https://example.com/gotify"}, Secret{Token: gotToken}},
 	{KindPushover, Public{}, Secret{Token: poToken, UserKey: poUser}},
 }
@@ -76,7 +77,7 @@ func TestProviderRequests(t *testing.T) {
 				if quiet {
 					want = 2
 				}
-				if last.path != "/" || last.body["topic"] != "alerts" || last.body["priority"] != want || last.body["title"] != m.Title || last.body["message"] != m.Text || last.hdr.Get("Authorization") != "Bearer "+ntfyToken {
+				if last.path != "/" || last.body["topic"] != ntfyTopic || last.body["priority"] != want || last.body["title"] != m.Title || last.body["message"] != m.Text || last.hdr.Get("Authorization") != "Bearer "+ntfyToken {
 					t.Fatalf("ntfy quiet=%v: %+v", quiet, last)
 				}
 			case KindGotify:
@@ -139,7 +140,7 @@ func TestProviderValidation(t *testing.T) {
 			t.Errorf("%s refused: %v", c.kind, err)
 		}
 	}
-	if err := ok(KindNtfy, Public{Server: "https://ntfy.sh", Topic: "a_b-1"}, Secret{}); err != nil {
+	if err := ok(KindNtfy, Public{Server: "https://ntfy.sh"}, Secret{Topic: "a_b-1"}); err != nil {
 		t.Errorf("ntfy without a token: %v", err)
 	}
 	bad := []struct {
@@ -158,14 +159,14 @@ func TestProviderValidation(t *testing.T) {
 		{KindSlack, Public{}, Secret{URL: discordURL}},
 		{KindSlack, Public{}, Secret{URL: "https://slack.com/SECRET"}},
 		{KindSlack, Public{}, Secret{URL: "https://hooks.slac\u212a.com/SECRET"}}, // the Kelvin sign lowercases to k
-		{KindNtfy, Public{Server: "http://ntfy.example.com", Topic: "a"}, Secret{}},
-		{KindNtfy, Public{Server: "https://ntfy.example.com/sub", Topic: "a"}, Secret{}},
-		{KindNtfy, Public{Server: "https://u:SECRET@ntfy.example.com", Topic: "a"}, Secret{}},
-		{KindNtfy, Public{Server: "https://ntfy.example.com?auth=SECRET", Topic: "a"}, Secret{}},
-		{KindNtfy, Public{Server: "https://ntfy.example.com#f", Topic: "a"}, Secret{}},
-		{KindNtfy, Public{Server: "https://ntfy.example.com", Topic: "a/b"}, Secret{}},
+		{KindNtfy, Public{Server: "http://ntfy.example.com"}, Secret{Topic: "a"}},
+		{KindNtfy, Public{Server: "https://ntfy.example.com/sub"}, Secret{Topic: "a"}},
+		{KindNtfy, Public{Server: "https://u:SECRET@ntfy.example.com"}, Secret{Topic: "a"}},
+		{KindNtfy, Public{Server: "https://ntfy.example.com?auth=SECRET"}, Secret{Topic: "a"}},
+		{KindNtfy, Public{Server: "https://ntfy.example.com#f"}, Secret{Topic: "a"}},
+		{KindNtfy, Public{Server: "https://ntfy.example.com"}, Secret{Topic: "a/b"}},
 		{KindNtfy, Public{Server: "https://ntfy.example.com"}, Secret{}},
-		{KindNtfy, Public{Server: "https://ntfy.example.com", Topic: "a"}, Secret{Token: "SECRET with space"}},
+		{KindNtfy, Public{Server: "https://ntfy.example.com"}, Secret{Topic: "a", Token: "SECRET with space"}},
 		{KindGotify, Public{Server: "https://g.example.com"}, Secret{}},
 		{KindGotify, Public{Server: "https://g.example.com?token=SECRET"}, Secret{Token: gotToken}},
 		{KindGotify, Public{}, Secret{Token: gotToken}},
@@ -230,7 +231,7 @@ func TestProviderChannelsSaveAndKeepSecrets(t *testing.T) {
 	sets := []map[string]any{
 		{"name": "dc", "kind": "discord", "url": discordURL},
 		{"name": "sl", "kind": "slack", "url": slackURL},
-		{"name": "nt", "kind": "ntfy", "server": "https://push.example.com/", "topic": "alerts", "token": ntfyToken},
+		{"name": "nt", "kind": "ntfy", "server": "https://push.example.com/", "topic": ntfyTopic, "token": ntfyToken},
 		{"name": "go", "kind": "gotify", "server": "https://push.example.com/g", "token": gotToken},
 		{"name": "po", "kind": "pushover", "token": poToken, "user_key": poUser},
 	}
@@ -244,7 +245,7 @@ func TestProviderChannelsSaveAndKeepSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	lb, _ := json.Marshal(out)
-	for _, want := range []string{`"host":"discord.com"`, `"host":"hooks.slack.com"`, `"server":"https://push.example.com"`, `"topic":"alerts"`} {
+	for _, want := range []string{`"host":"discord.com"`, `"host":"hooks.slack.com"`, `"server":"https://push.example.com"`} {
 		if !strings.Contains(string(lb), want) {
 			t.Fatalf("list lacks %s: %s", want, lb)
 		}
@@ -271,7 +272,7 @@ func TestProviderChannelsSaveAndKeepSecrets(t *testing.T) {
 	a.calls = nil
 	for _, in := range []map[string]any{
 		{"name": "dc", "kind": "discord", "keep_secret": true},
-		{"name": "nt", "kind": "ntfy", "server": "https://push.example.com", "topic": "alerts", "keep_secret": true},
+		{"name": "nt", "kind": "ntfy", "server": "https://push.example.com", "keep_secret": true},
 		{"name": "po", "kind": "pushover", "keep_secret": true},
 	} {
 		if _, err := g.call(t, "notify.set", in); err != nil {
@@ -287,22 +288,37 @@ func TestProviderChannelsSaveAndKeepSecrets(t *testing.T) {
 		t.Fatalf("keep_secret: %+v", chans[i].Public)
 	}
 
-	// A stored token is never sent to another server.
-	for _, kind := range []string{"ntfy", "gotify"} {
-		in := map[string]any{"name": map[string]string{"ntfy": "nt", "gotify": "go"}[kind], "kind": kind, "server": "https://push2.example.com", "keep_secret": true}
-		if kind == "ntfy" {
-			in["topic"] = "alerts"
+	// A saved secret is never sent to another server, even one that cannot be opened now.
+	moved := func() {
+		t.Helper()
+		for name, kind := range map[string]string{"nt": "ntfy", "go": "gotify"} {
+			in := map[string]any{"name": name, "kind": kind, "server": "https://push2.example.com", "keep_secret": true}
+			if _, err := g.call(t, "notify.set", in); err == nil || !strings.Contains(err.Error(), "server changed") {
+				t.Fatalf("%s moved with its secret: %v", kind, err)
+			}
 		}
-		if _, err := g.call(t, "notify.set", in); err == nil || !strings.Contains(err.Error(), "type the token again") {
-			t.Fatalf("%s moved with its token: %v", kind, err)
-		}
+	}
+	moved()
+	var sealed []byte
+	if err := g.st.R.QueryRow(`SELECT secret FROM notify_channels WHERE name = 'go'`).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.W.Exec(`UPDATE notify_channels SET secret = x'0102' WHERE name IN ('nt', 'go')`); err != nil {
+		t.Fatal(err)
+	}
+	moved()
+	if _, err := g.st.W.Exec(`UPDATE notify_channels SET secret = ? WHERE name = 'go'`, sealed); err != nil {
+		t.Fatal(err)
 	}
 	// A new topic is another destination: announced.
 	a.calls = nil
-	if _, err := g.call(t, "notify.set", map[string]any{"name": "nt", "kind": "ntfy", "server": "https://push.example.com", "topic": "other", "keep_secret": true}); err != nil {
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "nt", "kind": "ntfy", "server": "https://push.example.com", "topic": ntfyTopic + "-1", "token": ntfyToken}); err != nil {
 		t.Fatal(err)
 	}
-	if len(a.calls) != 1 || !strings.Contains(a.calls[0], "another destination") {
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "nt", "kind": "ntfy", "server": "https://push.example.com", "topic": ntfyTopic + "-2", "token": ntfyToken}); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.calls) == 0 || !strings.Contains(a.calls[len(a.calls)-1], "another destination") {
 		t.Fatalf("new topic: %v", a.calls)
 	}
 
@@ -312,11 +328,11 @@ func TestProviderChannelsSaveAndKeepSecrets(t *testing.T) {
 	}{
 		{map[string]any{"name": "x", "kind": "discord", "url": discordURL, "signing_key": sentinelKey}, "takes url only"},
 		{map[string]any{"name": "x", "kind": "slack", "url": slackURL, "token": "a-token"}, "takes url only"},
-		{map[string]any{"name": "x", "kind": "ntfy", "server": "https://push.example.com", "topic": "a", "url": discordURL}, "server, topic and token only"},
-		{map[string]any{"name": "x", "kind": "gotify", "server": "https://push.example.com", "token": "a-token", "topic": "a"}, "server and token only"},
+		{map[string]any{"name": "x", "kind": "ntfy", "server": "https://push.example.com", "topic": "a-topic", "url": discordURL}, "server, topic and token only"},
+		{map[string]any{"name": "x", "kind": "gotify", "server": "https://push.example.com", "token": "a-token", "topic": "a-topic"}, "server and token only"},
 		{map[string]any{"name": "x", "kind": "pushover", "token": poToken, "user_key": poUser, "server": "https://push.example.com"}, "token and user_key only"},
 		{map[string]any{"name": "x", "kind": "webhook", "url": "https://hooks.example.com/x", "signing_key": sentinelKey, "token": "a-token"}, "url and signing_key only"},
-		{map[string]any{"name": "x", "kind": "ntfy", "server": "https://lan.example.com", "topic": "a"}, "public address"},
+		{map[string]any{"name": "x", "kind": "ntfy", "server": "https://lan.example.com", "topic": "a-topic"}, "public address"},
 		{map[string]any{"name": "x", "kind": "gotify", "server": "https://lan.example.com", "token": "a-token"}, "public address"},
 		{map[string]any{"name": "x", "kind": "gotify", "server": "https://127.0.0.1", "token": "a-token"}, "public address"},
 		{map[string]any{"name": "x", "kind": "gotify", "server": "https://nowhere.example.com", "token": "a-token"}, "could not be looked up"},
@@ -452,4 +468,33 @@ func namedTLSSender(t *testing.T, names []string, h http.Handler) *Sender {
 	return &Sender{roots: pool, dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}}
+}
+
+// The ntfy topic is a secret: not in the list, the audit row or the plain columns.
+func TestNtfyTopicIsNeverShown(t *testing.T) {
+	g := newRig(t, &Sender{})
+	if _, err := g.call(t, "notify.set", map[string]any{"name": "nt", "kind": "ntfy", "server": "https://push.example.com", "topic": ntfyTopic}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.call(t, "notify.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lb, _ := json.Marshal(out)
+	var args, cfg string
+	if err := g.st.R.QueryRow(`SELECT args_json FROM audit_log WHERE action = 'notify.set'`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.st.R.QueryRow(`SELECT config_json FROM notify_channels`).Scan(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, where := range []string{string(lb), args, cfg, g.log.String()} {
+		if strings.Contains(where, ntfyTopic) {
+			t.Fatalf("the topic is shown: %s", where)
+		}
+	}
+	chans, err := g.ns.Enabled(context.Background())
+	if err != nil || len(chans) != 1 || chans[0].Secret.Topic != ntfyTopic || !slices.Contains(chans[0].Secret.Values(), ntfyTopic) {
+		t.Fatalf("%v %v", err, chans)
+	}
 }

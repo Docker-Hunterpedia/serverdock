@@ -63,6 +63,7 @@ test('alert channels: add a Slack and an ntfy channel for a project; axe', async
 	await page.getByTestId('channels').getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
 	await expect(edit.getByRole('checkbox', { name: 'shop' })).toBeChecked();
+	await expect(edit.getByText("gets every alert, other projects' included")).toBeVisible();
 	await edit.getByRole('button', { name: 'Save changes' }).click();
 	await expect(edit).toBeHidden();
 	expect(sets[2]).toEqual({ name: 'ops', kind: 'discord', disabled: false, projects: ['shop'], keep_secret: true });

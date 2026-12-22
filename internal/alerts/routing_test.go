@@ -50,7 +50,11 @@ func TestAlertsGoToTheirProjectsChannels(t *testing.T) {
 	send(Alert{Key: "high_cpu:2", Kind: KindHighCPU, Service: 2, Title: "High CPU"}, "all", "blog")
 	send(Alert{Key: "disk_low:data", Kind: KindDiskLow, Title: "Disk"}, "all", "shop", "blog")
 	send(Alert{Key: "cert:1", Kind: KindCertExpiring, Service: 1, Also: []int64{1, 2}, Title: "Certificate"}, "all", "shop", "blog")
-	send(Alert{Key: "gone:9", Kind: KindUnhealthy, Also: []int64{99}, Title: "Gone"}, "all", "shop", "blog") // unknown project: every channel
+	// A service that is gone: the channels for every alert, not other projects'.
+	send(Alert{Key: "gone:9", Kind: KindUnhealthy, Also: []int64{99}, Title: "Gone"}, "all")
+	f.chans = chans[1:] // none for every alert: all of them rather than nobody
+	send(Alert{Key: "gone:10", Kind: KindUnhealthy, Also: []int64{99}, Title: "Gone"}, "shop", "blog")
+	f.chans = chans
 	if f.chans[1].Name != "shop" || len(f.chans) != 3 {
 		t.Fatal("routing changed the sender's list")
 	}

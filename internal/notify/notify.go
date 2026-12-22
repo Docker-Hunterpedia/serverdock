@@ -105,9 +105,8 @@ type Public struct {
 	Username string   `json:"username,omitempty"`
 	From     string   `json:"from,omitempty"`
 	To       []string `json:"to,omitempty"`
-	// ntfy and Gotify: the server's address; ntfy: the topic.
+	// ntfy and Gotify: the server's address.
 	Server string `json:"server,omitempty"`
-	Topic  string `json:"topic,omitempty"`
 }
 
 // Secret is the sealed part of a channel.
@@ -118,12 +117,15 @@ type Secret struct {
 	Password   string `json:"password,omitempty"`
 	Token      string `json:"token,omitempty"`    // ntfy, Gotify, Pushover
 	UserKey    string `json:"user_key,omitempty"` // Pushover
+	// Topic is ntfy's. It is secret: without an access token, whoever knows it can read
+	// and send.
+	Topic string `json:"topic,omitempty"`
 }
 
 // Values lists the secret values (for a redactor).
 func (s Secret) Values() []string {
 	var out []string
-	for _, v := range []string{s.URL, s.SigningKey, s.BotToken, s.Password, s.Token, s.UserKey} {
+	for _, v := range []string{s.URL, s.SigningKey, s.BotToken, s.Password, s.Token, s.UserKey, s.Topic} {
 		if v != "" {
 			out = append(out, v)
 		}

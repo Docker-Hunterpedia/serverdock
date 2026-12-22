@@ -221,8 +221,8 @@ type ChannelOut struct {
 	Name          string   `json:"name"`
 	Kind          string   `json:"kind" doc:"webhook, telegram, email, discord, slack, ntfy, gotify or pushover"`
 	Enabled       bool     `json:"enabled"`
-	Public        Public   `json:"settings" doc:"the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server and the ntfy topic"`
-	HasSecret     bool     `json:"has_secret" doc:"whether the secret part is stored (a URL, signing key, token, user key or password); it is never returned"`
+	Public        Public   `json:"settings" doc:"the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server"`
+	HasSecret     bool     `json:"has_secret" doc:"whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned"`
 	Projects      []string `json:"projects,omitempty" doc:"the channel gets the alerts of these projects (and those about no project); absent: every alert"`
 	LastAttemptAt string   `json:"last_attempt_at,omitempty" doc:"when a send (an alert or a test) was last tried, whatever the outcome"`
 	LastSentAt    string   `json:"last_sent_at,omitempty" doc:"when a send last succeeded"`
@@ -257,11 +257,11 @@ type SetIn struct {
 	To       []string `json:"to,omitempty" doc:"email: 1 to 5 recipient addresses"`
 	// ntfy, Gotify, Pushover.
 	Server  string `json:"server,omitempty" doc:"ntfy and gotify: the https:// address of the server, at a public address"`
-	Topic   string `json:"topic,omitempty" doc:"ntfy: the topic"`
+	Topic   string `json:"topic,omitempty" sd:"secret" doc:"ntfy: the topic; sealed, never returned (without an access token, whoever knows it can read and send)"`
 	Token   string `json:"token,omitempty" sd:"secret" doc:"ntfy: the access token (optional); gotify and pushover: the application token; sealed, never returned"`
 	UserKey string `json:"user_key,omitempty" sd:"secret" doc:"pushover: the user or group key; sealed, never returned"`
 	// KeepSecret keeps the stored secret part (to change only the public settings).
-	KeepSecret bool `json:"keep_secret,omitempty" doc:"keep the stored URL and signing key, tokens or password unchanged (not across a change of the ntfy or Gotify server)"`
+	KeepSecret bool `json:"keep_secret,omitempty" doc:"keep the stored URL and signing key, tokens, ntfy topic or password unchanged (not across a change of the ntfy or Gotify server)"`
 }
 
 func (in SetIn) public() Public {
@@ -271,7 +271,7 @@ func (in SetIn) public() Public {
 	case KindEmail:
 		return Public{SMTPHost: in.SMTPHost, SMTPPort: in.SMTPPort, Username: in.Username, From: in.From, To: in.To}
 	case KindNtfy:
-		return Public{Server: strings.TrimRight(in.Server, "/"), Topic: in.Topic}
+		return Public{Server: strings.TrimRight(in.Server, "/")}
 	case KindGotify:
 		return Public{Server: strings.TrimRight(in.Server, "/")}
 	}
@@ -279,11 +279,11 @@ func (in SetIn) public() Public {
 }
 
 func (in SetIn) secret() Secret {
-	return Secret{URL: in.URL, SigningKey: in.SigningKey, BotToken: in.BotToken, Password: in.Password, Token: in.Token, UserKey: in.UserKey}
+	return Secret{URL: in.URL, SigningKey: in.SigningKey, BotToken: in.BotToken, Password: in.Password, Token: in.Token, UserKey: in.UserKey, Topic: in.Topic}
 }
 
 func (in SetIn) hasSecret() bool {
-	return in.URL != "" || in.SigningKey != "" || in.BotToken != "" || in.Password != "" || in.Token != "" || in.UserKey != ""
+	return in.URL != "" || in.SigningKey != "" || in.BotToken != "" || in.Password != "" || in.Token != "" || in.UserKey != "" || in.Topic != ""
 }
 
 // kindTakes names the fields a kind takes, and says so when another one is given.
@@ -499,9 +499,10 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 	if before.exists && before.kind != in.Kind {
 		return SetOut{}, actions.Conflict("channel %s is a %s channel: delete it to make it a %s one", in.Name, before.kind, in.Kind)
 	}
-	// A token never follows the channel to another server unless it is typed again.
-	if in.KeepSecret && serverKind(in.Kind) && before.secret.Token != "" && before.public.Server != pub.Server {
-		return SetOut{}, actions.InvalidInput("the server changed: type the token again, the saved one is only sent to the old server")
+	// A saved secret never follows the channel to another server. The stored one is not
+	// looked at: it may be one that cannot be opened now and can be again later.
+	if in.KeepSecret && serverKind(in.Kind) && before.exists && before.public.Server != pub.Server {
+		return SetOut{}, errServerChanged()
 	}
 	projects, _, err := projectIDs(ctx, s.DB.R, in.Projects)
 	if err != nil {
@@ -573,6 +574,13 @@ func (s *Store) set(ctx context.Context, in SetIn) (SetOut, error) {
 				return actions.InvalidInput("keep_secret: no secret is stored for channel %s", in.Name)
 			}
 			secret = curSecret
+			if serverKind(in.Kind) {
+				var old Public
+				_ = json.Unmarshal([]byte(cfg), &old)
+				if old.Server != pub.Server {
+					return errServerChanged()
+				}
+			}
 			if urlKind(in.Kind) {
 				var old Public
 				_ = json.Unmarshal([]byte(cfg), &old)
@@ -723,7 +731,7 @@ func targetHash(kind string, pub Public, sec Secret) string {
 		w(sec.URL)
 	case KindNtfy:
 		w(pub.Server)
-		w(pub.Topic)
+		w(sec.Topic)
 		w(sec.Token)
 	case KindGotify:
 		w(pub.Server)
@@ -852,6 +860,10 @@ func (s *Store) announceBefore(ctx context.Context, name string, v shield.Verdic
 		}
 	}
 	return true
+}
+
+func errServerChanged() error {
+	return actions.InvalidInput("the server changed: type the channel's secrets again, the saved ones are only sent to the old server")
 }
 
 // errChangedMeanwhile is the refusal when the stored channel moved between the check

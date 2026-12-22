@@ -43,8 +43,6 @@ export function channelTarget(c: Channel): string {
 			return s.chat_id ? `Chat ${s.chat_id}` : 'Telegram';
 		case 'email':
 			return `${(s.to ?? []).join(', ')} via ${s.smtp_host ?? '?'}:${s.smtp_port ?? '?'}`;
-		case 'ntfy':
-			return `${s.server}, topic ${s.topic}`;
 	}
 	return s.server ?? s.host ?? KIND_WORDS[c.kind] ?? c.kind;
 }

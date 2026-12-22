@@ -119,7 +119,7 @@
 		userKey: 'User key'
 	};
 	/** What the saved secret of each kind is called. */
-	const SECRET_WORDS: Record<string, string> = { webhook: 'URL and signing key', telegram: 'bot token', email: 'password', discord: 'URL', slack: 'URL', ntfy: 'token', gotify: 'token', pushover: 'token and user key' };
+	const SECRET_WORDS: Record<string, string> = { webhook: 'URL and signing key', telegram: 'bot token', email: 'password', discord: 'URL', slack: 'URL', ntfy: 'topic and token', gotify: 'token', pushover: 'token and user key' };
 	const HOOK_HOSTS: Record<string, string> = { discord: 'discord.com', slack: 'hooks.slack.com' };
 	/** The projects that no channel would get alerts of, with the form as it is now. */
 	const uncovered = $derived.by(() => {
@@ -134,9 +134,8 @@
 		mode = m;
 		kind = c?.kind ?? 'webhook';
 		name = c?.name ?? '';
-		url = signingKey = botToken = password = token = userKey = '';
+		url = signingKey = botToken = password = token = userKey = topic = '';
 		server = c?.settings.server ?? '';
-		topic = c?.settings.topic ?? '';
 		picked = [...(c?.projects ?? [])];
 		chatID = c?.settings.chat_id ?? '';
 		smtpHost = c?.settings.smtp_host ?? '';
@@ -157,7 +156,7 @@
 	/** The dialog went away (Cancel, Escape or a saved channel): the form is wiped, the secrets with it. */
 	async function close() {
 		mode = 'closed';
-		url = signingKey = botToken = password = token = userKey = '';
+		url = signingKey = botToken = password = token = userKey = topic = '';
 		errors = {};
 		alert = null;
 		links = [];
@@ -213,11 +212,11 @@
 		} else if (kind === 'ntfy' || kind === 'gotify') {
 			if (!/^https:\/\/[^\s/?#@]+[^\s?#]*$/.test(server.trim())) errs.server = 'Enter the https:// address of the server.';
 			input.server = server.trim();
-			if (kind === 'ntfy') {
-				if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic.trim())) errs.topic = 'Use 1 to 64 letters, digits, - or _.';
-				input.topic = topic.trim();
-			}
 			if (typingSecret) {
+				if (kind === 'ntfy') {
+					if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic.trim())) errs.topic = 'Use 1 to 64 letters, digits, - or _.';
+					input.topic = topic.trim();
+				}
 				if (kind === 'gotify' && !token.trim()) errs.token = 'Paste the token of the Gotify application.';
 				if (token.trim()) input.token = token.trim();
 			} else input.keep_secret = true;
@@ -255,7 +254,7 @@
 		try {
 			const out = await withStepUp(() => runAction<{ channel: Channel; notice?: string }>('notify.set', input));
 			const was = mode;
-			url = signingKey = botToken = password = token = userKey = '';
+			url = signingKey = botToken = password = token = userKey = topic = '';
 			savedFocus = true;
 			dlg?.close();
 			await load();
@@ -481,8 +480,8 @@
 							{#if kind === 'slack'}<p class="note">Slack has no silent messages: quiet alerts arrive like the others.</p>{/if}
 						{:else if kind === 'ntfy' || kind === 'gotify'}
 							<Field id={idOf('server')} label="Server address" bind:value={server} type="url" autocomplete="off" error={errors.server} hint={kind === 'ntfy' ? 'For example https://ntfy.sh. It must be public.' : 'The https:// address of your Gotify server. It must be public.'} />
-							{#if kind === 'ntfy'}<Field id={idOf('topic')} label="Topic" bind:value={topic} autocomplete="off" error={errors.topic} />{/if}
 							{#if typingSecret}
+								{#if kind === 'ntfy'}<Field id={idOf('topic')} label="Topic" bind:value={topic} autocomplete="off" error={errors.topic} hint="On ntfy.sh without an access token, anyone who knows the topic can read and send. Use a long random topic." />{/if}
 								<Field id={idOf('token')} label={kind === 'ntfy' ? 'Access token (optional)' : 'Application token'} bind:value={token} type="password" autocomplete="new-password" error={errors.token} hint="Stored encrypted." />
 							{/if}
 						{:else if kind === 'pushover'}
@@ -503,7 +502,7 @@
 						{#if projects.length}
 							<fieldset aria-describedby="n-projects-hint">
 								<legend>Only for these projects</legend>
-								<p id="n-projects-hint" class="hint">Tick none to get every alert. Alerts about no project (server, disk, sign-ins) go to every channel; the daily digest only to channels with none ticked.</p>
+								<p id="n-projects-hint" class="hint">Tick none to get every alert. Alerts about no project (server, disk, sign-ins) go to every channel; the daily digest only to channels with none ticked. A channel whose projects are all deleted gets every alert, other projects' included.</p>
 								{#each projects as p (p)}
 									<label class="chk"><input type="checkbox" value={p} bind:group={picked} /> <span class="wrap">{p}</span></label>
 								{/each}
