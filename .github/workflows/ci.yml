@@ -232,7 +232,7 @@ jobs:
   e2e-docker:
     needs: web
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # takes about 8 min in CI: about 1.9x
+    timeout-minutes: 25 # about 8 min, and up to 9 more when the apt mirror is slow (seen once: the browser install took 8m22s and the job was cut off at 15)
     env:
       # registry:2, pinned by digest (the same multi-arch index as the integration job).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
