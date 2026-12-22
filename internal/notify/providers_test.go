@@ -261,7 +261,7 @@ func TestProviderChannelsSaveAndKeepSecrets(t *testing.T) {
 		_ = rows.Scan(&s)
 		dump.WriteString(s)
 	}
-	rows.Close()
+	_ = rows.Close()
 	dump.WriteString(g.log.String())
 	if strings.Contains(dump.String(), "SENTINEL-") || strings.Contains(dump.String(), "SECRET") || strings.Contains(dump.String(), "SENTINELpushover") {
 		t.Fatalf("a secret leaked: %s", dump.String())

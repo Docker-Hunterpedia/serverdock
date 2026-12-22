@@ -104,7 +104,7 @@ func validateProvider(kind string, pub Public, sec Secret, secretSet bool) error
 }
 
 // slackEscape escapes what Slack reads as markup for links and mentions.
-var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+var slackEscape = sync.OnceValue(func() *strings.Replacer { return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;") })
 
 func (s *Sender) provider(ctx context.Context, kind string, pub Public, sec Secret, m Message) error {
 	if err := validateProvider(kind, pub, sec, true); err != nil {
@@ -138,7 +138,7 @@ func (s *Sender) provider(ctx context.Context, kind string, pub Public, sec Secr
 		}
 	case KindSlack:
 		name, u = "Slack", sec.URL
-		payload = map[string]any{"text": slackEscape.Replace(clip(both, 3000))}
+		payload = map[string]any{"text": slackEscape().Replace(clip(both, 3000))}
 	case KindNtfy:
 		name, u = "ntfy", pub.Server+"/"
 		priority := 3

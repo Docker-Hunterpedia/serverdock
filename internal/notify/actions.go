@@ -174,7 +174,7 @@ func (s *Store) Enabled(ctx context.Context) ([]Channel, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows.Close() // before the next queries: one read connection at a time
+	_ = rows.Close() // before the next queries: one read connection at a time
 	for i := range out {
 		if out[i].Projects, _, err = liveProjects(ctx, s.DB.R, scopes[i]); err != nil {
 			return nil, err
@@ -426,7 +426,7 @@ func (s *Store) list(ctx context.Context) (ListOut, error) {
 	if err := rows.Err(); err != nil {
 		return ListOut{}, err
 	}
-	rows.Close()
+	_ = rows.Close()
 	for i := range out.Channels {
 		if _, out.Channels[i].Projects, err = liveProjects(ctx, s.DB.R, scopes[i]); err != nil {
 			return ListOut{}, err
