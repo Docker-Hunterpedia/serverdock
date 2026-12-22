@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, target } from './fixtures';
 import { seedService } from './seed';
 
 // Plan 0016 step 12: the phone pass. The top bar names a service page, the page keeps its one h1, no shell route
@@ -60,7 +60,7 @@ test('the deploy page actions stack on a phone: full width, 44 px high', async (
 	await expect(redeploy).toBeVisible();
 	const box = await redeploy.boundingBox();
 	const main = await page.getByRole('main').boundingBox();
-	expect(box!.height).toBeGreaterThanOrEqual(44);
+	expect(box!.height).toBeGreaterThanOrEqual(target(page));
 	expect(box!.width).toBeGreaterThan(main!.width - 48);
 });
 
@@ -73,11 +73,11 @@ test('Settings at 390 px: the Back link and every sub-page link are 44 px high, 
 	await expect(subs.getByRole('link', { name: /Overview/ })).toHaveAttribute('aria-current', 'page');
 	for (const link of [page.getByRole('link', { name: 'Back to Settings' }), ...(await subs.getByRole('link').all())]) {
 		const box = await link.boundingBox();
-		expect(box!.height, await link.innerText()).toBeGreaterThanOrEqual(44);
+		expect(box!.height, await link.innerText()).toBeGreaterThanOrEqual(target(page));
 	}
 	await page.getByRole('link', { name: 'Back to Settings' }).click();
 	await expect(page).toHaveURL(/\/settings$/);
-	for (const card of await page.locator('a.scard').all()) expect((await card.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	for (const card of await page.locator('a.scard').all()) expect((await card.boundingBox())!.height).toBeGreaterThanOrEqual(target(page));
 	await page.getByRole('link', { name: /^Registries/ }).first().click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Registries' })).toBeVisible();
 	await expectNoAxeViolations(page, 'Settings on a phone');

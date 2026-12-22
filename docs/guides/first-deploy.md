@@ -46,10 +46,10 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 ## 4. Deploy an app
 
-1. Go to **Services › New service**.
+1. Go to **Services › New service** and pick **Docker image**.
 2. Enter a project and a name (for example `web` / `hello`), and an image such as `ghcr.io/owner/app:1.2.3`. A private registry needs its credentials in **Settings › Registries** first.
-3. Set **Port your app listens on**, and a **Health check path** if the app has one. You can also give it a domain here (step 5).
-4. If the app needs settings, open the service's **Environment** page and add variables; mark secrets as secret (they are stored encrypted, never shown in logs, and revealed only with a fresh code).
+3. Set **Port your app listens on**, and a domain if you have one (step 5). The public port, the health check and its path are under **Advanced**; the defaults suit most apps.
+4. If the app needs settings, open **Environment variables** in the form (or the service's **Environment** tab later) and add them; mark secrets as secret (they are stored encrypted, never shown in logs, and revealed only with a fresh code).
 5. Deploy. The deploy page shows each stage live: pull, start, health check, switch. If the health check fails, the old version keeps serving and the deploy says why.
 
 ## 5. Put it on HTTPS
@@ -74,7 +74,7 @@ ServerDock does not run `docker compose`. It reads the Compose file with its own
 
 - `docker compose -p <project> ps` finds nothing, because Docker Compose never created these containers.
 - Running `docker compose up` by hand would start a second copy of every service that ServerDock does not manage.
-- To see everything a project runs, use `docker ps --filter 'name=^sd-<project>-'` (the service page's Runtime card has it ready to copy).
+- To see everything a project runs, use `docker ps --filter 'name=^sd-<project>-'` (on the service's General tab, Runtime › Commands for the server has it ready to copy).
 
 The rules the reader enforces are in [ADR 0014](../decisions/0014-compose.md).
 

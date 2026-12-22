@@ -199,7 +199,7 @@ test.describe('Stored certificates on a domain (real server)', () => {
 		await expect(keyBox).toHaveAccessibleDescription(/never shown again/);
 		// The dialog's button bar is sticky at the bottom: a control it half covers is "partially obscured", and which one that
 		// is depends on the system font, so the audit runs with the dialog scrolled to its middle control.
-		await dlg.getByRole('button', { name: /Choose file for Certificate chain/ }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
+		await dlg.getByRole('button', { name: /Choose file for Private key/ }).evaluate((e) => e.scrollIntoView({ block: 'center' }));
 		await expectNoAxeViolations(page, 'Add a certificate, empty');
 		await dlg.getByLabel('Name').fill('cdn');
 		await chainBox.fill(chain);

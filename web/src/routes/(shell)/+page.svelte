@@ -412,26 +412,26 @@
 		</div>
 	{/if}
 
-	<section class="usage" aria-labelledby="usage-title">
-		<h2 id="usage-title" class="sr">Server usage</h2>
-		{#each rings as r (r.key)}<Ring ring={r} />{/each}
-	</section>
-
 	<dl class="facts">
 		{#each facts as f (f.key)}
 			<div data-fact={f.key}>
 				<dt>{f.label}</dt>
 				<dd>
-					{#if f.href}<a href={f.href}>{f.text}</a>{:else}{f.text}{/if}
+					{#if f.href}<a href={f.href}>{f.text}</a>{:else}<span class="fv">{f.text}</span>{/if}
 					{#if f.sub.length}<span class="small">{#each f.sub as p, i (i)}{#if typeof p === 'string'}{p}{:else}<time datetime={p.iso}>{p.text}</time>{/if}{/each}</span>{/if}
 				</dd>
 			</div>
 		{/each}
 	</dl>
 
+	<section class="usage" aria-labelledby="usage-title">
+		<h2 id="usage-title" class="sr">Server usage</h2>
+		{#each rings as r (r.key)}<Ring ring={r} />{/each}
+	</section>
+
 	{#if entries.length > 0}
 		<div class="stack">
-			<Card id="attention" title="Needs attention" strong>
+			<Card id="attention" title="Needs attention">
 				<ul class="rows alist" role="list" data-testid="needs-attention">
 					{#each entries as e (e.key)}
 						<li data-kind={e.kind}>
@@ -595,7 +595,7 @@
 	.alist > li {
 		grid-template-columns: 1.375rem minmax(0, 1fr);
 	}
-	/* Four rings from 900 px; below, two columns while each card keeps 10 rem, else one (plan 0017 D6). */
+	/* Four usage bars from 900 px; below, two columns while each card keeps 10 rem, else one (plan 0017 D6). */
 	.usage {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(max(10rem, calc(50% - 0.375rem)), 1fr));
@@ -605,44 +605,48 @@
 	@media (min-width: 56.25rem) {
 		.usage {
 			grid-template-columns: repeat(4, minmax(0, 1fr));
-			gap: 1.125rem;
 		}
 	}
 	.facts {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
-		margin: 0 0 1.125rem;
-		overflow: hidden;
-		background: var(--surface);
-		border: 1px solid var(--line);
-		border-radius: 0.875rem;
+		grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+		gap: 0.75rem;
+		margin: 0 0 0.75rem;
 	}
 	.facts > div {
-		padding: 0.875rem 1.125rem;
-		margin: 0 -1px -1px 0;
-		border-right: 1px solid var(--line);
-		border-bottom: 1px solid var(--line);
+		padding: 0.875rem 1.25rem;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
 		min-width: 0;
 	}
 	.facts dt {
 		font-size: 0.8125rem;
-		color: var(--faint);
+		font-weight: 550;
+		color: var(--muted);
 	}
 	.facts dd {
 		margin: 0;
-		font-weight: 600;
-		font-size: 1.0625rem;
+		font-weight: 650;
+		font-size: 1.25rem;
+		letter-spacing: -0.01em;
 		overflow-wrap: anywhere;
 	}
-	.facts dd a {
+	.facts dd a,
+	.fv {
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);
+		text-decoration-color: transparent;
+	}
+	.facts dd a:hover {
+		text-decoration-color: currentColor;
 	}
 	.facts .small {
 		display: block;
 		font-weight: 400;
 		font-size: 0.8125rem;
+		letter-spacing: 0;
 	}
 	.more {
 		margin: 0.5rem 0 0;

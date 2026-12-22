@@ -289,7 +289,7 @@
 
 	{#if d && watch.data && safety}
 		<div class="row">
-		<Card id="what" title="What happened" testid="what-happened" strong={d.status === 'failed'}>
+		<Card id="what" title="What happened" testid="what-happened">
 			<dl class="kv">
 				<dt>Result</dt>
 				<dd data-testid="deploy-result"><Mark symbol={result?.symbol} icon={result?.icon} /> {result?.word}</dd>

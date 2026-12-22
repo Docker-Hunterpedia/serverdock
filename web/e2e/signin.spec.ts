@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, test } from './fixtures';
+import { expect, expectNoAxeViolations, test, target } from './fixtures';
 import { PASSWORD, type TestServer } from './server';
 
 // Plan 0025 batch B: the sign-in card, the password field, the passkey waiting state with Cancel, the signed-out card, the
@@ -65,7 +65,7 @@ test.describe('sign-in card', () => {
 		await help.getByText("Can't sign in?").click();
 		await expect(help.locator('code')).toHaveText('serverdock admin reset');
 		for (const c of [page.getByLabel('Username'), page.getByLabel('Password'), page.getByRole('button', { name: 'Sign in', exact: true })]) {
-			expect((await c.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+			expect((await c.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		}
 		await expectNoAxeViolations(page, 'sign-in card');
 	});
@@ -77,7 +77,7 @@ test.describe('sign-in card', () => {
 		await expect(pw).toHaveAttribute('type', 'password');
 		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 		await expect(toggle).toHaveAttribute('aria-controls', 'password');
-		expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		await pw.fill('not the password');
 		await toggle.click();
 		await expect(pw).toHaveAttribute('type', 'text');

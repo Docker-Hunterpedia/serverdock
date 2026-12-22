@@ -5,7 +5,7 @@
 	import { logout, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
-	import Icon from '../../lib/Icon.svelte';
+	import Icon, { type NavIcon } from '../../lib/Icon.svelte';
 	import { bar } from '../../lib/bar.svelte';
 	import Logo from '../../lib/Logo.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
@@ -71,13 +71,34 @@
 	}
 
 	const path = $derived(page.url.pathname);
-	const onOverview = $derived(path === '/');
-	const onServices = $derived(path.startsWith('/services') || path.startsWith('/compose'));
-	const onDatabases = $derived(path.startsWith('/databases'));
-	const onDocker = $derived(path.startsWith('/docker'));
-	const onServers = $derived(path.startsWith('/servers') || path.startsWith('/settings/servers'));
-	const onSettings = $derived(path.startsWith('/settings') && !onServers);
-	const onShield = $derived(path.startsWith('/shield'));
+	// The whole panel in one list, every settings page included, so nothing hides behind a second menu.
+	type Item = { href: string; label: string; icon: NavIcon; also?: string[] };
+	const NAV: { id: string; title: string; items: Item[] }[] = [
+		{ id: 'g-apps', title: 'Apps', items: [
+			{ href: '/services', label: 'Services', icon: 'services', also: ['/compose'] },
+			{ href: '/databases', label: 'Databases', icon: 'databases' }
+		] },
+		{ id: 'g-infra', title: 'Infrastructure', items: [
+			{ href: '/docker', label: 'Docker', icon: 'docker' },
+			{ href: '/shield', label: 'ShieldDock', icon: 'shield' },
+			{ href: '/servers', label: 'Servers', icon: 'servers', also: ['/settings/servers'] }
+		] },
+		{ id: 'g-settings', title: 'Settings', items: [
+			{ href: '/settings', label: 'All settings', icon: 'settings' },
+			{ href: '/settings/panel', label: 'Panel address', icon: 'globe' },
+			{ href: '/settings/security', label: 'Security', icon: 'lockshield' },
+			{ href: '/settings/https', label: 'HTTPS', icon: 'lock' },
+			{ href: '/settings/certificates', label: 'Certificates', icon: 'cert' },
+			{ href: '/settings/notifications', label: 'Notifications', icon: 'bell' },
+			{ href: '/settings/registries', label: 'Registries', icon: 'pkg' },
+			{ href: '/settings/builds', label: 'Builds', icon: 'wrench' },
+			{ href: '/settings/backups', label: 'Backups', icon: 'archive', also: ['/settings/maintenance'] },
+			{ href: '/settings/updates', label: 'Updates', icon: 'refresh' },
+			{ href: '/settings/housekeeping', label: 'Housekeeping', icon: 'disk' }
+		] }
+	];
+	const under = (base: string) => path === base || path.startsWith(`${base}/`);
+	const isCurrent = (it: Item) => (it.href === '/settings' ? path === '/settings' : [it.href, ...(it.also ?? [])].some(under));
 
 	// The phone menu is the sidebar itself (D23). A route change closes it (focus then goes to the new page's h1,
 	// as before); Escape closes it and returns focus to Menu; a click or tap outside the panel closes it and
@@ -177,6 +198,10 @@
 	const onSignedOut = (code: string) => void goto(`/signed-out?reason=${signedOutReason(code)}`);
 </script>
 
+{#snippet link(it: Item, current: boolean)}
+	<li><a href={it.href} aria-current={current ? 'page' : undefined} data-tip={compact ? it.label : undefined} onclick={() => closeMenu(false)}><Icon name={it.icon} /><span class="label">{it.label}</span></a></li>
+{/snippet}
+
 <svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
 
 <a class="skip" href="#main" onclick={skip}>Skip to main content</a>
@@ -212,25 +237,21 @@
 			</button>
 			<button type="button" class="drawer-close" onclick={() => closeMenu(true)}><Icon name="close" /> Close navigation</button>
 		</div>
-		<ul class="top-item">
-			<li><a href="/" aria-current={onOverview ? 'page' : undefined} data-tip={compact ? 'Overview' : undefined} onclick={() => closeMenu(false)}><Icon name="overview" /><span class="label">Overview</span></a></li>
-		</ul>
-		<p class="group" id="g-apps"><span class="label">Apps</span></p>
-		<ul aria-labelledby="g-apps">
-			<li><a href="/services" aria-current={onServices ? 'page' : undefined} data-tip={compact ? 'Services' : undefined} onclick={() => closeMenu(false)}><Icon name="services" /><span class="label">Services</span></a></li>
-			<li><a href="/databases" aria-current={onDatabases ? 'page' : undefined} data-tip={compact ? 'Databases' : undefined} onclick={() => closeMenu(false)}><Icon name="databases" /><span class="label">Databases</span></a></li>
-		</ul>
-		<p class="group" id="g-infra"><span class="label">Infrastructure</span></p>
-		<ul aria-labelledby="g-infra">
-			<li><a href="/docker" aria-current={onDocker ? 'page' : undefined} data-tip={compact ? 'Docker' : undefined} onclick={() => closeMenu(false)}><Icon name="docker" /><span class="label">Docker</span></a></li>
-			<li><a href="/shield" aria-current={onShield ? 'page' : undefined} data-tip={compact ? 'ShieldDock' : undefined} onclick={() => closeMenu(false)}><Icon name="shield" /><span class="label">ShieldDock</span></a></li>
-			<li><a href="/servers" aria-current={onServers ? 'page' : undefined} data-tip={compact ? 'Servers' : undefined} onclick={() => closeMenu(false)}><Icon name="servers" /><span class="label">Servers</span></a></li>
-		</ul>
-		<ul class="bottom" aria-label="Account and settings">
-			<li><a href="/settings" aria-current={onSettings ? 'page' : undefined} data-tip={compact ? 'Settings' : undefined} onclick={() => closeMenu(false)}><Icon name="settings" /><span class="label">Settings</span></a></li>
-			<li><button type="button" class="signout" data-tip={compact ? 'Sign out' : undefined} onclick={signOut}><Icon name="signout" /><span class="label">Sign out</span></button></li>
-		</ul>
-		<div class="foot"><ThemeSwitch compact={compact} /></div>
+		<div class="links">
+			<ul>
+				{@render link({ href: '/', label: 'Overview', icon: 'overview' }, path === '/')}
+			</ul>
+			{#each NAV as g (g.id)}
+				<p class="group" id={g.id}><span class="label">{g.title}</span></p>
+				<ul aria-labelledby={g.id}>
+					{#each g.items as it (it.href)}{@render link(it, isCurrent(it))}{/each}
+				</ul>
+			{/each}
+		</div>
+		<div class="foot">
+			<button type="button" class="signout" data-tip={compact ? 'Sign out' : undefined} onclick={signOut}><Icon name="signout" /><span class="label">Sign out</span></button>
+			<ThemeSwitch compact={compact} />
+		</div>
 	</nav>
 		<aside class="status" aria-label="ServerDock status"><SelfStatus {onSignedOut} /></aside>
 	</div>
@@ -247,50 +268,62 @@
 <style>
 	.shell {
 		display: grid;
-		--side-w: 14.5rem;
+		--side-w: 16rem;
 		grid-template-columns: var(--side-w) minmax(0, 1fr);
 		grid-template-areas: 'nav main';
-		/* The sidebar column reads full height on a tall page: its background and right border sit on the grid track,
-		   and the sticky sidebar paints over them. Phones have no column (below). */
-		background: linear-gradient(to right, var(--surface-soft) calc(var(--side-w) - 1px), var(--line) calc(var(--side-w) - 1px), var(--line) var(--side-w), transparent var(--side-w));
 		min-height: 100vh;
 		min-height: 100dvh;
 	}
 	.bar {
 		display: none;
 	}
-	/* The sidebar keeps ServerDock's own figures on screen on every page: sticky, its own scroll (D7). */
+	/* The sidebar is its own rounded panel: the name on top, the links scroll, and Sign out, the theme and ServerDock's own
+	   figures stay in view at the bottom (D7). */
 	.side {
 		grid-area: nav;
 		position: sticky;
-		top: 0;
-		height: 100vh;
-		height: 100dvh;
-		overflow-y: auto;
+		top: 0.5rem;
+		margin: 0.5rem 0 0.5rem 0.5rem;
+		height: calc(100vh - 1rem);
+		height: calc(100dvh - 1rem);
 		display: flex;
 		flex-direction: column;
 		background: var(--surface-soft);
-		border-right: 1px solid var(--line);
-		padding: 1.25rem 0.875rem;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		padding: 0.5rem;
 	}
-	/* The Main navigation grows to the bottom of the sidebar so the theme switch sits above ServerDock's figures. */
 	nav[aria-label='Main'] {
 		flex: 1;
+		min-height: 0;
 		display: flex;
 		flex-direction: column;
 	}
-	.foot {
-		padding: 0.75rem 0 0;
+	.links {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		padding: 4px; /* room for the focus ring inside the scroller */
 	}
-	.status {
-		margin-top: 0;
+	.foot {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.25rem;
+		padding: 0.5rem 0;
+		border-top: 1px solid var(--line);
+	}
+	.foot .signout {
+		width: auto;
 	}
 	.brand {
 		display: flex;
 		align-items: center;
 		gap: 0.625rem;
-		font-weight: 700;
-		font-size: 1.0625rem;
+		font-weight: 650;
+		font-size: 1rem;
 	}
 	.side-brand {
 		padding: 0 0.5rem;
@@ -302,7 +335,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.25rem;
-		padding-bottom: 0.75rem;
+		padding-bottom: 0.25rem;
 	}
 	.rail-toggle,
 	.drawer-close {
@@ -332,25 +365,18 @@
 		color: var(--text);
 	}
 	.group {
-		margin: 1rem 0 0.25rem;
+		margin: 0.875rem 0 0.25rem;
 		padding: 0 0.625rem;
 		font-size: 0.75rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--muted);
-	}
-	.bottom {
-		margin-top: auto;
-		padding-top: 0.5rem;
-		border-top: 1px solid var(--line);
+		font-weight: 550;
+		color: var(--faint);
 	}
 	ul {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
-		gap: 0.125rem;
+		gap: 1px;
 	}
 	nav a,
 	.signout {
@@ -361,7 +387,7 @@
 		min-height: var(--target);
 		padding: 0 0.625rem;
 		border: 0;
-		border-radius: 0.5625rem;
+		border-radius: 0.5rem;
 		background: none;
 		color: var(--muted);
 		font: inherit;
@@ -378,17 +404,26 @@
 	nav a[aria-current='page'] {
 		background: var(--surface-2);
 		color: var(--text);
-		font-weight: 700;
-		/* The background alone is faint (about 1.15:1); an inset 3 px bar in the accent marks the current item. */
-		box-shadow: inset 3px 0 0 var(--accent-mark);
+		font-weight: 600;
 	}
 	main {
 		grid-area: main;
-		padding: 1.75rem 2rem 3rem;
+		padding: 1.5rem 2rem 3rem;
 		min-width: 0;
+		width: 100%;
+		max-width: 92rem;
 	}
 	main:focus {
 		outline: none;
+	}
+	/* With a mouse the rows are 32 px, so the whole list fits a laptop screen. */
+	@media (min-width: 56.25rem) and (pointer: fine) {
+		.links a {
+			min-height: 2rem;
+		}
+		.group {
+			margin-top: 0.625rem;
+		}
 	}
 	.skip {
 		position: absolute;
@@ -409,10 +444,10 @@
 	/* The icon rail (desktop only): labels stay in the page for screen readers, drawn off screen; the status panel folds away. */
 	@media (min-width: 56.25rem) {
 		.shell.rail {
-			--side-w: 4.75rem;
+			--side-w: 4.25rem;
 		}
 		.rail .side {
-			padding: 1.25rem 0.5rem;
+			padding: 0.5rem 0.375rem;
 			overflow-x: hidden;
 		}
 		.rail .label {
@@ -423,9 +458,18 @@
 			clip-path: inset(50%);
 			white-space: nowrap;
 		}
-		.rail .side-top {
+		.rail .side-top,
+		.rail .foot {
 			flex-direction: column;
-			gap: 0.5rem;
+			flex-wrap: nowrap;
+			align-items: stretch;
+			gap: 0.25rem;
+		}
+		.rail .side-top {
+			align-items: center;
+		}
+		.rail .links {
+			scrollbar-width: none;
 		}
 		.rail nav a,
 		.rail .signout {
@@ -541,12 +585,17 @@
 			display: none;
 			position: static;
 			height: auto;
+			margin: 0;
 			overflow: visible;
-			border-right: 0;
+			border: 0;
 			border-bottom: 1px solid var(--field);
+			border-radius: 0;
 		}
 		.side.open {
 			display: flex;
+		}
+		.links {
+			overflow: visible;
 		}
 		.side-brand,
 		.rail-toggle {

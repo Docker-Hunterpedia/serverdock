@@ -20,7 +20,7 @@
 	let choice: Choice = $state(current());
 
 	// The browser bar colour follows the choice: both theme-color metas get the forced colour, System restores its own.
-	const BAR = { light: '#f5f7fa', dark: '#090d12' };
+	const BAR = { light: '#fafafa', dark: '#0a0a0b' };
 	function paintBar(c: Choice) {
 		for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
 			const own = m.getAttribute('media')?.includes('dark') ? BAR.dark : BAR.light;
@@ -47,7 +47,6 @@
 
 <fieldset class="theme" class:compact>
 	<legend class="sr">Theme</legend>
-	{#if !compact}<span class="word" aria-hidden="true">Theme</span>{/if}
 	<div class="seg">
 		{#each choices as c (c.value)}
 			<label class:on={choice === c.value} title={compact ? undefined : c.label} data-tip={compact ? c.label : undefined}
@@ -58,36 +57,25 @@
 </fieldset>
 
 <style>
-	/* "Theme" on the left, a small icon pill on the right; the words stay for screen readers and in the hover title. */
+	/* A small icon pill; the words stay for screen readers and in the hover title. */
 	.theme {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap; /* with larger text or spacing the pill moves under the word instead of overflowing */
-		justify-content: space-between;
-		gap: 0.5rem;
 		border: 0;
-		border-top: 1px solid var(--line);
 		border-radius: 0;
 		background: none;
-		margin: 0 0 0.75rem;
-		padding: 0.75rem 0 0;
+		margin: 0;
+		padding: 0;
 		min-width: 0;
-	}
-	/* The legend names the group for screen readers; the visible word beside the pill is its twin. */
-	.word {
-		font-size: 0.8125rem;
-		color: var(--muted);
-		padding: 0 0.25rem;
 	}
 	.seg {
 		display: inline-flex;
 		gap: 0.125rem;
-		padding: 0.1875rem;
+		padding: 0.125rem;
 		border: 1px solid var(--line);
-		border-radius: 0.75rem;
+		border-radius: 0.5625rem;
 		background: var(--surface);
 	}
 	.compact {
+		display: grid;
 		justify-content: center;
 	}
 	.compact .seg {
@@ -100,7 +88,7 @@
 		width: var(--target);
 		height: var(--target);
 		border: 1px solid transparent;
-		border-radius: 0.5625rem;
+		border-radius: 0.4375rem;
 		color: var(--muted);
 		position: relative;
 		cursor: pointer;

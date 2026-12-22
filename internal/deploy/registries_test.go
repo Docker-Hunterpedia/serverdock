@@ -314,12 +314,12 @@ func TestPrivateAddressNeedsAllowPrivate(t *testing.T) {
 	}
 	// Pull: the same rule, from the stored setting.
 	for _, ref := range []string{"reg.lan/a/b:1", "reg.mine/a/b:1", "reg.mixed.io/a/b:1"} {
-		if _, err := r.res.ForPull(context.Background(), ref); err != nil {
-			t.Errorf("%s with allow_private stored: %v", ref, err)
+		if _, allow, err := r.res.ForPull(context.Background(), ref); err != nil || !allow {
+			t.Errorf("%s with allow_private stored: allow_private %v, %v", ref, allow, err)
 		}
 	}
 	r.dns.set("reg.other.io", "10.1.2.3")
-	_, err := r.res.ForPull(context.Background(), "reg.other.io/a/b:1")
+	_, _, err := r.res.ForPull(context.Background(), "reg.other.io/a/b:1")
 	var re *RegistryError
 	if !errors.As(err, &re) || re.Transient || !strings.Contains(re.Msg, "allow_private") {
 		t.Errorf("an unknown registry on a private address: %v", err)
@@ -336,23 +336,23 @@ func TestPrivateAddressNeedsAllowPrivate(t *testing.T) {
 	if _, err := r.set(m{"host": "reg.local"}); err != nil {
 		t.Errorf("loopback with the flag: %v", err)
 	}
-	if _, err := r.res.ForPull(context.Background(), "localhost:5000/a/b:1"); err != nil {
+	if _, _, err := r.res.ForPull(context.Background(), "localhost:5000/a/b:1"); err != nil {
 		t.Errorf("localhost with the flag: %v", err)
 	}
 	// An IP literal needs no lookup and is judged the same way.
 	for ref, ok := range map[string]bool{"93.184.216.34:5000/a:1": true, "10.0.0.9:5000/a:1": false, "[fd00::1]:5000/a:1": false, "169.254.169.254/a:1": false} {
-		_, err := r.res.ForPull(context.Background(), ref)
+		_, _, err := r.res.ForPull(context.Background(), ref)
 		if (err == nil) != ok {
 			t.Errorf("%s: %v", ref, err)
 		}
 	}
 	// A lookup that fails is transient, never a refusal; Docker Hub is not looked up.
 	r.dns.fail = true
-	if _, err := r.res.ForPull(context.Background(), "reg.example/a:1"); !errors.As(err, &re) || !re.Transient {
+	if _, _, err := r.res.ForPull(context.Background(), "reg.example/a:1"); !errors.As(err, &re) || !re.Transient {
 		t.Errorf("a failed lookup: %v", err)
 	}
 	r.dns.calls = 0
-	if _, err := r.res.ForPull(context.Background(), "nginx:1"); err != nil || r.dns.calls != 0 {
+	if _, _, err := r.res.ForPull(context.Background(), "nginx:1"); err != nil || r.dns.calls != 0 {
 		t.Errorf("Docker Hub: %v, %d lookups", err, r.dns.calls)
 	}
 }
@@ -380,7 +380,7 @@ func TestPullSendsCredentialsOnlyForTheMatchingHost(t *testing.T) {
 	r.dns.set("ghcr.io.evil.example", "93.184.216.40")
 	r.dns.set("evil.example", "93.184.216.41")
 	for _, c := range cases {
-		auth, err := r.res.ForPull(context.Background(), c.ref)
+		auth, _, err := r.res.ForPull(context.Background(), c.ref)
 		if err != nil {
 			t.Errorf("%s: %v", c.ref, err)
 			continue
@@ -401,17 +401,17 @@ func TestPullSendsCredentialsOnlyForTheMatchingHost(t *testing.T) {
 	}
 	// An anonymous entry (allow_private only) builds no credential.
 	r.mustSet(m{"host": "reg.lan", "allow_private": true})
-	if auth, err := r.res.ForPull(context.Background(), "reg.lan/a:1"); err != nil || auth != "" {
+	if auth, _, err := r.res.ForPull(context.Background(), "reg.lan/a:1"); err != nil || auth != "" {
 		t.Errorf("anonymous entry: %q %v", auth, err)
 	}
 	// A key that cannot open the secret fails with a generic text.
 	bad := &RegistryResolver{DB: r.st, Box: testBox(t, 9), Lookup: r.dns.lookup, HostAddrs: r.res.HostAddrs}
-	_, err := bad.ForPull(context.Background(), "ghcr.io/acme/web:1")
+	_, _, err := bad.ForPull(context.Background(), "ghcr.io/acme/web:1")
 	var re *RegistryError
 	if !errors.As(err, &re) || re.Transient || strings.Contains(err.Error(), "GHCR-PASSWORD-1") {
 		t.Errorf("a wrong key: %v", err)
 	}
-	if _, err := (&RegistryResolver{DB: r.st, Lookup: r.dns.lookup, HostAddrs: r.res.HostAddrs}).ForPull(context.Background(), "ghcr.io/acme/web:1"); err == nil {
+	if _, _, err := (&RegistryResolver{DB: r.st, Lookup: r.dns.lookup, HostAddrs: r.res.HostAddrs}).ForPull(context.Background(), "ghcr.io/acme/web:1"); err == nil {
 		t.Error("no key, and a credential was built")
 	}
 }

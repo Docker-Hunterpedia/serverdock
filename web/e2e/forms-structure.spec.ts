@@ -17,19 +17,29 @@ function expectNoSkips(levels: number[]) {
 	for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1], `level step at ${i}: ${levels.join(',')}`).toBeLessThanOrEqual(1);
 }
 
-test('New service: the kind is a radio group, Docker image is checked, later kinds are disabled and say their phase', async ({ page, server, admin }) => {
+test('New service: four kinds as links with the current one marked; Git shows its own fields and keeps what was typed', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/new`);
-	const group = page.getByRole('group', { name: 'What are you deploying?' });
-	await expect(group.getByRole('radio')).toHaveCount(4);
-	await expect(group.getByRole('radio', { name: /^Docker image/ })).toBeChecked();
-	await expect(group.getByRole('radio', { name: /^Docker image/ })).toBeEnabled();
-	for (const n of ['Git repository', 'Docker Compose', 'Database']) {
-		const r = group.getByRole('radio', { name: new RegExp(`^${n}`) });
-		await expect(r).toBeDisabled();
-		await expect(r).not.toBeChecked();
-		await expect(r).toHaveAccessibleDescription(/Later version/);
-	}
+	const kinds = page.getByRole('navigation', { name: 'What to add' });
+	await expect(kinds.getByRole('link')).toHaveCount(4);
+	await expect(kinds.getByRole('link', { name: /^Docker image/ })).toHaveAttribute('aria-current', 'page');
+	await page.getByLabel('Name', { exact: true }).fill('site');
+	await kinds.getByRole('link', { name: /^Git repository/ }).click();
+	await expect(page.getByRole('heading', { name: 'Deploy from a git repository', level: 1 })).toBeVisible();
+	await expect(kinds.getByRole('link', { name: /^Git repository/ })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('site');
+	await expect(page.getByLabel('Image', { exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Create and deploy' }).click();
+	await expect(page.locator('#f-repo-error')).toBeVisible(); // an empty address is refused before anything is sent
+	const sent = page.waitForRequest('**/api/v1/actions/services.create');
+	await page.route('**/api/v1/actions/services.create', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: 'invalid_input', message: 'git: the repository could not be read' } }) }));
+	await page.getByLabel('Repository address').fill('https://github.com/example/site');
+	await page.getByRole('button', { name: 'Create and deploy' }).click();
+	expect((await sent).postDataJSON()).toMatchObject({ project: 'default', name: 'site', image_ref: '', deploy: true, git: { repo_url: 'https://github.com/example/site', branch: 'main' } });
+	await expect(page.locator('#f-repo-error')).toContainText('could not be read');
+	await expectNoAxeViolations(page, 'New service, git');
+	await kinds.getByRole('link', { name: /^Docker image/ }).click();
+	await expect(page.getByLabel('Image', { exact: true })).toBeVisible();
 	expectNoSkips(await outline(page));
 	await expect(page.getByRole('tab')).toHaveCount(0);
 	await expect(page.locator('main').getByRole('region')).toHaveCount(0); // the shell's Appearance section is outside main
@@ -79,6 +89,7 @@ test('field errors: no icon, red text and border, described; the summary has the
 	await page.goto(`${server.baseURL}/services/new`);
 	await page.getByLabel('Project').fill('Bad Project');
 	await page.getByLabel('Name', { exact: true }).fill('Bad Name');
+	await page.getByText('Advanced', { exact: true }).click();
 	await page.getByLabel('Public port (optional)').fill('80');
 	await page.getByRole('button', { name: 'Create and deploy' }).click();
 	const alert = page.getByRole('alert').filter({ hasText: 'need fixing' });

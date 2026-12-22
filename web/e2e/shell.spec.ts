@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, tab, test } from './fixtures';
+import { expect, expectNoAxeViolations, isPhone, OWN_FIGURES, OWN_FIGURES_UNKNOWN, tab, test, target } from './fixtures';
 import { signInWithRecoveryCode, type TestServer } from './server';
 
 const INFO = '**/api/v1/actions/system.info';
@@ -42,14 +42,14 @@ test.describe('shell states', () => {
 		await openOverview(page);
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
 		const nav = page.getByRole('navigation', { name: 'Main' });
-		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'Settings']);
+		await expect(nav.getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'Panel address', 'Security', 'HTTPS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']);
 		await expect(nav.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
-		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', /.+/);
-		await nav.getByRole('link', { name: 'Settings' }).click();
+		await expect(nav.getByRole('link', { name: 'All settings' })).not.toHaveAttribute('aria-current', /.+/);
+		await nav.getByRole('link', { name: 'All settings' }).click();
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page).toHaveTitle('Settings · ServerDock');
 		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
-		await expect(nav.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+		await expect(nav.getByRole('link', { name: 'All settings' })).toHaveAttribute('aria-current', 'page');
 		await expectNoAxeViolations(page, 'Settings placeholder');
 	});
 
@@ -80,7 +80,7 @@ test.describe('shell states', () => {
 		const nav = page.getByRole('navigation', { name: 'Main' });
 		await expect(nav.getByRole('list', { name: 'Apps' }).getByRole('link')).toHaveText(['Services', 'Databases']);
 		await expect(nav.getByRole('list', { name: 'Infrastructure' }).getByRole('link')).toHaveText(['Docker', 'ShieldDock', 'Servers']);
-		await expect(nav.getByRole('list', { name: 'Account and settings' }).getByRole('link')).toHaveText(['Settings']);
+		await expect(nav.getByRole('list', { name: 'Settings' }).getByRole('link').first()).toHaveText('All settings');
 	});
 
 	test('desktop: the sidebar folds to an icon rail, the choice is remembered, links keep their names', async ({ page }) => {
@@ -97,7 +97,7 @@ test.describe('shell states', () => {
 		expect((await page.locator('#main-nav').boundingBox())!.width).toBeLessThan(wide / 2);
 		expect(await page.evaluate(() => localStorage.getItem('sd-sidebar'))).toBe('collapsed');
 		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' })).toBeVisible();
-		expect((await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' }).boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+		expect((await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' }).boundingBox())!.height).toBeGreaterThanOrEqual(32);
 		await expect(footer(page)).toContainText('MB RAM'); // ServerDock's figures stay, compact
 		const services = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' });
 		await services.focus();
@@ -327,18 +327,19 @@ test.describe('keyboard, focus and targets', () => {
 		await openOverview(page);
 		if (isPhone(page)) {
 			const b = (await page.getByRole('button', { name: 'Menu' }).boundingBox())!;
-			expect(b.width).toBeGreaterThanOrEqual(44);
-			expect(b.height).toBeGreaterThanOrEqual(44);
+			expect(b.width).toBeGreaterThanOrEqual(target(page));
+			expect(b.height).toBeGreaterThanOrEqual(target(page));
 			await page.getByRole('button', { name: 'Menu' }).click();
 		}
-		for (const name of ['Overview', 'ShieldDock', 'Settings']) {
+		const row = isPhone(page) ? 44 : 32; // the sidebar's rows are 32 px with a mouse
+		for (const name of ['Overview', 'ShieldDock', 'All settings']) {
 			const box = (await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).boundingBox())!;
-			expect(box.height, `${name} height`).toBeGreaterThanOrEqual(44);
-			expect(box.width, `${name} width`).toBeGreaterThanOrEqual(44);
+			expect(box.height, `${name} height`).toBeGreaterThanOrEqual(row);
+			expect(box.width, `${name} width`).toBeGreaterThanOrEqual(target(page));
 		}
 		await tab(page);
 		const skip = (await page.getByRole('link', { name: 'Skip to main content' }).boundingBox())!;
-		expect(skip.height).toBeGreaterThanOrEqual(44);
+		expect(skip.height).toBeGreaterThanOrEqual(target(page));
 	});
 });
 
@@ -383,7 +384,7 @@ test.describe('presentation preferences', () => {
 		expect(prefs.scheme).toContain('dark');
 		if (info.project.name === 'dark') {
 			expect(prefs.dark).toBe(true);
-			expect(prefs.bg).toBe('rgb(9, 13, 18)'); // --bg of the dark variant, #090D12 (rebrand 2026-12-12)
+			expect(prefs.bg).toBe('rgb(10, 10, 11)'); // --bg of the dark variant, #0A0A0B
 		}
 		if (prefs.reduce) expect(prefs.scroll).toBe('auto');
 		if (info.project.name === 'forced-colors') expect(prefs.forced).toBe(true);
@@ -475,9 +476,9 @@ test.describe('error page', () => {
 		await expectNoAxeViolations(page, 'error page (500)');
 		const retry = page.getByRole('button', { name: 'Try again' });
 		const box = (await retry.boundingBox())!;
-		expect(box.height).toBeGreaterThanOrEqual(44);
+		expect(box.height).toBeGreaterThanOrEqual(target(page));
 		const link = (await page.getByRole('link', { name: 'Go to the Overview' }).boundingBox())!;
-		expect(link.height).toBeGreaterThanOrEqual(44);
+		expect(link.height).toBeGreaterThanOrEqual(target(page));
 		await page.unroute('**/api/v1/auth/session');
 		await retry.click();
 		await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
@@ -522,8 +523,8 @@ test.describe('targets, zoom and reflow', () => {
 	test('the Signed-out button is at least 44 px', async ({ page }) => {
 		await page.goto('/signed-out');
 		const box = (await page.getByRole('link', { name: 'Sign in again' }).boundingBox())!;
-		expect(box.height).toBeGreaterThanOrEqual(44);
-		expect(box.width).toBeGreaterThanOrEqual(44);
+		expect(box.height).toBeGreaterThanOrEqual(target(page));
+		expect(box.width).toBeGreaterThanOrEqual(target(page));
 	});
 
 	test('the sticky bar never covers a focused element after a real scroll', async ({ page }) => {
@@ -581,7 +582,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		const svgs = page.locator('nav svg, header svg');
 		expect(await svgs.count()).toBeGreaterThan(4);
 		expect(await svgs.evaluateAll((els) => els.every((e) => e.getAttribute('aria-hidden') === 'true' && e.getAttribute('focusable') === 'false'))).toBe(true);
-		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'Settings']);
+		await expect(mainNav(page).getByRole('link')).toHaveText(['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'Panel address', 'Security', 'HTTPS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']);
 		await expect(mainNav(page).getByRole('button', { name: 'Sign out' })).toBeVisible();
 	});
 
@@ -639,7 +640,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		test.skip(isPhone(page), 'the sidebar layout');
 		await page.setViewportSize({ width: 1000, height: 400 });
 		await openOverview(page);
-		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'Panel address', 'Security', 'HTTPS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
 			await mainNav(page).getByRole('link', { name, exact: true }).focus();
 			await expect(mainNav(page).getByRole('link', { name, exact: true })).toBeInViewport();
 		}
@@ -655,7 +656,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
 		await tab(page);
 		await expect(page.getByRole('button', { name: 'Sidebar', exact: true })).toBeFocused();
-		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'Panel address', 'Security', 'HTTPS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}
@@ -681,7 +682,7 @@ test.describe('sidebar, top bar and self figures (plan 0016 D3, D6, D7, D23)', (
 		await expect(button).toBeFocused(); // opening keeps focus on Menu
 		await tab(page);
 		await expect(page.getByRole('button', { name: 'Close navigation' })).toBeFocused();
-		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'Settings']) {
+		for (const name of ['Overview', 'Services', 'Databases', 'Docker', 'ShieldDock', 'Servers', 'All settings', 'Panel address', 'Security', 'HTTPS', 'Certificates', 'Notifications', 'Registries', 'Builds', 'Backups', 'Updates', 'Housekeeping']) {
 			await tab(page);
 			await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
 		}
@@ -809,9 +810,9 @@ test.describe('colour preferences of the shell (plan 0016 D1)', () => {
 			const bg = (e: Element) => getComputedStyle(e).backgroundColor;
 			return { body: bg(document.body), nav: bg(document.querySelector('#main-nav')!), primary: bg(document.querySelector('a.primary')!), primaryText: getComputedStyle(document.querySelector('a.primary')!).color };
 		});
-		expect(c.body).toBe('rgb(9, 13, 18)'); // #090D12
-		expect(c.nav).toBe('rgb(12, 18, 25)'); // --surface-soft #0C1219
-		expect(c.primary).toBe('rgb(200, 243, 106)'); // the lime primary button, #C8F36A
-		expect(c.primaryText).toBe('rgb(17, 23, 11)'); // --on-accent #11170B
+		expect(c.body).toBe('rgb(10, 10, 11)'); // #0A0A0B
+		expect(c.nav).toBe('rgb(22, 22, 24)'); // --surface-soft #161618
+		expect(c.primary).toBe('rgb(232, 232, 234)'); // the near-white primary button, #E8E8EA
+		expect(c.primaryText).toBe('rgb(24, 24, 27)'); // --on-accent #18181B
 	});
 });

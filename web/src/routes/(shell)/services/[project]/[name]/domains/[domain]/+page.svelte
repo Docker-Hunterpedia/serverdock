@@ -376,7 +376,7 @@
 		</div>
 
 		<div class="stack">
-			<Card id="remove" title="Remove domain" landmark={false} strong>
+			<Card id="remove" title="Remove domain" landmark={false}>
 				<div class="cardtext">
 					<p>Visitors can no longer reach <strong>{svcName}</strong> at {d.name}. {upload ? (d.certificate_name ? `The stored certificate ${d.certificate_name} is kept.` : '') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'}</p>
 				</div>

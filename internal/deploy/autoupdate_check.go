@@ -109,7 +109,7 @@ func (h *Housekeeping) findCandidate(ctx context.Context, t updTarget, p *autoup
 			if ok {
 				auth := ""
 				if h.Registries != nil {
-					if a, err := h.Registries.ForPull(ctx, ref); err == nil {
+					if a, _, err := h.Registries.ForPull(ctx, ref); err == nil {
 						auth = a
 					}
 				}

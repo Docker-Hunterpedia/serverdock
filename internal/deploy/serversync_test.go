@@ -501,7 +501,13 @@ func TestInstanceChangedSkipsRouteApplyAndAlerts(t *testing.T) {
 	g.box.mu.Lock()
 	g.box.log = nil
 	g.box.mu.Unlock()
-	if _, err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
+	// Synced closes a moment before the first sync lets go of the session: Check now answers "already running" until then.
+	_, err := g.ss.CheckNow(context.Background(), "web1")
+	for end := time.Now().Add(10 * time.Second); errors.Is(err, ErrSyncRunning) && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+		_, err = g.ss.CheckNow(context.Background(), "web1")
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"proxy_apply", "network_ensure", "stop:", "remove:", "start:"} {

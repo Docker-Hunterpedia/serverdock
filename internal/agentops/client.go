@@ -101,14 +101,16 @@ func okAddr(s string) bool {
 // after the pull). stall 0 means the agent's default. onProgress (may be nil) is
 // called for each forwarded progress line, at most two a second.
 func (c *Client) ImagePull(ctx context.Context, ref string, stall time.Duration, onProgress func(PullProgress)) (PullResult, error) {
-	return c.ImagePullAuth(ctx, ref, "", stall, onProgress)
+	return c.ImagePullAuth(ctx, ref, "", false, stall, onProgress)
 }
 
 // ImagePullAuth is ImagePull with an X-Registry-Auth value ("" sends none): the
 // base64url credential JSON, at most dockerapi.MaxRegistryAuth bytes. The agent
 // sends it on this one pull and never returns it; a failed pull's text is cleaned
-// by value before it reaches the caller. The caller must not log auth.
-func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, stall time.Duration, onProgress func(PullProgress)) (PullResult, error) {
+// by value before it reaches the caller. The caller must not log auth. allowPrivate is
+// the registry's own allow_private on the hub: a remote agent refuses a registry on a
+// private address without it (the local agent leaves that check to the hub).
+func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, allowPrivate bool, stall time.Duration, onProgress func(PullProgress)) (PullResult, error) {
 	if auth != "" && !dockerapi.ValidRegistryAuth(auth) {
 		return PullResult{}, errors.New("agentops: invalid registry auth value")
 	}
@@ -116,7 +118,7 @@ func (c *Client) ImagePullAuth(ctx context.Context, ref, auth string, stall time
 	if stall > 0 {
 		stallS = int((stall + time.Second - 1) / time.Second) // round up: never 0 for a short stall
 	}
-	args := PullArgs{Ref: ref, StallS: stallS, Auth: auth}
+	args := PullArgs{Ref: ref, StallS: stallS, Auth: auth, AllowPrivate: allowPrivate}
 	var r PullResult
 	err := c.call(ctx, agent.OpImagePull, args, &r, func(l agent.Line) {
 		if l.T != agent.LineProgress || onProgress == nil {

@@ -64,8 +64,8 @@
 
 <Alerts error={data.loadError} status={data.status} bind:this={alerts} />
 
-<nav aria-label="Docker resources">
-	<ul class="tabs" role="list">
+<nav aria-label="Docker resources" class="tabstrip">
+	<ul role="list">
 		{#each tabs as [key, label, info] (key)}
 			<li><a href="/docker/{key}" aria-current={current === key ? 'page' : undefined}>{label}{count(info)}</a></li>
 		{/each}
@@ -82,35 +82,6 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
-	.tabs {
-		display: flex;
-		gap: 2px;
-		list-style: none;
-		margin: 0.25rem 0 1rem;
-		padding: 0;
-		border-bottom: 1px solid var(--line-2);
-		overflow-x: auto;
-	}
-	.tabs a {
-		display: flex;
-		align-items: center;
-		min-height: var(--target);
-		padding: 0.5rem 0.875rem;
-		color: var(--muted);
-		font-weight: 500;
-		text-decoration: none;
-		white-space: nowrap;
-		border-bottom: 2px solid transparent;
-		margin-bottom: -1px;
-	}
-	.tabs a:hover {
-		color: var(--text);
-	}
-	.tabs a[aria-current='page'] {
-		color: var(--text);
-		font-weight: 600;
-		border-bottom-color: var(--text);
-	}
 	:global(.dk-fld) {
 		display: grid;
 		/* a flex item never narrower than its content by default: the 20 rem filter box pushed a 320 px phone sideways */

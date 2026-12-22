@@ -243,7 +243,7 @@
 		<p class="note">Loading the server…</p>
 	{:else}
 		{#if reasons.length > 0}
-			<Card id="attention" title="Needs attention" strong testid="server-attention" landmark={false}>
+			<Card id="attention" title="Needs attention" testid="server-attention" landmark={false}>
 				<ul class="rows" role="list">
 					{#each reasons as r (r)}<li><StatusIcon name={s.status === 'instance_changed' ? 'error' : 'warn'} /> {r}</li>{/each}
 				</ul>

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
@@ -21,7 +21,7 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link')).toHaveText(['Deploys', 'Logs', 'Environment', 'Domains', 'Builds', 'Settings']);
+		await expect(nav.getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Builds', 'Settings']);
 		const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
 		await expect(crumbs.getByRole('listitem')).toHaveText(['Services', 'shop', 'api']);
 		await expect(crumbs.locator('[aria-current="page"]')).toHaveText('api');
@@ -29,15 +29,15 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Runtime', 'Deploys', 'Kept versions', 'Usage', 'Image updates']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Runtime', 'Usage', 'Image updates']);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		for (const name of ['Deploys', 'Logs', 'Environment', 'Domains', 'Builds', 'Settings']) {
+		for (const name of ['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Builds', 'Settings']) {
 			const link = nav.getByRole('link', { name, exact: true });
 			// Focusing a tab brings it fully into the strip (WebKit on macOS does not tab to links, so focus() is used).
 			await link.focus();
@@ -52,14 +52,14 @@ test.describe('Service detail: seeded history', () => {
 				});
 			await expect.poll(async () => Math.min(...Object.values(await measure()).slice(0, 4)), { message: `${name}: the outline lies inside the tab strip` }).toBeGreaterThanOrEqual(0);
 			const r = await measure();
-			expect(r.height, `${name}: 44 px target`).toBeGreaterThanOrEqual(44);
+			expect(r.height, `${name}: 44 px target`).toBeGreaterThanOrEqual(target(page));
 		}
 		const cur = nav.getByRole('link', { name: 'Deploys', exact: true });
 		const line = await cur.evaluate((a) => {
 			const cs = getComputedStyle(a);
 			return { width: parseFloat(cs.borderBottomWidth), color: cs.borderBottomColor, bg: getComputedStyle(document.body).backgroundColor, forced: matchMedia('(forced-colors: active)').matches };
 		});
-		expect(line.width).toBeGreaterThanOrEqual(2);
+		expect(line.width).toBeGreaterThanOrEqual(1);
 		expect(line.color).not.toBe('rgba(0, 0, 0, 0)');
 		if (line.forced) expect(line.color, 'the underline is not the canvas colour').not.toBe(line.bg);
 	});
@@ -77,8 +77,9 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByTestId('card-traffic')).toContainText('same address as the panel');
 		await expect(page.getByTestId('card-strategy')).toContainText('Blue-green');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link', { name: 'Deploys' })).toHaveAttribute('aria-current', 'page');
+		await expect(nav.getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
 		await expect(nav.getByRole('link', { name: 'Settings' })).not.toHaveAttribute('aria-current', 'page');
+		await nav.getByRole('link', { name: 'Deploys' }).click();
 		const row = (n: number) => page.locator(`[data-row="${n}"]:visible`);
 		await expect(row(1)).toContainText('○ Replaced');
 		await expect(row(2)).toContainText('Failed · app safe');
@@ -106,7 +107,7 @@ test.describe('Service detail: seeded history', () => {
 	test('loads on navigation only, asks again on Refresh, and sends nothing while idle', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
 		const reqs = countApiRequests(page);
 		await page.waitForTimeout(3000);
@@ -120,18 +121,18 @@ test.describe('Service detail: seeded history', () => {
 	test('the page reflows: no horizontal scrolling on Deploys or Settings, and the 44 px targets hold', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		for (const sub of ['', '/settings']) {
+		for (const sub of ['', '/deploys', '/settings']) {
 			await open(page, server.baseURL, 'shop/api', sub);
 			await expect(page.getByRole('navigation', { name: 'Service sections' })).toBeVisible();
 			const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-			expect(over, `horizontal overflow on ${sub || 'Deploys'}`).toBeLessThanOrEqual(0);
+			expect(over, `horizontal overflow on ${sub || 'General'}`).toBeLessThanOrEqual(0);
 			const small = await page.evaluate(() =>
 				[...document.querySelectorAll<HTMLElement>('main button, main a[href], nav[aria-label="Service sections"] a')]
 					.filter((e) => e.getBoundingClientRect().width > 0 && !e.closest('p, li > p, .hint, .note') )
-					.filter((e) => e.getBoundingClientRect().height < 43.5)
+					.filter((e) => e.getBoundingClientRect().height < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 - 0.5)
 					.map((e) => `${e.tagName} ${e.textContent?.trim().slice(0, 30)} ${Math.round(e.getBoundingClientRect().height)}`)
 			);
-			expect(small, `targets under 44 px on ${sub || 'Deploys'}`).toEqual([]);
+			expect(small, `targets under 44 px on ${sub || 'General'}`).toEqual([]);
 		}
 	});
 
@@ -143,7 +144,7 @@ test.describe('Service detail: seeded history', () => {
 		const cards = page.getByRole('list', { name: /Deploys of shop\/api/ });
 		for (const width of [900, 1024, 1040, 1280, 1440, 1600]) {
 			await page.setViewportSize({ width, height: 900 });
-			await open(page, server.baseURL, 'shop/api');
+			await open(page, server.baseURL, 'shop/api', '/deploys');
 			await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
 			// the table's fit is measured after the fonts load, then the layout settles
 			await page.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
@@ -215,7 +216,7 @@ test.describe('Service detail: dialogs', () => {
 	test('Deploy asks for a tag or digest of the current repository; Redeploy and Roll back name their target', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await page.getByRole('button', { name: 'Deploy', exact: true }).click();
 		const dd = dialog(page, 'Deploy shop/api');
 		await expect(dd.getByLabel('Tag or digest')).toHaveValue('registry.example.com/shop/api:2.4.1');
@@ -390,7 +391,7 @@ async function dialogGeometry(page: Page) {
 		const d = document.querySelector<HTMLDialogElement>('dialog[open]')!;
 		const r = d.getBoundingClientRect();
 		const small = [...d.querySelectorAll<HTMLElement>('button, input, a[href]')]
-			.filter((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height < 43.5)
+			.filter((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 - 0.5)
 			.map((e) => `${e.tagName} ${e.textContent?.trim().slice(0, 20)} ${Math.round(e.getBoundingClientRect().height)}`);
 		return {
 			pageOver: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -416,7 +417,7 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 	test('a running service with history: desktop table or phone cards', async ({ page, server, admin }) => {
 		await mockServiceDetail(page, running(), runningHistory());
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page.getByRole('heading', { level: 1 })).toContainText('Running');
 		await expect(page.locator('[data-row="8"]:visible')).toContainText('● Live');
 		await expect(page.locator('[data-row="3"]:visible')).toContainText('Failed · app safe');
@@ -492,7 +493,7 @@ test.describe('Service detail: every dialog', () => {
 		{ name: 'Deploy', sub: '', open: (p) => p.getByRole('button', { name: 'Deploy', exact: true }), title: 'Deploy shop/api', says: [/pulls the image below again/, /Blue-green|blue-green|brief|old version/i], confirm: 'Deploy' },
 		{ name: 'Redeploy', sub: '', open: (p) => p.getByRole('button', { name: 'Redeploy', exact: true }), title: 'Redeploy shop/api?', says: [/live deploy #8/, /Nothing is pulled again/], confirm: 'Redeploy' },
 		{ name: 'Restart', sub: '', open: (p) => p.getByRole('button', { name: 'Restart', exact: true }), title: 'Restart shop/api?', says: [/down while its container restarts/], confirm: 'Restart now' },
-		{ name: 'Roll back', sub: '', open: (p) => p.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' }), title: 'Roll back shop/api to #7?', says: [/deploy #7/, /registry\.example\.com\/shop\/api:2\.4\.1/, /once live/], confirm: 'Roll back to #7' },
+		{ name: 'Roll back', sub: '/deploys', open: (p) => p.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' }), title: 'Roll back shop/api to #7?', says: [/deploy #7/, /registry\.example\.com\/shop\/api:2\.4\.1/, /once live/], confirm: 'Roll back to #7' },
 		{ name: 'Public port, change', sub: '/settings', open: (p) => p.getByRole('button', { name: 'Change public port' }), title: 'Change the public port of shop/api to 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090/, /no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Change to port 8090' },
 		{ name: 'Public port, expose', sub: '/settings', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090, unless your host's firewall blocks the port/], confirm: 'Expose on port 8090' },
 		{ name: 'Public port, stop exposing', sub: '/settings', open: (p) => p.getByRole('button', { name: 'Stop exposing' }), title: 'Stop exposing shop/api?', says: [/Applied now: the app is no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Stop exposing' },
@@ -532,7 +533,7 @@ test.describe('Service detail: every dialog', () => {
 	test('nothing was started by a cancelled Deploy, Redeploy, Restart or Roll back', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		const reqs = countApiRequests(page);
 		await page.getByRole('button', { name: 'Restart', exact: true }).click();
 		await page.keyboard.press('Escape');
@@ -623,7 +624,7 @@ test.describe('Service detail: refusals and errors', () => {
 	test('a Redeploy of a service with no live version is not offered as an action that works', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080, deploys: [{ number: 1, status: 'failed', reasonCode: 'health_timeout', reason: 'x', appSafe: 'yes' }] });
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page.locator('[data-row="1"]:visible').getByRole('button', { name: /Roll back/ })).toHaveCount(0);
 		await page.getByRole('button', { name: 'Redeploy', exact: true }).click({ force: true });
 		await expect(dialog(page, /Redeploy/)).toHaveCount(0); // no live deploy: no dialog, no job
@@ -802,7 +803,7 @@ test.describe('Service detail: review fixes', () => {
 			]
 		});
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await page.locator('[data-row="1"]:visible').getByRole('button', { name: 'Roll back to #1' }).click();
 		const d = dialog(page, 'Roll back shop/api to #1?');
 		await expect(d).toContainText('keeps the strategy deploy #1 recorded, stop-first');
@@ -913,7 +914,7 @@ test.describe('Service detail: review fixes', () => {
 	test('sub-pages: titles, the section nav, focus on the section heading, #port, and no reload between them', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api');
+		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page).toHaveTitle('Deploys · api · shop · ServerDock');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
 		const reqs = countApiRequests(page);
@@ -979,7 +980,6 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const card = page.getByTestId('card-running');
-		await expect(card.getByRole('heading', { level: 3 })).toHaveText(['Deploy', 'Health', 'Usage']);
 		await expect(card).toContainText('3 h 12 min');
 		await expect(card).toContainText('since 09:11 UTC');
 		await expect(card).toContainText("since this deploy's container was created");
@@ -989,7 +989,6 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await expect(card).toContainText('read 12:23 UTC');
 		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');
 		await expect(card.locator('meter')).toHaveAttribute('max', String(512 * 1048576));
-		await expect(card).toContainText('Usage card on the Deploys tab');
 		await expectNoAxeViolations(page, 'service detail, Running now');
 	});
 
@@ -1017,11 +1016,11 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		const rt = page.getByTestId('card-runtime');
 		await expect(rt).toContainText('sd-shop-api-d127-a1');
 		await expect(rt).toContainText('Live · ● Running · up 3 h 12 min · 0 restarts');
+		await rt.getByText('Commands for the server').click(); // closed by default
 		await expect(rt.locator('code', { hasText: "docker ps --filter 'name=^sd-shop-'" })).toBeVisible();
 		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d127-a1 sh' })).toBeVisible();
 		await expect(rt).toContainText('not recorded in ServerDock');
 		await expect(rt).toContainText('ServerDock does not run docker compose');
-		await rt.getByText('From a Compose file?').click(); // closed by default
 		await expect(rt.getByRole('link', { name: /How Compose files are applied/ })).toHaveAttribute('href', /first-deploy\.md#how-compose-files-are-applied/);
 		await expect(rt.getByRole('button', { name: 'Copy container name sd-shop-api-d127-a1' })).toBeVisible();
 		if (testInfo.project.name === 'desktop') {
@@ -1045,6 +1044,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await open(page, server.baseURL, 'shop/api');
 		const rt = page.getByTestId('card-runtime');
 		await expect(rt).toContainText('Candidate');
+		await rt.getByText('Commands for the server').click();
 		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d128-a1 sh' })).toBeVisible();
 	});
 

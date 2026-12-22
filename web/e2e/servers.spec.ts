@@ -261,6 +261,9 @@ test.describe('Servers', () => {
 		await expect(dlg.getByRole('status')).toContainText('It also stops using the credentials of these registries');
 		await expect(clears).not.toContainText('quay.io');
 		await expect(dlg.getByLabel('Re-enroll')).toHaveAccessibleDescription(/ghcr\.io/);
+		// The dialog's button bar is sticky on a phone: a control it half covers is "partially obscured", and whether the box is
+		// depends on the system font, so the audit runs with the box in the middle.
+		await dlg.getByLabel('Re-enroll').evaluate((e) => e.scrollIntoView({ block: 'center' }));
 		await expectNoAxeViolations(page, 'Re-enroll dialog');
 		await dlg.getByRole('button', { name: 'Make token…' }).click();
 		await expect(page.getByRole('dialog', { name: 'Enroll web-2' })).toContainText('replaces the server’s current certificate');

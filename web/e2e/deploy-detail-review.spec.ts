@@ -345,6 +345,7 @@ test.describe('moving to another deploy in place (Revision 18)', () => {
 		await page.getByLabel('Name', { exact: true }).fill('web');
 		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByLabel('Port your app listens on (optional)').fill('80');
+		await page.getByText('Advanced', { exact: true }).click();
 		await page.getByLabel('Public port (optional)').fill('18090');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect(page).toHaveURL(/\/services\/default\/web\/deploys\/1$/, { timeout: 60_000 });

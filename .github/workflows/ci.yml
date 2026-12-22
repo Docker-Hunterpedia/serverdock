@@ -80,7 +80,7 @@ jobs:
       - name: test hooks and the lock-order checker (the tag build that only internal/testbin and this step use)
         # The whole package, so the checker sees every runner, resync, watcher and
         # delete test: any lock taken out of order fails the run (TestMain).
-        run: go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy
+        run: go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy ./internal/agentops
       - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
         # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
         # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
@@ -112,7 +112,8 @@ jobs:
           SERVERDOCK_CONTAINER_TESTS: "1"
           SERVERDOCK_CONTAINER_IMAGES: ${{ matrix.image }}
           SERVERDOCK_SCRIPT_TOOLS: "1"
-        run: go test -count=1 -timeout 25m -run '^Test(Wrapper|Script|Refusals|ParallelRoot|ServersInstallSSHD|StagesRunUnderNonPosixLoginShell)' ./cmd/serverdock
+        # -v: the release blockers are closed by a PASS line, not by "ok" (a skip also says ok).
+        run: go test -count=1 -v -timeout 25m -run '^Test(Wrapper|Script|Refusals|ParallelRoot|ServersInstallSSHD|StagesRunUnderNonPosixLoginShell|GuardRollbackBeforeStartLimit)' ./cmd/serverdock
 
   # The single-page app (Node is needed here and in `make web` only). Its output,
   # web/build, is uploaded once; the build and bench jobs embed it with -tags spa.
@@ -634,13 +635,15 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35 # the integration go test has its own 20 min limit (internal/deploy takes 330 to 600 s under -race)
+    timeout-minutes: 50 # the integration go test has its own 20 min limit (internal/deploy takes 330 to 600 s under -race)
     permissions:
       contents: read
     env:
       # registry:2, pinned by digest (the multi-arch index).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -675,6 +678,73 @@ jobs:
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
         # the OUTAGE lines (SIGKILL to the first 2xx).
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: the M10b remote integration tests (plan 0036)
+        # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
+        # each hook only to the child that needs it (plan 0036 D1).
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 25m -v \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
+          exit "${PIPESTATUS[0]}"
+      - name: the M10b tests passed (not skipped)
+        if: always()
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+      - name: upload the M10b log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m10b-log
+          path: m10b.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
@@ -694,13 +764,13 @@ jobs:
   # "Release checklist"). It runs on the nightly schedule, on release branches (a push to
   # release/** or a PR into one), and on PRs that change internal/agent/dockerapi,
   # internal/agentops or this workflow (.github/scripts/docker-rc-needed.sh decides).
-  # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE.
+  # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE (the M10b steps too).
   # Rule 11 (never pull_request_target) applies: nothing here sees a secret.
   integration-rc:
     needs: [changes]
     if: needs.changes.outputs.docker_rc == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     continue-on-error: true # never a required check, and a red RC does not fail the run
     permissions:
       contents: read
@@ -708,6 +778,8 @@ jobs:
       # registry:2, pinned by digest (the same multi-arch index as the integration job).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
       # Docker's apt signing key ("Docker Release (CE deb) <docker@docker.com>"). The key
       # file is downloaded over TLS and used only if it has exactly this fingerprint.
       DOCKER_APT_KEY_FPR: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
@@ -813,6 +885,73 @@ jobs:
         run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
       - name: go test -race -tags integration, the kill -9 suite
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: the M10b remote integration tests (plan 0036)
+        # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
+        # each hook only to the child that needs it (plan 0036 D1).
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 25m -v \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
+          exit "${PIPESTATUS[0]}"
+      - name: the M10b tests passed (not skipped)
+        if: always()
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+      - name: upload the M10b log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m10b-log
+          path: m10b.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
@@ -824,6 +963,111 @@ jobs:
           JOB_STATUS: ${{ job.status }}
         run: |
           echo "**Docker RC leg on ${RC_VERSION:-(engine not installed)}: $JOB_STATUS.** Not a required check; at a release it must be green or have a written Docker-bug note." >> "$GITHUB_STEP_SUMMARY"
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  # The full M10b kill matrix (plan 0036 D6, D10): all 23 stage rows, on the nightly schedule and on demand. It
+  # must be dispatched once on the release candidate tag ref (RELEASING.md). Never on a PR, so never a required check.
+  integration-m10b-full:
+    needs: [changes]
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: the full M10b kill matrix, 23 rows (plan 0036 D6)
+        # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
+        # each hook only to the child that needs it (plan 0036 D1).
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+          SD_M10B_FULL: "1"
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -v \
+            -run '^TestIntegrationAgentKillNineMatrix$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
+          exit "${PIPESTATUS[0]}"
+      - name: the M10b tests passed (not skipped)
+        if: always()
+        run: .github/scripts/m10b-check.sh m10b.log 23 TestIntegrationAgentKillNineMatrix
+      - name: upload the M10b log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m10b-log-full
+          path: m10b.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: registry log on failure
         if: failure()
         run: docker logs sd-registry || true

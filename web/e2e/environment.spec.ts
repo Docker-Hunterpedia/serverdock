@@ -102,7 +102,7 @@ test.describe('Environment: each screen state', () => {
 				.filter((e) => e.getBoundingClientRect().width > 0 && !e.closest('p, .hint, .note') && !e.classList.contains('sr'))
 				// A checkbox is a target through its label (a 44 px box), as everywhere in the app.
 				.map((e) => (e instanceof HTMLInputElement && e.type === 'checkbox' ? (e.closest('label') as HTMLElement) : e))
-				.filter((e) => e.getBoundingClientRect().height < 43.5)
+				.filter((e) => e.getBoundingClientRect().height < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 - 0.5)
 				.map((e) => `${e.tagName} ${e.textContent?.trim().slice(0, 30)} ${Math.round(e.getBoundingClientRect().height)}`)
 		);
 		expect(small, 'targets under 44 px').toEqual([]);

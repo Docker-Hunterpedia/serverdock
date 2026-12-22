@@ -30,16 +30,19 @@
 <style>
 	.self {
 		border-top: 1px solid var(--line);
-		padding: 0.875rem 0.5rem 0.125rem;
-		font-size: 0.8125rem;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		padding: 0.5rem 0.5rem 0.25rem;
+		font-size: 0.75rem;
 		color: var(--faint);
 	}
 	p {
 		margin: 0;
 	}
 	.figures {
-		margin: 0.1875rem 0;
-		font: 500 0.8125rem var(--mono);
-		color: var(--text);
+		grid-row: 2;
+		grid-column: 1 / -1;
+		margin: 0.125rem 0 0;
+		color: var(--muted);
 	}
 </style>

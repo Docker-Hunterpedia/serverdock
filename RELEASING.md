@@ -67,6 +67,7 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 4. The bump of the build image, if any, was its own reviewed pull request ("Bumping the build image").
 5. **The first release with agents is preceded by a published rc.** The agent upgrade legs (below) need an earlier published release that has agent files, so `v0.1.1-rc.1` is published as a pre-release before `v0.1.1`.
 6. **If `internal/agentupgrade`, or the agent `upgrade` or `upgrade-guard` commands in `internal/agentcmd`, change after rc.1, cut a new rc before the final.** The upgrade legs run the previous release's guard and upgrader, so they cannot test the new ones; the next release's legs will.
+7. **The M10b kill matrix is green on the rc commit.** Dispatch `integration-m10b-full` (Actions, "Run workflow") on the rc **tag** ref (`v0.1.1-rc.N`); it must be green with `M10B MATRIX rows=23 passed=23` in its summary. Write its run URL in the release notes' checklist and in plan 0031's "Closed by plan 0036" line. The PR runs only 9 of the 23 rows.
 
 ## Releasing
 

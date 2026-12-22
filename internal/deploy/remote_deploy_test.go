@@ -383,7 +383,7 @@ func TestRegistryCredentialRefusedForServerNotAllowed(t *testing.T) {
 	},
 		HostAddrs: func() ([]netip.Addr, error) { return nil, nil }}
 	gate := &serverRegistries{inner: rr, server: "web1"}
-	_, err := gate.ForPull(context.Background(), "ghcr.io/acme/app:1")
+	_, _, err := gate.ForPull(context.Background(), "ghcr.io/acme/app:1")
 	re, ok := err.(*RegistryError)
 	if !ok || re.Transient || !strings.Contains(re.Msg, "ghcr.io") || !strings.Contains(re.Msg, "web1") || strings.Contains(re.Msg, secret) {
 		t.Fatalf("%v", err)
@@ -392,12 +392,12 @@ func TestRegistryCredentialRefusedForServerNotAllowed(t *testing.T) {
 	if _, err := (&servers.Registry{DB: st}).SetRegistryServers(context.Background(), "ghcr.io", []string{"web1"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = gate.ForPull(context.Background(), "ghcr.io/acme/app:1")
+	_, _, err = gate.ForPull(context.Background(), "ghcr.io/acme/app:1")
 	if err == nil || strings.Contains(err.Error(), "not allowed on web1") || strings.Contains(err.Error(), secret) {
 		t.Fatalf("%v", err)
 	}
 	// An image of a registry with no credential is never gated.
-	if _, err := gate.ForPull(context.Background(), "quay.io/acme/app:1"); err != nil {
+	if _, _, err := gate.ForPull(context.Background(), "quay.io/acme/app:1"); err != nil {
 		t.Errorf("an anonymous registry: %v", err)
 	}
 }
@@ -787,9 +787,9 @@ func TestRemoteRevokeDuringDeploy(t *testing.T) {
 
 type credGate struct{ asked atomic.Int32 }
 
-func (c *credGate) ForPull(context.Context, string) (string, error) {
+func (c *credGate) ForPull(context.Context, string) (string, bool, error) {
 	c.asked.Add(1)
-	return "Basic local-credential", nil
+	return "Basic local-credential", false, nil
 }
 
 // R-10: a remote bundle without its own credential gate never inherits this server's resolver

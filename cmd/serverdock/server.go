@@ -719,7 +719,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// once the panel is up (below), and lazily again from the actions.
 	// The ops resolver (plan 0031 D6): this server's ops are its in-process session, as before;
 	// an enrolled server's are bound to one session and wait for its sync.
-	resolver := deploy.NewResolver(deploy.ResolverConfig{Hub: h, Servers: serverReg})
+	resolver := deploy.NewResolver(deploy.ResolverConfig{Hub: h, Servers: serverReg, Log: log})
 	opsClient := agentops.NewClient(resolver.LocalCaller())
 	routes := deploy.NewRoutes(st, opsClient, log)
 	// The job scheduler (plan 0004 step 8a): built here, wired to the registry's

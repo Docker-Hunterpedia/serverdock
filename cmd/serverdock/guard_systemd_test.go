@@ -104,6 +104,9 @@ func TestGuardRollbackBeforeStartLimit(t *testing.T) {
 	must("chown -R " + agentcmd.InstallUser + ":" + agentcmd.InstallUser + " " + agentcmd.DataDir)
 	flags := "--server wss://127.0.0.1:1/agent/connect --ca-fingerprint sha256:" + strings.Repeat("ab", 32)
 	must("printf '%s' '" + agentcmd.EnvText(flags, "https://example.invalid/releases") + "' > " + agentcmd.EnvFile)
+	// The unit names the Docker socket's group by number; on a real host that group exists. systemd 249
+	// (Ubuntu 22.04) refuses a number with no group entry (216/GROUP), newer systemd does not.
+	must("getent group 998 >/dev/null || groupadd -g 998 sd-docker-test")
 	must("printf '%s' '" + agentcmd.UnitText(agentcmd.Shape{}, 998) + "' > " + agentcmd.UnitFile)
 	must("systemctl daemon-reload")
 	sh("systemctl start --no-block " + agentcmd.UnitName)

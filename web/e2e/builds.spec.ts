@@ -42,7 +42,7 @@ const noHScroll = async (page: Page) => expect(await page.evaluate(() => documen
 /** Every button and link a user presses is at least 44 px high (the shell's own skip links excepted). */
 async function expectTargets(page: Page, scope: ReturnType<Page['locator']>) {
 	const small = await scope.locator('button:visible, a.primary:visible, select:visible, input:visible:not([type=checkbox]):not([type=radio])').evaluateAll((els) =>
-		els.map((e) => ({ t: (e.textContent || e.id).trim().slice(0, 30), h: e.getBoundingClientRect().height })).filter((x) => x.h < 43.5)
+		els.map((e) => ({ t: (e.textContent || e.id).trim().slice(0, 30), h: e.getBoundingClientRect().height })).filter((x) => x.h < parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--target')) * 16 - 0.5)
 	);
 	expect(small, 'targets under 44 px').toEqual([]);
 }

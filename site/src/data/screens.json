@@ -1,6 +1,6 @@
 {
   "overview": {
-    "alt": "ServerDock's Overview of demo-server: a Getting started checklist with 2 of 5 steps done, usage rings for CPU (12%), memory (48%), disk (41%) and swap (20%), and facts below: 2 of 3 services running, Docker 29.7.2, a self-signed certificate.",
+    "alt": "ServerDock's Overview of demo-server: a Getting started checklist with 2 of 5 steps done, usage bars for CPU (12%), memory (48%), disk (41%) and swap (20%), and facts below: 2 of 3 services running, Docker 29.7.2, a self-signed certificate.",
     "shows": "The Overview page: the getting-started checklist, the server's CPU, memory, disk and swap use, and its key facts."
   },
   "deploy-live": {

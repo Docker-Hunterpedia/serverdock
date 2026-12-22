@@ -5,6 +5,8 @@ import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, 
 /** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
 export const PHONE_BELOW = 900;
 export const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < PHONE_BELOW;
+/** The least height of a control: 44 px on phones and touch, 36 px with a mouse on a desktop (app.css, --target). */
+export const target = (page: Page) => (isPhone(page) ? 44 : 36);
 
 /**
  * What ServerDock itself shows for its own RAM and CPU once a poll worked: a real figure where /proc/self/status

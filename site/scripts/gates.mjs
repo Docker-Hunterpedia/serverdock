@@ -320,7 +320,7 @@ export const SCREEN_ROUTES = [
 	'(shell)',
 	'(shell)/services/[project]/[name]/deploys/[number]',
 	'(shell)/services',
-	'(shell)/services/[project]/[name]/(service)',
+	'(shell)/services/[project]/[name]/(service)/deploys',
 	'(shell)/services/new',
 	'(shell)/docker/containers',
 	'(shell)/shield',

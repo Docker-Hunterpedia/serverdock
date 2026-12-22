@@ -138,7 +138,7 @@ func (e *Env) enrollAndRun(t testing.TB, name, tok string, ops map[string]agent.
 // WaitSession waits for name's session to be one other than notSeq.
 func (e *Env) WaitSession(t testing.TB, name string, notSeq uint64) *hub.Session {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // only a failure waits this long; a loaded CI runner needed more than 10 s
 	for time.Now().Before(deadline) {
 		if s, ok := e.Hub.Get(name); ok && s.Seq != notSeq {
 			return s

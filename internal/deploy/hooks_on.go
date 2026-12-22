@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // hooksCompiled is true only in a build made with -tags testhooks (internal/testbin
@@ -23,6 +25,11 @@ const hooksCompiled = true
 var pauseRelease chan struct{}
 
 func pausePoint(name string) {
+	if os.Getenv("SERVERDOCK_TESTHOOK_ARMED") == "1" {
+		// ARMED wins over PAUSE (plan 0036 D2).
+		armedPause(name)
+		return
+	}
 	list := os.Getenv("SERVERDOCK_TESTHOOK_PAUSE")
 	dir := os.Getenv("SERVERDOCK_TESTHOOK_DIR")
 	if list == "" || dir == "" {
@@ -33,6 +40,40 @@ func pausePoint(name string) {
 			_ = os.WriteFile(filepath.Join(dir, "paused-"+strings.ReplaceAll(name, ":", "-")), []byte("1"), 0o600)
 			<-pauseRelease // nil in the binary: blocks until the test SIGKILLs the process
 		}
+	}
+}
+
+// armedPause is the one-shot pause of plan 0036 D2, used when SERVERDOCK_TESTHOOK_ARMED=1. The
+// directory SERVERDOCK_TESTHOOK_DIR must be absolute, else it does nothing. A point pauses only if
+// removing <dir>/arm-<name> succeeds, so one goroutine claims it and it pauses once. It then writes
+// paused-<name>, polls every 50 ms for release-<name>, removes release-<name> and paused-<name>, and
+// returns, so a test can kill the agent while the hub waits and then let the hub go on.
+var armMu sync.Mutex
+
+func armedPause(name string) {
+	dir := os.Getenv("SERVERDOCK_TESTHOOK_DIR")
+	if !filepath.IsAbs(dir) {
+		return
+	}
+	file := strings.ReplaceAll(name, ":", "-")
+	// The mutex makes the claim atomic between goroutines of this process even where concurrent
+	// unlinks of one file can both succeed (observed on macOS); on Linux os.Remove alone is atomic.
+	armMu.Lock()
+	err := os.Remove(filepath.Join(dir, "arm-"+file))
+	armMu.Unlock()
+	if err != nil {
+		return
+	}
+	paused := filepath.Join(dir, "paused-"+file)
+	release := filepath.Join(dir, "release-"+file)
+	_ = os.WriteFile(paused, []byte("1"), 0o600)
+	for {
+		if _, err := os.Stat(release); err == nil {
+			_ = os.Remove(release)
+			_ = os.Remove(paused)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

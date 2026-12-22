@@ -32,6 +32,7 @@ test.describe('New service: the server choice', () => {
 		await expect(select).toBeVisible();
 		await expect(select.locator('option')).toHaveText(['This server', 'web-2 (Connected)', 'web-3 (Offline)']); // a pending or revoked server is not offered
 		await expect(page.getByText('A project’s server is fixed. If all its services are deleted, the name can be used again on another server.')).toBeVisible();
+		await page.getByText('Advanced', { exact: true }).click();
 		await expect(page.getByLabel('Public port (optional)')).toBeVisible();
 		await select.selectOption('web-3');
 		await expect(page.locator('#f-server-hint')).toContainText('web-3 is offline. Deploys and changes are refused until it connects.');
@@ -58,6 +59,7 @@ test.describe('New service: the server choice', () => {
 		await mockAction(page, 'servers.list', servers());
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
+		await page.getByText('Advanced', { exact: true }).click();
 		await expect(page.getByLabel('Public port (optional)')).toBeVisible();
 		await expect(page.getByLabel('Server', { exact: true })).toHaveCount(0);
 		await expect(page.getByText('A project’s server is fixed')).toHaveCount(0);
