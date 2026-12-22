@@ -9,6 +9,7 @@
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import EnvImport from '../../../../../../../lib/EnvImport.svelte';
 	import EnvEditor from '../../../../../../../lib/EnvEditor.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
@@ -38,6 +39,7 @@
 	const ctx = useService();
 	const svc = $derived(ctx.service!);
 
+	let importer: EnvImport | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let stepUpFor = '';
@@ -292,6 +294,17 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
+<EnvImport
+	bind:this={importer}
+	{rows}
+	onimport={(next, message) => {
+		for (const r of next) if (r.replacing) delete revealed[r.name];
+		rows = next;
+		errors = {};
+		edited();
+		ctx.say(message);
+	}}
+/>
 
 <!-- The one persistent status region of this page, empty until something is said. Focus is moved here on purpose after a reload (the
      button that was pressed is gone and "Loaded version N" is said here, so the focused element is what is read). -->
@@ -308,6 +321,7 @@
 
 <div class="stack">
 	<Card id="env" title="Environment variables" subpage>
+		{#snippet actions()}{#if env}<button type="button" onclick={() => importer?.open()}>Import .env</button>{/if}{/snippet}
 		{#if loadError}
 			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>
 		{:else if !env}

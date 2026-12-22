@@ -7,6 +7,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import DomainState from '../../../../../../../lib/DomainState.svelte';
+	import SiteRules from '../../../../../../../lib/SiteRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../../lib/api';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
@@ -56,7 +57,11 @@
 		void speak('Status is up to date.');
 	};
 	watch.onStopped = () => void speak('Not checking any more. A domain is still setting up. Use Refresh to check again.');
-	ctx.extraRefresh = () => void watch.refresh(true);
+	let rules: SiteRules | undefined = $state();
+	ctx.extraRefresh = () => {
+		void watch.refresh(true);
+		void rules?.load();
+	};
 	onDestroy(() => {
 		watch.destroy();
 		ctx.extraRefresh = undefined;
@@ -133,6 +138,7 @@
 					<code>{#each breakable(nameOf(d)) as part, i (i)}{part}<wbr />{/each}</code>
 					{#if d.unicode}<span class="small">ASCII: <code>{d.name}</code></span>{/if}
 					{#if d.primary}<span class="small">Primary domain</span>{/if}
+					{#if d.redirect_to}<span class="small">Sends visitors to {d.redirect_to}</span>{/if}
 				{:else if key === 'https'}
 					<DomainState domain={d} badge />
 					{#if stateSub(d)}<span class="small">{stateSub(d)}</span>{/if}
@@ -161,3 +167,6 @@
 		</ResponsiveTable>
 	{/if}
 </Card>
+
+<!-- An app without a port has no site, so there is nothing to protect or redirect. -->
+{#if svc?.container_port}{#key ctx.ref}<SiteRules {ctx} bind:this={rules} />{/key}{/if}

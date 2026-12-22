@@ -26,14 +26,14 @@ const domain = (svc, name, over = {}) => ({ name, service: svc, source: 'automat
 
 const DOMAINS = [
 	domain('shop/web', 'shop.example.com'),
-	domain('shop/web', 'www.shop.example.com', { primary: false }),
+	domain('shop/web', 'www.shop.example.com', { primary: false, redirect_to: 'shop.example.com', redirect_permanent: true }),
 	domain('shop/api', 'api.shop.example.com'),
 	domain('blog/site', 'blog.example.com', { not_after: ahead(38), days_left: 38 }),
 	domain('monitoring/grafana', 'grafana.example.com')
 ];
 const own = (s) => DOMAINS.filter((d) => d.service === s);
 const SERVICES = [
-	service('shop', 'web', '2.4.1', { domains: own('shop/web'), active_deploy: 18, last_deploy: { number: 18, created_at: ago(42), finished_at: ago(41) } }),
+	service('shop', 'web', '2.4.1', { before_deploy: { command: ['/bin/sh', '-c', 'npm run migrate'], timeout_s: 600 }, domains: own('shop/web'), active_deploy: 18, last_deploy: { number: 18, created_at: ago(42), finished_at: ago(41) } }),
 	service('shop', 'api', '1.9.0', { domains: own('shop/api'), last_deploy: { number: 7, status: 'running', created_at: ago(1), finished_at: undefined } }),
 	service('shop', 'worker', '1.9.0', { container_port: null, health: { kind: 'running', timeout_s: 60, passes: 3 }, last_deploy: { number: 6, created_at: ago(300), finished_at: ago(299) } }),
 	service('shop', 'db', '17', { image_ref: 'postgres:17', container_port: 5432, strategy: 'stop_first', active_deploy: 1, last_deploy: { number: 1, created_at: ago(40 * DAY), finished_at: ago(40 * DAY) } }),
@@ -54,6 +54,19 @@ const deploysOf = (s) => {
 		return base;
 	});
 };
+const NIGHTLY = ['/bin/sh', '-c', 'node scripts/cleanup.js --days 30'];
+const taskRun = (id, job, min, over = {}) => ({ id, kind: 'cron', job, state: 'succeeded', started_at: ago(min), finished_at: new Date(Date.now() - min * 60_000 + 14_000).toISOString(), exit_code: 0, has_output: true, version: 18, ...over });
+const RUNS = [
+	taskRun(9, 'sync-prices', 12, { state: 'running', finished_at: undefined, exit_code: undefined, has_output: false }),
+	taskRun(8, 'nightly-cleanup', 420),
+	taskRun(7, 'weekly-report', 2 * DAY, { state: 'failed', exit_code: 1, reason: 'The command ended with exit code 1.' }),
+	taskRun(6, 'nightly-cleanup', 420 + DAY, { manual: true })
+];
+const JOBS = [
+	{ name: 'nightly-cleanup', schedule: '0 3 * * *', timezone: 'Europe/Berlin', command: NIGHTLY, timeout_s: 3600, next_at: ahead(0.6), last: RUNS[1] },
+	{ name: 'sync-prices', schedule: '*/15 * * * *', timezone: 'UTC', command: ['node', 'sync.js'], timeout_s: 600, next_at: ahead(0.01), running: true, last: RUNS[0] },
+	{ name: 'weekly-report', schedule: '0 9 * * 1', timezone: 'Europe/Berlin', command: ['/bin/sh', '-c', 'npm run report && npm run mail'], timeout_s: 1800, off: true, last: RUNS[2] }
+];
 const STAGES = ['pull', 'check', 'start', 'health', 'switch', 'commit', 'drain', 'stop_old'];
 const ownBy = (project, svc) => ({ class: 'serverdock', links: [{ project, service: svc }] });
 const hex = (n) => n.toString(16).padStart(64, '0');
@@ -107,11 +120,17 @@ const READS = {
 		return { service: b.service, keep_versions: 10, live_image_id: sha(1), note: 'Sizes include layers shared with other images, so deleting frees at most this much.', total_bytes: refs.length * 160 * MIB, versions: refs.map((d, i) => ({ image_id: sha(i + 1), refs: [d.image_ref], deploys: [d.number], size: (164 - i * 4) * MIB, state: d.active ? 'live' : 'kept', deletable: !d.active, if_deleted: 'pull_again', ...(d.active ? { why_not: 'Live versions are never deleted.' } : { rollback: 'ready' }) })) };
 	},
 	'services.env_get': (b) => ({ service: b.service, version: 3, live_version: 3, applied: true, lost: false, vars: [{ name: 'DATABASE_URL', secret: true }, { name: 'LOG_LEVEL', secret: false, value: 'info' }, { name: 'NODE_ENV', secret: false, value: 'production' }, { name: 'SESSION_KEY', secret: true }] }),
+	'cron.list': (b) => ({ service: b.service, jobs: b.service === 'shop/web' ? JOBS : [] }),
+	'cron.runs': (b) => ({ service: b.service, runs: b.service === 'shop/web' ? RUNS : [] }),
+	'services.command_output': (b) => ({ run: RUNS.find((x) => x.id === b.run) ?? taskRun(b.run, undefined, 42, { kind: 'before_deploy' }), text: 'Connecting to the database\nRemoving carts older than 30 days\n1,204 rows removed\nDone in 13.8 s\n' }),
+	'services.site': (b) => ({ service: b.service, maintenance: false, logins: b.service === 'internal/admin' ? [{ username: 'sara', updated_at: ago(3 * DAY) }, { username: 'omar', updated_at: ago(9 * DAY) }] : [], plain_http: b.service === 'internal/admin', redirects: b.service === 'shop/web' ? [{ from: '/old-shop', to: '/products', permanent: true }, { from: '/help', to: 'https://help.example.com', permanent: false }] : [] }),
 	'deploys.list': (b) => ({ service: b.service, deploys: deploysOf(find(b.service)) }),
 	'deploys.get': (b) => {
 		const d = deploysOf(find(b.service)).find((x) => x.number === b.number) ?? deploysOf(find(b.service))[0];
-		const at = d.status === 'succeeded' ? 8 : 3;
-		return { service: b.service, cancellable: d.status === 'running', deploy: d, stages: STAGES.map((stage, i) => ({ stage, state: i < at ? 'ok' : i > at ? 'pending' : d.status === 'failed' ? 'failed' : 'running', ...(i <= at ? { started_at: d.created_at } : {}), ...(i < at ? { finished_at: d.created_at } : {}) })) };
+		const cmd = !!find(b.service).before_deploy;
+		const list = cmd ? STAGES.toSpliced(4, 0, 'before_deploy') : STAGES;
+		const at = d.status === 'succeeded' ? list.length : 3;
+		return { service: b.service, cancellable: d.status === 'running', deploy: d, commands: cmd ? [taskRun(100, undefined, 42, { kind: 'before_deploy' })] : [], stages: list.map((stage, i) => ({ stage, state: i < at ? 'ok' : i > at ? 'pending' : d.status === 'failed' ? 'failed' : 'running', ...(i <= at ? { started_at: d.created_at } : {}), ...(i < at ? { finished_at: d.created_at } : {}) })) };
 	},
 	'deploys.log': (b) => ({ kept: true, number: b.number, service: b.service, text: 'Listening on :8080\nConnected to the database\nReady in 412 ms\n' }),
 	'domains.list': (b) => ({ domains: DOMAINS.filter((d) => !b.service || d.service === b.service) }),

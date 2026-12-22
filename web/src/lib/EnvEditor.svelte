@@ -186,7 +186,10 @@
 						<p class="hint" id={id(r, 'replace-hint')}>The saved value is replaced when you save. Keep the saved value brings the old state back.</p>
 					{:else}
 						<label class="sr" for={id(r, 'val')}>Value of {label}</label>
-						{#if r.saved && multiline(r.value)}
+						{#if multiline(r.value) && masked(r)}
+							<!-- A one-line password field would drop the line breaks of an imported value (a key file). -->
+							<span id={id(r, 'val')} tabindex="-1">Hidden, {r.value.split('\n').length} lines. Use Show typed values to see or edit it.</span>
+						{:else if multiline(r.value)}
 							<textarea id={id(r, 'val')} class="mono" rows="4" spellcheck="false" value={r.value} oninput={(e) => input(r, 'value', e)} aria-invalid={errors[r.key]?.value ? 'true' : undefined} aria-describedby={describe(r, 'value')}></textarea>
 						{:else}
 							<input

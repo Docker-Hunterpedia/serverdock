@@ -13,6 +13,7 @@
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
@@ -48,6 +49,7 @@
 	} from '../../../../../../../lib/services';
 	import type { QueuedDeploy } from '../../../../../../../lib/services';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
+	import { runMark, took } from '../../../../../../../lib/tasks';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const project = $derived(page.params.project ?? '');
@@ -58,6 +60,7 @@
 	const watch = new DeployWatch();
 	let alerts: Alerts | undefined = $state();
 	let dialog: ConfirmDialog | undefined = $state();
+	let output: RunOutput | undefined = $state();
 	let busy = $state(false);
 	let fullLog = $state(false);
 
@@ -228,6 +231,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={dialog} />
+<RunOutput bind:this={output} />
 
 {#if watch.notFound}
 	<PageHeading>Deploy not found</PageHeading>
@@ -403,6 +407,23 @@
 				{/if}
 			</div>
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
+		{/if}
+
+		{#if watch.data.commands?.length}
+			<div class="stack">
+				<Card id="cmds" title="Commands" testid="deploy-commands">
+					<ul class="rows act" role="list">
+						{#each watch.data.commands as r (r.id)}
+							{@const m = runMark(r)}
+							{@const what = stageLabel(r.kind)}
+							<li>
+								<span><Mark symbol={m.symbol} icon={m.icon} /> {what}: {m.word}<span class="small">{[r.reason, took(r) && `took ${took(r)}`].filter(Boolean).join(' · ')}</span></span>
+								{#if r.has_output}<button type="button" onclick={() => output?.show(ref, r, what.toLowerCase())}>Show output<span class="sr"> of {what.toLowerCase()}</span></button>{/if}
+							</li>
+						{/each}
+					</ul>
+				</Card>
+			</div>
 		{/if}
 
 		<div class="stack">

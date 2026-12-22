@@ -219,6 +219,33 @@
 		}
 	}
 
+	// ---- send this domain's visitors to another one (plan 0037) ----
+	let target = $state('');
+	let permanent = $state(false);
+	$effect(() => {
+		target = d?.redirect_to ?? '';
+		permanent = d?.redirect_permanent ?? false;
+	});
+	/** The domains it can go to: the service's others that show the app themselves. */
+	const others = $derived((svc?.domains ?? []).filter((x) => x.name !== domainName && !x.redirect_to).map((x) => x.name));
+	async function redirect(e: SubmitEvent) {
+		e.preventDefault();
+		if (!d || busy) return;
+		const { name } = d;
+		const to = target;
+		busy = true;
+		await say('Saving…');
+		try {
+			const out = await runAction<DomainChange>('domains.set_redirect', { name, to, ...(to ? { permanent } : {}) });
+			await watch.changed();
+			await say(!out.applied ? out.notice || `Saved, but not applied yet for ${name}.` : to ? `${name} now sends visitors to ${to}.` : `${name} shows the app.`);
+		} catch (err) {
+			await fail(err);
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function useAutomatic() {
 		if (!d || busy) return;
 		const name = d.name;
@@ -357,7 +384,23 @@
 
 		<div class="stack">
 			<Card id="serves" title="What this server serves" landmark={false}>
-				<div class="cardtext"><p>{servesText(d, svc?.active_deploy, svcName)}</p></div>
+				<div class="cardtext"><p>{d.redirect_to ? `Nothing itself: it sends every visitor to ${d.redirect_to}, with the same path.` : servesText(d, svc?.active_deploy, svcName)}</p></div>
+				{#if d.redirect_to || others.length}
+					<form novalidate onsubmit={redirect}>
+						<div class="field">
+							<label for="redirect-to">Visitors of this domain</label>
+							<select id="redirect-to" bind:value={target}>
+								<option value="">see the app</option>
+								{#each others as o (o)}<option value={o}>go to {o}</option>{/each}
+							</select>
+						</div>
+						{#if target}
+							<label class="chk"><input type="checkbox" bind:checked={permanent} /> Permanent</label>
+							<p class="hint">Browsers and search engines remember a permanent redirect, even after you change it here.</p>
+						{/if}
+						<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save</button></div>
+					</form>
+				{/if}
 			</Card>
 		</div>
 

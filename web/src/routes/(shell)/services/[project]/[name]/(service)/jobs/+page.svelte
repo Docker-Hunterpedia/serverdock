@@ -1,0 +1,299 @@
+<script lang="ts">
+	// Service > Jobs (plan 0037): scheduled jobs, the commands around a deploy, and the recent runs with their output.
+	// Loaded on navigation and by Refresh; asked again every 3 s only while a job runs and the page is visible.
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { ApiError, runAction } from '../../../../../../../lib/api';
+	import Card from '../../../../../../../lib/Card.svelte';
+	import CommandField from '../../../../../../../lib/CommandField.svelte';
+	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import Dialog from '../../../../../../../lib/Dialog.svelte';
+	import Field from '../../../../../../../lib/Field.svelte';
+	import Mark from '../../../../../../../lib/Mark.svelte';
+	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
+	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
+	import { intField, loadErrorMessage, mutationMessage, type ServiceChange } from '../../../../../../../lib/services';
+	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import { DAYS, argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf, type CommandLine, type CronJob, type TaskRun } from '../../../../../../../lib/tasks';
+	import { absolute } from '../../../../../../../lib/time';
+
+	const ctx = useService();
+	let jobs: CronJob[] | undefined = $state();
+	let runs: TaskRun[] = $state([]);
+	let loadError = $state('');
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let output: RunOutput | undefined = $state();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let ctrl: AbortController | undefined;
+
+	async function load() {
+		clearTimeout(timer);
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		const service = ctx.ref;
+		try {
+			const [j, r] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal)]);
+			if (c !== ctrl) return;
+			[jobs, runs, loadError] = [j.jobs, r.runs, ''];
+		} catch (e) {
+			const m = await loadErrorMessage(e);
+			if (c !== ctrl || m === undefined) return;
+			loadError = m;
+		}
+		if (jobs?.some((j) => j.running) && document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
+	}
+	const seen = () => document.visibilityState !== 'hidden' && jobs?.some((j) => j.running) && void load();
+	onMount(() => {
+		ctx.extraRefresh = () => void load();
+		document.addEventListener('visibilitychange', seen);
+	});
+	onDestroy(() => {
+		ctx.extraRefresh = undefined;
+		document.removeEventListener('visibilitychange', seen);
+		clearTimeout(timer);
+		ctrl?.abort();
+		ctrl = undefined;
+	});
+	$effect(() => {
+		void ctx.ref;
+		untrack(() => {
+			jobs = undefined;
+			void load();
+		});
+	});
+
+	async function act(label: string, name: string, input: object, done: string) {
+		const end = ctx.begin(label);
+		if (!end) return;
+		try {
+			const out = await runAction<{ notice?: string }>(name, { service: ctx.ref, ...input });
+			await load();
+			ctx.say(out.notice || done);
+		} catch (e) {
+			await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+	const settings = (j: CronJob) => ({ name: j.name, schedule: j.schedule, timezone: j.timezone, command: j.command, timeout_s: j.timeout_s, off: !!j.off });
+	async function remove(j: CronJob) {
+		if (await confirmDialog?.ask({ title: `Remove the job ${j.name}?`, lines: ['Its schedule, its recent runs and their output are deleted. A run that is going now is stopped.'], confirm: 'Remove job', danger: true }))
+			await act('Removing the job…', 'cron.remove', { name: j.name }, `${j.name} was removed.`);
+	}
+
+	// ---- the job form ----
+	let form: Dialog | undefined = $state();
+	let was: CronJob | undefined = $state();
+	let name = $state('');
+	let line: CommandLine = $state({ text: '', shell: true });
+	let when = $state(whenOf('0 3 * * *'));
+	let zone = $state('');
+	let limit = $state('');
+	let errs: Record<string, string> = $state({});
+	let saving = $state(false);
+
+	function edit(j?: CronJob) {
+		was = j;
+		name = j?.name ?? '';
+		line = lineOf(j?.command);
+		when = whenOf(j?.schedule ?? '0 3 * * *');
+		zone = j?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+		limit = String(j?.timeout_s ?? 3600);
+		errs = {};
+		form?.open();
+	}
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		if (saving) return;
+		const command = argvOf(line);
+		const schedule = cronOf(when);
+		const timeout_s = intField(limit, 10, 86400);
+		const bad: Record<string, string> = {};
+		if (!name.trim()) bad.name = 'Enter a name.';
+		if (!command) bad.command = 'A quote is not closed.';
+		else if (!command.length) bad.command = 'Enter the command to run.';
+		if (!schedule) bad[when.every === 'custom' ? 'cron' : 'time'] = when.every === 'custom' ? 'Enter a schedule.' : 'Enter a time.';
+		if (typeof timeout_s !== 'number') bad.limit = 'Enter a number of seconds from 10 to 86400.';
+		errs = bad;
+		const first = Object.keys(bad)[0];
+		if (first) {
+			await tick();
+			document.getElementById(`job-${first}`)?.focus();
+			return;
+		}
+		saving = true;
+		const n = name.trim();
+		const input = { service: ctx.ref, schedule, timezone: zone.trim() || 'UTC', command, timeout_s, off: !!was?.off };
+		try {
+			if (was) await runAction('cron.update', { ...input, name: was.name, ...(n !== was.name ? { new_name: n } : {}) });
+			else await runAction('cron.create', { ...input, name: n });
+			form?.close();
+			await load();
+			ctx.say(`${n} is saved.`);
+		} catch (err) {
+			if (!(err instanceof ApiError)) throw err;
+			if (err.status === 401) await ctx.fail(err);
+			else errs = { form: `Not saved: ${mutationMessage(err)}` };
+		} finally {
+			saving = false;
+		}
+	}
+
+	// ---- the commands around a deploy ----
+	const cur = () => ctx.service;
+	let before: CommandLine = $state(lineOf(cur()?.before_deploy?.command));
+	let after: CommandLine = $state(lineOf(cur()?.after_deploy?.command));
+	let beforeS = $state(String(cur()?.before_deploy?.timeout_s ?? 600));
+	let afterS = $state(String(cur()?.after_deploy?.timeout_s ?? 600));
+	let dErrs: Record<string, string> = $state({});
+	async function saveDeploy(e: SubmitEvent) {
+		e.preventDefault();
+		const bad: Record<string, string> = {};
+		const one = (key: string, l: CommandLine, s: string) => {
+			const command = argvOf(l);
+			const timeout_s = intField(s, 10, 3600);
+			if (!command) bad[key] = 'A quote is not closed.';
+			if (command?.length && typeof timeout_s !== 'number') bad[`${key}S`] = 'Enter a number of seconds from 10 to 3600.';
+			return command?.length ? { command, timeout_s } : undefined;
+		};
+		const input = { before: one('before', before, beforeS), after: one('after', after, afterS) };
+		dErrs = bad;
+		const first = Object.keys(bad)[0];
+		if (first) {
+			await tick();
+			document.getElementById(`dc-${first}`)?.focus();
+			return;
+		}
+		const end = ctx.begin('Saving the commands…');
+		if (!end) return;
+		try {
+			const out = await runAction<ServiceChange>('services.set_deploy_commands', { service: ctx.ref, ...input });
+			ctx.service = out.service;
+			ctx.say('Saved. The next deploy uses these commands.');
+		} catch (err) {
+			await ctx.fail(err);
+		} finally {
+			end();
+		}
+	}
+
+	const columns = [
+		{ key: 'job', label: 'Job' },
+		{ key: 'when', label: 'When' },
+		{ key: 'last', label: 'Last run' },
+		{ key: 'acts', label: 'Actions' }
+	];
+	const runColumns = [
+		{ key: 'job', label: 'Job' },
+		{ key: 'result', label: 'Result' },
+		{ key: 'at', label: 'Started' },
+		{ key: 'out', label: 'Output' }
+	];
+</script>
+
+<ConfirmDialog bind:this={confirmDialog} />
+<RunOutput bind:this={output} />
+
+{#snippet result(r: TaskRun)}
+	{@const m = runMark(r)}
+	<Mark symbol={m.symbol} icon={m.icon} /> {m.word}{#if r.reason}<span class="small">{r.reason}</span>{/if}
+{/snippet}
+
+<Card id="jobs" title="Scheduled jobs" subpage>
+	{#snippet actions()}<button type="button" class="primary" onclick={() => edit()}>Add job</button>{/snippet}
+	<p class="hint">Runs a command on a schedule, in its own short-lived copy of the live version, with the same variables, volumes and limits. A job never runs twice at the same time. A failure sends an alert.</p>
+	{#if loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the jobs. {loadError} <button type="button" onclick={load}>Try again</button></p>{/if}
+	{#if jobs}
+		<ResponsiveTable caption="Scheduled jobs of {ctx.name}" hideCaption cardsWhenTight {columns} rows={jobs} rowKey={(j: CronJob) => j.name} rowLabel={(j: CronJob) => j.name} empty="No jobs yet. Add one for a nightly cleanup, a report or a sync.">
+			{#snippet cell(j: CronJob, key: string)}
+				{#if key === 'job'}
+					{j.name}<code class="small cmd">{lineOf(j.command).text}</code>
+				{:else if key === 'when'}
+					{scheduleText(j.schedule)}<span class="small">{j.timezone}</span>
+					<span class="small">{j.off ? 'Turned off' : j.next_at ? `Next: ${absolute(j.next_at)}` : ''}</span>
+				{:else if key === 'last'}
+					{#if j.running}<Mark symbol="…" /> Running{:else if j.last}{@render result(j.last)}<span class="small">{absolute(j.last.started_at)}</span>{:else}Not run yet{/if}
+				{:else}
+					<span class="acts">
+						{#if j.running}
+							<button type="button" onclick={() => act('Stopping…', 'cron.stop', { name: j.name }, `${j.name} was told to stop.`)}>Stop<span class="sr"> {j.name}</span></button>
+						{:else}
+							<button type="button" onclick={() => act('Starting…', 'cron.run', { name: j.name }, `${j.name} is running. Its result shows here when it ends.`)}>Run now<span class="sr">: {j.name}</span></button>
+						{/if}
+						<button type="button" onclick={() => edit(j)}>Edit<span class="sr"> {j.name}</span></button>
+						<button type="button" onclick={() => act('Saving…', 'cron.update', { ...settings(j), off: !j.off }, `${j.name} is turned ${j.off ? 'on' : 'off'}.`)}>Turn {j.off ? 'on' : 'off'}<span class="sr"> {j.name}</span></button>
+						<button type="button" onclick={() => remove(j)}>Remove<span class="sr"> {j.name}</span></button>
+					</span>
+				{/if}
+			{/snippet}
+		</ResponsiveTable>
+	{:else if !loadError}<p class="note">Loading the jobs…</p>{/if}
+</Card>
+
+<Card id="around" title="Before and after a deploy">
+	<form novalidate onsubmit={saveDeploy}>
+		<CommandField id="dc-before" label="Before the new version goes live" bind:line={before} error={dErrs.before} hint="For example a database migration. If it fails, the deploy stops and the old version keeps running. It may run twice after an interruption, so it must be safe to repeat." />
+		{#if before.text.trim()}<Field id="dc-beforeS" label="Stop it after (seconds)" bind:value={beforeS} inputmode="numeric" error={dErrs.beforeS} />{/if}
+		<CommandField id="dc-after" label="After the new version is live" bind:line={after} error={dErrs.after} hint="For example warming a cache. If it fails, the new version stays and you get an alert." />
+		{#if after.text.trim()}<Field id="dc-afterS" label="Stop it after (seconds)" bind:value={afterS} inputmode="numeric" error={dErrs.afterS} />{/if}
+		<p class="hint">Leave a command empty for none. A rollback runs neither.</p>
+		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Save commands</button></div>
+	</form>
+</Card>
+
+{#if runs.length}
+	<Card id="runs" title="Recent runs">
+		<ResponsiveTable caption="Recent runs of the jobs of {ctx.name}" hideCaption columns={runColumns} rows={runs} rowKey={(r: TaskRun) => r.id} rowLabel={(r: TaskRun) => `${r.job}, ${absolute(r.started_at)}`} empty="No runs yet.">
+			{#snippet cell(r: TaskRun, key: string)}
+				{#if key === 'job'}{r.job}{#if r.manual}<span class="small">by hand</span>{/if}
+				{:else if key === 'result'}{@render result(r)}
+				{:else if key === 'at'}{absolute(r.started_at)}{#if took(r)}<span class="small">took {took(r)}</span>{/if}
+				{:else if r.has_output}<button type="button" onclick={() => output?.show(ctx.ref, r, r.job ?? 'the job')}>Show output<span class="sr"> of {r.job}, {absolute(r.started_at)}</span></button>
+				{:else if r.state !== 'running'}<span class="small">None kept</span>{/if}
+			{/snippet}
+		</ResponsiveTable>
+	</Card>
+{/if}
+
+<Dialog bind:this={form} title={was ? `Edit ${was.name}` : 'Add a scheduled job'}>
+	<form novalidate onsubmit={save}>
+		{#if errs.form}<p class="error" role="alert">{errs.form}</p>{/if}
+		<Field id="job-name" label="Name" bind:value={name} error={errs.name} hint="Small letters, digits and -, for example nightly-cleanup." />
+		<CommandField id="job-command" label="Command" bind:line error={errs.command} hint="For example: node scripts/cleanup.js" />
+		<div class="field">
+			<label for="job-every">Runs</label>
+			<select id="job-every" bind:value={when.every}>
+				<option value="five">Every 5 minutes</option>
+				<option value="quarter">Every 15 minutes</option>
+				<option value="hour">Every hour</option>
+				<option value="day">Every day</option>
+				<option value="week">Every week</option>
+				<option value="month">Every month, on the 1st</option>
+				<option value="custom">Custom (cron)</option>
+			</select>
+		</div>
+		{#if when.every === 'week'}
+			<div class="field">
+				<label for="job-day">Day</label>
+				<select id="job-day" bind:value={when.day}>{#each DAYS as d, i (d)}<option value={String(i)}>{d}</option>{/each}</select>
+			</div>
+		{/if}
+		{#if when.every === 'custom'}
+			<Field id="job-cron" label="Schedule" bind:value={when.cron} error={errs.cron} hint="Five fields: minute, hour, day of month, month, day of week. For example */10 * * * *" />
+		{:else if ['day', 'week', 'month'].includes(when.every)}
+			<Field id="job-time" label="Time" type="time" bind:value={when.time} error={errs.time} />
+		{/if}
+		<Field id="job-zone" label="Timezone" bind:value={zone} hint="For example Europe/Berlin or UTC." />
+		<Field id="job-limit" label="Stop it after (seconds)" bind:value={limit} inputmode="numeric" error={errs.limit} hint="3600 is one hour. A run that takes longer is stopped and counts as failed." />
+		<div class="actions">
+			<button type="submit" class="primary" aria-disabled={saving ? 'true' : undefined}>{saving ? 'Saving…' : was ? 'Save job' : 'Add job'}</button>
+			<button type="button" onclick={() => form?.close()}>Cancel</button>
+		</div>
+	</form>
+</Dialog>
+
+<style>
+	.cmd {
+		overflow-wrap: anywhere;
+		font-weight: 400;
+	}
+</style>

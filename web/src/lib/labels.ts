@@ -65,6 +65,8 @@ const REASONS: Record<string, string> = {
 	start_failed: 'the container did not start',
 	health_timeout: 'the health check timed out',
 	exited: 'the app exited',
+	command_failed: 'the command before going live failed',
+	command_timeout: 'the command before going live took too long',
 	oom: 'the app ran out of memory',
 	superseded: 'replaced by a newer deploy',
 	cancelled: 'cancelled',

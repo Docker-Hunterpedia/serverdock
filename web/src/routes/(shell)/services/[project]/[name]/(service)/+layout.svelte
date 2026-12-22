@@ -106,6 +106,7 @@
 		['logs', 'Logs'],
 		['environment', 'Environment'],
 		['domains', 'Domains'],
+		['jobs', 'Jobs'],
 		['builds', 'Builds'],
 		['settings', 'Settings']
 	];
@@ -328,6 +329,8 @@
 				{/each}
 			</ul>
 		</nav>
+
+		{#if svc.maintenance}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
 
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
 		{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}

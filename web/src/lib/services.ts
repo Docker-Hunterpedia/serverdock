@@ -238,12 +238,14 @@ const STAGES: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'stopping the old version',
+	before_deploy: 'command before going live',
 	start: 'starting the new version',
 	health: 'health check',
 	switch: 'switching traffic',
 	commit: 'recording the switch',
 	drain: 'draining the old version',
 	stop_old: 'stopping the old version',
+	after_deploy: 'command after the deploy',
 	done: 'done'
 };
 /** What a deploy got to, from its stage and status (the stage list itself is the Deploy page's). */
@@ -346,12 +348,14 @@ const STAGE_LABELS: Record<string, string> = {
 	check: 'Checks',
 	maintenance: 'Show the maintenance page',
 	stop_old_first: 'Stop the old version first',
+	before_deploy: 'Command before going live',
 	start: 'Start the new version',
 	health: 'Health check',
 	switch: 'Switch traffic',
 	commit: 'Record the switch',
 	drain: 'Drain the old version',
-	stop_old: 'Retire the old version'
+	stop_old: 'Retire the old version',
+	after_deploy: 'Command after the deploy'
 };
 
 /** The same stages in a sentence ("Deploy #4: health check started."): never an imperative. */
@@ -360,12 +364,14 @@ const STAGE_NOUNS: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'first stop of the old version',
+	before_deploy: 'command before going live',
 	start: 'start of the new version',
 	health: 'health check',
 	switch: 'traffic switch',
 	commit: 'recording of the switch',
 	drain: 'draining of the old version',
-	stop_old: 'retirement of the old version'
+	stop_old: 'retirement of the old version',
+	after_deploy: 'command after the deploy'
 };
 export const stageNoun = (stage: string) => STAGE_NOUNS[stage] ?? stage;
 export const stageLabel = (stage: string) => STAGE_LABELS[stage] ?? stage;
@@ -503,6 +509,7 @@ export function cancelReason(d: DeployGet, cancelAsked: boolean): string | null 
 			return 'Traffic is being switched to the new version. This cannot be stopped safely, and it takes a moment.';
 		case 'drain':
 		case 'stop_old':
+		case 'after_deploy':
 		case 'done':
 			return 'The new version is already serving and the old one is being retired. This cannot be stopped.';
 		default:
