@@ -10,7 +10,7 @@
 
 	type Props = {
 		/** The saved source, when editing. */
-		initial?: { repo_url: string; branch: string; dockerfile?: string; context_dir?: string; credential?: string; kind?: string; auto_deploy?: boolean };
+		initial?: { repo_url: string; branch: string; dockerfile?: string; context_dir?: string; credential?: string; kind?: string; auto_deploy?: boolean; status_provider?: string; status_credential?: string };
 		tokens: GitToken[] | undefined;
 		github: GithubStatus | undefined;
 		confirm: string;
@@ -31,13 +31,15 @@
 	let access: 'public' | 'token' | 'github' = $state(first?.kind === 'github' ? 'github' : first?.credential ? 'token' : 'public');
 	let credential = $state(first?.credential ?? '');
 	let auto = $state(first?.auto_deploy ?? true);
+	let statuses = $state(first?.status_provider ?? '');
+	let statusCredential = $state(first?.status_credential ?? '');
 	let errors: Record<string, string> = $state({});
 	let summary: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
 
 	const id = (k: string) => `${prefix}-${k}`;
-	const LABELS: Record<string, string> = { repo: 'Repository address', branch: 'Branch', credential: 'Git token' };
+	const LABELS: Record<string, string> = { repo: 'Repository address', branch: 'Branch', credential: 'Git token', status: 'Status token' };
 
 	async function fail(text: string, errs: Record<string, string>) {
 		errors = errs;
@@ -62,6 +64,7 @@
 		if (!/^https:\/\/[^\s/@]+\/\S+$/.test(r)) errs.repo = 'Enter the address as https://host/owner/repo, with no user name or token in it.';
 		if (!branch.trim()) errs.branch = 'Enter the branch to build.';
 		if (access === 'token' && !credential) errs.credential = tokens?.length ? 'Choose the stored token to use.' : 'No token is stored yet. Add one in Settings, Builds, or choose another way to reach the repository.';
+		if (access !== 'github' && statuses && !statusCredential) errs.status = 'Choose the stored token that sends the statuses, or choose no statuses.';
 		const n = Object.keys(errs).length;
 		if (n) {
 			await fail(`${n} ${n === 1 ? 'problem' : 'problems'}. Nothing was saved.`, errs);
@@ -74,6 +77,10 @@
 		if (context.trim()) git.context_dir = context.trim();
 		if (access === 'token') git.credential = credential;
 		if (access === 'github') git.github = true;
+		else {
+			git.status_provider = statuses;
+			if (statuses) git.status_credential = statusCredential;
+		}
 		const msg = await onsave(git);
 		if (msg) await fail(msg, {});
 	}
@@ -115,6 +122,33 @@
 			</select>
 			{#if errors.credential}<p id="{id('credential')}-error" class="error">{errors.credential}</p>{/if}
 		</div>
+	{/if}
+
+	{#if access !== 'github'}
+		<div class="field">
+			<label for={id('statuses')}>Commit statuses</label>
+			<select id={id('statuses')} bind:value={statuses} aria-describedby="{id('statuses')}-hint">
+				<option value="">Send none</option>
+				<option value="gitlab">GitLab</option>
+				<option value="gitea">Gitea or Forgejo</option>
+				<option value="bitbucket">Bitbucket Cloud</option>
+			</select>
+			<p id="{id('statuses')}-hint" class="hint">
+				Shows each build and deploy on the commit.
+				{#if statuses === 'bitbucket'}Bitbucket needs a link: statuses are sent only when the panel has its own domain.{/if}
+			</p>
+		</div>
+		{#if statuses}
+			<div class="field">
+				<label for={id('status')}>Status token</label>
+				<p id="{id('status')}-hint" class="hint">A stored token of the same host with write access to commit statuses. The build never gets it.</p>
+				<select id={id('status')} bind:value={statusCredential} aria-describedby="{id('status')}-hint{errors.status ? ` ${id('status')}-error` : ''}" aria-invalid={errors.status ? 'true' : undefined}>
+					<option value="">Choose a token</option>
+					{#each tokens ?? [] as t (t.name)}<option value={t.name}>{t.name} ({t.host})</option>{/each}
+				</select>
+				{#if errors.status}<p id="{id('status')}-error" class="error">{errors.status}</p>{/if}
+			</div>
+		{/if}
 	{/if}
 
 	<label class="chk"><input type="checkbox" bind:checked={auto} aria-describedby="{prefix}-auto-hint" /> Build automatically</label>
