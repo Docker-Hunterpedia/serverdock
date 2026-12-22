@@ -172,14 +172,17 @@ func TestEnqueueValidatesAtTheBoundary(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	bad := map[string]func(*NewJob){
-		"kind":        func(n *NewJob) { n.Kind = "cron" },
-		"lock key":    func(n *NewJob) { n.LockKey = "service:1; DROP" },
-		"actor":       func(n *NewJob) { n.Actor.Kind = "" },
-		"blob":        func(n *NewJob) { n.Actor.Blob = "" },
-		"payload":     func(n *NewJob) { n.Payload = json.RawMessage(`{`) },
-		"big payload": func(n *NewJob) { n.Payload = json.RawMessage(`"` + strings.Repeat("a", MaxPayload) + `"`) },
-		"timeout":     func(n *NewJob) { n.TimeoutS = 0 },
-		"attempts":    func(n *NewJob) { n.MaxAttempts = 11 },
+		"kind":                        func(n *NewJob) { n.Kind = "cron" },
+		"lock key":                    func(n *NewJob) { n.LockKey = "service:1; DROP" },
+		"a test that locks a service": func(n *NewJob) { n.Kind = KindRestoreTest },
+		"a deploy with a test's lock": func(n *NewJob) { n.LockKey = RestoreTestLockKey },
+		"a user's scheduled test":     func(n *NewJob) { n.Kind, n.LockKey = KindRestoreTestScheduled, RestoreTestLockKey },
+		"actor":                       func(n *NewJob) { n.Actor.Kind = "" },
+		"blob":                        func(n *NewJob) { n.Actor.Blob = "" },
+		"payload":                     func(n *NewJob) { n.Payload = json.RawMessage(`{`) },
+		"big payload":                 func(n *NewJob) { n.Payload = json.RawMessage(`"` + strings.Repeat("a", MaxPayload) + `"`) },
+		"timeout":                     func(n *NewJob) { n.TimeoutS = 0 },
+		"attempts":                    func(n *NewJob) { n.MaxAttempts = 11 },
 	}
 	for name, mod := range bad {
 		n := job("service:1")

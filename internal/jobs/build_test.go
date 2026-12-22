@@ -152,6 +152,58 @@ func TestPickRunsOneLongJobAtATime(t *testing.T) {
 	}
 }
 
+// A restore test is a long job with a lock of its own: queued by a backup that still runs,
+// it starts only after that backup, and then holds up no deploy of the same service.
+func TestRestoreTestWaitsForItsBackupAndLocksNoService(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a := e.service(t, "a")
+	bk, _, err := e.js.EnqueueScheduledBackup(ctx, a, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); !ok || j.ID != bk {
+		t.Fatalf("picked %d", j.ID)
+	}
+	p := RestoreTestPayload{Service: a, Backup: 5}
+	rt, ins, err := e.js.EnqueueScheduledRestoreTest(ctx, p)
+	if err != nil || !ins {
+		t.Fatalf("%v %v", ins, err)
+	}
+	if _, ins, err := e.js.EnqueueScheduledRestoreTest(ctx, p); err != nil || ins {
+		t.Fatalf("a second test of the same service was queued: %v", err)
+	}
+	if _, ins, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a + 1, Backup: 6}); err != nil || !ins {
+		t.Fatalf("another service's test: %v %v", ins, err)
+	}
+	if yes, err := e.js.RestoreTestPending(ctx, a); err != nil || !yes {
+		t.Fatalf("pending: %v %v", yes, err)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatalf("%s started while the backup ran", j.Kind)
+	}
+	if err := e.js.Finish(ctx, bk, StateSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+	j, ok, _ := e.js.Pick(ctx, "boot")
+	if !ok || j.ID != rt || j.LockKey != RestoreTestLockKey || j.Kind != KindRestoreTestScheduled {
+		t.Fatalf("%+v %v", j, ok)
+	}
+	d, err := e.js.EnqueueDeploy(ctx, deploy(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); !ok || j.ID != d.JobID {
+		t.Fatalf("a deploy waits for the restore test: %+v", j)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatalf("a second restore test runs beside the first: %+v", j)
+	}
+	if _, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a}); err == nil {
+		t.Fatal("a test of no backup was queued")
+	}
+}
+
 // When a build job ends failed or cancelled, the same transaction ends its build row.
 func TestBuildBackstopEndsTheRow(t *testing.T) {
 	e := newEnv(t)
@@ -205,7 +257,7 @@ func TestLongJobWatchdog(t *testing.T) {
 	if !strings.Contains(msg, "time limit") {
 		t.Fatalf("error %q", msg)
 	}
-	for kind, want := range map[string]bool{KindBuild: true, KindBackup: true, KindBackupScheduled: true, KindRestore: true, KindHousekeeping: true,
+	for kind, want := range map[string]bool{KindBuild: true, KindBackup: true, KindBackupScheduled: true, KindRestore: true, KindRestoreTest: true, KindRestoreTestScheduled: true, KindHousekeeping: true,
 		KindDeploy: false, KindRestart: false, KindServiceDelete: false, KindUpdate: false, KindDomainsPause: false} {
 		if got := watchdog(Job{Kind: kind, TimeoutS: 60}) > 0; got != want {
 			t.Errorf("%s: watchdog %v, want %v", kind, got, want)
