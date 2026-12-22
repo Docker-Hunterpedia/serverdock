@@ -171,6 +171,7 @@ test.describe('Server checks', () => {
 		await mockChecks(page, 'clock_unknown');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
+		await expect(page.locator('main')).toContainText(/updated \d\d:\d\d UTC/); // loaded: only now does "no card" say something
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Overview, no services, clock unknown');
 		await page.goto(`${server.baseURL}/shield`);

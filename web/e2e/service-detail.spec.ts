@@ -643,6 +643,7 @@ test.describe('Service detail: keyboard only', () => {
 		});
 		await open(page, server.baseURL, 'shop/api');
 		const opener = page.getByRole('button', { name: 'Restart', exact: true });
+		await expect(opener).toBeEnabled(); // the service is loaded: before that a press does nothing
 		await opener.focus();
 		await page.keyboard.press('Enter');
 		const d = dialog(page, 'Restart shop/api?');
@@ -683,7 +684,9 @@ test.describe('Service detail: keyboard only', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { deploy: 10 } }) });
 		});
 		await open(page, server.baseURL, 'shop/api');
-		await page.getByRole('button', { name: 'Deploy', exact: true }).focus();
+		const opener = page.getByRole('button', { name: 'Deploy', exact: true });
+		await expect(opener).toBeEnabled(); // the service is loaded: before that a press does nothing
+		await opener.focus();
 		await page.keyboard.press('Space');
 		const d = dialog(page, 'Deploy shop/api');
 		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
@@ -708,6 +711,7 @@ test.describe('Service detail: keyboard only', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { cancelled: 0, flagged: 0 } }) });
 		});
 		await open(page, server.baseURL, 'shop/api', '/settings');
+		await expect(page.getByRole('button', { name: 'Delete service' })).toBeEnabled();
 		await page.getByRole('button', { name: 'Delete service' }).focus();
 		await page.keyboard.press('Enter');
 		const d = dialog(page, 'Delete shop/api?');
