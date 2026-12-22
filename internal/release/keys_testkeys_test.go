@@ -27,6 +27,16 @@ func TestTestKeysFileFallback(t *testing.T) {
 	if err := os.WriteFile(defaultTestKeysFile, k.PublicPEM, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The file is trusted only when root owns it. The test does not run as root, so its own file must give no keys ...
+	if os.Geteuid() != 0 {
+		if ks, ok := testKeyOverride(); !ok || len(ks.Keys) != 0 {
+			t.Fatalf("a file that root does not own must give an empty set, got %v %+v", ok, ks)
+		}
+	}
+	// ... and with this user as the required owner it is used.
+	oldUID := requiredOwnerUID
+	t.Cleanup(func() { requiredOwnerUID = oldUID })
+	requiredOwnerUID = uint32(os.Geteuid())
 	ks, ok := testKeyOverride()
 	if !ok || len(ks.Keys) != 1 {
 		t.Fatalf("the file at the default path was not used: %v %+v", ok, ks)
