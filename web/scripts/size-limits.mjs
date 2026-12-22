@@ -44,9 +44,10 @@
 // measured. ADR 0035 has the reason. The maintainer approved it in writing (2026-12-22). Sharing the Svelte and SvelteKit modules
 // in one chunk (vite.config.ts) then took the total to 350.8 KB on an arm64 Mac and 351.8 KB on the CI's x64 machines.
 //
-// Raised to 366 KB for plan 0038 (operator tools): one-off commands, change requests, alert channels, git providers, config files,
-// promote and clone, restore tests. ADR 0036 has the reason and the measured size. The maintainer approved it in writing (2026-12-22).
-export const BUDGET = 366_000;
+// Raised to 500 KB for plan 0038 (operator tools) and what follows it: one-off commands, change requests, alert channels, git
+// providers, config files, promote and clone, restore tests. ADR 0036 has the reason and the measured size. The maintainer set the
+// ceiling in writing (2026-12-22). It is a ceiling, not room to fill: the per-track allowance below still gates every change.
+export const BUDGET = 500_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
