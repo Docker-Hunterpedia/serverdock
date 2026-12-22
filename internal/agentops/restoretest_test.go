@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,22 +164,24 @@ func TestRestoreTestStartRefusals(t *testing.T) {
 	try("no memory limit", agent.CodeInvalid, "memory", func(a *RestoreTestStartArgs) { a.MemoryMB = 0 })
 	try("no size", agent.CodeInvalid, "size", func(a *RestoreTestStartArgs) { a.RawBytes = 0 })
 	try("an image that is gone", agent.CodeNotFound, "not on this server", func(a *RestoreTestStartArgs) { a.ImageID = "sha256:" + strings.Repeat("e", 64) })
-	free = 3<<30 - 1
-	try("less than 3 times the dump", agent.CodeDiskFull, "3072 MB", func(a *RestoreTestStartArgs) { a.RawBytes = 1 << 30 })
-	free = policy.MinFreeBytes - 1
-	try("less than 1 GB", agent.CodeDiskFull, "1024 MB", func(a *RestoreTestStartArgs) {})
+	free = 9<<30 - 1
+	try("less than 8 times a Postgres dump and 1 GB", agent.CodeDiskFull, "needs 9216 MB", func(a *RestoreTestStartArgs) { a.RawBytes = 1 << 30 })
+	free = 4<<30 - 1
+	try("less than 3 times a MySQL dump and 1 GB", agent.CodeDiskFull, "needs 4096 MB", func(a *RestoreTestStartArgs) { a.DB.Engine, a.RawBytes = "mysql", 1<<30 })
+	free = policy.MinFreeBytes
+	try("a small dump and no more than 1 GB", agent.CodeDiskFull, "needs 1025 MB", func(a *RestoreTestStartArgs) {})
 	free, ferr = 0, fmt.Errorf("statfs")
 	try("free space unknown", agent.CodeDiskFull, "cannot be read", func(a *RestoreTestStartArgs) {})
 	free, ferr = 100<<30, nil
 	if r.fd.called("POST /containers/create") != 0 {
 		t.Fatal("a refused start made a container")
 	}
-	free = 3 << 30
+	free = 9 << 30
 	r.fd.execReply = func([]string) (string, int) { return "", 0 }
 	a := startArgs("postgres")
 	a.RawBytes = 1 << 30
 	if _, err := r.cl.RestoreTestStart(context.Background(), a); err != nil {
-		t.Fatalf("exactly 3 times the dump: %v", err)
+		t.Fatalf("exactly 8 times the dump and 1 GB: %v", err)
 	}
 }
 
@@ -213,6 +217,84 @@ func TestRestoreTestStartLeavesNothing(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	})
+}
+
+// The disk is watched while the dump is loaded: when it gets low, or cannot be read any more,
+// the restore stops, says so, and its container is gone with its volume.
+func TestRestoreTestLoadStopsWhenTheDiskGetsLow(t *testing.T) {
+	for name, c := range map[string]struct {
+		free func(look int) (uint64, error) // look counts from 1 once the load has started
+		want string                         // "": the load ends well
+	}{
+		"it gets low": {func(n int) (uint64, error) {
+			if n < 4 {
+				return policy.MinFreeBytes, nil
+			}
+			return policy.MinFreeBytes - 1, nil
+		}, "not enough free disk space: the restore was stopped when only 1023 MB were free"},
+		"it cannot be read": {func(int) (uint64, error) { return 0, errors.New("statfs") }, "the free disk space cannot be read, so the restore was stopped"},
+		"it is not read now and then": {func(n int) (uint64, error) {
+			if n%restoreTestDiskMisses != 0 {
+				return 0, errors.New("statfs")
+			}
+			return policy.MinFreeBytes, nil
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var looks atomic.Int64
+			r, _, args := backupRig(t, func(d *Deps) {
+				d.diskEvery = 2 * time.Millisecond
+				d.freeBytes = func(string) (uint64, error) { return c.free(int(looks.Add(1))) }
+			})
+			r.fd.dataRoot = "/var/lib/docker"
+			ctx := context.Background()
+			load := testBackup(t, r, args, "postgres", []byte("a dump"))
+			load.Container = r.fd.add(&fakeContainer{Name: "t4", Labels: map[string]string{LabelManaged: "1", LabelInstance: testInstance, LabelRestoreTest: "4"}}).ID
+			// The restore command takes its input and works on: only the watcher, or in the good
+			// case the test after 20 looks, ends it.
+			gone := make(chan struct{})
+			t.Cleanup(func() { close(gone) })
+			r.fd.extra = http.NewServeMux()
+			r.fd.extra.HandleFunc("POST /exec/{id}/start", func(w http.ResponseWriter, _ *http.Request) {
+				conn, brw, err := w.(http.Hijacker).Hijack()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				brw.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+				brw.Flush()
+				_, _ = io.Copy(io.Discard, brw)
+				for c.want != "" || looks.Load() < 20 {
+					select {
+					case <-gone:
+						return
+					case <-time.After(time.Millisecond):
+					}
+				}
+			})
+			err := r.cl.RestoreTestLoad(ctx, RestoreTestLoadArgs{DB: restoreTestDB("postgres"), Backup: load})
+			if c.want == "" {
+				if err != nil || r.fd.testContainers() != 1 {
+					t.Fatalf("%v, %d containers", err, r.fd.testContainers())
+				}
+			} else {
+				if !IsCode(err, agent.CodeDiskFull) || !strings.Contains(err.Error(), c.want) {
+					t.Fatal(err)
+				}
+				if r.fd.testContainers() != 0 {
+					t.Fatal("the container is still there")
+				}
+				if q := r.fd.deleteQueries[len(r.fd.deleteQueries)-1]; !strings.Contains(q, "v=1") {
+					t.Fatalf("the anonymous volume stays: %s", q)
+				}
+			}
+			n := looks.Load()
+			time.Sleep(20 * time.Millisecond)
+			if looks.Load() != n {
+				t.Fatal("the watcher outlived the load")
+			}
+		})
+	}
 }
 
 // Load and check take only the container of that test: not the database's own, not another

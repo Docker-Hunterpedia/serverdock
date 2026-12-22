@@ -35,6 +35,8 @@ const (
 	// restoreTestSlack lets a test start a little early: the backup that starts it ends at
 	// another minute each time, and a weekly test must not slip to every second week for it.
 	restoreTestSlack = 2 * time.Hour
+	// restoreTestMemReserveMB is what a test leaves free beside its own memory limit.
+	restoreTestMemReserveMB = 256
 	// keepRestoreTests is how many tests of a database stay on record.
 	keepRestoreTests = 50
 	// restoreTestEndTimeout bounds the removal of a test's container.
@@ -268,8 +270,8 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}
 	if free, ok := d.MemAvailable(); !ok {
 		return "", errMemUnknown
-	} else if free>>20 < uint64(mem) {
-		return "", fmt.Errorf("not enough free memory: the test needs %d MB and %d MB are free", mem, free>>20)
+	} else if need := uint64(mem) + restoreTestMemReserveMB; free>>20 < need {
+		return "", fmt.Errorf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free", need, restoreTestMemReserveMB, free>>20)
 	}
 	t, ok, err := d.loadTarget(ctx)
 	if err != nil {
