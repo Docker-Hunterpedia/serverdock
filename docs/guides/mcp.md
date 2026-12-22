@@ -1,4 +1,4 @@
-# Read-only MCP for AI clients
+# MCP for AI clients
 
 ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI client such as Claude Code or Claude Desktop can look at your server: services, deploys, domains, checks and host facts. Nothing it can call changes your apps or your server. If you allow it, a client can also **ask** for a change, which waits until you approve it in the panel (plans [0012](../plans/0012-m9-api-mcp-docs.md) and [0038](../plans/0038-operator-tools.md), ADR [0006](../decisions/0006-mcp-first-ai.md)).
 
@@ -17,7 +17,8 @@ ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI clie
 ## What it offers
 
 - One tool per read action with read scope, named like the action with `_` for `.` (`system_info`, `services_list`, `deploys_get`, ...). `tools/list` shows them with their input schemas.
-- No resources, prompts or write tools. Phase 2 adds writes that always need your approval in the panel.
+- With a token that may ask, two more tools: `describe_change` and `propose_change` (see below).
+- No resources, no prompts, and no tool that changes something by itself.
 
 ## What protects you
 
