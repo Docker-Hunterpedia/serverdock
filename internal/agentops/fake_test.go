@@ -3,6 +3,7 @@ package agentops
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -84,6 +85,8 @@ type fakeDocker struct {
 	createNotFound func()
 	// pullErr makes /images/create answer 500 with this message.
 	pullErr string
+
+	taskOut []byte // what /containers/<id>/logs answers (plan 0037)
 
 	// Plan 0008: exec and archive upload.
 	execOut    []byte            // what an exec writes to stdout
@@ -436,6 +439,17 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			c.State = "running"
 			c.IP = c.Configured
 			w.WriteHeader(204)
+		case action == "wait":
+			for c.State == "running" && r.Context().Err() == nil {
+				f.mu.Unlock()
+				time.Sleep(5 * time.Millisecond)
+				f.mu.Lock()
+			}
+			json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
+		case action == "logs":
+			hdr := []byte{1, 0, 0, 0, 0, 0, 0, 0}
+			binary.BigEndian.PutUint32(hdr[4:], uint32(len(f.taskOut)))
+			w.Write(append(hdr, f.taskOut...))
 		case action == "stop":
 			c.State = "exited"
 			c.IP = ""

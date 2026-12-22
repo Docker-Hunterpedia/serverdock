@@ -126,7 +126,7 @@ func mustState(t *testing.T, v int, args any) []byte {
 func TestProxyStateUnknownVersionStartsEmpty(t *testing.T) {
 	good := mustState(t, 1, ApplyArgs{Domains: []DomainSpec{{Host: "off.example.com", Page: PageNotRunning}}})
 	cases := map[string][]byte{
-		"newer version": mustState(t, 2, ApplyArgs{Domains: []DomainSpec{{Host: "off.example.com", Page: PageNotRunning}}}),
+		"newer version": mustState(t, ProxyStateVersion+1, ApplyArgs{Domains: []DomainSpec{{Host: "off.example.com", Page: PageNotRunning}}}),
 		"version 0":     mustState(t, 0, ApplyArgs{}),
 		"not json":      []byte("{nope"),
 		"empty":         {},

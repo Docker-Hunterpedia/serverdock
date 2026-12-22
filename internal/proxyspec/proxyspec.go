@@ -37,6 +37,8 @@ type AppRoute struct {
 	// Static is the page served when there is no upstream (the serverdock_app
 	// handler writes it; it never reaches the reverse_proxy).
 	Static *Static
+	// Rules are the app's site rules (plan 0037); nil: none.
+	Rules *SiteRules
 }
 
 // Static is a fixed response.
@@ -139,6 +141,10 @@ type Domain struct {
 	// Paused leaves the name out of the config (D10a): it keeps its route, and so
 	// its table entry, but gets no ACME order.
 	Paused bool
+	// Rules are the app's site rules and Redirect sends the whole name elsewhere (plan 0037).
+	// Table values: neither is in the config hash.
+	Rules    *SiteRules
+	Redirect *HostRedirect
 }
 
 // ACME is the certificate-authority part of the config (D9). The zero value is
@@ -311,6 +317,19 @@ func (p TLSPart) Validate() error {
 		if d.Static != nil {
 			if err := checkStatic(d.Static); err != nil {
 				return err
+			}
+		}
+		if d.Rules != nil {
+			if err := d.Rules.Validate(); err != nil {
+				return err
+			}
+		}
+		if d.Redirect != nil {
+			if err := ValidName(d.Redirect.Host); err != nil {
+				return err
+			}
+			if d.Redirect.Host == d.Host {
+				return fmt.Errorf("a domain is redirected to itself")
 			}
 		}
 	}

@@ -193,3 +193,47 @@ func checkCmd(root map[string]any, ex *ExactCreate) error {
 	}
 	return nil
 }
+
+// ValidateTaskCommand checks the argv of a task (a scheduled job, or a command before or
+// after a deploy): the rules of a stored command, but at least one argument, and "$(" is
+// ordinary text. Nothing is expanded: the program reads its variables from the environment.
+func ValidateTaskCommand(cmd []string) error {
+	if len(cmd) == 0 {
+		return errors.New("the command is empty")
+	}
+	if len(cmd) > MaxCommandArgs {
+		return fmt.Errorf("the command has more than %d arguments", MaxCommandArgs)
+	}
+	total := 0
+	for i, a := range cmd {
+		if err := checkArg(a); err != nil {
+			return fmt.Errorf("argument %d: %w", i+1, err)
+		}
+		total += len(a)
+	}
+	if total > MaxCommandTotal {
+		return fmt.Errorf("the command is over %d bytes", MaxCommandTotal)
+	}
+	return nil
+}
+
+// checkEntrypoint judges a task container's argv.
+func checkEntrypoint(root map[string]any, ex *ExactCreate) error {
+	arr, ok := root["Entrypoint"].([]any)
+	if !ok {
+		return errors.New("Entrypoint must be the task's command")
+	}
+	got := make([]string, len(arr))
+	for i, v := range arr {
+		if got[i], ok = v.(string); !ok {
+			return errors.New("Entrypoint must be a list of strings")
+		}
+	}
+	if err := ValidateTaskCommand(got); err != nil {
+		return fmt.Errorf("Entrypoint: %w", err)
+	}
+	if ex != nil && !slices.Equal(got, ex.Entrypoint) {
+		return errors.New("Entrypoint is not the task's command")
+	}
+	return nil
+}

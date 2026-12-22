@@ -207,6 +207,10 @@ func noteRedirectEvent(e CertEvent) {
 // raw Host header, and the path is appended after the authority, so a path such as
 // "//evil.example" stays a path.
 func redirect(w http.ResponseWriter, r *http.Request, host, port string) {
+	redirectTo(w, r, host, port, http.StatusPermanentRedirect)
+}
+
+func redirectTo(w http.ResponseWriter, r *http.Request, host, port string, code int) {
 	loc := "https://" + host + port + r.URL.EscapedPath()
 	if loc == "https://"+host+port { // an empty path ("OPTIONS *")
 		loc += "/"
@@ -217,7 +221,7 @@ func redirect(w http.ResponseWriter, r *http.Request, host, port string) {
 	h := w.Header()
 	h.Set("Location", loc)
 	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusPermanentRedirect)
+	w.WriteHeader(code)
 }
 
 func getOrHead(r *http.Request) bool {

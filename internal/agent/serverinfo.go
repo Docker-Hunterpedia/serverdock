@@ -17,6 +17,11 @@ const (
 	CapDeploy = "deploy/1"
 	// CapProxy is the capability of proxy_apply and cert_status (edge mode on).
 	CapProxy = "proxy/1"
+	// CapTasks is the capability of the task ops (scheduled jobs, commands around a deploy).
+	CapTasks = "tasks/1"
+	// CapRules is the capability of the site rules in proxy_apply (redirects, logins,
+	// maintenance), listed when the proxy is on.
+	CapRules = "rules/1"
 	// CapUpgrade is the capability of agent_upgrade and the last_upgrade field of server_info.
 	CapUpgrade = "upgrade/1"
 	// MaxCaps and MaxCapLen bound the capability list.

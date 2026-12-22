@@ -41,11 +41,12 @@ func checkRemoteDeps(d Deps) error {
 // decode has none (the handler refuses it before it could echo anything).
 func opSecrets(op string, raw json.RawMessage) []string {
 	switch op {
-	case agent.OpContainerCreate:
+	case agent.OpContainerCreate, agent.OpTaskStart:
 		var a struct {
 			Spec struct {
 				Env []string `json:"Env"`
 				Cmd []string `json:"Cmd"`
+				Ent []string `json:"Entrypoint"`
 			} `json:"spec"`
 		}
 		if json.Unmarshal(raw, &a) != nil {
@@ -59,7 +60,7 @@ func opSecrets(op string, raw json.RawMessage) []string {
 		}
 		// A command word that holds a variable's value (the hub expands $(NAME) before it
 		// sends) is secret as a whole: a failure may quote the word, not just the value.
-		for _, c := range a.Spec.Cmd {
+		for _, c := range append(a.Spec.Cmd, a.Spec.Ent...) {
 			for _, v := range out[:len(out):len(out)] {
 				if strings.Contains(c, v) {
 					out = append(out, c)

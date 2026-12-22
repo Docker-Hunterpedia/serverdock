@@ -32,7 +32,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	var r agent.ServerInfoResult
 	r.Instance = h.Instance
 	r.Agent = agent.CleanText(h.Version, agent.MaxAgentVersion)
-	r.Caps = []string{agent.CapDeploy}
+	r.Caps = []string{agent.CapDeploy, agent.CapTasks}
 	r.Docker.Engine, r.Docker.API = facts.Version, facts.DaemonAPIVersion
 	r.OS, r.Arch = runtime.GOOS, runtime.GOARCH
 	r.MemBytes, r.CPUs = facts.MemTotal, facts.NCPU
@@ -50,7 +50,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 		r.Caps = append(r.Caps, agent.CapIdentity)
 	}
 	if h.ProxyFacts.On {
-		r.Caps = append(r.Caps, agent.CapProxy)
+		r.Caps = append(r.Caps, agent.CapProxy, agent.CapRules)
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS
 	}
 	if n, err := h.Docker.NetworkInspect(ctx, h.network); err == nil && n.Labels[LabelInstance] == h.Instance {

@@ -51,6 +51,11 @@ const (
 	OpBackupRun     = "backup_run"
 	OpBackupVerify  = "backup_verify"
 	OpBackupRestore = "backup_restore"
+	// Plan 0037: task containers (scheduled jobs, commands before and after a deploy).
+	OpTaskStart = "task_start"
+	OpTaskWait  = "task_wait"
+	OpTaskEnd   = "task_end"
+	OpTaskList  = "task_list"
 	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only.
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
@@ -135,6 +140,13 @@ var opSpecs = []OpSpec{
 	{Name: OpContainerPorts, MaxResult: 512 << 10, Timeout: shortOpTimeout},
 	{Name: OpNetworkEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // host read + network list + create + inspect (was 45 s; plan 0031 D2)
 	{Name: OpNetworkInspect, EnrolledOK: true, MaxResult: 64 << 10, Timeout: shortOpTimeout},
+	// Plan 0037. A task runs what container_create could already run, under the same policy, so
+	// an enrolled server serves these too. task_wait blocks for at most MaxTaskWait and is asked
+	// again; its result carries at most 32 KiB of output (JSON may write a byte as six).
+	{Name: OpTaskStart, EnrolledOK: true, Timeout: 4 * shortOpTimeout},
+	{Name: OpTaskWait, EnrolledOK: true, MaxResult: 256 << 10, Timeout: MaxTaskWait + 2*shortOpTimeout},
+	{Name: OpTaskEnd, EnrolledOK: true, Timeout: stopOpTimeout + shortOpTimeout},
+	{Name: OpTaskList, EnrolledOK: true, MaxResult: 256 << 10, Timeout: shortOpTimeout},
 	{Name: OpEvents, MaxProgressLines: 1, Timeout: 0}, // one progress line: "the stream is open"
 	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
@@ -177,6 +189,8 @@ const (
 	// BackupOpTimeout bounds one backup, verify or restore op (plan 0008): a large
 	// database over a slow link, with a margin. The job's own timeout is longer.
 	BackupOpTimeout = 6 * time.Hour
+	// MaxTaskWait is the longest one task_wait blocks.
+	MaxTaskWait = 10 * time.Minute
 	// ProxyApplyTimeout bounds proxy_apply.
 	ProxyApplyTimeout = 20 * time.Second
 	// MaxPullProgressLines bounds the progress lines of one image_pull (the

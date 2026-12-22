@@ -24,7 +24,8 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	want := map[string]bool{}
 	for _, n := range []string{OpServerInfo, OpImagePull, OpImageInspect, OpNetworkEnsure, OpNetworkInspect, OpProjectNetworkEnsure, OpNetworkRemove,
 		OpContainerCreate, OpContainerStart, OpContainerStop, OpContainerRestart, OpContainerRemove, OpContainerInspect, OpContainerList,
-		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade, OpIdentityCSR, OpIdentityInstall} {
+		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade, OpIdentityCSR, OpIdentityInstall,
+		OpTaskStart, OpTaskWait, OpTaskEnd, OpTaskList} {
 		want[n] = true
 	}
 	got := map[string]bool{}

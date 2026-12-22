@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -23,6 +24,8 @@ type hostEntry struct {
 	retryAfter string
 	upstream   string // "ip:port"
 	test       bool   // the domain asks for test certificates
+	rules      *siteRules
+	redirect   *HostRedirect
 }
 
 // hostTable is never modified after it is stored.
@@ -44,7 +47,7 @@ var hosts atomic.Pointer[hostTable]
 func newHostTable(ds []Domain, panelDomain string, keepIP bool) *hostTable {
 	t := &hostTable{apps: make(map[string]hostEntry, len(ds)), panelDomain: panelDomain, keepIP: keepIP}
 	for _, d := range ds {
-		e := hostEntry{test: d.Test}
+		e := hostEntry{test: d.Test, rules: newSiteRules(d.Rules), redirect: d.Redirect}
 		switch {
 		case d.Upstream != "":
 			e.upstream = d.Upstream
@@ -76,12 +79,30 @@ func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) e
 		misdirected(w)
 		return nil
 	}
+	if e.redirect != nil {
+		redirectTo(w, r, e.redirect.Host, askedPort(r.Host), redirectCode(e.redirect.Permanent))
+		return nil
+	}
+	if e.rules.answer(w, r) {
+		return nil
+	}
 	if e.upstream == "" {
 		writePage(w, e.status, e.body, e.retryAfter)
 		return nil
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
 	return next.ServeHTTP(w, r)
+}
+
+// askedPort is ":<port>" when the visitor's address names a port (HTTPS is not on 443), so a
+// redirect to another name stays on it; "" otherwise.
+func askedPort(host string) string {
+	_, p, err := net.SplitHostPort(host)
+	if n, aerr := strconv.Atoi(p); err != nil || aerr != nil || n < 1 || n > 65535 || n == 443 {
+		return ""
+	} else {
+		return ":" + strconv.Itoa(n)
+	}
 }
 
 func writePage(w http.ResponseWriter, status int, body []byte, retryAfter string) {

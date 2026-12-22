@@ -299,6 +299,8 @@ type Route struct {
 	Port     int    `json:"port"`
 	Upstream string `json:"upstream,omitempty"`
 	Page     string `json:"page,omitempty"`
+	// Rules is the 1-based place of the app's site rules in ApplyArgs.Rules; 0: none.
+	Rules int `json:"rules,omitempty"`
 }
 
 // ApplyArgs is the proxy_apply request: the complete route list.
@@ -315,6 +317,20 @@ type ApplyArgs struct {
 	Panel    *PanelSpec   `json:"panel,omitempty"`
 	ACME     *ACMESpec    `json:"acme,omitempty"`
 	Uploaded []string     `json:"uploaded,omitempty"`
+	// Rules are the site rules of the apps that have any (plan 0037), each once however many
+	// domains the app has. Sent only to an agent with agent.CapRules: an older one refuses
+	// the field.
+	Rules []proxyspec.SiteRules `json:"rules,omitempty"`
+}
+
+// protects reports whether any rule asks for a login.
+func (a ApplyArgs) protects() bool {
+	for _, r := range a.Rules {
+		if len(r.Logins) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // MaxDomains is the most domains one proxy_apply carries (D16).
@@ -329,6 +345,9 @@ type DomainSpec struct {
 	Page     string `json:"page,omitempty"`
 	Test     bool   `json:"test,omitempty"`
 	Paused   bool   `json:"paused,omitempty"`
+	// Rules is as in Route. Redirect sends the whole name to another one instead.
+	Rules    int                     `json:"rules,omitempty"`
+	Redirect *proxyspec.HostRedirect `json:"redirect,omitempty"`
 }
 
 // PanelSpec is the panel's own domain and the break-glass switch.

@@ -204,7 +204,7 @@ func (a *Applier) swapHosts(d Desired) {
 	for _, cd := range c.Domains {
 		nd := Domain{Host: cd.Host, Test: cd.Test}
 		if dd, ok := want[cd.Host]; ok {
-			nd.Upstream, nd.Static = dd.Upstream, dd.Static
+			nd.Upstream, nd.Static, nd.Rules, nd.Redirect = dd.Upstream, dd.Static, dd.Rules, dd.Redirect
 		}
 		ds = append(ds, nd)
 	}

@@ -32,6 +32,7 @@ type (
 	Desired      = proxyspec.Desired
 	Result       = proxyspec.Result
 	HostStatus   = proxyspec.HostStatus
+	HostRedirect = proxyspec.HostRedirect
 	UploadedCert = proxyspec.UploadedCert
 )
 

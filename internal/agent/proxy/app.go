@@ -38,6 +38,7 @@ type appEntry struct {
 	body       []byte // converted once when the table is built: no per-response allocation
 	retryAfter string // "" = no header
 	upstream   string // "ip:port"
+	rules      *siteRules
 }
 
 // appTable maps a public port to its entry. A table is never modified after it
@@ -60,13 +61,13 @@ func newTable(routes []AppRoute) *appTable {
 	t := make(appTable, len(routes))
 	for _, r := range routes {
 		if r.Static != nil {
-			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body)}
+			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body), rules: newSiteRules(r.Rules)}
 			if r.Static.RetryAfter > 0 {
 				e.retryAfter = strconv.Itoa(r.Static.RetryAfter)
 			}
 			t[r.Port] = e
 		} else {
-			t[r.Port] = appEntry{upstream: r.Upstream}
+			t[r.Port] = appEntry{upstream: r.Upstream, rules: newSiteRules(r.Rules)}
 		}
 	}
 	return &t
@@ -99,6 +100,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhtt
 		return serveHost(w, r, next)
 	}
 	e := lookup(table.Load(), localPort(r)) // the table is loaded once per request
+	if e.rules.answer(w, r) {
+		return nil
+	}
 	if e.upstream == "" {
 		writePage(w, e.status, e.body, e.retryAfter)
 		return nil

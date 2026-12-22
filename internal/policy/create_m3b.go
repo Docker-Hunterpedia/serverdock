@@ -204,7 +204,7 @@ func checkMounts(hc map[string]any, exp CreateExpect, ids labelIDs) error {
 // checkProjectEndpoint judges the endpoints besides the app network's: none, or
 // one named serverdock-<install id[:8]>-p<N> with N equal to the container's
 // project label, holding only Aliases with one valid name.
-func checkProjectEndpoint(ec map[string]any, extra []string, exp CreateExpect, ids labelIDs) error {
+func checkProjectEndpoint(ec map[string]any, extra []string, exp CreateExpect, ids labelIDs, task bool) error {
 	ex := exp.Exact
 	switch len(extra) {
 	case 0:
@@ -230,6 +230,9 @@ func checkProjectEndpoint(ec map[string]any, extra []string, exp CreateExpect, i
 	ep, ok := ec[name].(map[string]any)
 	if !ok {
 		return errors.New("the project endpoint config must be an object")
+	}
+	if task {
+		return keysOf(ep, "the project endpoint config", nil, nil) // no name resolves to a task
 	}
 	if err := keysOf(ep, "the project endpoint config", []string{"Aliases"}, nil); err != nil {
 		return err

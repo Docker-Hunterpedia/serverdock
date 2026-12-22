@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -28,8 +29,9 @@ type CreateSpec struct {
 	Image            string              `json:"Image"`
 	Labels           map[string]string   `json:"Labels"`
 	ExposedPorts     map[string]struct{} `json:"ExposedPorts,omitempty"`
-	Env              []string            `json:"Env,omitempty"` // NAME=value; values are never put in errors
-	Cmd              []string            `json:"Cmd,omitempty"` // argv (plan 0008); may hold expanded variable values, never put in errors
+	Env              []string            `json:"Env,omitempty"`        // NAME=value; values are never put in errors
+	Cmd              []string            `json:"Cmd,omitempty"`        // argv (plan 0008); may hold expanded variable values, never put in errors
+	Entrypoint       []string            `json:"Entrypoint,omitempty"` // a task container's whole argv (it replaces the image's entrypoint and command)
 	HostConfig       HostConfig          `json:"HostConfig"`
 	NetworkingConfig NetworkingConfig    `json:"NetworkingConfig"`
 }
@@ -157,6 +159,28 @@ func (c *Client) ContainerStart(ctx context.Context, id string) error {
 		return err
 	}
 	return statusErr("container start", st, body, http.StatusNoContent)
+}
+
+// ContainerWait blocks until the container is not running and returns its exit code, or
+// returns ctx's error. It is one open request, not a poll. A container that is already
+// stopped answers at once.
+func (c *Client) ContainerWait(ctx context.Context, id string) (int, error) {
+	if !ValidFullID(id) {
+		return 0, errors.New("dockerapi: invalid container id")
+	}
+	resp, err := c.stream(ctx, http.MethodPost, "/containers/"+id+"/wait?condition=not-running", nil)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	var r struct{ StatusCode int }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&r); err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, errors.New("dockerapi: container wait: bad response")
+	}
+	return r.StatusCode, nil
 }
 
 // ContainerRestart restarts a container, giving it grace seconds to stop. The

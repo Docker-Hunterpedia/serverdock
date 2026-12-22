@@ -19,15 +19,22 @@ import (
 // DATA/proxy-state.json (plan 0031 D7): the last route list an edge proxy applied, so a
 // remote server that reboots while the hub is down serves its apps again. The result is
 // the truth: it is written after each successful proxy_apply, and a failed write does not
-// fail the apply (the result says saved:false and why). The file holds no secret, because
-// uploaded certificates are refused on a remote server.
+// fail the apply (the result says saved:false and why). It holds no key, because uploaded
+// certificates are refused on a remote server; the salted hashes of site logins (plan 0037)
+// are in it, and only the agent's own user can read it.
 
 // ProxyStateFile is the file name inside the data directory.
 const ProxyStateFile = "proxy-state.json"
 
-// ProxyStateVersion is the only version this binary reads. A later version adds fields
+// ProxyStateVersion is the newest version this binary reads. A later version adds fields
 // behind a higher number, which an older binary refuses whole.
-const ProxyStateVersion = 1
+const ProxyStateVersion = 2
+
+// proxyStatePlain is written when no site asks for a login: a binary from before the site
+// rules reads it and serves every app. A state with a login is written as ProxyStateVersion,
+// which such a binary refuses whole, so after a downgrade a protected site is never served
+// open from the file.
+const proxyStatePlain = 1
 
 // maxProxyStateBytes bounds the file, written and read.
 const maxProxyStateBytes = 1 << 20
@@ -103,7 +110,11 @@ func (s *ProxyStateStore) write(a ApplyArgs) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(proxyStateFile{V: ProxyStateVersion, AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
+	v := proxyStatePlain
+	if a.protects() {
+		v = ProxyStateVersion
+	}
+	b, err := json.Marshal(proxyStateFile{V: v, AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
 	if err != nil {
 		return err
 	}
@@ -169,8 +180,8 @@ func (s *ProxyStateStore) load() (a ApplyArgs, found bool, err error) {
 	if err := json.Unmarshal(b, &env); err != nil {
 		return a, true, errors.New("the saved routes do not parse")
 	}
-	if env.V != ProxyStateVersion {
-		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads version %d", env.V, ProxyStateVersion)
+	if env.V != proxyStatePlain && env.V != ProxyStateVersion {
+		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads versions %d and %d", env.V, proxyStatePlain, ProxyStateVersion)
 	}
 	if err := json.Unmarshal(env.Args, &a); err != nil {
 		return a, true, errors.New("the saved routes do not parse")

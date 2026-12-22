@@ -35,6 +35,9 @@ type Deps struct {
 	Instance string
 	// CheckCreate runs on the exact bytes sent to Docker for container_create.
 	CheckCreate CheckCreateFunc
+	// CheckTask is CheckCreate for task_start (policy.CheckTaskAgent, also when nil: there is
+	// nothing to choose, and no value turns the check off).
+	CheckTask CheckCreateFunc
 	// AllowLoopbackRegistry is --allow-loopback-registry: image_pull may use a
 	// registry on this machine. Link-local and metadata registries are refused
 	// whatever it says.
@@ -158,6 +161,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.freeBytes == nil {
 		d.freeBytes = freeBytes
 	}
+	if d.CheckTask == nil {
+		d.CheckTask = policy.CheckTaskAgent
+	}
 	if d.progressEvery <= 0 {
 		d.progressEvery = defaultProgressEvery
 	}
@@ -200,6 +206,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpHealthCheck:      h.health,
 		agent.OpProxyApply:       h.proxyApply,
 		agent.OpServerInfo:       h.serverInfo,
+
+		agent.OpTaskStart: h.taskStart,
+		agent.OpTaskWait:  h.taskWait,
+		agent.OpTaskEnd:   h.taskEnd,
+		agent.OpTaskList:  h.taskList,
 
 		agent.OpVolumeEnsure:         h.volumeEnsure,
 		agent.OpVolumeRemove:         h.volumeRemove,
@@ -970,6 +981,9 @@ func (h *handlers) events(ctx context.Context, raw json.RawMessage, out *agent.O
 		return nil, err
 	}
 	err := h.Docker.EventsOpen(ctx, h.labels, func() { _ = out.Progress(EventsOpen{}) }, func(e dockerapi.Event) error {
+		if e.Task {
+			return nil // never a version of the app: its exits and restarts say nothing about the service
+		}
 		return out.Event(Event{Action: e.Action, ID: e.ID, Service: e.Service, Deploy: e.Deploy, ExitCode: e.ExitCode, Time: e.Time})
 	})
 	if err != nil {

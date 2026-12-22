@@ -47,7 +47,11 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 		if (d.Upstream != "") && d.Page != "" {
 			return p, false, opErr(agent.CodeInvalid, "domain %s needs at most one of an upstream and a page", d.Host)
 		}
-		dom := proxyspec.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused}
+		rules, err := rulesAt(a.Rules, d.Rules)
+		if err != nil {
+			return p, false, err
+		}
+		dom := proxyspec.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused, Rules: rules, Redirect: d.Redirect}
 		switch d.Page {
 		case "":
 			dom.Upstream = d.Upstream // the shape is checked by TLSPart.Validate
@@ -112,6 +116,10 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 			return nil, opErr(agent.CodeInvalid, "route port %d appears twice", r.Port)
 		}
 		seen[r.Port] = true
+		rules, err := rulesAt(a.Rules, r.Rules)
+		if err != nil {
+			return nil, err
+		}
 		if (r.Upstream == "") == (r.Page == "") {
 			return nil, opErr(agent.CodeInvalid, "route port %d needs exactly one of an upstream and a page", r.Port)
 		}
@@ -123,16 +131,41 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 			if err != nil || ipErr != nil || pErr != nil || !ip.Is4() || ip.String() != host || p < 1 || p > 65535 || strconv.Itoa(p) != port {
 				return nil, opErr(agent.CodeInvalid, "route port %d: the upstream must be an IPv4 address and a port", r.Port)
 			}
-			out = append(out, proxyspec.AppRoute{Port: r.Port, Upstream: r.Upstream})
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Upstream: r.Upstream, Rules: rules})
 		case PageNotRunning:
-			out = append(out, proxyspec.AppRoute{Port: r.Port, Static: proxyspec.NotRunning()})
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Static: proxyspec.NotRunning(), Rules: rules})
 		case PageMaintenance:
-			out = append(out, proxyspec.AppRoute{Port: r.Port, Static: proxyspec.Maintenance()})
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Static: proxyspec.Maintenance(), Rules: rules})
 		default:
 			return nil, opErr(agent.CodeInvalid, "route port %d: unknown page", r.Port)
 		}
 	}
 	return out, nil
+}
+
+// checkRules validates the shared rules once. No refusal carries a hash.
+func checkRules(rules []proxyspec.SiteRules) error {
+	if len(rules) > MaxRoutes+MaxDomains {
+		return opErr(agent.CodeInvalid, "too many site rules")
+	}
+	for _, r := range rules {
+		if err := r.Validate(); err != nil {
+			return opErr(agent.CodeInvalid, "site rules: %v", err)
+		}
+	}
+	return nil
+}
+
+// rulesAt is the rules a route or a domain names; a place that does not exist is refused, so
+// a protected site can never be served without its login.
+func rulesAt(rules []proxyspec.SiteRules, i int) (*proxyspec.SiteRules, error) {
+	switch {
+	case i == 0:
+		return nil, nil
+	case i < 0 || i > len(rules):
+		return nil, opErr(agent.CodeInvalid, "a route names site rules that are not in the request")
+	}
+	return &rules[i-1], nil
 }
 
 func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -144,6 +177,9 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		if err := checkRemoteApply(a, h.acmeExtra); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkRules(a.Rules); err != nil {
+		return nil, err
 	}
 	routes, err := h.appRoutes(a)
 	if err != nil {
@@ -215,7 +251,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if da, ok := h.Proxy.(DesiredApplier); ok {
 		res, err = da.ApplyDesired(ctx, proxyspec.Desired{Routes: routes, TLS: tlsPart, KeepIP: keepIP, PanelFailedAt: tlsPart.PanelFailedAt}, a.RetryFailed)
 		failed = res.Failed
-	} else if len(a.Domains) > 0 || a.Panel != nil || a.ACME != nil || len(a.Uploaded) > 0 {
+	} else if len(a.Rules) > 0 || len(a.Domains) > 0 || a.Panel != nil || a.ACME != nil || len(a.Uploaded) > 0 {
 		return nil, opErr(agent.CodeConflict, "the proxy on this server takes no domains")
 	} else {
 		failed, err = h.Proxy.Apply(ctx, routes, a.RetryFailed)
