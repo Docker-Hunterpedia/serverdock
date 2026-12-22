@@ -1,9 +1,9 @@
 {
-  "as_of": "2026-12-12",
-  "phase": "Phase 1",
-  "phase_title": "MVP: Solo on one server",
+  "as_of": "2026-12-22",
+  "phase": "Phase 2",
+  "phase_title": "Multi-server and builds",
   "stage": "Early",
-  "release": { "version": "0.1.0", "date": "2026-12-12", "key_ids": ["0c1792caeeda08e1", "abaefd7f0b492a7c"] },
+  "release": { "version": "0.1.1", "date": "2026-12-22", "key_ids": ["0c1792caeeda08e1", "abaefd7f0b492a7c"] },
   "early_usable": "M7a",
   "source": "docs/roadmap.md",
   "milestones": [

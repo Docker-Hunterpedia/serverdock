@@ -1,6 +1,6 @@
 # Contributing to ServerDock
 
-Thanks for your interest. ServerDock's first release, **v0.1.0**, is out: Phase 1, one server. See the [roadmap](docs/roadmap.md).
+Thanks for your interest. The latest release is **v0.1.1**: more than one server, managed from one panel. See the [roadmap](docs/roadmap.md).
 
 ## Before you start
 
