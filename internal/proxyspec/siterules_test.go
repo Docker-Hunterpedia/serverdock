@@ -13,7 +13,7 @@ func TestPasswordHash(t *testing.T) {
 	if !CheckPassword(h, "correct horse") || CheckPassword(h, "correct horsf") || CheckPassword(h, "") || strings.Contains(h, "horse") {
 		t.Fatal("the hash does not tell the password apart")
 	}
-	if _, err := parseHash(DummyHash); err != nil {
+	if h, err := parseHash(DummyHash); err != nil || h.rounds != hashRounds {
 		t.Fatalf("the dummy hash: %v", err)
 	}
 	for _, bad := range []string{"", "plain", strings.Replace(h, "600000", "1", 1), strings.Replace(h, "600000", "99999999", 1), strings.Replace(h, "sha256", "md5", 1), h + "$x", h[:len(h)-2]} {

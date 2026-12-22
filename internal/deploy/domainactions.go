@@ -32,7 +32,7 @@ type DomainOut struct {
 	Name    string `json:"name" doc:"the ASCII name"`
 	Unicode string `json:"unicode,omitempty" doc:"the Unicode form, when it differs from the ASCII one"`
 	Service string `json:"service" doc:"<project>/<service> the domain belongs to"`
-	Primary bool   `json:"primary,omitempty" doc:"the service's oldest domain: what SD_FQDN is"`
+	Primary bool   `json:"primary,omitempty" doc:"the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is"`
 	Source  string `json:"source" doc:"automatic or upload"`
 	Test    bool   `json:"test_certs,omitempty" doc:"uses Let's Encrypt's test service"`
 	State   string `json:"state" doc:"secure, setting_up, test, not_public, paused, needs_action, expired or unknown"`

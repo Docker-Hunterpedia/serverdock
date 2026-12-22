@@ -2455,7 +2455,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -5751,7 +5751,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -6156,7 +6156,7 @@
                   "type": "string"
                 },
                 "primary": {
-                  "description": "the service's oldest domain: what SD_FQDN is",
+                  "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                   "type": "boolean"
                 },
                 "redirect_permanent": {
@@ -6364,7 +6364,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -6568,7 +6568,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -6772,7 +6772,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -6986,7 +6986,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -7194,7 +7194,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -7398,7 +7398,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -7607,7 +7607,7 @@
                 "type": "string"
               },
               "primary": {
-                "description": "the service's oldest domain: what SD_FQDN is",
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
               "redirect_permanent": {
@@ -11610,7 +11610,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -12719,7 +12719,7 @@
                   "type": "string"
                 },
                 "primary": {
-                  "description": "the service's oldest domain: what SD_FQDN is",
+                  "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                   "type": "boolean"
                 },
                 "redirect_permanent": {
@@ -13491,7 +13491,7 @@
                         "type": "string"
                       },
                       "primary": {
-                        "description": "the service's oldest domain: what SD_FQDN is",
+                        "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                         "type": "boolean"
                       },
                       "redirect_permanent": {
@@ -14617,7 +14617,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -15623,7 +15623,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -16528,7 +16528,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -17427,7 +17427,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -18524,7 +18524,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -19532,7 +19532,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -20394,7 +20394,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -21285,7 +21285,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -22300,7 +22300,7 @@
                       "type": "string"
                     },
                     "primary": {
-                      "description": "the service's oldest domain: what SD_FQDN is",
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
                     "redirect_permanent": {
@@ -48257,7 +48257,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Remove a person who may open the app. Removing the last one opens the app to everyone and needs open_site. Applies now.",
+        "summary": "Remove a person who may open the app. Removing the last one opens the app to everyone and needs open_site. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes.",
         "tags": [
           "services"
         ],
@@ -49898,7 +49898,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Add a person who may open the app, or set a new password for one. The first login closes the app to everyone else, on every domain and on its public port. Applies now.",
+        "summary": "Add a person who may open the app, or set a new password for one. The first login closes the app to everyone else, on every domain and on its public port. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes.",
         "tags": [
           "services"
         ],
@@ -50080,7 +50080,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Turn maintenance mode on or off. While it is on, visitors see a page with your message (HTTP 503) and the app keeps running behind it. Applies now.",
+        "summary": "Turn maintenance mode on or off. While it is on, visitors see a page with your message (HTTP 503) and the app keeps running behind it. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes.",
         "tags": [
           "services"
         ],

@@ -405,21 +405,21 @@ func registerSiteActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[SetMaintenanceIn, SiteChangeOut]{
-		Name: "services.set_maintenance", Summary: "Turn maintenance mode on or off. While it is on, visitors see a page with your message (HTTP 503) and the app keeps running behind it. Applies now.",
+		Name: "services.set_maintenance", Summary: "Turn maintenance mode on or off. While it is on, visitors see a page with your message (HTTP 503) and the app keeps running behind it. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in SetMaintenanceIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SetMaintenanceIn) (SiteChangeOut, error) {
 			return d.setMaintenance(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[SetLoginIn, SiteChangeOut]{
-		Name: "services.set_login", Summary: "Add a person who may open the app, or set a new password for one. The first login closes the app to everyone else, on every domain and on its public port. Applies now.",
+		Name: "services.set_login", Summary: "Add a person who may open the app, or set a new password for one. The first login closes the app to everyone else, on every domain and on its public port. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in SetLoginIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SetLoginIn) (SiteChangeOut, error) {
 			return d.setLogin(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[RemoveLoginIn, SiteChangeOut]{
-		Name: "services.remove_login", Summary: "Remove a person who may open the app. Removing the last one opens the app to everyone and needs open_site. Applies now.",
+		Name: "services.remove_login", Summary: "Remove a person who may open the app. Removing the last one opens the app to everyone and needs open_site. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in RemoveLoginIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in RemoveLoginIn) (SiteChangeOut, error) {
 			return d.removeLogin(ctx, in)

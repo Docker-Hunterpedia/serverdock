@@ -210,6 +210,45 @@ func TestCancelEndsTheCommandBefore(t *testing.T) {
 	}
 }
 
+// The new version is live by then: neither a person nor a newer deploy (or a rollback) has to
+// wait for a command that hangs.
+func TestCommandAfterCanBeEnded(t *testing.T) {
+	for _, how := range []string{"cancel", "newer"} {
+		t.Run(how, func(t *testing.T) {
+			ev := &events{}
+			g := newRRig(t, func(c *RunnerConfig) { c.OnTask = ev.add })
+			g.live(g.svc, 1, "10.250.0.2")
+			g.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult { return agentops.TaskWaitResult{} }
+			g.start(false)
+			g.services()
+			d, j := g.deploy(g.svc, withCommands(nil, cmd("warm")))
+			g.until("the command", func() bool { return g.ops.startedN() == 1 })
+			if how == "cancel" {
+				if _, err := g.invoke(rigWrite, "deploys.cancel", m{"service": "p/web", "number": 2}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				d2, j2 := g.deploy(g.svc)
+				if s := g.wait(j2); s != jobs.StateSucceeded || g.activeDeploy(g.svc) != d2 {
+					t.Fatalf("the newer deploy: %s", s)
+				}
+			}
+			if s := g.wait(j); s != jobs.StateSucceeded || g.row(d).status != StatusSucceeded {
+				t.Fatalf("job %s %+v", s, g.row(d))
+			}
+			if how == "cancel" && g.activeDeploy(g.svc) != d {
+				t.Error("the new version is not live")
+			}
+			if rows := g.taskRows(); rows[0].state != TaskCancelled || g.ops.left() != 0 {
+				t.Errorf("%+v, %d containers left", rows[0], g.ops.left())
+			}
+			if len(ev.all()) != 0 {
+				t.Error("a stopped command raised an alert")
+			}
+		})
+	}
+}
+
 func TestTaskTimeoutStopsIt(t *testing.T) {
 	g := newRRig(t)
 	g.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult {

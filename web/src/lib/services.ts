@@ -509,7 +509,6 @@ export function cancelReason(d: DeployGet, cancelAsked: boolean): string | null 
 			return 'Traffic is being switched to the new version. This cannot be stopped safely, and it takes a moment.';
 		case 'drain':
 		case 'stop_old':
-		case 'after_deploy':
 		case 'done':
 			return 'The new version is already serving and the old one is being retired. This cannot be stopped.';
 		default:

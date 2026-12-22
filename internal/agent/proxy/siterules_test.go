@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -41,10 +43,9 @@ func ask(t *testing.T, target string, change func(r *http.Request)) (*httptest.R
 
 func useSites(t *testing.T, ds ...Domain) {
 	t.Helper()
-	old, oldGate := hosts.Load(), gate
-	gate = newLoginGate()
+	old, oldGate := hosts.Load(), theGate.Swap(newLoginGate())
 	hosts.Store(newHostTable(ds, "", false))
-	t.Cleanup(func() { hosts.Store(old); gate = oldGate })
+	t.Cleanup(func() { hosts.Store(old); theGate.Store(oldGate) })
 }
 
 func TestSiteLogin(t *testing.T) {
@@ -89,7 +90,7 @@ func useSitesKeepGate(ds ...Domain) { hosts.Store(newHostTable(ds, "", false)) }
 func TestWrongPasswordsAreLimitedPerAddress(t *testing.T) {
 	useSites(t, Domain{Host: "a.example.com", Upstream: "10.0.0.2:80", Rules: &proxyspec.SiteRules{Logins: []proxyspec.Login{{User: "sam", Hash: hashOf(t, "sams password")}}}})
 	now := time.Now()
-	gate.now = func() time.Time { return now }
+	loginGateNow().now = func() time.Time { return now }
 	from := func(addr, pass string) func(r *http.Request) {
 		return func(r *http.Request) {
 			r.RemoteAddr = addr
@@ -110,13 +111,85 @@ func TestWrongPasswordsAreLimitedPerAddress(t *testing.T) {
 	if _, seen := ask(t, site, from("192.0.2.2:1000", "sams password")); seen == nil {
 		t.Fatal("another address is held up too")
 	}
-	// Remembered now, so the blocked address gets in with the right password.
-	if _, seen := ask(t, site, from("192.0.2.1:1002", "sams password")); seen == nil {
-		t.Error("a remembered login was held up")
+	// It is remembered for that address only: a stranger who waits must not learn that a guess
+	// is right because the owner signed in from somewhere else.
+	if w, seen := ask(t, site, from("192.0.2.1:1002", "sams password")); w.Code != 429 || seen != nil {
+		t.Errorf("a blocked address got in with a password remembered for another: %d", w.Code)
 	}
 	now = now.Add(wrongWindow)
 	if w, _ := ask(t, site, from("192.0.2.1:1003", "wrong")); w.Code != 401 {
 		t.Errorf("after the wait: %d", w.Code)
+	}
+}
+
+// Visitors behind one CDN or office address share it: quick guesses there end soon, for the
+// signed-in ones as well.
+func TestGuessesFromASignedInAddressEnd(t *testing.T) {
+	useSites(t, Domain{Host: "a.example.com", Upstream: "10.0.0.2:80", Rules: &proxyspec.SiteRules{Logins: []proxyspec.Login{{User: "sam", Hash: hashOf(t, "sams password")}}}})
+	now := time.Now()
+	loginGateNow().now = func() time.Time { return now }
+	try := func(pass string) int {
+		w, _ := ask(t, "https://a.example.com/", func(r *http.Request) { r.RemoteAddr = "192.0.2.1:1000"; r.SetBasicAuth("sam", pass) })
+		return w.Code
+	}
+	if c := try("sams password"); c != 200 {
+		t.Fatalf("the owner: %d", c)
+	}
+	for range maxWrong + 1 {
+		try("wrong")
+	}
+	if c := try("sams password"); c != 200 {
+		t.Fatalf("a few wrong tries of a neighbour closed the owner out: %d", c)
+	}
+	for range maxShut {
+		try("wrong")
+	}
+	if c := try("sams password"); c != 429 {
+		t.Fatalf("after %d quick guesses the right one still gets in: %d", maxShut, c)
+	}
+	now = now.Add(wrongWindow)
+	if c := try("sams password"); c != 200 {
+		t.Fatalf("after the wait: %d", c)
+	}
+}
+
+func TestLoginGateCountsNetworks(t *testing.T) {
+	g := newLoginGate()
+	now := time.Now()
+	g.now = func() time.Time { return now }
+	net64 := func(i int) netip.Prefix {
+		return netip.MustParsePrefix(fmt.Sprintf("2001:db8:1:%x::/64", i))
+	}
+	for i := range maxWrongNet {
+		if g.blocked(net64(i)) > 0 {
+			t.Fatalf("blocked after %d tries", i)
+		}
+		g.fail(net64(i))
+	}
+	if g.blocked(net64(9999)) == 0 {
+		t.Error("a new /64 of the same /48 is not held up")
+	}
+	if g.blocked(netip.MustParsePrefix("2001:db8:2::/64")) > 0 || g.blocked(netip.MustParsePrefix("192.0.2.1/32")) > 0 {
+		t.Error("another network is held up")
+	}
+	// Many addresses do not lift a newer wait, and the memory stays bounded.
+	now = now.Add(time.Second)
+	held := netip.MustParsePrefix("192.0.2.7/32")
+	g = newLoginGate()
+	g.now = func() time.Time { return now }
+	old := now
+	for i := range maxWrongAddrs {
+		now = old.Add(time.Duration(i) * time.Millisecond)
+		g.fail(netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 32))
+	}
+	for range maxWrong {
+		g.fail(held)
+	}
+	for i := range 100 {
+		g.fail(netip.PrefixFrom(netip.AddrFrom4([4]byte{11, 0, 0, byte(i)}), 32))
+	}
+	if g.blocked(held) == 0 || len(g.wrong) > maxWrongAddrs {
+		t.Errorf("held %v, %d addresses", g.blocked(held), len(g.wrong))
 	}
 }
 

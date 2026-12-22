@@ -217,9 +217,10 @@ func (r *Runner) canRunTasks() bool {
 
 // commandCtx is what a command runs under. It is cut off from the job's own end: a newer
 // deploy in the queue must not cut a migration in half, so a supersede waits for the command
-// (its own time limit still ends it). A person's cancel, a shutdown and a delete of the
-// service do end it.
-func (rn *run) commandCtx(parent context.Context) (context.Context, func()) {
+// (its own time limit still ends it). The command after a deploy is different: the new
+// version is live, the newer deploy runs its own, and a rollback must not wait for it, so a
+// supersede ends it. A person's cancel, a shutdown and a delete of the service end both.
+func (rn *run) commandCtx(parent context.Context, kind string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	done := make(chan struct{})
 	go func() {
@@ -239,6 +240,8 @@ func (rn *run) commandCtx(parent context.Context) (context.Context, func()) {
 				cause := context.Cause(rn.jobCtx)
 				var cc jobs.CancelCause
 				switch {
+				case errors.As(cause, &cc) && cc.Reason == jobs.ReasonSuperseded && kind == TaskAfter:
+					cancel(errors.New("a newer deploy replaced this one"))
 				case errors.As(cause, &cc) && cc.Reason == jobs.ReasonSuperseded:
 					jobDone = nil // keep going; the deploy ends superseded once the command has ended
 					continue
@@ -258,7 +261,7 @@ func (rn *run) commandCtx(parent context.Context) (context.Context, func()) {
 
 // command runs one command of the deploy and returns how it ended.
 func (rn *run) command(parent context.Context, kind string, c *DeployCommand) taskEnd {
-	ctx, stop := rn.commandCtx(parent)
+	ctx, stop := rn.commandCtx(parent, kind)
 	defer stop()
 	rn.r.endLeftovers(ctx, rn.svc.id)
 	rd, ok := rn.redactor()
@@ -305,7 +308,11 @@ func (rn *run) after(ctx context.Context) {
 	state, detail := StageOK, end.took()
 	if end.State != TaskSucceeded {
 		state, detail = StageFailed, end.Reason
-		rn.warn("the command after the deploy failed: " + end.Reason + "; the new version is live")
+		how := "failed"
+		if end.State == TaskCancelled {
+			how = "was stopped"
+		}
+		rn.warn("the command after the deploy " + how + ": " + end.Reason + "; the new version is live")
 	}
 	rn.softStage(StageAfter, state, detail)
 	if rn.r.cfg.OnTask != nil && end.State != TaskCancelled {

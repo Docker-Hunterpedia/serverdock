@@ -2240,7 +2240,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a person who may open the app. Removing the last one opens the app to everyone and needs open_site. Applies now. */
+        /** Remove a person who may open the app. Removing the last one opens the app to everyone and needs open_site. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes. */
         post: operations["services.remove_login"];
         delete?: never;
         options?: never;
@@ -2393,7 +2393,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add a person who may open the app, or set a new password for one. The first login closes the app to everyone else, on every domain and on its public port. Applies now. */
+        /** Add a person who may open the app, or set a new password for one. The first login closes the app to everyone else, on every domain and on its public port. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes. */
         post: operations["services.set_login"];
         delete?: never;
         options?: never;
@@ -2410,7 +2410,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn maintenance mode on or off. While it is on, visitors see a page with your message (HTTP 503) and the app keeps running behind it. Applies now. */
+        /** Turn maintenance mode on or off. While it is on, visitors see a page with your message (HTTP 503) and the app keeps running behind it. Applies now to new requests. A connection that is already open, such as a WebSocket, stays until it closes. */
         post: operations["services.set_maintenance"];
         delete?: never;
         options?: never;
@@ -3902,7 +3902,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -4928,7 +4928,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5047,7 +5047,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5117,7 +5117,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5184,7 +5184,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5251,7 +5251,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5323,7 +5323,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5391,7 +5391,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5458,7 +5458,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -5527,7 +5527,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -6825,7 +6825,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -7189,7 +7189,7 @@ export interface components {
                 obtained_at?: string;
                 /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                 paused_until?: string;
-                /** @description the service's oldest domain: what SD_FQDN is */
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -7447,7 +7447,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -7812,7 +7812,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -8146,7 +8146,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -8444,7 +8444,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -8744,7 +8744,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -9106,7 +9106,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -9437,7 +9437,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -9723,7 +9723,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -10019,7 +10019,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
@@ -10348,7 +10348,7 @@ export interface components {
                     obtained_at?: string;
                     /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
                     paused_until?: string;
-                    /** @description the service's oldest domain: what SD_FQDN is */
+                    /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */

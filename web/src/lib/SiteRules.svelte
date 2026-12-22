@@ -86,7 +86,7 @@
 		if (
 			await confirmDialog?.ask({
 				title: last ? `Open ${ctx.ref} to everyone?` : `Remove the login of ${name}?`,
-				lines: [last ? `${name} is the last login. Without one, anyone who can reach the app can open it.` : `${name} can no longer open the app.`],
+				lines: [last ? `${name} is the last login. Without one, anyone who can reach the app can open it.` : `${name} can no longer open the app. A connection that is open now, such as a live view, ends when it is closed.`],
 				confirm: last ? 'Remove it and open the app' : 'Remove login',
 				danger: true
 			})

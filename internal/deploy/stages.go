@@ -63,11 +63,12 @@ const (
 
 // CancellableStage reports whether a cancel, a supersede, a session revoke or a
 // shutdown takes effect in stage s. Switch and commit are not cancellable (they
-// run on a context cut off from the job's), and nothing after the commit is: the
-// new version is live by then.
+// run on a context cut off from the job's), nor are drain and stop_old: the new
+// version is live by then. A cancel in after_deploy ends that command only; the
+// new version stays live.
 func CancellableStage(s string) bool {
 	switch s {
-	case StageSwitch, StageCommit, StageDrain, StageStopOld, StageAfter, StageDone:
+	case StageSwitch, StageCommit, StageDrain, StageStopOld, StageDone:
 		return false
 	}
 	return true

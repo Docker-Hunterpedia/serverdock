@@ -309,4 +309,4 @@ func CheckPassword(hash, password string) bool {
 
 // DummyHash is checked for a name nobody has, so that it takes as long as a wrong password.
 // Its key is all zero bytes, which no known password gives.
-var DummyHash = hashScheme + "$" + strconv.Itoa(hashRounds) + "$" + strings.Repeat("A", 22) + "$" + strings.Repeat("A", 43)
+const DummyHash = hashScheme + "$600000$" + "AAAAAAAAAAAAAAAAAAAAAA" + "$" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

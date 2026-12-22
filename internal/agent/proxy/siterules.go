@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
@@ -23,6 +24,7 @@ type siteRules struct {
 	maintenance bool
 	message     string
 	logins      map[string]string // name -> password hash
+	waiting     chan struct{}     // the sign-ins of this app that wait for a check
 	redirects   map[string]proxyspec.Redirect
 }
 
@@ -33,6 +35,7 @@ func newSiteRules(e *proxyspec.SiteRules) *siteRules {
 	r := &siteRules{maintenance: e.Maintenance, message: e.Message}
 	if len(e.Logins) > 0 {
 		r.logins = make(map[string]string, len(e.Logins))
+		r.waiting = make(chan struct{}, appQueue)
 		for _, l := range e.Logins {
 			r.logins[l.User] = l.Hash
 		}
@@ -123,16 +126,20 @@ func (e *siteRules) signIn(w http.ResponseWriter, r *http.Request) bool {
 	if !known {
 		hash = proxyspec.DummyHash
 	}
-	key := gate.key(user, hash, pass)
-	if known && gate.seen(key) {
+	gate := loginGateNow()
+	addr := clientNet(r)
+	// The address is part of the key: a password that was right from one address must not be
+	// a quick answer for a stranger who guesses from another.
+	key := gate.key(addr, user, hash, pass)
+	if known && !gate.shut(addr) && gate.seen(key) {
 		return true
 	}
-	addr := clientNet(r)
 	if wait := gate.blocked(addr); wait > 0 {
+		gate.fail(addr)
 		writePage(w, http.StatusTooManyRequests, []byte("Too many wrong passwords. Try again in a few minutes.\n"), strconv.Itoa(int(wait/time.Second)+1))
 		return false
 	}
-	match, busy := gate.check(r, hash, pass)
+	match, busy := gate.check(r, e.waiting, key, hash, pass)
 	if busy {
 		writePage(w, http.StatusServiceUnavailable, []byte("Too many sign-ins at once. Try again in a moment.\n"), "2")
 		return false
@@ -153,7 +160,12 @@ func askLogin(w http.ResponseWriter) {
 
 // loginGate bounds what a stranger can make the proxy spend on passwords: one check at a
 // time with a short queue, and an address that got too many wrong waits. A right password is
-// remembered (as a keyed digest, in memory only), so a page's other requests cost nothing.
+// remembered for the address that gave it (as a keyed digest, in memory only), so a page's
+// other requests cost nothing.
+//
+// Behind a CDN or a shared office line, visitors share an address and so an entry. Someone
+// there who keeps guessing while the address waits closes it for the remembered ones too
+// (maxShut), so quick guesses against an entry are few.
 type loginGate struct {
 	slot  chan struct{}
 	queue chan struct{}
@@ -173,10 +185,13 @@ type wrongCount struct {
 
 const (
 	loginQueue    = 16
+	appQueue      = 8 // of one app, so one app under attack leaves room for the others
 	loginWait     = 5 * time.Second
-	maxGood       = 1024
+	maxGood       = 2048
 	maxWrongAddrs = 4096
-	maxWrong      = 10
+	maxWrong      = 10  // of one address, then it waits
+	maxWrongNet   = 50  // of one IPv6 /48, which one person can hold
+	maxShut       = 200 // of one address, then remembered passwords wait too
 	wrongWindow   = 5 * time.Minute
 )
 
@@ -185,11 +200,20 @@ func newLoginGate() *loginGate {
 		good: map[[32]byte]struct{}{}, wrong: map[netip.Prefix]wrongCount{}}
 }
 
-var gate = newLoginGate()
+// theGate is made at the first sign-in: a server without a protected app has none.
+var theGate atomic.Pointer[loginGate]
 
-// key is a digest of the name, the stored hash and the password under a random key of this
-// process: a changed password or a removed login never matches an old entry.
-func (g *loginGate) key(user, hash, pass string) [32]byte {
+func loginGateNow() *loginGate {
+	if g := theGate.Load(); g != nil {
+		return g
+	}
+	theGate.CompareAndSwap(nil, newLoginGate())
+	return theGate.Load()
+}
+
+// key is a digest of the address, the name, the stored hash and the password under a random
+// key of this process: a changed password or a removed login never matches an old entry.
+func (g *loginGate) key(a netip.Prefix, user, hash, pass string) [32]byte {
 	g.mu.Lock()
 	if !g.ready {
 		_, _ = rand.Read(g.secret[:]) // never fails (crypto/rand aborts the process instead)
@@ -199,7 +223,7 @@ func (g *loginGate) key(user, hash, pass string) [32]byte {
 	g.mu.Unlock()
 	h := sha256.New()
 	h.Write(secret[:])
-	for _, s := range []string{user, hash, pass} {
+	for _, s := range []string{a.String(), user, hash, pass} {
 		var n [8]byte
 		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
 		h.Write(n[:])
@@ -221,13 +245,22 @@ func (g *loginGate) remember(k [32]byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if len(g.good) >= maxGood {
-		clear(g.good)
+		for old := range g.good { // any one: it only costs its owner one more check
+			delete(g.good, old)
+			break
+		}
 	}
 	g.good[k] = struct{}{}
 }
 
 // check runs one password check, or reports busy when the queue is full or too slow.
-func (g *loginGate) check(r *http.Request, hash, pass string) (match, busy bool) {
+func (g *loginGate) check(r *http.Request, app chan struct{}, key [32]byte, hash, pass string) (match, busy bool) {
+	select {
+	case app <- struct{}{}:
+		defer func() { <-app }()
+	default:
+		return false, true
+	}
 	select {
 	case g.queue <- struct{}{}:
 		defer func() { <-g.queue }()
@@ -244,6 +277,9 @@ func (g *loginGate) check(r *http.Request, hash, pass string) (match, busy bool)
 	case <-r.Context().Done():
 		return false, true
 	}
+	if g.seen(key) { // another request of the same page was checked meanwhile
+		return true, false
+	}
 	return proxyspec.CheckPassword(hash, pass), false
 }
 
@@ -251,36 +287,43 @@ func (g *loginGate) check(r *http.Request, hash, pass string) (match, busy bool)
 func (g *loginGate) blocked(a netip.Prefix) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	c, ok := g.wrong[a]
-	if !ok {
-		return 0
-	}
-	left := wrongWindow - g.now().Sub(c.since)
-	if left <= 0 {
-		delete(g.wrong, a)
-		return 0
-	}
-	if c.n < maxWrong {
-		return 0
-	}
-	return left
+	return max(g.waits(a, maxWrong), g.waits(wideNet(a), maxWrongNet))
 }
 
+// shut reports whether the address made so many wrong tries that a remembered password from
+// it waits as well.
+func (g *loginGate) shut(a netip.Prefix) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.waits(a, maxShut) > 0
+}
+
+// waits is called with mu held.
+func (g *loginGate) waits(a netip.Prefix, limit int) time.Duration {
+	c, ok := g.wrong[a]
+	if !ok || c.n < limit {
+		return 0
+	}
+	return max(wrongWindow-g.now().Sub(c.since), 0)
+}
+
+// fail counts a wrong try, or a try while the address waits.
 func (g *loginGate) fail(a netip.Prefix) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.count(a)
+	if w := wideNet(a); w.IsValid() {
+		g.count(w)
+	}
+}
+
+// count is called with mu held.
+func (g *loginGate) count(a netip.Prefix) {
 	now := g.now()
 	c, ok := g.wrong[a]
 	if !ok || now.Sub(c.since) >= wrongWindow {
-		if len(g.wrong) >= maxWrongAddrs {
-			for k, v := range g.wrong {
-				if now.Sub(v.since) >= wrongWindow {
-					delete(g.wrong, k)
-				}
-			}
-			if len(g.wrong) >= maxWrongAddrs {
-				clear(g.wrong) // the single slot still bounds the rate of all tries together
-			}
+		if !ok && len(g.wrong) >= maxWrongAddrs {
+			g.makeRoom(now)
 		}
 		c = wrongCount{since: now}
 	}
@@ -288,9 +331,35 @@ func (g *loginGate) fail(a netip.Prefix) {
 	g.wrong[a] = c
 }
 
+// makeRoom drops what is over, or else the oldest address: a stranger with many addresses
+// must not lift the wait of all the others.
+func (g *loginGate) makeRoom(now time.Time) {
+	var oldest netip.Prefix
+	var since time.Time
+	for k, v := range g.wrong {
+		if now.Sub(v.since) >= wrongWindow {
+			delete(g.wrong, k)
+		} else if since.IsZero() || v.since.Before(since) {
+			oldest, since = k, v.since
+		}
+	}
+	if len(g.wrong) >= maxWrongAddrs {
+		delete(g.wrong, oldest)
+	}
+}
+
+// wideNet is the /48 of an IPv6 address, which one person can hold. IPv4 has none.
+func wideNet(a netip.Prefix) netip.Prefix {
+	if !a.IsValid() || !a.Addr().Is6() {
+		return netip.Prefix{}
+	}
+	p, _ := a.Addr().Prefix(48)
+	return p
+}
+
 // clientNet is the visitor's address, a whole /64 for IPv6. It is the connection's address:
 // a header a visitor can write is never used. Behind another proxy its visitors share one
-// count (a right password that was used before is not affected).
+// count.
 func clientNet(r *http.Request) netip.Prefix {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

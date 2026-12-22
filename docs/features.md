@@ -31,12 +31,12 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Zero-downtime blue-green handover with **post-deploy health gate and automatic rollback** | P1 | Kamal + ours |
 | One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes); a deleted version's image is pulled again by digest, or rollback says it is unavailable | P1 | Openship |
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
-| Pre/post-deploy commands (migrations) | P2 | Dokploy request |
+| Pre/post-deploy commands (migrations) — **built, plan 0037** | P2 | Dokploy request |
 | PR preview deployments, **including Compose** | P2 | Coolify, Dokploy #2028 |
 | Compose change review: diff before apply | P2 | Openship |
 | Environment variables & secrets, encrypted at rest, reveal is explicit and audited; shared variables | P1 | ours |
 | Environments (prod / staging) per project | P2 | Dokploy |
-| Scheduled jobs / cron per app | P2 | all |
+| Scheduled jobs / cron per app — **built, plan 0037** | P2 | all |
 | Move or copy an app to another server | P2 | Dokploy #812 (top request), Openship |
 | Registry-less push: send only missing layers to the target server | P5 | Uncloud |
 | Importers from Coolify, Dokploy, CapRover | P5 | Temps |
@@ -58,7 +58,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Routing/TLS decoupled from app health: a cert/DNS problem means "needs action", not "down" | P1 | Openship |
 | Actionable domain diagnostics: "DNS points elsewhere", "port not listening", "rate-limited by Let's Encrypt" | P1 | Kamal pain |
 | Wildcard domains via DNS-01 (Cloudflare first, more providers later) | P2 | Coolify. Uses the same stored DNS provider token as the DNS provider integration ([§14](#14-big-phase-2-features-maintainer-2026-12-11)): one token, one place to rotate it |
-| Redirects, basic auth, custom error pages, maintenance mode | P2 | Coolify, Openship |
+| Redirects, basic auth and maintenance mode (**built, plan 0037**); custom error pages | P2 | Coolify, Openship |
 | Cloudflare-aware: real client IP, "is anything bypassing the CDN?" check | P2 | ours. Request logs with Cloudflare lookups build on it ([§14](#14-big-phase-2-features-maintainer-2026-12-11)) |
 | SSO forward-auth in front of any app | P5 | Cosmos. Rate limiting and IP/country rules moved to P2 (ShieldDock app protection, QSEC-2, and the proxy firewall in [§14](#14-big-phase-2-features-maintainer-2026-12-11)) |
 
@@ -210,7 +210,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first. **Built for registry-image services in [plan 0021](plans/0021-auto-update-policies.md) ([ADR 0024](decisions/0024-unattended-app-updates.md)):** an admin turns it on per service with a fresh code; patch or minor only, never a major version; a 24-hour settle period, pull by digest, backup first, the health gate and rollback; a failure pauses it. Templates and floating tags (`follow`) are later | P2 | Komodo #314, #979; Cloudron |
 | Minimal multi-user (admin + member) before full RBAC | P2 | Dokploy #707 (58) |
 | Per-repo config as code (`serverdock.toml`) | P2 | Dokploy #4008 |
-| **Adopt existing Compose stacks/containers**; import `.env` files | P2 | Portainer #1857, Komodo #377 |
+| **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**) | P2 | Portainer #1857, Komodo #377 |
 | Config files edited in UI and mounted; Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |
 | **One-off run commands** (`serverdock run app -- cmd`) in a fresh container, audited | P2 | Heroku |
 | **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead | P2 | Heroku |

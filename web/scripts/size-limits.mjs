@@ -39,7 +39,10 @@
 // The maintainer approved both raises and set the hard budget to 350 KB in writing (2026-12-12). The hard BUDGET is now a
 // ceiling, not the running sum: the per-track allowance below (baseline + every track, each the measured figure rounded up to
 // 100 B) still gates every change, so any new growth still needs its own track and a written reason.
-export const BUDGET = 350_000;
+//
+// Raised to 355.5 KB for plan 0037 (jobs, deploy commands, .env import, redirects, logins, maintenance page): 345.5 -> 354.9 KB
+// measured. ADR 0035 has the reason. Needs the maintainer's written approval in the PR.
+export const BUDGET = 355_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -133,7 +136,11 @@ export const JS_TRACKS = {
 	// Plan 0033 step 5: certificate renewal state (expiry note, paused/failed/skipped reasons, address change) and Renew
 	// certificate on a server's page: 344.4 -> 345.5 KB, measured +1.1 KB, 100 B over the track after rounding. The 350 KB
 	// ceiling holds (4.5 KB left).
-	remoteServers: 12_100
+	remoteServers: 12_100,
+	// Plan 0037 (daily app features): the Jobs tab with its form and the output dialog, the .env import with its reader and preview,
+	// the logins, redirects and maintenance cards, a domain's redirect and a deploy's commands. All in lazy route chunks; the first
+	// load stays 45.2 KB. Measured 354.9 KB in all, 9.3 KB over the allowance, rounded up to 9,400 B.
+	dailyFeatures: 9_400
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

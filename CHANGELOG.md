@@ -4,6 +4,20 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Daily app features (plan 0037)
+- **Scheduled jobs.** Run a command of your app on a schedule, with its own timezone, in a separate short-lived container. A job never overlaps itself, keeps its recent runs and their output, and alerts when it fails. The new **Jobs** tab of a service has it all.
+- **Commands before and after a deploy**, for example a database migration. If the one before fails, the deploy stops and the old version keeps running. If the one after fails, the new version stays and you get an alert.
+- **Import a `.env` file.** Paste it or choose a file, see what is new and what changes, then save. Nothing is removed.
+- **Password protection** for an app, with a login for each person.
+- **Redirects** from an old path to a new one, and from a whole domain (such as `www`) to another of the same service.
+- **Maintenance page** with your own message; the app keeps running behind it.
+- **Remote servers need the new agent for this.** Upgrade the agent from the server's page; an older one is refused with that advice.
+
+### Install
+- **An install that was interrupted after its host-units step finishes** when `install.sh` runs again.
+
+**Breaking changes.** None.
+
 ## v0.1.1 — 2026-12-22
 
 The first multi-server release (Phase 2, M10a–M10d): one panel now manages more than one server, with a cleaner dashboard.

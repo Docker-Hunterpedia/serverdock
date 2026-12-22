@@ -218,7 +218,7 @@ func TestDeploysCancel(t *testing.T) {
 }
 
 func TestCancellableStages(t *testing.T) {
-	for _, s := range []string{StagePull, StageCheck, StageStart, StageHealth} {
+	for _, s := range []string{StagePull, StageCheck, StageBefore, StageStart, StageHealth, StageAfter} {
 		if !CancellableStage(s) {
 			t.Errorf("%s must be cancellable", s)
 		}

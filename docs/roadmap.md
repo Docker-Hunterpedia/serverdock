@@ -75,12 +75,14 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Builder servers; CI build mode (generated GitHub Actions)
 - [ ] Railpack zero-config builds
 - [ ] GitLab, Gitea, Bitbucket; PR previews incl. Compose; Compose diff review
-- [ ] Environments, cron jobs, pre/post-deploy commands
+- [ ] Environments
+- [x] Cron jobs, pre/post-deploy commands ([plan 0037](plans/0037-daily-app-features.md))
 - [ ] Move/copy app between servers
 - [ ] Web terminal (container; host shell behind 2FA + hostname confirmation)
 - [ ] Template catalog with CI-tested templates
 - [ ] Volume backups + automated restore tests
-- [ ] Wildcard domains (DNS-01), redirects, basic auth, maintenance mode, Cloudflare awareness (DNS-01 uses the DNS provider token below)
+- [x] Redirects, basic auth, maintenance mode ([plan 0037](plans/0037-daily-app-features.md))
+- [ ] Wildcard domains (DNS-01), Cloudflare awareness (DNS-01 uses the DNS provider token below)
 - [ ] IPv6 for container networks (moved from Phase 1 by the maintainer, 2026-12-10; ingress over IPv6 is implemented in M4a)
 - [ ] ShieldDock app protection: rate limit, IP rules, timed bans, probe packs, JS challenge, CDN-aware (moved from Phase 5 by QSEC-2; [plan 0015](plans/0015-abuse-and-host-protection.md) P2-1 to P2-7)
 - [ ] CLI; request-ID tracing
@@ -94,7 +96,8 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] MongoDB and ClickHouse
 - [x] App auto-update policies for registry images (patch or minor, a window, backup first, through the health gate + rollback; [plan 0021](plans/0021-auto-update-policies.md), [ADR 0024](decisions/0024-unattended-app-updates.md)); templates and floating tags (`follow`) are not built
 - [ ] Minimal multi-user (admin + member)
-- [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers; import `.env`; mounted config files
+- [x] Import `.env` ([plan 0037](plans/0037-daily-app-features.md))
+- [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers; mounted config files
 - [ ] One-off run commands; release phase semantics for migrations
 - [ ] Static sites served by Caddy; TCP/UDP exposure; external DB access with TLS + IP allowlist
 - [ ] Promote staging → prod; clone environment; preview lifecycle (auto-delete, cap, DB seed, fork approval)
