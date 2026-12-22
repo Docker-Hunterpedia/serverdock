@@ -30,8 +30,16 @@ import (
 const LabelRestoreTest = policy.LabelRestoreTest
 
 const (
-	// RestoreTestDiskFactor times the dump's raw size is the free disk space a test needs.
-	RestoreTestDiskFactor = 3
+	// RestoreTestDiskFactor times the dump's raw size, and policy.MinFreeBytes on top, is the
+	// free disk space a test needs. A Postgres dump is compressed and holds no index data, so
+	// its database can be far larger than it; that is an estimate, and restoreTestLoad watches
+	// the disk as well.
+	RestoreTestDiskFactor         = 3
+	RestoreTestDiskFactorPostgres = 8
+	// restoreTestDiskEvery is how often a load looks at the free space, and
+	// restoreTestDiskMisses how many looks in a row may fail before it stops.
+	restoreTestDiskEvery  = 2 * time.Second
+	restoreTestDiskMisses = 3
 	// restoreTestReadyTimeout bounds the start of an empty database.
 	restoreTestReadyTimeout = 10 * time.Minute
 	// maxTableNames bounds the list of table names a MySQL check keeps in memory.
@@ -173,7 +181,7 @@ func (h *handlers) testFail(ctx context.Context, op, msg string, err error) erro
 
 // checkTestDisk refuses a test that could fill Docker's disk. Unknown is not enough: a pull
 // goes on without the figure, but nothing here is worth a full disk.
-func (h *handlers) checkTestDisk(ctx context.Context, raw int64) error {
+func (h *handlers) checkTestDisk(ctx context.Context, engine string, raw int64) error {
 	root, err := h.Docker.DataRoot(ctx)
 	if err != nil {
 		return h.testFail(ctx, agent.OpRestoreTestStart, "Docker's data directory could not be read", err)
@@ -185,10 +193,65 @@ func (h *handlers) checkTestDisk(ctx context.Context, raw int64) error {
 	if ferr != nil {
 		return opErr(agent.CodeDiskFull, "the free disk space cannot be read, so nothing was restored")
 	}
-	if need := max(uint64(raw)*RestoreTestDiskFactor, policy.MinFreeBytes); free < need {
+	factor := uint64(RestoreTestDiskFactor)
+	if engine == "postgres" {
+		factor = RestoreTestDiskFactorPostgres
+	}
+	if need := uint64(raw)*factor + policy.MinFreeBytes; free < need {
 		return opErr(agent.CodeDiskFull, "not enough free disk space: the test needs %d MB and %d MB are free", (need+1<<20-1)>>20, free>>20)
 	}
 	return nil
+}
+
+// watchTestDisk runs load and stops it when the free space of Docker's disk falls below
+// policy.MinFreeBytes, or cannot be read several times in a row: how large a dump gets is only
+// known once it is restored, and the live databases write to the same disk. It returns after
+// the watcher has ended; full is set when the disk, not the load, decided.
+func (h *handlers) watchTestDisk(ctx context.Context, load func(ctx context.Context) error) (full bool, err error) {
+	root, err := h.Docker.DataRoot(ctx)
+	if err != nil {
+		return false, h.testFail(ctx, agent.OpRestoreTestLoad, "Docker's data directory could not be read", err)
+	}
+	lctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop, ended := make(chan struct{}), make(chan struct{})
+	var low error // written by the watcher, read after ended
+	go func() {
+		defer close(ended)
+		tick := time.NewTicker(h.diskEvery)
+		defer tick.Stop()
+		for misses := 0; ; {
+			free, ferr := h.freeBytes(root)
+			switch {
+			case ferr != nil:
+				if misses++; misses >= restoreTestDiskMisses {
+					low = opErr(agent.CodeDiskFull, "the free disk space cannot be read, so the restore was stopped")
+				}
+			case free < policy.MinFreeBytes:
+				low = opErr(agent.CodeDiskFull, "not enough free disk space: the restore was stopped when only %d MB were free", free>>20)
+			default:
+				misses = 0
+			}
+			if low != nil {
+				cancel()
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	err = load(lctx)
+	close(stop)
+	<-ended
+	if low != nil {
+		return true, low
+	}
+	return false, err
 }
 
 func (h *handlers) restoreTestStart(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -205,7 +268,7 @@ func (h *handlers) restoreTestStart(ctx context.Context, raw json.RawMessage, _ 
 	if policy.ValidateMemoryMB(a.MemoryMB) != nil || a.MemoryMB > 1<<30 || a.RawBytes < 1 || a.RawBytes > 1<<50 {
 		return nil, opErr(agent.CodeInvalid, "bad memory limit or size")
 	}
-	if err := h.checkTestDisk(ctx, a.RawBytes); err != nil {
+	if err := h.checkTestDisk(ctx, a.DB.Engine, a.RawBytes); err != nil {
 		return nil, err
 	}
 	img, err := h.Docker.ImageInspect(ctx, a.ImageID)
@@ -354,14 +417,27 @@ func (h *handlers) restoreTestLoad(ctx context.Context, raw json.RawMessage, _ *
 	if _, err := h.ownRestoreTest(ctx, agent.OpRestoreTestLoad, a.Backup.Container, a.DB.Test); err != nil {
 		return nil, err
 	}
-	if _, err := h.restoreInto(ctx, a.Backup, key, false); err != nil {
-		return nil, h.testLoadErr(ctx, a, err)
-	}
-	if a.DB.Engine == "redis" {
-		// Redis reads the file while it starts, and stops when it cannot.
-		if err := h.restoreTestReady(ctx, agent.OpRestoreTestLoad, a.Backup.Container, a.DB); err != nil {
-			return nil, err
+	full, err := h.watchTestDisk(ctx, func(ctx context.Context) error {
+		if _, err := h.restoreInto(ctx, a.Backup, key, false); err != nil {
+			return h.testLoadErr(ctx, a, err)
 		}
+		if a.DB.Engine == "redis" {
+			// Redis reads the file while it starts, and stops when it cannot.
+			return h.restoreTestReady(ctx, agent.OpRestoreTestLoad, a.Backup.Container, a.DB)
+		}
+		return nil
+	})
+	if full {
+		// The restore command goes on inside the container without its input, and an index it
+		// is building still grows: the container and its volume go now, not when the hub asks.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if derr := h.dropRestoreTest(cctx, a.Backup.Container); derr != nil {
+			h.Log.Warn("a restore test's container could not be removed while the disk is low; the hub asks again", "err", opLogText(cctx, derr))
+		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	return Empty{}, nil
 }

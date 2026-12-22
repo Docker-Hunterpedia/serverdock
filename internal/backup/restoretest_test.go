@@ -171,7 +171,7 @@ func TestRestoreTestFailures(t *testing.T) {
 		want   string
 		starts int
 	}{
-		"free memory too small": {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 255 << 20, true } }, "not enough free memory: the test needs 256 MB and 255 MB are free", 0},
+		"free memory too small": {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 512<<20 - 1, true } }, "not enough free memory: the test needs 512 MB (256 MB of them stay free for everything else) and 511 MB are free", 0},
 		"free memory unknown":   {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 0, false } }, "free memory cannot be read", 0},
 		"no memory reader":      {func(g *rig) { g.deps.MemAvailable = nil }, "free memory cannot be read", 0},
 		"disk too small": {func(g *rig) {
@@ -184,6 +184,9 @@ func TestRestoreTestFailures(t *testing.T) {
 			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) { return nil, errors.New("the key is wrong") }
 		}, "the key is wrong", 0},
 		"a leftover that stays": {func(g *rig) { g.ops.endErr = op("busy") }, "earlier test could not be removed", 0},
+		"disk full during the load": {func(g *rig) {
+			g.ops.loadErr = op("not enough free disk space: the restore was stopped when only 900 MB were free")
+		}, "the restore was stopped when only 900 MB were free", 1},
 		"a damaged dump":        {func(g *rig) { g.ops.loadErr = op("the restore command failed (exit 1)") }, "the restore command failed (exit 1)", 1},
 		"not readable":          {func(g *rig) { g.ops.checkErr = op("the restored database could not be read back") }, "could not be read back", 1},
 		"a secret in the error": {func(g *rig) { g.ops.loadErr = op("denied for " + secretSentinel) }, "denied for", 1},
@@ -235,6 +238,20 @@ func TestRestoreTestTimesOutAndIsCancelled(t *testing.T) {
 	// A test somebody stopped is recorded and raises nothing, and its container goes.
 	if l := g.lastTest(); l.State != "failed" || l.Detail != "it was cancelled" || len(*heard) != 1 || g.ops.ends[len(g.ops.ends)-1] != 2 {
 		t.Fatalf("%+v %+v %v", l, *heard, g.ops.ends)
+	}
+}
+
+// The reserve is on top of the limit of the engine, and exactly both is enough.
+func TestRestoreTestMemoryReserve(t *testing.T) {
+	g, _ := testRig(t, "mysql")
+	free := uint64(1024<<20 - 1)
+	g.deps.MemAvailable = func() (uint64, bool) { return free, true }
+	if err := g.test(map[string]any{}); err == nil || len(g.ops.starts) != 0 {
+		t.Fatalf("768 MB and a reserve of 256 MB fit in 1023 MB: %v", err)
+	}
+	free++
+	if err := g.test(map[string]any{}); err != nil {
+		t.Fatal(err)
 	}
 }
 
