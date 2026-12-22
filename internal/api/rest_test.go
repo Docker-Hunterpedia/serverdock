@@ -385,8 +385,13 @@ func validInput(name string) string {
 	// Scheduled jobs, deploy commands and site rules (plan 0037).
 	case "services.set_deploy_commands":
 		return `{"service":"p/x","before":{"command":["app"]}}`
-	case "services.command_output":
+	case "services.command_output", "services.command_stop":
 		return `{"service":"p/x","run":1}`
+	// One-off commands (plan 0038).
+	case "services.run_command":
+		return `{"service":"p/x","command":["app"]}`
+	case "services.command_runs":
+		return `{"service":"p/x"}`
 	case "services.site", "cron.list", "cron.runs":
 		return `{"service":"p/x"}`
 	case "services.set_maintenance":

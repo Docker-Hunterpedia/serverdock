@@ -747,6 +747,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	registerDeployCommandActions(r, d)
 	registerSiteActions(r, d)
 	registerCronActions(r, d)
+	registerOneOffActions(r, d)
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },

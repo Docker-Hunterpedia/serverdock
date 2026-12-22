@@ -134,10 +134,10 @@ type CronJobOut struct {
 	Last     *TaskOut `json:"last,omitempty" doc:"its newest run"`
 }
 
-// TaskOut is one run of a command: of a scheduled job, or before or after a deploy.
+// TaskOut is one run of a command: of a scheduled job, before or after a deploy, or a one-off.
 type TaskOut struct {
 	ID          int64  `json:"id"`
-	Kind        string `json:"kind" doc:"cron, before_deploy or after_deploy"`
+	Kind        string `json:"kind" doc:"cron, before_deploy, after_deploy or run (a one-off command)"`
 	Job         string `json:"job,omitempty" doc:"the scheduled job's name"`
 	Version     int    `json:"version,omitempty" doc:"the number of the version it ran in"`
 	Manual      bool   `json:"manual,omitempty" doc:"started by hand, not by the schedule"`
@@ -586,7 +586,7 @@ func registerCronActions(r *actions.Registry, d *svcDeps) {
 		Execute: func(ctx context.Context, _ actions.Call, in CronRefIn) (CronOut, error) { return d.cronStop(ctx, in) },
 	})
 	actions.Register(r, actions.Def[CommandOutputIn, CommandOutputOut]{
-		Name: "services.command_output", Summary: "What one run of a scheduled job or of a command around a deploy printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited.",
+		Name: "services.command_output", Summary: "What one run of a scheduled job, of a command around a deploy or of a one-off command printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite, AuditRead: true,
 		Target: func(in CommandOutputIn) string { return fmt.Sprintf("%s run %d", in.Service, in.Run) },
 		Execute: func(ctx context.Context, _ actions.Call, in CommandOutputIn) (CommandOutputOut, error) {

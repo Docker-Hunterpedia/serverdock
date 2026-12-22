@@ -148,6 +148,10 @@ type cronJob struct {
 	next           time.Time
 }
 
+// oneOff reports whether j is a one-off command: those are active under minus their task's id
+// (oneoff.go), which no scheduled job has.
+func (j cronJob) oneOff() bool { return j.id < 0 }
+
 const cronJobCols = `c.id, c.service_id, c.name, c.schedule, c.timezone, c.command_json, c.timeout_s, ifnull(c.next_at, 0)`
 
 func scanCronJob(s rowScanner) (cronJob, error) {
@@ -379,9 +383,9 @@ func (c *Cron) watch(ctx context.Context, srv Server, id int64, cid string, dead
 func (c *Cron) finish(id int64, j cronJob, e taskEnd) {
 	r := c.cfg.Runner
 	if err := finishTask(context.Background(), r.cfg.DB, id, e, r.cfg.Now()); err != nil {
-		c.cfg.Log.Error("the end of a scheduled job could not be recorded", "job", j.id, "err", err.Error())
+		c.cfg.Log.Error("the end of a command could not be recorded", "job", j.id, "task", id, "err", err.Error())
 	}
-	if c.cfg.OnTask != nil && e.State != TaskCancelled {
+	if c.cfg.OnTask != nil && e.State != TaskCancelled && !j.oneOff() { // nobody is alerted about a command a person started
 		c.cfg.OnTask(TaskEvent{Service: j.service, Kind: TaskCron, Cron: j.id, Name: j.name, Failed: e.State != TaskSucceeded, Reason: e.Reason})
 	}
 }
@@ -566,29 +570,21 @@ func (l leaveOps) TaskEnd(ctx context.Context, id string, grace int) (agentops.T
 
 // ---- after a start of ServerDock, or a sync of a server ----
 
-// adopt takes over what an earlier process left running: scheduled runs are waited for again;
+// adopt takes over what an earlier process left running: scheduled runs and one-off commands are waited for again;
 // the command of a deploy that ended with that process is ended.
 func (c *Cron) adopt(ctx context.Context) {
 	r := c.cfg.Runner
-	type left struct {
-		job           cronJob
-		id            int64
-		cid           string
-		deadline      time.Time
-		server        sql.NullString
-		version, live int64
-	}
-	rows, err := r.cfg.DB.R.QueryContext(ctx, `SELECT `+cronJobCols+`, t.id, ifnull(t.container_id, ''), ifnull(t.deadline_at, 0), p.server_name, ifnull(t.version, 0), ifnull(s.active_deploy_id, 0)
+	rows, err := r.cfg.DB.R.QueryContext(ctx, `SELECT `+cronJobCols+`, t.id, ifnull(t.container_id, ''), ifnull(t.deadline_at, 0), p.server_name, ifnull(t.version, 0)
 		FROM task_runs t JOIN cron_jobs c ON c.id = t.cron_id JOIN services s ON s.id = t.service_id JOIN projects p ON p.id = s.project_id WHERE t.state = 'running'`)
 	if err != nil {
 		c.cfg.Log.Error("the running scheduled jobs could not be read", "err", err.Error())
 		return
 	}
-	var all []left
+	var all []leftRun
 	for rows.Next() {
-		var l left
+		var l leftRun
 		var deadline int64
-		j, err := scanCronJob(extraScan{rows, []any{&l.id, &l.cid, &deadline, &l.server, &l.version, &l.live}})
+		j, err := scanCronJob(extraScan{rows, []any{&l.id, &l.cid, &deadline, &l.server, &l.version}})
 		if err != nil {
 			c.cfg.Log.Error("a running scheduled job could not be read", "err", err.Error())
 			continue
@@ -597,12 +593,16 @@ func (c *Cron) adopt(ctx context.Context) {
 		all = append(all, l)
 	}
 	rows.Close()
+	all = append(all, c.leftOneOffs(ctx)...)
 	for _, l := range all {
 		if l.cid == "" {
 			c.finish(l.id, l.job, taskEnd{State: TaskFailed, Reason: "ServerDock stopped before it had started"})
 			continue
 		}
-		s := taskSpec{Service: l.job.service, Kind: TaskCron, Cron: l.job.id, Command: l.job.command, Timeout: l.job.timeout, Version: int(l.version)}
+		s := taskSpec{Service: l.job.service, Kind: TaskCron, Cron: l.job.id, Command: l.job.command, Timeout: l.job.timeout, Version: l.version}
+		if l.job.oneOff() {
+			s.Kind, s.Cron = TaskRun, 0
+		}
 		srv := OfProject(l.server.String, l.server.Valid)
 		c.launch(l.job, func(ctx context.Context) {
 			// The secrets of the version it runs in: by its number, which may not be the live one now.
@@ -621,12 +621,22 @@ func (c *Cron) adopt(ctx context.Context) {
 	}
 	// The containers of these are ended by the sweep.
 	if err := r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE task_runs SET state = 'cancelled', finished_at = ?, reason = ? WHERE state = 'running' AND kind <> 'cron'
+		_, err := tx.ExecContext(ctx, `UPDATE task_runs SET state = 'cancelled', finished_at = ?, reason = ? WHERE state = 'running' AND kind IN ('before_deploy', 'after_deploy')
 			AND deploy_id IN (SELECT id FROM deploys WHERE status NOT IN ('queued', 'running'))`, c.now().Unix(), interruptedReason)
 		return err
 	}); err != nil {
 		c.cfg.Log.Error("the interrupted deploy commands could not be settled", "err", err.Error())
 	}
+}
+
+// leftRun is a run that an earlier process left going.
+type leftRun struct {
+	job      cronJob
+	id       int64
+	cid      string
+	deadline time.Time
+	server   sql.NullString
+	version  int
 }
 
 // extraScan adds columns to a scan.

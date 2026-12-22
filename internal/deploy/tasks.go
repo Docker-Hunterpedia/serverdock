@@ -17,8 +17,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
-// One run of a command in a container of its own (plan 0037): a scheduled job, or a command
-// around a deploy. The task_runs row is written before the container is made (its id is the
+// One run of a command in a container of its own (plan 0037): a scheduled job, a command
+// around a deploy, or a one-off command. The task_runs row is written before the container is made (its id is the
 // container's label) and says "running" until the outcome is known. Output is the app's own
 // text: its secrets are removed before it is stored.
 
@@ -27,6 +27,7 @@ const (
 	TaskCron   = "cron"
 	TaskBefore = "before_deploy"
 	TaskAfter  = "after_deploy"
+	TaskRun    = "run" // a one-off command (oneoff.go)
 )
 
 // States of a task (task_runs.state).
@@ -458,7 +459,7 @@ func (r *Runner) endUnknown(ctx context.Context, id int64) {
 // stopped in the middle of one). The caller holds the service's lock, so none is another
 // deploy's.
 func (r *Runner) endLeftovers(ctx context.Context, service int64) {
-	rows, err := r.cfg.DB.R.QueryContext(ctx, `SELECT id, ifnull(container_id, '') FROM task_runs WHERE service_id = ? AND kind <> 'cron' AND state = 'running'`, service)
+	rows, err := r.cfg.DB.R.QueryContext(ctx, `SELECT id, ifnull(container_id, '') FROM task_runs WHERE service_id = ? AND kind IN ('before_deploy', 'after_deploy') AND state = 'running'`, service)
 	if err != nil {
 		return
 	}

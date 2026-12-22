@@ -1,0 +1,210 @@
+package deploy
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+func (r *cronRig) runCmd(args ...string) RunCommandOut {
+	r.t.Helper()
+	return must2[RunCommandOut](r.t, r.rrig, "services.run_command", m{"service": "p/web", "command": args})
+}
+
+func (r *cronRig) forever() {
+	r.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult { return agentops.TaskWaitResult{} }
+}
+
+// newService adds a service to the rig's project, without a live version.
+func (r *cronRig) newService(id int64, name string) {
+	r.t.Helper()
+	mustExec(r.t, r.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT ?, project_id, ?, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at FROM services WHERE id = ?`, id, name, r.svc)
+}
+
+func TestOneOffRunsInTheLiveVersion(t *testing.T) {
+	r := newCronRig(t, withSecret("hunter2-long"))
+	r.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult {
+		return agentops.TaskWaitResult{Done: true, ExitCode: 3, Output: "used hunter2-long\n"}
+	}
+	r.run()
+	out := r.runCmd("npm", "run", "migrate")
+	if out.Run.ID < 1 || out.Run.Kind != TaskRun || out.Run.State != TaskRunning || out.Run.Version != 1 || strings.Join(out.Run.Command, " ") != "npm run migrate" {
+		t.Fatalf("%+v", out)
+	}
+	r.untilStates(TaskFailed)
+	l := must2[CommandRunsOut](t, r.rrig, "services.command_runs", m{"service": "p/web", "run": out.Run.ID})
+	if len(l.Runs) != 1 || l.Runs[0].ExitCode == nil || *l.Runs[0].ExitCode != 3 || !l.Runs[0].HasOutput {
+		t.Fatalf("%+v", l)
+	}
+	o := must2[CommandOutputOut](t, r.rrig, "services.command_output", m{"service": "p/web", "run": out.Run.ID})
+	if o.Text == "" || strings.Contains(o.Text, "hunter2") {
+		t.Errorf("output %q", o.Text)
+	}
+	if a := r.ops.started[0]; a.ImageID != testImageID || a.Spec.Entrypoint[0] != "npm" {
+		t.Errorf("%+v", a)
+	}
+	// A person looks at it, so nobody is alerted; and it is not among the scheduled jobs' runs.
+	if n := len(r.ev.all()); n != 0 {
+		t.Errorf("%d alerts about a one-off command", n)
+	}
+	if c := must2[CronRunsOut](t, r.rrig, "cron.runs", m{"service": "p/web"}); len(c.Runs) != 0 {
+		t.Errorf("%+v", c)
+	}
+	if r.ops.left() != 0 {
+		t.Error("the container was left")
+	}
+}
+
+func TestOneOffLimitsAndRefusals(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	refused := func(actor actions.Actor, want string, in m) {
+		t.Helper()
+		_, err := r.invoke(actor, "services.run_command", in)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+	refused(rigWrite, "scope", m{"service": "p/web", "command": []string{"a"}})
+	refused(adminTok, "timeout_s", m{"service": "p/web", "command": []string{"a"}, "timeout_s": 9})
+	refused(adminTok, "", m{"service": "p/web", "command": []string{}})
+	r.newService(50, "idle")
+	refused(adminTok, "no live version", m{"service": "p/idle", "command": []string{"a"}})
+
+	r.runCmd("a")
+	refused(adminTok, "already", m{"service": "p/web", "command": []string{"b"}})
+	// Another app's command takes the second and last place.
+	mustExec(t, r.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (50, 'run', 'running', 1, '["x"]')`)
+	r.newService(51, "third")
+	mustExec(t, r.st, `UPDATE services SET active_deploy_id = NULL WHERE id = 51`)
+	mustExec(t, r.st, `UPDATE task_runs SET state = 'succeeded', finished_at = 2 WHERE service_id = ?`, r.svc)
+	mustExec(t, r.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (51, 'run', 'running', 1, '["x"]')`)
+	refused(adminTok, "most this installation", m{"service": "p/web", "command": []string{"b"}})
+}
+
+func TestOneOffWithABindMountNeedsAPerson(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	mustExec(t, r.st, `INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')`, r.svc)
+	if _, err := r.invoke(adminTok, "services.run_command", m{"service": "p/web", "command": []string{"cat", "/data/x"}}); err == nil {
+		t.Error("an API token read a bind mount with a one-off command")
+	}
+	if r.states() != "" {
+		t.Errorf("a refused command left a row: %s", r.states())
+	}
+}
+
+func TestOneOffDoesNotTakeASchedulesPlace(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	r.runCmd("a")
+	for _, n := range []string{"a", "b", "c", "d"} {
+		r.add(n)
+		must2[CronOut](t, r.rrig, "cron.run", m{"service": "p/web", "name": n})
+	}
+	r.until("four jobs beside the one-off", func() bool { return r.ops.startedN() == cronParallel+1 })
+}
+
+func TestOneOffSurvivesARestart(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	id := r.runCmd("long").Run.ID
+	r.until("the container", func() bool { rows := r.taskRows(); return len(rows) == 1 && rows[0].container != "" })
+	cid := r.ops.idOf(0)
+	r.halt()
+	if r.states() != TaskRunning || r.ops.left() != 1 {
+		t.Fatalf("a restart ended the command: %s, %d containers", r.states(), r.ops.left())
+	}
+	// While ServerDock stops nothing starts, and the refusal is recorded as one.
+	mustExec(t, r.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (?, 'run', 'running', 1, '["cut"]')`, r.svc)
+
+	r.newCron()
+	r.run()
+	r.untilStates("running failed") // the second never had a container
+	r.ops.finish(cid, 0, "bye\n")
+	r.untilStates("succeeded failed")
+	if o := must2[CommandOutputOut](t, r.rrig, "services.command_output", m{"service": "p/web", "run": id}); o.Text != "bye\n" {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestOneOffStop(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	id := r.runCmd("long").Run.ID
+	in := m{"service": "p/web", "run": id}
+	r.until("the container", func() bool { return r.ops.left() == 1 })
+	if _, err := r.invoke(rigWrite, "services.command_stop", in); err == nil {
+		t.Error("a write token stopped it")
+	}
+	if out := must2[RunCommandOut](t, r.rrig, "services.command_stop", in); out.Notice == "" {
+		t.Errorf("%+v", out)
+	}
+	r.untilStates(TaskCancelled)
+	r.until("the end", func() bool { return !r.c.Running(-id) })
+	if _, err := r.invoke(adminTok, "services.command_stop", in); err == nil {
+		t.Error("stopped a command that had ended")
+	}
+	// A scheduled job's run is not a one-off, whatever its id.
+	r.add("job")
+	must2[CronOut](t, r.rrig, "cron.run", m{"service": "p/web", "name": "job"})
+	r.until("the job", func() bool { return r.ops.left() == 1 })
+	if _, err := r.invoke(adminTok, "services.command_stop", m{"service": "p/web", "run": id + 1}); err == nil {
+		t.Error("command_stop reached a scheduled job")
+	}
+}
+
+func TestADeployLeavesAOneOffAlone(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	r.runCmd("long")
+	r.until("the container", func() bool { rows := r.taskRows(); return len(rows) == 1 && rows[0].container != "" })
+	r.runner.endLeftovers(context.Background(), r.svc)
+	if r.states() != TaskRunning || r.ops.left() != 1 {
+		t.Errorf("a deploy ended a one-off command: %s, %d containers", r.states(), r.ops.left())
+	}
+}
+
+func TestDeleteEndsAOneOff(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	r.runCmd("long")
+	r.until("the container", func() bool { return r.ops.left() == 1 })
+	job, err := r.sched.EnqueueDelete(context.Background(), jobs.NewDelete{ServiceID: r.svc, Target: "p/web", Actor: jobs.ActorOf(r.adminSession("sess-d", time.Now().Add(time.Hour)))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := r.wait(job.JobID); s != jobs.StateSucceeded {
+		t.Fatalf("delete %s", s)
+	}
+	if r.ops.left() != 0 || r.states() != "" {
+		t.Errorf("left %d containers, rows %q", r.ops.left(), r.states())
+	}
+}
+
+func TestOneOffAuditKeepsNoArguments(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	r.runCmd("/usr/bin/psql", "--password=correct-horse")
+	var args string
+	if err := r.st.R.QueryRow(`SELECT group_concat(args_json) FROM audit_log WHERE action = 'services.run_command'`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(args, "correct-horse") || strings.Contains(args, "/usr/bin") || !strings.Contains(args, `"program":"psql"`) || !strings.Contains(args, `"arguments":1`) {
+		t.Errorf("audit args: %s", args)
+	}
+}
