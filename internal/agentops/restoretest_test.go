@@ -377,7 +377,7 @@ func TestRestoreTestKeepsOutputToItself(t *testing.T) {
 	r.fd.find(id).OOM = true
 	r.fd.execReply = func([]string) (string, int) { return row, 1 }
 	oom := r.cl.RestoreTestLoad(ctx, RestoreTestLoadArgs{DB: restoreTestDB("postgres"), Backup: load})
-	if oom == nil || !strings.Contains(oom.Error(), "out of memory") {
+	if !IsCode(oom, agent.CodeOutOfMemory) || !strings.Contains(oom.Error(), "out of memory") {
 		t.Errorf("a load that ran out of memory: %v", oom)
 	}
 	bucket.Corrupt = true

@@ -1,6 +1,6 @@
 # Plan 0038 — Operator tools: one-off commands and a CLI, change requests from AI clients, more alert channels, more git providers, config files, promote and clone, restore tests
 
-**Status:** APPROVED by the reviewer agent, 2026-12-22, second round: the migration as it stands, the text with five corrections that are in it now. The first round and the threat model gave 15 findings each; all are taken in. **Author:** AI · **Date:** 2026-12-22
+**Status:** APPROVED, 2026-12-22. The reviewer agent's second round asked for five corrections and needed no third round once they were in; they are in the text now. The first round and the threat model gave 15 findings each; all are taken in. **Author:** AI · **Date:** 2026-12-22
 
 **Builds on:** [plan 0037](0037-daily-app-features.md) (its branch is this one's base). **Migration:** `0022_operator_tools.sql`, one file for all seven tracks, written first so the tracks can be built side by side.
 
@@ -111,7 +111,7 @@ Every other open Phase 2 line. In particular: PR previews and Compose diff revie
 - **The container:** a new op `restore_test_start` (capability `restore_test/1`) with its own label `serverdock.restore_test=<id>` and **none of the service labels**, so nothing can take it for the live database; its own create check: network mode `none`, no mounts except the anonymous volumes of the image, no ports, a memory limit, restart `no`, the image id of the database, a fresh random password (never the live one). `restore_test_load` streams the dump in, `restore_test_check` counts, `restore_test_end` removes with `v=1`; each accepts only that label.
 - **What passes:** the restore command ends well and the content can be read back: tables counted and a row of each read (Postgres, MySQL), `DBSIZE` for Redis. Query output and stderr are thrown away; what is recorded is counts and ServerDock's own words, since a restore error can quote rows.
 - **Refused and recorded as failed, with the reason,** when the disk has less free space than 3 times the dump's raw size, or the memory check fails. At most 30 minutes.
-- **Leftovers** are found by the label, not by a stored id: after a start of ServerDock and before each test. An interrupted test is failed: "ServerDock stopped while it was running".
+- **Leftovers** are found by the label, not by a stored id: after a start of ServerDock and before each test. An interrupted test did not run: "ServerDock stopped while it was running".
 - The page of the database and `backups.list` say "Restore tested 3 days ago: 42 tables", "never tested", or the failure.
 
 ## Interfaces fixed for the parallel work
@@ -128,8 +128,9 @@ Every other open Phase 2 line. In particular: PR previews and Compose diff revie
 
 ## What changed while it was built
 
-- **Restore tests:** the disk check asks for 8 times the dump's raw size for Postgres and 3 times for the others, plus 1 GiB, and the agent stops a test below 1 GiB. 256 MB of memory stay free beside the test. A test that could not start or was cut off is `not_run`, not failed; it does not use up the interval. A queued test starts last, and a restore or a build stops a running one (systems review). `restore_test/1` was dropped: the ops are local-only.
+- **Restore tests:** the disk check asks for 8 times the dump's raw size for Postgres and 3 times for the others, plus 1 GiB, and the agent stops a test below 1 GiB. 256 MB of memory stay free beside the test. A test that could not start or was cut off is `not_run`, not failed; it does not use up the interval; the same holds when the storage does not answer, the disk fills or the test's container runs out of memory. A test that reaches its 30 minutes is failed, because a backup that hangs is a finding. `backups.schedule_set` refuses tests that can never fit in this server's memory. A queued test starts last, and a restore or a build stops a running one (systems review). `restore_test/1` was dropped: the ops are local-only.
 - **Config files of a stop-first app** are written before the old version stops (systems review). An image with a named user and a mode without world-read is refused for every file, not only secret ones.
+- **Secrets and gates:** the ntfy topic is sealed like a token. The gate for a command also looks at the live version's bind mounts, not only the saved ones.
 - **Promote** says that the target's image reference changed, because a moving tag can mean something else at the next deploy.
 - **Clone** also leaves out commands, jobs, redirects and health paths that hold an old database password, and swaps the password in variables and files, with a note, instead of only listing them (security review).
 - **Change requests** cannot carry line breaks in one-line settings; the texts of a client are quoted (security review).

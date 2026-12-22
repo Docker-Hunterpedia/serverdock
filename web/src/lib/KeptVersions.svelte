@@ -59,7 +59,7 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepUpFor, 'Delete'));
+		setStepUpHandler((why = stepUpFor, verb = 'Delete') => stepUp!.ask(why, verb)); // the promote card on this page asks too
 		void load();
 	});
 	onDestroy(() => {

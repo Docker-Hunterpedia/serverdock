@@ -40,9 +40,26 @@
 		rejected: { symbol: '◌', word: 'Rejected' },
 		expired: { symbol: '◌', word: 'Expired' }
 	};
+	/** The settled ones carry no plan any more, only the action's name. */
+	const WORDS: Record<string, string> = {
+		'backups.run': 'Back up now',
+		'builds.cancel': 'Cancel a build',
+		'builds.start': 'Build and deploy',
+		'cron.run': 'Run a job',
+		'cron.stop': 'Stop a job',
+		'deploys.cancel': 'Cancel a deploy',
+		'services.delete': 'Delete',
+		'services.deploy': 'Deploy',
+		'services.redeploy': 'Redeploy',
+		'services.restart': 'Restart',
+		'services.rollback': 'Roll back',
+		'services.set_maintenance': 'Change maintenance mode',
+		'services.set_resources': 'Change the limits'
+	};
 	const mark = (r: Request): MarkInfo => MARKS[r.state] ?? { symbol: '◌', word: r.state };
 
 	async function load(announce = false) {
+		if (announce) status = ''; // so that the same words are read out again
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
@@ -65,6 +82,8 @@
 		setStepUpHandler(undefined);
 	});
 
+	/** Two requests can ask for the same thing: the number tells them apart. */
+	const named = (r: Request) => `Request ${r.id}: ${r.plan?.title}`;
 	const line = (l: NonNullable<Request['plan']>['lines'][number]) => l.quoted ? `${l.label}: changed too, to the text quoted on the page` : `${l.label}: ${l.now && l.then ? `${l.now} → ${l.then}` : (l.then ?? l.now)}`;
 
 	async function decide(name: 'changes.approve' | 'changes.reject', input: Record<string, unknown>, said: (d: Decision) => string) {
@@ -93,10 +112,10 @@
 		if (busy || !r.plan) return;
 		const title = r.plan.title;
 		why = `to approve “${title}”`;
-		const lines = [...r.plan.lines.map(line), 'It runs at once, as you.'];
+		const lines = [`Asked by API token “${r.token}”, ${absolute(r.created_at)}.`, ...r.plan.lines.map(line), 'It runs at once, as you.'];
 		const ok = r.confirm
 			? (await form?.ask({
-					title: `${title}?`,
+					title: `${named(r)}?`,
 					lines: [...lines, 'This cannot be undone.'],
 					label: `Type ${r.confirm} to confirm`,
 					value: '',
@@ -105,7 +124,7 @@
 					confirm: 'Approve and run',
 					danger: true
 				}))?.ok
-			: await confirm?.ask({ title: `${title}?`, lines, confirm: 'Approve and run' });
+			: await confirm?.ask({ title: `${named(r)}?`, lines, confirm: 'Approve and run' });
 		if (ok) await decide('changes.approve', { id: r.id, digest: r.digest, ...(r.confirm ? { confirm: r.confirm } : {}) }, (d) => `${title}: ${d.result}.`);
 	}
 	async function reject(r: Request) {
@@ -124,7 +143,7 @@
 
 {#if requests}
 	{#each open as r (r.id)}
-		<Card id="request-{r.id}" title={r.plan!.title} landmark={false} testid="request">
+		<Card id="request-{r.id}" title={named(r)} landmark={false} testid="request">
 			<dl class="kv wide">
 				{#each r.plan!.lines as l, i (i)}
 					<dt>{l.label}</dt>
@@ -143,8 +162,8 @@
 			{#if r.risk === 'destructive'}<p><StatusIcon name="warn" /> This removes something for good.</p>{/if}
 			{#if r.blocked}<p><StatusIcon name="warn" /> It can't be approved: {r.blocked}.</p>{/if}
 			<div class="actions">
-				{#if !r.blocked}<button type="button" class={r.confirm ? 'danger-confirm' : 'primary'} aria-disabled={busy} onclick={() => approve(r)}>Approve…<span class="sr"> {r.plan!.title}</span></button>{/if}
-				<button type="button" aria-disabled={busy} onclick={() => reject(r)}>Reject<span class="sr"> {r.plan!.title}</span></button>
+				{#if !r.blocked}<button type="button" class={r.confirm ? 'danger-confirm' : 'primary'} aria-disabled={busy} onclick={() => approve(r)}>Approve…<span class="sr"> {named(r)}</span></button>{/if}
+				<button type="button" aria-disabled={busy} onclick={() => reject(r)}>Reject<span class="sr"> {named(r)}</span></button>
 			</div>
 		</Card>
 	{:else}
@@ -168,7 +187,7 @@
 				empty=""
 			>
 				{#snippet cell(r, key)}
-					{#if key === 'what'}<code>{r.action}</code> <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
+					{#if key === 'what'}{WORDS[r.action] ?? r.action}: <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
 					{:else if key === 'by'}{r.token}
 					{:else if key === 'when'}{absolute(r.decided_at ?? r.created_at)}
 					{:else}<Mark symbol={mark(r).symbol} icon={mark(r).icon} /> {mark(r).word}{r.result ? `: ${r.result}` : ''}

@@ -115,8 +115,8 @@
 		to: 'Recipients',
 		server: 'Server address',
 		topic: 'Topic',
-		token: 'Token',
-		userKey: 'User key'
+		token: 'Application token',
+		userKey: 'User or group key'
 	};
 	/** What the saved secret of each kind is called. */
 	const SECRET_WORDS: Record<string, string> = { webhook: 'URL and signing key', telegram: 'bot token', email: 'password', discord: 'URL', slack: 'URL', ntfy: 'topic and token', gotify: 'token', pushover: 'token and user key' };
@@ -176,7 +176,7 @@
 	async function fail(text: string, errs: Record<string, string>) {
 		errors = errs;
 		alert = text;
-		links = Object.keys(errs).map((k) => ({ id: idOf(k), text: `${LABELS[k]}: ${errs[k]}` }));
+		links = Object.keys(errs).map((k) => ({ id: idOf(k), text: `${k === 'token' && kind === 'ntfy' ? 'Access token' : LABELS[k]}: ${errs[k]}` }));
 		status = '';
 		await tick();
 		(mode === 'closed' ? alerts : dlgAlerts)?.focus();

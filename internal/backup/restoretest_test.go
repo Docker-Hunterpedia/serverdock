@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -177,12 +178,23 @@ func TestRestoreTestFailures(t *testing.T) {
 		"disk too small": {func(g *rig) {
 			g.ops.startErr = op("not enough free disk space: the test needs 1024 MB and 3 MB are free")
 		}, "not enough free disk space", 1, "not_run"},
+		"out of memory while it loads": {func(g *rig) {
+			g.ops.loadErr = &agent.OpError{Code: agent.CodeOutOfMemory, Msg: "the test database ran out of memory"}
+		}, "ran out of memory", 1, "not_run"},
 		"no live version": {func(g *rig) { g.st.W.Exec(`UPDATE deploys SET image_id = NULL`) }, "deploy it first", 0, "not_run"},
 		"backup gone":     {func(g *rig) { g.st.W.Exec(`UPDATE backups SET state = 'deleted'`) }, "backup 1 is deleted: only a verified backup can be tested", 0, "failed"},
 		"no target":       {func(g *rig) { g.st.W.Exec(`DELETE FROM backup_target`) }, "no S3 target is saved", 0, "not_run"},
 		"another key": {func(g *rig) {
-			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) { return nil, errors.New("the key is wrong") }
-		}, "the key is wrong", 0, "failed"},
+			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) { return nil, errWrongKey }
+		}, "cannot be opened with this master key", 0, "failed"},
+		"storage down before it starts": {func(g *rig) {
+			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) {
+				return nil, &stream.StatusError{Op: "get object", Status: 503, Code: "SlowDown"}
+			}
+		}, "HTTP 503", 0, "not_run"},
+		"storage down while it loads": {func(g *rig) {
+			g.ops.loadErr = &agent.OpError{Code: agent.CodeUnavailable, Msg: "s3: get object: timed out"}
+		}, "timed out", 1, "not_run"},
 		"a leftover that stays": {func(g *rig) { g.ops.endErr = op("busy") }, "earlier test could not be removed", 0, "not_run"},
 		"disk full during the load": {func(g *rig) {
 			g.ops.loadErr = &agent.OpError{Code: agent.CodeDiskFull, Msg: "not enough free disk space: the restore was stopped when only 900 MB were free"}

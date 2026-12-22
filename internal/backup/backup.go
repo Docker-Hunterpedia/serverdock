@@ -1265,6 +1265,8 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 
 // openKey reads the header of a backup object and unseals its data key with the
 // master key. Only the first few hundred bytes are read.
+var errWrongKey = errors.New("the backup's data key cannot be opened with this master key")
+
 func (r *Runner) openKey(ctx context.Context, t target, key string) ([]byte, error) {
 	if r.d.S3Dial == nil || r.d.Box == nil {
 		return nil, errors.New("S3 or the master key is not available")
@@ -1292,7 +1294,7 @@ func (r *Runner) openKey(ctx context.Context, t target, key string) ([]byte, err
 		dk, err = r.d.Box.Open("backups/"+key, wrapped)
 	}
 	if err != nil || len(dk) != 32 {
-		return nil, errors.New("the backup's data key cannot be opened with this master key")
+		return nil, errWrongKey
 	}
 	return dk, nil
 }

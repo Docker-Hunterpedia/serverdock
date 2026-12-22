@@ -92,6 +92,21 @@ func TestStoppingARunThatIsGoneSettlesIt(t *testing.T) {
 	if _, err := stop(90); !errors.Is(err, actions.ErrConflict) {
 		t.Fatalf("a second stop: %v", err)
 	}
+	// A row of this moment may belong to a command that is just starting: it is left alone.
+	now := time.Now().Unix()
+	mustExec(t, r.st, `INSERT INTO task_runs(id, service_id, kind, version, manual, state, started_at, deadline_at, command_json) VALUES (91, ?, 'run', 1, 1, 'running', ?, ?, '["x"]')`, r.svc, now, now+60)
+	if _, err := stop(91); err == nil || !strings.Contains(err.Error(), "only just starting") {
+		t.Fatalf("a stop while it starts: %v", err)
+	}
+	// And a row that was ended before its start never runs.
+	mustExec(t, r.st, `UPDATE task_runs SET state = 'failed', finished_at = started_at WHERE id = 91`)
+	if !r.c.startOneOff(91, r.svc, []string{"x"}, time.Minute, time.Now().Add(time.Minute)) {
+		t.Fatal("the engine took no command")
+	}
+	r.until("the engine is done with it", func() bool { return !r.c.busy(-91) })
+	if len(r.ops.started) != 0 {
+		t.Fatalf("an ended command ran: %+v", r.ops.started)
+	}
 	if out := r.runCmd("y"); out.Run.State != TaskRunning {
 		t.Fatalf("%+v", out)
 	}

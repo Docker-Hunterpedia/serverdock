@@ -3,7 +3,7 @@
 	// and a command run once (plan 0038).
 	// Loaded on navigation and by Refresh; asked again every 3 s only while a job runs and the page is visible.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, runAction } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import CommandField from '../../../../../../../lib/CommandField.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
@@ -11,6 +11,7 @@
 	import Field from '../../../../../../../lib/Field.svelte';
 	import Mark from '../../../../../../../lib/Mark.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import { intField, loadErrorMessage, mutationMessage, type ServiceChange } from '../../../../../../../lib/services';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -24,32 +25,54 @@
 	let loadError = $state('');
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let output: RunOutput | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	/** A command in an app that uses folders of the server needs a fresh code. */
+	const WHY = 'to set or run a command in an app that uses folders of the server';
+	const sure = <T,>(name: string, input: object) => withStepUp(() => runAction<T>(name, input), WHY);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let ctrl: AbortController | undefined;
 
-	async function load() {
+	/** What ended since the last look, in words: a result that nobody clicked for is announced too. */
+	function ended(j: CronJob[], o: OneOff[]): string {
+		const done = o.filter((r) => r.state !== 'running' && once.some((x) => x.id === r.id && x.state === 'running')).map((r) => `${lineOf(r.command).text}: ${runMark(r).word}.`);
+		for (const x of j) if (!x.running && x.last && jobs?.some((y) => y.name === x.name && y.running)) done.push(`${x.name}: ${runMark(x.last).word}.`);
+		return done.join(' ');
+	}
+
+	/** Reads the lists; returns what ended meanwhile. */
+	async function load(): Promise<string> {
+		let news = '';
 		clearTimeout(timer);
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		const service = ctx.ref;
 		try {
 			const [j, r, o] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal), runAction<{ runs: OneOff[] }>('services.command_runs', { service }, c.signal)]);
-			if (c !== ctrl) return;
+			if (c !== ctrl) return '';
+			news = ended(j.jobs, o.runs);
+			const from = (document.activeElement as HTMLElement | null)?.dataset.stop;
 			[jobs, runs, once, loadError] = [j.jobs, r.runs, o.runs, ''];
+			await tick();
+			// The Stop button of a run that ended is gone: the keyboard stays at its list.
+			if (from && document.activeElement === document.body) document.getElementById(`${from}-title`)?.focus();
+			if (news && !ctx.busy && !ctx.error) ctx.say(news);
 		} catch (e) {
 			const m = await loadErrorMessage(e);
-			if (c !== ctrl || m === undefined) return;
+			if (c !== ctrl || m === undefined) return '';
 			loadError = m;
 		}
 		if (going() && document.visibilityState !== 'hidden') timer = setTimeout(load, 3000);
+		return news;
 	}
 	const going = () => jobs?.some((j) => j.running) || once.some((o) => o.state === 'running');
 	const seen = () => document.visibilityState !== 'hidden' && going() && void load();
 	onMount(() => {
+		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => void load();
 		document.addEventListener('visibilitychange', seen);
 	});
 	onDestroy(() => {
+		setStepUpHandler(undefined);
 		ctx.extraRefresh = undefined;
 		document.removeEventListener('visibilitychange', seen);
 		clearTimeout(timer);
@@ -68,9 +91,9 @@
 		const end = ctx.begin(label);
 		if (!end) return;
 		try {
-			const out = await runAction<{ notice?: string }>(name, { service: ctx.ref, ...input });
-			await load();
-			ctx.say(out.notice || done);
+			const out = await sure<{ notice?: string }>(name, { service: ctx.ref, ...input });
+			const news = await load();
+			ctx.say(news || out.notice || done);
 		} catch (e) {
 			await ctx.fail(e);
 		} finally {
@@ -127,12 +150,13 @@
 		const n = name.trim();
 		const input = { service: ctx.ref, schedule, timezone: zone.trim() || 'UTC', command, timeout_s, off: !!was?.off };
 		try {
-			if (was) await runAction('cron.update', { ...input, name: was.name, ...(n !== was.name ? { new_name: n } : {}) });
-			else await runAction('cron.create', { ...input, name: n });
+			if (was) await sure('cron.update', { ...input, name: was.name, ...(n !== was.name ? { new_name: n } : {}) });
+			else await sure('cron.create', { ...input, name: n });
 			form?.close();
 			await load();
 			ctx.say(`${n} is saved.`);
 		} catch (err) {
+			if (err instanceof Cancelled) return; // the form is still open with what was typed
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) await ctx.fail(err);
 			else errs = { form: `Not saved: ${mutationMessage(err)}` };
@@ -169,7 +193,7 @@
 		const end = ctx.begin('Saving the commands…');
 		if (!end) return;
 		try {
-			const out = await runAction<ServiceChange>('services.set_deploy_commands', { service: ctx.ref, ...input });
+			const out = await sure<ServiceChange>('services.set_deploy_commands', { service: ctx.ref, ...input });
 			ctx.service = out.service;
 			ctx.say('Saved. The next deploy uses these commands.');
 		} catch (err) {
@@ -187,7 +211,7 @@
 		const command = argvOf(cmd);
 		cmdErr = !command ? 'A quote is not closed.' : command.length ? '' : 'Enter the command to run.';
 		if (cmdErr) return document.getElementById('once-command')?.focus();
-		await act('Starting…', 'services.run_command', { command }, 'The command is running. Its result shows below when it ends.');
+		await act('Starting…', 'services.run_command', { command }, 'The command was started. Its result shows below when it ends.');
 	}
 
 	const columns = [
@@ -206,6 +230,7 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <RunOutput bind:this={output} />
+<StepUpDialog bind:this={stepUp} />
 
 {#snippet result(r: TaskRun)}
 	{@const m = runMark(r)}
@@ -229,7 +254,7 @@
 				{:else}
 					<span class="acts">
 						{#if j.running}
-							<button type="button" onclick={() => act('Stopping…', 'cron.stop', { name: j.name }, `${j.name} was told to stop.`)}>Stop<span class="sr"> {j.name}</span></button>
+							<button type="button" data-stop="jobs" onclick={() => act('Stopping…', 'cron.stop', { name: j.name }, `${j.name} was told to stop.`)}>Stop<span class="sr"> {j.name}</span></button>
 						{:else}
 							<button type="button" onclick={() => act('Starting…', 'cron.run', { name: j.name }, `${j.name} is running. Its result shows here when it ends.`)}>Run now<span class="sr">: {j.name}</span></button>
 						{/if}
@@ -268,7 +293,7 @@
 	</Card>
 {/if}
 
-<Card id="once" title="Run a command once">
+<Card id="once" title="Run a command once" subpage>
 	<form novalidate onsubmit={runOnce}>
 		<p class="hint">Runs in its own short-lived copy of the live version, with the same variables, volumes and limits. Nothing can be typed into it. It is stopped after one hour.</p>
 		<CommandField id="once-command" label="Command to run" bind:line={cmd} error={cmdErr} hint="For example: npm run migrate" />
@@ -280,8 +305,8 @@
 				{#if key === 'job'}<code class="cmd">{lineOf(r.command).text}</code>
 				{:else if key === 'result'}{@render result(r)}
 				{:else if key === 'at'}{absolute(r.started_at)}{#if took(r)}<span class="small">took {took(r)}</span>{/if}
-				{:else if r.state === 'running'}<button type="button" onclick={() => act('Stopping…', 'services.command_stop', { run: r.id }, 'The command was told to stop.')}>Stop<span class="sr"> {lineOf(r.command).text}</span></button>
-				{:else if r.has_output}<button type="button" onclick={() => output?.show(ctx.ref, r, 'the command')}>Show output<span class="sr"> of {lineOf(r.command).text}, {absolute(r.started_at)}</span></button>
+				{:else if r.state === 'running'}<button type="button" data-stop="once" onclick={() => act('Stopping…', 'services.command_stop', { run: r.id }, 'The command was told to stop.')}>Stop<span class="sr"> {lineOf(r.command).text}</span></button>
+				{:else if r.has_output}<button type="button" onclick={() => output?.show(ctx.ref, r, lineOf(r.command).text)}>Show output<span class="sr"> of {lineOf(r.command).text}, {absolute(r.started_at)}</span></button>
 				{:else}<span class="small">None kept</span>{/if}
 			{/snippet}
 		</ResponsiveTable>

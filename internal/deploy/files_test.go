@@ -369,7 +369,7 @@ func TestStopFirstWritesFilesBeforeTheStop(t *testing.T) {
 			return slices.IndexFunc(calls, func(s string) bool { return strings.HasPrefix(s, op+":") })
 		}
 		if fails { // the one stop is the clean-up of the new container; the old one was never touched
-			if r.status != StatusFailed || r.code != CodeFilesFailed || r.appSafe != AppSafeYes || r.stage != StageCheck || c.ops.count("stop") > 1 || c.ops.count("start") != 0 || c.activeDeploy(c.svc) != old {
+			if r.status != StatusFailed || r.code != CodeFilesFailed || r.appSafe != AppSafeYes || r.stage != StageStart || c.ops.count("stop") > 1 || c.ops.count("start") != 0 || c.activeDeploy(c.svc) != old {
 				t.Errorf("%+v, %v", r, calls)
 			}
 			continue

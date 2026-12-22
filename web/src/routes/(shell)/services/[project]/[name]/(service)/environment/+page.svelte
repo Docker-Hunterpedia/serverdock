@@ -89,7 +89,7 @@
 	}
 
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepUpFor));
+		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		ctrl = new AbortController();
 		void load(ctrl.signal);
 		return () => setStepUpHandler(undefined);
@@ -377,7 +377,7 @@
 	</Card>
 </div>
 
-<ConfigFiles {ctx} why={(text) => (stepUpFor = text)} />
+<ConfigFiles {ctx} />
 
 <div class="stack">
 	<Card id="env-ctx" title="Set by ServerDock" landmark={false}>

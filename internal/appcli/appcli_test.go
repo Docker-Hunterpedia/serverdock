@@ -421,6 +421,9 @@ func TestRunEndsWithTheCommandsCode(t *testing.T) {
 		t.Error("an escape sequence reached the terminal")
 	}
 	do(3, "there", "", run("failed", 3))
+	for _, bad := range []string{"0", "500ms", "-1m", "9s", "10500ms"} {
+		r.does(t, exitUsage, "", "whole seconds", "run", "shop/web", "--timeout", bad, "--", "true")
+	}
 	do(exitTimedOut, "", "because", run("timed_out", nil))
 	do(exitStopped, "", "because", run("cancelled", 137))
 	do(exitNotRun, "", "because", run("failed", nil))

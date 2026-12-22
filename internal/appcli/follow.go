@@ -258,6 +258,9 @@ func (c *cli) command(ctx context.Context, args []string) error {
 	if len(pos) != 1 || len(argv) == 0 {
 		return usageError("put the command after --, like: serverdock app run shop/web -- npm run migrate")
 	}
+	if timeout < 10*time.Second || timeout%time.Second != 0 {
+		return usageError("--timeout must be whole seconds, at least 10, like 10s or 5m")
+	}
 	notRun := func(err error) error { return &codeError{exitNotRun, plain(err)} }
 	cl, err := c.client()
 	if err != nil {

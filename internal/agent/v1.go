@@ -53,12 +53,14 @@ const (
 	CodeStalled        = "stalled"
 	CodeDiskFull       = "disk_full"
 	CodeCancelled      = "cancelled"
+	CodeUnavailable    = "unavailable"   // the backup storage did not answer, or refused
+	CodeOutOfMemory    = "out_of_memory" // a restore test's container met its memory limit
 )
 
 var errorCodes = map[string]bool{
 	CodeInvalid: true, CodeNotFound: true, CodeConflict: true, CodeRefusedUnowned: true,
 	CodePolicy: true, CodeDocker: true, CodeTimeout: true, CodeStalled: true,
-	CodeDiskFull: true, CodeCancelled: true,
+	CodeDiskFull: true, CodeCancelled: true, CodeOutOfMemory: true, CodeUnavailable: true,
 }
 
 // ErrRefusedUnowned is returned by a remote agent's log source for a container that does

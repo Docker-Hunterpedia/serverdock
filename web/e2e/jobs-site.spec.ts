@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, signIn, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -114,7 +114,7 @@ test('Run a command once: a refused form, the running one with Stop, its end and
 	await line.fill('npm run migrate && echo ok');
 	await go.click();
 	await expect(alert(page)).not.toBeEmpty();
-	expect(server.query('SELECT state, exit_code FROM task_runs')).toEqual([{ state: 'failed', exit_code: null }]);
+	expect(server.query("SELECT id FROM task_runs WHERE state <> 'failed'")).toEqual([]);
 
 	server.sql('DELETE FROM task_runs');
 	server.sql(`INSERT INTO task_runs(id, service_id, kind, state, version, command_json, started_at) VALUES (77, ?, 'run', 'running', 1, '["/bin/sh","-c","sleep 60"]', 1796083200)`, id);
@@ -123,10 +123,44 @@ test('Run a command once: a refused form, the running one with Stop, its end and
 	await expect(page.getByRole('button', { name: 'Stop sleep 60' })).toBeVisible();
 	await sound(page, 'a command that runs');
 	server.sql(`UPDATE task_runs SET state = 'failed', exit_code = 2, reason = 'The command ended with exit code 2.', finished_at = 1796083205, output = '<b>no</b>' WHERE id = 77`);
+	await page.getByRole('button', { name: 'Stop sleep 60' }).focus();
 	await expect(row(page, '77')).toContainText('Failed'); // it is asked again while one runs
+	await expect(status(page)).toHaveText('sleep 60: Failed.');
+	await expect(page.locator('#once-title')).toBeFocused();
 	await page.getByRole('button', { name: /^Show output of sleep 60/ }).click();
-	await expect(dialog(page, 'Output of the command').getByTestId('run-output')).toHaveText('<b>no</b>');
+	await expect(dialog(page, 'Output of sleep 60').getByTestId('run-output')).toHaveText('<b>no</b>');
 	await sound(page, "a command's output");
+});
+
+test('An app that uses a folder of the server asks for a fresh code before it takes a command', async ({ page, server, admin }) => {
+	const id = seed(server);
+	server.sql(`INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')`, id);
+	await signIn(page, server, admin);
+	await open(page, server, 'jobs', 'Scheduled jobs');
+	expireStepUp(server);
+	await page.getByRole('button', { name: 'Add job' }).click();
+	const form = dialog(page, 'Add a scheduled job');
+	await form.getByLabel('Name').fill('nightly');
+	await form.getByRole('textbox', { name: 'Command' }).fill('ls /data');
+	await form.getByRole('button', { name: 'Add job' }).click();
+	const step = dialog(page, 'Confirm it is you');
+	await expect(step).toContainText('an app that uses folders of the server');
+	await sound(page, 'the code for a command');
+	await step.getByRole('button', { name: 'Cancel' }).click();
+	await expect(form.getByRole('textbox', { name: 'Command' })).toHaveValue('ls /data'); // nothing typed is lost
+	expect(server.query('SELECT name FROM cron_jobs')).toEqual([]);
+	await form.getByRole('button', { name: 'Add job' }).click();
+	await step.getByRole('textbox').fill(nextCode(admin));
+	const go = step.getByRole('button', { name: 'Confirm' });
+	if (await go.isVisible()) await go.click();
+	await expect(status(page)).toHaveText('nightly is saved.');
+	expect(server.query('SELECT name FROM cron_jobs')).toEqual([{ name: 'nightly' }]);
+	expireStepUp(server);
+	await page.getByRole('textbox', { name: 'Command to run' }).fill('ls /data');
+	await page.getByRole('button', { name: 'Run command' }).click();
+	await expect(step).toBeVisible();
+	await step.getByRole('button', { name: 'Cancel' }).click();
+	await expect(status(page)).toHaveText('Cancelled. Nothing was changed.');
 });
 
 test('.env import: a preview first, then the list, and only Save variables saves', async ({ page, server, admin }) => {

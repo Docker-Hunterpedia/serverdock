@@ -54,6 +54,7 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 | 130 | It was stopped |
 
 - There is no shell and no terminal. For `&&`, `|` or `$NAME` use `-- /bin/sh -c 'your line'`.
+- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a fresh two-factor code, so run it on the app's **Jobs** tab.
 - Ctrl-C stops the command. A second Ctrl-C leaves it running and says so. If your connection drops, it goes on.
 - Revoking a token does not stop a command it started: stop that one on the service's Jobs tab.
 - One command at a time per app, and two on the whole installation. Another one is refused, not queued.

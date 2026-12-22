@@ -149,9 +149,9 @@ export const JS_TRACKS = {
 	dailyFeatures: 9_400,
 	// Plan 0038 (operator tools): the Change requests page with its review and the Overview row, the five alert channels and the
 	// projects of a channel, the git providers with status tokens, the config files card with its form, promoting a version, the
-	// clone page and restore tests. All in lazy route chunks; the first load stays at 43.7 KB. Measured 366.2 KB in all, 11.2 KB
-	// over the allowance, rounded up to 11,300 B. The maintainer set the ceiling (BUDGET) to 500 KB in writing on 2026-12-22 (ADR 0036).
-	operatorTools: 11_300
+	// clone page and restore tests. All in lazy route chunks; the first load stays at 43.7 KB. Measured 367.4 KB in all, 12.4 KB
+	// over the allowance, rounded up to 12,500 B. The maintainer set the ceiling (BUDGET) to 500 KB in writing on 2026-12-22 (ADR 0036).
+	operatorTools: 12_500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

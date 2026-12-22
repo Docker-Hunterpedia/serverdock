@@ -463,14 +463,19 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 // dropPasswords leaves out a copied setting that holds a database password of the original: commands, redirects
 // and the health path are settings that every reader sees, so the new password is not written into them either.
 func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note func(string, ...any)) error {
-	const why = "%s is left out: it holds the password of %s. Use a variable instead, as $(NAME)"
-	for _, q := range []struct{ sel, what, drop string }{
-		{`SELECT id, '', ifnull(command_json, '') FROM services WHERE id = ?`, "the command", `UPDATE services SET command_json = NULL WHERE id = ?`},
-		{`SELECT id, '', ifnull(before_deploy_json, '') FROM services WHERE id = ?`, "the command before a deploy", `UPDATE services SET before_deploy_json = NULL WHERE id = ?`},
-		{`SELECT id, '', ifnull(after_deploy_json, '') FROM services WHERE id = ?`, "the command after a deploy", `UPDATE services SET after_deploy_json = NULL WHERE id = ?`},
-		{`SELECT id, '', ifnull(health_path, '') FROM services WHERE id = ?`, "the health check path (now /)", `UPDATE services SET health_path = '/' WHERE id = ?`},
-		{`SELECT id, name, command_json FROM cron_jobs WHERE service_id = ? ORDER BY id`, "job ", `DELETE FROM cron_jobs WHERE id = ?`},
-		{`SELECT id, path, target FROM path_redirects WHERE service_id = ? ORDER BY id`, "the redirect of ", `DELETE FROM path_redirects WHERE id = ?`},
+	const (
+		why      = "%s is left out: it holds the password of %s. "
+		expanded = "Use a variable instead, as $(NAME)"
+		inShell  = "Nothing is filled in here: let the program read a variable, or use /bin/sh -c with $NAME"
+		plainly  = "Set it again without the password"
+	)
+	for _, q := range []struct{ sel, what, drop, hint string }{
+		{`SELECT id, '', ifnull(command_json, '') FROM services WHERE id = ?`, "the command", `UPDATE services SET command_json = NULL WHERE id = ?`, expanded},
+		{`SELECT id, '', ifnull(before_deploy_json, '') FROM services WHERE id = ?`, "the command before a deploy", `UPDATE services SET before_deploy_json = NULL WHERE id = ?`, inShell},
+		{`SELECT id, '', ifnull(after_deploy_json, '') FROM services WHERE id = ?`, "the command after a deploy", `UPDATE services SET after_deploy_json = NULL WHERE id = ?`, inShell},
+		{`SELECT id, '', ifnull(health_path, '') FROM services WHERE id = ?`, "the health check path (now /)", `UPDATE services SET health_path = '/' WHERE id = ?`, plainly},
+		{`SELECT id, name, command_json FROM cron_jobs WHERE service_id = ? ORDER BY id`, "job ", `DELETE FROM cron_jobs WHERE id = ?`, inShell},
+		{`SELECT id, path, target FROM path_redirects WHERE service_id = ? ORDER BY id`, "the redirect of ", `DELETE FROM path_redirects WHERE id = ?`, plainly},
 	} {
 		rows, err := tx.QueryContext(ctx, q.sel, id)
 		if err != nil {
@@ -486,7 +491,7 @@ func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note
 			}
 			if held := jsonHolders(text, swaps); len(held) > 0 {
 				drop = append(drop, row)
-				note(why, q.what+name, strings.Join(held, " and "))
+				note(why+q.hint, q.what+name, strings.Join(held, " and "))
 			}
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {

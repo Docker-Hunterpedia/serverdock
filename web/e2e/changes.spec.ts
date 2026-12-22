@@ -76,6 +76,8 @@ test('A token that may ask, its requests, and what the person decides', async ({
 
 	await limits.getByRole('button', { name: 'Approve…' }).click();
 	const sure = page.getByRole('dialog', { name: 'Change the limits of shop/api?' });
+	await expect(sure).toHaveAccessibleName('Request 2: Change the limits of shop/api?');
+	await expect(sure).toContainText('Asked by API token “my assistant”');
 	await expect(sure).toContainText('Memory: no limit → 128 MB');
 	await expect(sure).not.toContainText('quickly');
 	await sound(page, 'the approval');
@@ -130,5 +132,6 @@ test('A token that may ask, its requests, and what the person decides', async ({
 	await expect(decided).toHaveCount(4);
 	await expect(decided.first()).toContainText('Approved: the delete is queued');
 	await expect(decided.last()).toContainText('Rejected');
+	await expect(decided.last()).toContainText('Deploy: shop/api');
 	await sound(page, 'decided requests');
 });

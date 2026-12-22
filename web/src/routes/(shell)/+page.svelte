@@ -178,7 +178,7 @@
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
 					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
-					(hst.ok && dock.ok && act.ok && shd.ok && dbs.ok && tp.ok ? '' : ' Some details could not be read.');
+					(hst.ok && dock.ok && act.ok && shd.ok && dbs.ok && tp.ok && chg.ok ? '' : ' Some details could not be read.');
 				clearLater();
 			} else status = '';
 		} catch (e) {

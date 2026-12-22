@@ -297,10 +297,10 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}
 	mem := testMemoryMB(info.Engine, b.raw)
 	if d.MemAvailable == nil {
-		return "", errMemUnknown
+		return "", memUnknown()
 	}
 	if free, ok := d.MemAvailable(); !ok {
-		return "", errMemUnknown
+		return "", memUnknown()
 	} else if need := uint64(mem) + restoreTestMemReserveMB; free>>20 < need {
 		return "", notRunf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free", need, restoreTestMemReserveMB, free>>20)
 	}
@@ -330,6 +330,9 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 		}
 		return "", errors.New(MissingNotice)
 	}
+	if err != nil && !errors.Is(err, errWrongKey) && !errors.Is(err, stream.ErrFormat) {
+		return "", notRunf("%s", r.clean(pp, err)) // the storage did not answer
+	}
 	if err != nil {
 		return "", errors.New(r.clean(pp, err))
 	}
@@ -356,7 +359,8 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}
 	if err := d.Ops.RestoreTestLoad(ctx, agentops.RestoreTestLoadArgs{DB: db, Backup: agentops.BackupArgs{Container: cid, Service: p.Service, Target: t.S3Target, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw}}); err != nil {
-		if agentops.IsCode(err, agent.CodeDiskFull) {
+		// The test met a limit, or the storage did not answer; the backup may be whole.
+		if agentops.IsCode(err, agent.CodeDiskFull) || agentops.IsCode(err, agent.CodeOutOfMemory) || agentops.IsCode(err, agent.CodeUnavailable) {
 			return "", notRunf("%s", r.clean(pp, err))
 		}
 		return "", errors.New(r.clean(pp, err))
@@ -375,7 +379,9 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	return fmt.Sprintf("%d %s", n, what), nil
 }
 
-var errMemUnknown = notRunf("the server's free memory cannot be read, so nothing was restored")
+func memUnknown() error {
+	return notRunf("the server's free memory cannot be read, so nothing was restored")
+}
 
 // testMemoryMB is the memory limit of a test's container: what the engine needs to start and
 // load a dump with its default settings, and for Redis, which keeps everything in memory, the

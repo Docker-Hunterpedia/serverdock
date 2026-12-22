@@ -3,7 +3,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
-	import { ApiError, runAction } from './api';
+	import { ApiError, runAction, withStepUp } from './api';
 	import type { components } from './api-types';
 	import { useService } from './servicectx.svelte';
 	import { deployPath, listServices, type Service } from './services';
@@ -14,6 +14,7 @@
 	let others: Service[] | undefined = $state();
 	let failed = $state(false);
 	let to = $state('');
+	let missing = $state(false);
 	let result: { to: string; deploy: number; notice: string } | undefined = $state();
 	const ctrl = new AbortController();
 
@@ -37,18 +38,22 @@
 		const live = ctx.live;
 		const target = targets.find((s) => s.service === to);
 		if (!live || !ctx.idle()) return;
-		if (!target) return void (await ctx.alert('Choose the service that gets this version.'));
+		missing = !target;
+		if (!target) return document.getElementById('promote-to')?.focus();
 		const from = ctx.ref;
 		const lines = [`${target.service} deploys the image that ${from} runs now: ${live.image_ref} (deploy #${live.number}). Nothing is built or pulled again.`, `It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.`];
 		if (!(await dialog?.ask({ title: `Promote to ${target.service}?`, lines, confirm: 'Promote' })) || ctx.ref !== from) return;
 		if (await send(from, target, false)) return;
 		const other = await dialog?.ask({
 			title: `Replace the program of ${target.service}?`,
-			lines: [`${target.service} runs ${target.image_ref}. ${from} runs ${live.image_ref}, which is another image.`],
+			lines: [`${target.service} is set to run ${target.image_ref || 'another image'}. ${from} runs ${live.image_ref}, which is another image.`],
 			warnings: [`${target.service} will run a different program with its own data and variables. If automatic updates are on for it, they are turned off.`],
-			confirm: 'Replace and deploy'
+			confirm: 'Replace and deploy',
+			danger: true
 		});
-		if (other && ctx.ref === from) await send(from, target, true);
+		if (ctx.ref !== from) return;
+		if (other) await send(from, target, true);
+		else ctx.say('Cancelled. Nothing was promoted.');
 	}
 
 	/** Returns false when the server asks to confirm that the image is another one. */
@@ -57,7 +62,7 @@
 		if (!end) return true;
 		result = undefined;
 		try {
-			const r = await runAction<Promoted>('services.promote', { from, to: target.service, ack_other_image: ack });
+			const r = await withStepUp(() => runAction<Promoted>('services.promote', { from, to: target.service, ack_other_image: ack }), `to promote to ${target.service}`, 'Promote');
 			if (ctx.ref !== from) return true;
 			result = { to: r.service, deploy: r.deploy, notice: r.notice };
 			ctx.say(`Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`);
@@ -87,10 +92,11 @@
 			<form novalidate onsubmit={promote} class="form">
 				<div class="field">
 					<label for="promote-to">Promote to</label>
-					<select id="promote-to" bind:value={to}>
+					<select id="promote-to" bind:value={to} onchange={() => (missing = false)} aria-invalid={missing ? 'true' : undefined} aria-describedby={missing ? 'promote-to-error' : undefined}>
 						<option value="">Choose a service</option>
 						{#each targets as s (s.service)}<option value={s.service}>{s.service}</option>{/each}
 					</select>
+					{#if missing}<p id="promote-to-error" class="error">Choose the service that gets this version.</p>{/if}
 				</div>
 				<button type="submit" aria-disabled={ctx.busy ? 'true' : undefined}>Promote…</button>
 			</form>

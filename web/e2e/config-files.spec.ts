@@ -63,7 +63,7 @@ test('add, refusals next to their field, edit, remove', async ({ page, server, a
 	await form.getByRole('button', { name: 'Save file' }).click();
 	await expect(form).toBeHidden();
 	await expect(status(page)).toHaveText('/etc/app/config.yml is saved. Deploy to apply.');
-	await expect(row(page, '/etc/app/config.yml')).toContainText('12 bytes, 0444');
+	await expect(row(page, '/etc/app/config.yml')).toContainText('12 bytes. Everyone in the container reads it');
 	await expect(page.getByLabel('Name of new variable 1')).toHaveValue('NOT_SAVED');
 	await sound(page, 'the list of files');
 
@@ -119,7 +119,7 @@ test('a secret file is hidden, kept, never made readable, and shown only with a 
 	await edit.getByLabel('Who can read it').selectOption('0440');
 	await edit.getByRole('button', { name: 'Save file' }).click();
 	await expect(edit).toBeHidden();
-	await expect(row(page, '/etc/app/key.pem')).toContainText(`${SECRET.length} bytes, 0440`);
+	await expect(row(page, '/etc/app/key.pem')).toContainText(`${SECRET.length} bytes. The app’s user and group read it`);
 
 	// Reveal: a fresh code first; Cancel shows nothing; closing the form forgets the text.
 	expireStepUp(server);
@@ -152,11 +152,34 @@ test('somebody else saved first: nothing is lost, and the second try is made on 
 	await form.getByLabel('Text').fill('mine');
 	await setFiles(page, server, 0, [{ path: '/etc/app/theirs.yml', secret: false, content: 'theirs' }]);
 	await form.getByRole('button', { name: 'Save file' }).click();
-	await expect(form.getByRole('alert')).toContainText('somebody else changed the files');
+	await expect(form.getByRole('alert')).toContainText('somebody else changed the files. Saving again replaces their version of this file.');
+	await expect(form.getByRole('alert')).toBeFocused();
 	await expect(form.getByLabel('Text')).toHaveValue('mine');
 	await form.getByRole('button', { name: 'Save file' }).click();
 	await expect(form).toBeHidden();
 	expect((await getFiles(page, server)).files.map((f) => f.path).sort()).toEqual(['/etc/app/mine.yml', '/etc/app/theirs.yml']);
+});
+
+test('an app that uses a folder of the server asks for a fresh code before its files change', async ({ page, server, admin }) => {
+	seed(server);
+	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')".replace('?', '(SELECT id FROM services)'));
+	await signIn(page, server, admin);
+	await open(page, server);
+	expireStepUp(server);
+	await page.getByRole('button', { name: 'Add file' }).click();
+	const form = dialog(page, 'Add a config file');
+	await form.getByLabel('Path in the container').fill('/etc/app/a.yml');
+	await form.getByLabel('Text').fill('a: 1');
+	await form.getByRole('button', { name: 'Save file' }).click();
+	const step = dialog(page, 'Confirm it is you');
+	await expect(step).toContainText('to change the config files');
+	await step.getByRole('button', { name: 'Cancel' }).click();
+	await expect(form.getByLabel('Text')).toHaveValue('a: 1');
+	await form.getByRole('button', { name: 'Save file' }).click();
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Save' }).click();
+	await expect(form).toBeHidden();
+	expect((await getFiles(page, server)).files.map((f) => f.path)).toEqual(['/etc/app/a.yml']);
 });
 
 test('files lost with the master key, and a list that did not load, say so', async ({ page, server, admin, allow5xx }) => {

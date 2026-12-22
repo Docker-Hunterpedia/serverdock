@@ -505,7 +505,7 @@ test.describe('Roll back: variables warnings', () => {
 		await openDeploys(page, server);
 		const d = await askRollback(page);
 		await expect(d.locator('[data-icon="warn"]')).toHaveCount(1);
-		await expect(d).toContainText('The rollback runs with config files version 2, including secrets you replaced since, not with the files saved now (version 3). Your saved files are not changed.');
+		await expect(d).toContainText('The rollback runs with config files version 2, which may include secrets you replaced since, not with the files saved now (version 3). Your saved files are not changed.');
 	});
 
 	test('if the variables cannot be checked the dialog says so', async ({ page, server, admin, allow5xx }) => {

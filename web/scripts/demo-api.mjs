@@ -123,6 +123,8 @@ const READS = {
 	'services.files_get': (b) => ({ service: b.service, version: 2, applied: true, lost: false, files: [{ path: '/etc/app/config.yml', mode: '0444', size: 38, secret: false, content: 'log:\n  level: info\nupload_limit: 20MB\n' }, { path: '/etc/app/license.key', mode: '0400', size: 451, secret: true }] }),
 	'cron.list': (b) => ({ service: b.service, jobs: b.service === 'shop/web' ? JOBS : [] }),
 	'cron.runs': (b) => ({ service: b.service, runs: b.service === 'shop/web' ? RUNS : [] }),
+	'services.command_runs': (b) => ({ service: b.service, runs: b.service === 'shop/web' ? [taskRun(5, undefined, 95, { kind: 'run', command: ['npm', 'run', 'migrate'] })] : [] }),
+	'changes.list': () => ({ requests: [] }),
 	'services.command_output': (b) => ({ run: RUNS.find((x) => x.id === b.run) ?? taskRun(b.run, undefined, 42, { kind: 'before_deploy' }), text: 'Connecting to the database\nRemoving carts older than 30 days\n1,204 rows removed\nDone in 13.8 s\n' }),
 	'services.site': (b) => ({ service: b.service, maintenance: false, logins: b.service === 'internal/admin' ? [{ username: 'sara', updated_at: ago(3 * DAY) }, { username: 'omar', updated_at: ago(9 * DAY) }] : [], plain_http: b.service === 'internal/admin', redirects: b.service === 'shop/web' ? [{ from: '/old-shop', to: '/products', permanent: true }, { from: '/help', to: 'https://help.example.com', permanent: false }] : [] }),
 	'deploys.list': (b) => ({ service: b.service, deploys: deploysOf(find(b.service)) }),

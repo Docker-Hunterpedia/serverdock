@@ -347,7 +347,7 @@ func (h *handlers) restoreTestReady(ctx context.Context, op, id string, d Restor
 		}
 		if !info.State.Running {
 			if info.State.OOMKilled {
-				return opErr(agent.CodeDocker, "the test database ran out of memory")
+				return opErr(agent.CodeOutOfMemory, "the test database ran out of memory")
 			}
 			return opErr(agent.CodeDocker, "the test database stopped (exit %d)", info.State.ExitCode)
 		}
@@ -448,7 +448,7 @@ func (h *handlers) restoreTestLoad(ctx context.Context, raw json.RawMessage, _ *
 func (h *handlers) testLoadErr(ctx context.Context, a RestoreTestLoadArgs, err error) error {
 	if ctx.Err() == nil {
 		if info, ierr := h.ownRestoreTest(ctx, agent.OpRestoreTestLoad, a.Backup.Container, a.DB.Test); ierr == nil && info.State.OOMKilled {
-			return opErr(agent.CodeDocker, "the test database ran out of memory")
+			return opErr(agent.CodeOutOfMemory, "the test database ran out of memory")
 		}
 	}
 	return err

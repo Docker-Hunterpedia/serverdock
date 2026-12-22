@@ -41,7 +41,9 @@ test('Promote the live version to another service', async ({ page, server, admin
 	await sound(page, 'the promote card');
 
 	await card.getByRole('button', { name: 'Promote…' }).click();
-	await expect(page.locator('main .alerts [role="alert"]').first()).toContainText('Choose the service that gets this version.');
+	await expect(card.getByLabel('Promote to')).toBeFocused();
+	await expect(card.getByLabel('Promote to')).toHaveAccessibleDescription('Choose the service that gets this version.');
+	await sound(page, 'the promote card with an error');
 
 	await card.getByLabel('Promote to').selectOption('shop/web');
 	await card.getByRole('button', { name: 'Promote…' }).click();
@@ -62,15 +64,38 @@ test('Promote the live version to another service', async ({ page, server, admin
 		return page.getByRole('dialog', { name: 'Replace the program of shop/cache?' });
 	};
 	let second = await other();
-	await expect(second).toContainText('shop/cache runs redis:7');
+	await expect(second).toContainText('shop/cache is set to run redis:7');
 	await sound(page, 'the second dialog');
 	await second.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Cancelled. Nothing was promoted.');
 	const cache = "SELECT s.image_ref, (SELECT COUNT(*) FROM deploys d WHERE d.service_id = s.id) AS deploys FROM services s WHERE s.name = 'cache'";
 	expect(server.query(cache)).toEqual([{ image_ref: 'redis:7', deploys: 1 }]);
 	second = await other();
 	await second.getByRole('button', { name: 'Replace and deploy' }).click();
 	await expect(card.getByRole('link', { name: 'Follow deploy #2 of shop/cache' })).toBeVisible(slow);
 	expect(server.query(cache)).toEqual([{ image_ref: 'nginx:1.28', deploys: 2 }]);
+});
+
+test('Promote to an app that uses a folder of the server asks for a fresh code, with the right words', async ({ page, server, admin }) => {
+	real(server, seedService(server, { project: 'staging', name: 'web', image: 'nginx:1.28', containerPort: 8080 }), 'nginx:1.28', 8080);
+	const prod = seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080, deploys: [{ number: 1, live: true, wasLive: true }] });
+	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", prod);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/staging/web/deploys`);
+	const card = page.getByRole('region', { name: 'Promote this version' });
+	await card.getByLabel('Promote to').selectOption('shop/web');
+	expireStepUp(server);
+	await card.getByRole('button', { name: 'Promote…' }).click();
+	await page.getByRole('dialog', { name: 'Promote to shop/web?' }).getByRole('button', { name: 'Promote' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to promote to shop/web');
+	await expect(step.getByRole('button', { name: 'Promote' })).toBeVisible();
+	await sound(page, 'the code for a promote');
+	await step.getByRole('textbox').fill(nextCode(admin));
+	const go = step.getByRole('button', { name: 'Promote' });
+	if (await go.isVisible()) await go.click();
+	await expect(step).toBeHidden();
+	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop'")).toEqual([{ image_ref: 'nginx:1.27' }]);
 });
 
 test('Clone a project', async ({ page, server, admin }) => {

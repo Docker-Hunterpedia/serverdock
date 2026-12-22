@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -247,7 +248,12 @@ func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reade
 	body, _, err := s3.GetObject(ctx, a.Key)
 	if err != nil {
 		s3.Close()
-		return nil, nil, nil, nil, opErr(agent.CodeDocker, "%s", agent.CleanText(err.Error(), 240))
+		code := agent.CodeUnavailable
+		var se *stream.StatusError
+		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+			code = agent.CodeNotFound
+		}
+		return nil, nil, nil, nil, opErr(code, "%s", agent.CleanText(err.Error(), 240))
 	}
 	closeAll := func() { body.Close(); s3.Close() }
 	stored := &counter{}

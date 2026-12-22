@@ -14,8 +14,7 @@
 
 	type Files = components['schemas']['ServicesFilesGetOutput'];
 	type File = Files['files'][number];
-	/** `why` says what the page's code dialog is for. */
-	let { ctx, why }: { ctx: ServiceCtx; why: (text: string) => void } = $props();
+	let { ctx }: { ctx: ServiceCtx } = $props();
 	const MODES = { '0444': 'Everyone in the container reads it', '0440': 'The app’s user and group read it', '0400': 'Only the app’s user reads it', '0644': 'Everyone reads it, the app’s user writes', '0640': 'The group reads it, the app’s user writes', '0600': 'Only the app’s user reads and writes' };
 
 	let data: Files | undefined = $state();
@@ -60,15 +59,12 @@
 		dialog?.open();
 	}
 	async function reveal(f: File) {
-		why(`to show ${f.path}`);
 		try {
-			const out = await withStepUp(() => runAction<{ content: string }>('services.file_reveal', { service: ctx.ref, path: f.path }));
+			const out = await withStepUp(() => runAction<{ content: string }>('services.file_reveal', { service: ctx.ref, path: f.path }), `to show ${f.path}`);
 			if (!ctrl.signal.aborted) open(f, out.content);
 		} catch (e) {
 			if (e instanceof Cancelled) ctx.say('Cancelled. Nothing was shown.');
 			else await ctx.fail(e);
-		} finally {
-			why('');
 		}
 	}
 
@@ -76,7 +72,7 @@
 		error = text;
 		bad = field;
 		await tick();
-		if (field) document.getElementById(`file-${field}`)?.focus();
+		document.getElementById(`file-${field || 'error'}`)?.focus();
 	}
 	/** Saves the list with `next` in the place of `gone`. The error stays in the dialog when it is open. */
 	async function put(gone: string | undefined, next: object | undefined, done: string) {
@@ -84,7 +80,7 @@
 		if (!end) return;
 		const files = data!.files.filter((f) => f.path !== gone).map((f) => ({ path: f.path, mode: f.mode, secret: f.secret, ...(f.secret ? { keep: true } : { content: f.content ?? '' }) }));
 		try {
-			const out = await runAction<{ version: number; applied: boolean }>('services.files_set', { service: ctx.ref, base_version: data!.version, files: next ? [...files, next] : files });
+			const out = await withStepUp(() => runAction<{ version: number; applied: boolean }>('services.files_set', { service: ctx.ref, base_version: data!.version, files: next ? [...files, next] : files }), 'to change the config files of an app that uses folders of the server', 'Save');
 			dialog?.close();
 			await Promise.all([load(), ctx.load(false)]);
 			ctx.say(`${done} ${out.applied ? 'The live deploy already runs with these files.' : 'Deploy to apply.'}`);
@@ -92,8 +88,9 @@
 			if (!(e instanceof ApiError) || e.status === 401) return await ctx.fail(e);
 			const was = data!.version;
 			if (e.status === 409) await load();
-			const text = data!.version !== was ? 'Not saved: somebody else changed the files. The list behind this message is up to date now. Check it, then try again.' : `Not saved: ${mutationMessage(e)}`;
-			if (!dialog?.opened()) return await ctx.alert(text);
+			const editing = dialog?.opened();
+			const text = data!.version === was ? `Not saved: ${mutationMessage(e)}` : `Not saved: somebody else changed the files. ${editing ? 'Saving again replaces their version of this file. To see it first, copy your text, then close this.' : 'The list is up to date now. Check it, then try again.'}`;
+			if (!editing) return await ctx.alert(text);
 			ctx.clearMessages();
 			await complain(text);
 		} finally {
@@ -132,7 +129,7 @@
 			<ul class="rows act" role="list">
 				{#each data.files as f (f.path)}
 					<li>
-						<span><code>{f.path}</code><span class="small">{f.secret ? 'Secret, ' : ''}{f.size.toLocaleString('en-US')} bytes, {f.mode}</span></span>
+						<span><code>{f.path}</code><span class="small">{f.secret ? 'Secret, ' : ''}{f.size.toLocaleString('en-US')} bytes. {MODES[f.mode as keyof typeof MODES] ?? f.mode}</span></span>
 						<span class="acts">
 							{#if f.secret}<button type="button" onclick={() => reveal(f)}>Reveal<span class="sr"> {f.path}</span></button>{/if}
 							<button type="button" onclick={() => open(f)}>Edit<span class="sr"> {f.path}</span></button>
@@ -147,7 +144,7 @@
 
 <Dialog bind:this={dialog} title={old ? `Edit ${old.path}` : 'Add a config file'} wide onclose={wipe}>
 	<form novalidate onsubmit={save}>
-		{#if error && !bad}<p class="error" role="alert">{error}</p>{/if}
+		{#if error && !bad}<p id="file-error" class="error" role="alert" tabindex="-1">{error}</p>{/if}
 		{#if !old}<Field id="file-path" label="Path in the container" bind:value={path} maxlength={255} autocomplete="off" hint="For example /etc/app/config.yml. Not inside a volume or a bind mount." error={bad === 'path' ? error : undefined} />{/if}
 		<label class="chk"><input type="checkbox" bind:checked={secret} aria-describedby="file-secret-hint" /> Secret</label>
 		<p id="file-secret-hint" class="hint">Its text is hidden after you save, and shown only with a fresh code.</p>
@@ -159,7 +156,7 @@
 		<div class="field">
 			<label for="file-content">Text</label>
 			<textarea id="file-content" rows="10" bind:value={content} spellcheck="false" autocomplete="off" autocapitalize="none" aria-invalid={bad === 'content' ? 'true' : undefined} aria-describedby="file-content-hint{bad === 'content' ? ' file-content-error' : ''}"></textarea>
-			<p id="file-content-hint" class="hint">{kept ? 'The saved text is hidden. Leave this empty to keep it, or type the new text.' : 'At most 32 KiB, and 48 KiB for all files together.'}</p>
+			<p id="file-content-hint" class="hint">{kept ? 'The saved text is hidden. Leave this empty to keep it, or type the new text.' : 'At most 32 KiB, and 48 KiB for all files together; less when the text has very many quotes, line breaks or backslashes.'}</p>
 			{#if bad === 'content'}<p id="file-content-error" class="error">{error}</p>{/if}
 		</div>
 		<div class="actions">

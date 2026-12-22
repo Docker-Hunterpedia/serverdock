@@ -49,7 +49,7 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 		warnings.push(`Deploy #${n} ran with no variables of its own. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`);
 	}
 	if (t.ok && t.files !== files) {
-		const ran = t.files ? `config files version ${t.files}, including secrets you replaced since` : 'no config files';
+		const ran = t.files ? `config files version ${t.files}, which may include secrets you replaced since` : 'no config files';
 		warnings.push(files < 0 ? `ServerDock could not check the config files. The rollback runs with ${ran}.` : `The rollback runs with ${ran}, not with the files saved now${files ? ` (version ${files})` : ''}. Your saved files are not changed.`);
 	}
 	return { title: `Roll back ${ref} to #${n}?`, lines, warnings, confirm: `Roll back to #${n}` };

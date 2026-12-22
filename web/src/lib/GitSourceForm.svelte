@@ -143,7 +143,7 @@
 		{#if statuses}
 			<div class="field">
 				<label for={id('status')}>Status token</label>
-				<p id="{id('status')}-hint" class="hint">A stored token of the same host with write access to commit statuses. Use a different token from the one that fetches: the build never gets this one.</p>
+				<p id="{id('status')}-hint" class="hint">A stored token of the same host with write access to commit statuses. Use a different token from the one that fetches: the build never gets this one. {#if !(tokens ?? []).some((t) => t.name !== fetching)}None is stored yet: add one in <a href="/settings/builds">Settings, Builds</a>.{/if}</p>
 				<select id={id('status')} bind:value={statusCredential} aria-describedby="{id('status')}-hint{errors.status ? ` ${id('status')}-error` : ''}" aria-invalid={errors.status ? 'true' : undefined}>
 					<option value="">Choose a token</option>
 					{#each (tokens ?? []).filter((t) => t.name !== fetching) as t (t.name)}<option value={t.name}>{t.name} ({t.host})</option>{/each}

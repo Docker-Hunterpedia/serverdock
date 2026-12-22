@@ -176,9 +176,10 @@
 
 		<div class="field">
 			<label for="wh-provider">Who calls it</label>
-			<select id="wh-provider" bind:value={provider}>
+			<select id="wh-provider" bind:value={provider} aria-describedby="wh-provider-hint">
 				{#each Object.entries(NAMES) as [value, name] (value)}<option {value}>{name}</option>{/each}
 			</select>
+			<p id="wh-provider-hint" class="hint">A change takes effect when you {info.exists ? 'replace' : 'create'} the webhook.</p>
 		</div>
 
 		<div class="actions">

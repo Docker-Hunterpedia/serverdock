@@ -8,6 +8,7 @@
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
@@ -58,11 +59,11 @@
 			await tick();
 			document.getElementById('cloned-title')?.focus();
 		} catch (e) {
-			status = '';
+			status = e instanceof Cancelled ? 'Cancelled. Nothing was created.' : '';
 			if (e instanceof Cancelled) return;
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-			await fail(mutationMessage(e));
+			await fail(mutationMessage(e), e.status === 409 ? [{ id: 'f-to', text: 'Go to the name' }] : []);
 		} finally {
 			busy = false;
 		}
@@ -87,6 +88,7 @@
 	<Card id="cloned" title="{done.project} was created" subpage>
 		<div class="cardtext">
 			<p>Nothing is deployed yet. Read what was left out or changed, set what is missing, then deploy each service.</p>
+			{#each notesOf(done.project) as n (n.text)}<p><StatusIcon name="warn" /> <strong>{done.project}:</strong> {n.text}</p>{/each}
 			{#each done.services as s (s)}
 				<h3><a href={path(s)}>{s}</a></h3>
 				{#if notesOf(s).length}
@@ -94,7 +96,7 @@
 						{#each notesOf(s) as n (n.text)}<li>{n.text}</li>{/each}
 					</ul>
 				{:else}
-					<p class="hint">Everything was copied.</p>
+					<p class="hint">Nothing was left out or changed here.</p>
 				{/if}
 			{/each}
 			<p class="actions"><a class="primary" href="/services">Go to Services</a></p>
@@ -123,7 +125,7 @@
 					</div>
 				</div>
 			</fieldset>
-			<p class="hint">The next step asks for a fresh authenticator code.</p>
+			<p class="hint">You may be asked for a fresh authenticator code.</p>
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Cloning…' : 'Clone…'}</button>
 				<a class="button" href="/services">Cancel</a>
@@ -138,6 +140,11 @@
 	h3 {
 		margin: 1.25rem 0 0.25rem;
 		font-size: 1rem;
+	}
+	h3 a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 	li {
 		overflow-wrap: anywhere;

@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
@@ -83,7 +84,7 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			}
 			res, err := s.cfg.Actions.Invoke(r.Context(), actor, c.Action, c.Input, actions.Options{RequestID: newRequestID()})
 			hr := hookResult{Service: c.Target}
-			if err != nil {
+			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
 				if c.Forget != nil {
 					if ferr := c.Forget(context.WithoutCancel(r.Context())); ferr != nil && s.cfg.Log != nil {

@@ -336,16 +336,19 @@ func TestRestoreTestFailureAlertsAndPassClears(t *testing.T) {
 // A test that did not run is not told like a backup that cannot be restored, and does not
 // touch the alert of one; a test that passes clears both.
 func TestRestoreTestThatDidNotRun(t *testing.T) {
-	e, f, _, st := rig(t)
+	e, f, c, st := rig(t)
 	seedService(t, st)
 	open := func() (n int) {
 		_ = st.R.QueryRow(`SELECT count(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&n)
 		return n
 	}
 	e.RestoreTestFinished(1, "failed", "the restore command failed (exit 1)")
-	e.RestoreTestFinished(1, "not_run", "not enough free memory")
+	e.RestoreTestFinished(1, "not_run", "not enough free memory: 312 MB are free")
 	e.Wait()
-	if f.count() != 2 || open() != 2 || !strings.Contains(f.sent[1].Title, "Restore test did not run") || !strings.Contains(f.sent[1].Text, "says nothing about the backup") || strings.Contains(f.sent[1].Text, "failed") {
+	c.add(26 * time.Hour)
+	e.RestoreTestFinished(1, "not_run", "not enough free memory: 298 MB are free") // the next night
+	e.Wait()
+	if f.count() != 2 || !f.sent[1].Quiet || strings.Contains(f.sent[1].Text, "312") || open() != 2 || !strings.Contains(f.sent[1].Title, "Restore test did not run") || !strings.Contains(f.sent[1].Text, "says nothing about the backup") || strings.Contains(f.sent[1].Text, "failed") {
 		t.Fatalf("%d open, sent %+v", open(), f.sent)
 	}
 	e.RestoreTestFinished(1, "passed", "42 tables")

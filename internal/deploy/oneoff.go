@@ -24,7 +24,8 @@ import (
 const (
 	oneOffPerService = 1
 	oneOffAtOnce     = 2
-	keepOneOffs      = 20 // listed
+	keepOneOffs      = 20          // listed
+	oneOffStarting   = time.Minute // how long a row may be open before the engine must know it
 )
 
 // RunCommandIn is the input of services.run_command.
@@ -110,11 +111,19 @@ func (c *Cron) startOneOff(id, service int64, command []string, timeout time.Dur
 			return
 		}
 		// The version it really runs in: a deploy may have ended since the row was written.
+		// A row that was ended meanwhile must not start.
+		var open int64
 		if err := c.cfg.Runner.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE task_runs SET version = ? WHERE id = ?`, spec.Version, id)
+			res, err := tx.ExecContext(ctx, `UPDATE task_runs SET version = ? WHERE id = ? AND state = 'running'`, spec.Version, id)
+			if err == nil {
+				open, err = res.RowsAffected()
+			}
 			return err
 		}); err != nil {
 			c.finish(id, j, taskEnd{State: TaskFailed, Reason: "ServerDock could not record it, so it did not run"})
+			return
+		}
+		if open == 0 {
 			return
 		}
 		cid, end := c.startOn(ctx, srv, id, &spec)
@@ -128,6 +137,20 @@ func (c *Cron) startOneOff(id, service int64, command []string, timeout time.Dur
 
 // StopOneOff asks a one-off command to end; false when it is not running.
 func (c *Cron) StopOneOff(id int64) bool { return c.Stop(-id) }
+
+// endLost ends the container of an open row that the engine does not follow; false when that
+// could not be confirmed.
+func (c *Cron) endLost(ctx context.Context, run int64) (bool, error) {
+	r := c.cfg.Runner
+	var cid string
+	var server sql.NullString
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT ifnull(t.container_id, ''), p.server_name FROM task_runs t JOIN services s ON s.id = t.service_id JOIN projects p ON p.id = s.project_id WHERE t.id = ?`, run).Scan(&cid, &server)
+	if err != nil || cid == "" {
+		return err == nil, err
+	}
+	_, ok := r.endTask(ctx, c.opsOf(OfProject(server.String, server.Valid)), cid, taskStopGrace)
+	return ok, nil
+}
 
 // ready reports whether the engine takes commands.
 func (c *Cron) ready() bool {
@@ -225,7 +248,7 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		return RunCommandOut{}, err
 	}
 	if d.Cron == nil || !d.Cron.ready() { // before a row is written: a start of ServerDock settles the open rows it finds
-		return RunCommandOut{}, errNoCommandsNow
+		return RunCommandOut{}, noCommandsNow()
 	}
 	raw, err := json.Marshal(in.Command)
 	if err != nil {
@@ -271,12 +294,14 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		if err := finishTask(context.WithoutCancel(ctx), d.DB, id, taskEnd{State: TaskFailed, Reason: "it was not started: ServerDock is starting or stopping, or the app is being deleted"}, d.Now()); err != nil {
 			return RunCommandOut{}, err
 		}
-		return RunCommandOut{}, errNoCommandsNow
+		return RunCommandOut{}, noCommandsNow()
 	}
 	return d.oneOff(ctx, r.id, id, "")
 }
 
-var errNoCommandsNow = actions.Unavailable("commands can't start right now; try again in a moment")
+func noCommandsNow() error {
+	return actions.Unavailable("commands can't start right now; try again in a moment")
+}
 
 func (d *svcDeps) commandStop(ctx context.Context, in CommandStopIn) (RunCommandOut, error) {
 	r, err := d.load(ctx, d.DB.R, in.Service)
@@ -293,13 +318,22 @@ func (d *svcDeps) commandStop(ctx context.Context, in CommandStopIn) (RunCommand
 	if d.Cron.StopOneOff(in.Run) {
 		return out, nil
 	}
-	// Read again: it may have ended since. If the row still says "running" while nothing runs, its
-	// end could not be written; settle it, because an open row holds a place.
+	// Read again: it may have ended since. If the row still says "running" while the engine knows
+	// nothing of it, its end could not be written; settle it, because an open row holds a place.
 	if out, err = d.oneOff(ctx, r.id, in.Run, "Its end could not be recorded when it came, so how it ended is not known."); err != nil {
 		return RunCommandOut{}, err
 	}
 	if out.Run.State != TaskRunning {
 		return RunCommandOut{}, actions.Conflict("this command is not running")
+	}
+	// The engine learns of a run a moment after its row is written.
+	if at, err := time.Parse(time.RFC3339, out.Run.StartedAt); err != nil || d.Now().Sub(at) < oneOffStarting {
+		return RunCommandOut{}, actions.Unavailable("this command is only just starting; try again in a minute")
+	}
+	if ok, err := d.Cron.endLost(ctx, in.Run); err != nil {
+		return RunCommandOut{}, err
+	} else if !ok {
+		return RunCommandOut{}, actions.Unavailable("the command's container could not be stopped; try again in a moment")
 	}
 	if err := finishTask(ctx, d.DB, in.Run, taskEnd{State: TaskFailed, Reason: "its end is not known"}, d.Now()); err != nil {
 		return RunCommandOut{}, err

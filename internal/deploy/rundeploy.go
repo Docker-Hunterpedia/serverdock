@@ -486,6 +486,7 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			// user), so the container is made and gets its files while the old version still
 			// serves: a path that cannot work must not cost an outage. It starts after the stop.
 			if f := rn.createWithFiles(sctx); f != nil {
+				_ = rn.enter(context.WithoutCancel(sctx), StageStart) // the stage this work belongs to shows as failed
 				return f
 			}
 		}

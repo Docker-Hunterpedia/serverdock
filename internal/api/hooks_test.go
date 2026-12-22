@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
 
@@ -49,16 +51,19 @@ func (r *recordingActions) List() []actions.Info               { return nil }
 
 // A call that failed is forgotten, so the sender can repeat the delivery; one that ran is not.
 func TestHookForgetsOnlyWhatFailed(t *testing.T) {
-	for _, fail := range []error{nil, actions.Conflict("the queue is full")} {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{{nil, 0}, {actions.Conflict("the queue is full"), 1}, {fmt.Errorf("x: %w", audit.ErrAuditOutcome), 0}} {
 		forgot := 0
-		srv := New(Config{Hooks: &forgetHooks{f: func(context.Context) error { forgot++; return nil }}, Actions: &failingActions{err: fail}})
+		srv := New(Config{Hooks: &forgetHooks{f: func(context.Context) error { forgot++; return nil }}, Actions: &failingActions{err: tc.err}})
 		r := httptest.NewRequest("POST", "/api/v1/hooks/abc", strings.NewReader("{}"))
 		r.Host = "127.0.0.1:8443"
 		r.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, r)
-		if want := map[bool]int{true: 1}[fail != nil]; rec.Code != 202 || forgot != want {
-			t.Errorf("%v: %d %s, forgotten %d times", fail, rec.Code, rec.Body, forgot)
+		if rec.Code != 202 || forgot != tc.want || strings.Contains(rec.Body.String(), `"accepted":1`) != (tc.want == 0) {
+			t.Errorf("%v: %d %s, forgotten %d times", tc.err, rec.Code, rec.Body, forgot)
 		}
 	}
 }

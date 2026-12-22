@@ -10,7 +10,7 @@ A push to your branch can build and deploy an app, and the result can show besid
 
 | Provider | Where the secret goes | Good to know |
 |---|---|---|
-| GitLab | **Secret token** | GitLab sends the secret itself with each delivery, inside TLS. Changing the provider makes a new secret |
+| GitLab | **Secret token** | GitLab 17.4 or newer. It sends the secret itself with each delivery, inside TLS. Changing the provider makes a new secret |
 | Gitea, Forgejo | **Secret** | The delivery is signed with it |
 | Bitbucket Cloud | **Secret** | The delivery is signed with it. Without a secret Bitbucket signs nothing and ServerDock refuses it |
 
@@ -18,7 +18,7 @@ The provider must reach your panel at a public address with a valid certificate.
 
 - Only a push to the app's own repository and branch builds. Other branches, tags and events are answered and ignored.
 - `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build.
-- The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build. If a build is missing, start it by hand on the app's page.
+- The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build. If a build is missing, start it by hand on the app's page. (GitLab: a branch moved back to an older commit and then forward again within that time can look like a repeat.)
 
 ## Commit statuses
 

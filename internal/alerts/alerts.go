@@ -655,8 +655,11 @@ func (e *Engine) RestoreTestFinished(service int64, state, reason string) {
 	case "failed":
 		e.Resolve(skipped)
 	default:
-		a.Key = skipped
-		title, first, last = "Restore test did not run: ", "A backup of %s was not tested: ", "This says nothing about the backup. The next scheduled backup is tested again."
+		// Every backup may meet it again, so it is told once and quietly, and without the numbers
+		// after the colon, which differ each time.
+		a.Key, a.Event, a.Quiet = skipped, false, true
+		reason, _, _ = strings.Cut(reason, ":")
+		title, first, last = "Restore test did not run: ", "A backup of %s was not tested: ", "This says nothing about the backup. The database's page has the details."
 	}
 	e.enqueue(func(ctx context.Context) {
 		ref, _, ok := e.serviceRef(ctx, service)

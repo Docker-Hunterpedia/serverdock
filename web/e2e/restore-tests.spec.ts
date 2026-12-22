@@ -31,7 +31,7 @@ test('never tested, tested, failed and running are each said in words; axe', asy
 	const started_at = daysAgo(3), finished_at = daysAgo(3);
 	for (const [more, words] of [
 		[{}, 'Restore never tested.'],
-		[{ restore_test: { id: 1, backup: 1, state: 'passed', detail: '42 tables', started_at, finished_at } }, /^Restore tested 3 days ago \(.* UTC\): 42 tables$/],
+		[{ restore_test: { id: 1, backup: 1, state: 'passed', detail: '42 tables', started_at, finished_at } }, /^Restore test passed 3 days ago \(.* UTC\): 42 tables$/],
 		[{ restore_test: { id: 2, backup: 1, state: 'failed', detail: 'not enough free disk space: the test needs 3072 MB and 900 MB are free', started_at, finished_at } }, /^Restore test failed 3 days ago \(.* UTC\): not enough free disk space/],
 		[{ restore_test: { id: 3, backup: 1, state: 'running', started_at } }, /^Restore test running since .* UTC\.$/]
 	] as [Record<string, unknown>, string | RegExp][]) {
