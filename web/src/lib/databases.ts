@@ -60,6 +60,7 @@ export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manua
 export function testWords(t: BackupList['restore_test'], now: number): string {
 	if (!t) return 'Restore never tested.';
 	if (t.state === 'running') return `Restore test running since ${absolute(t.started_at)}.`;
+	if (t.state === 'not_run') return `Restore test did not run ${relative(t.finished_at, now)} (${absolute(t.finished_at)}): ${t.detail}. This says nothing about the backup.`;
 	return `Restore ${t.state === 'passed' ? 'tested' : 'test failed'} ${relative(t.finished_at, now)} (${absolute(t.finished_at)}): ${t.detail}`;
 }
 

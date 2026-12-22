@@ -191,9 +191,28 @@ func (s *Scheduler) NextWake() (time.Time, bool) {
 func (s *Scheduler) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	id, err := s.cfg.Store.Enqueue(ctx, n)
 	if err == nil {
+		if n.Kind == KindRestore {
+			s.yieldTests(ctx)
+		}
 		s.Notify()
 	}
 	return id, err
+}
+
+// ReasonGaveWay is why a restore test was cancelled that a restore or a build waited for.
+const ReasonGaveWay = "it was stopped so that a restore or a build did not have to wait"
+
+// yieldTests cancels the running restore test: only one long job runs at a time, and nobody
+// waits for a test. A failure is logged only; the job that was queued then waits as it would.
+func (s *Scheduler) yieldTests(ctx context.Context) {
+	var id int64
+	err := s.cfg.Store.st.R.QueryRowContext(ctx, `SELECT id FROM jobs WHERE state = 'running' AND kind IN `+restoreTestKindsSQL).Scan(&id)
+	if err == nil {
+		err = s.Cancel(context.WithoutCancel(ctx), id, ReasonGaveWay)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrNotCancellable) {
+		s.cfg.Log.Warn("a running restore test could not be stopped for a waiting job", "err", err.Error())
+	}
 }
 
 // EnqueueDeploy queues a deploy, closes the in-memory cancel of the running

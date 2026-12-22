@@ -1266,7 +1266,7 @@
                 "type": "string"
               },
               "state": {
-                "description": "running, passed or failed",
+                "description": "running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup)",
                 "type": "string"
               }
             },
@@ -12708,7 +12708,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -14031,7 +14031,7 @@
             ]
           },
           "pending_changes": {
-            "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+            "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
             "items": {
               "type": "string"
             },
@@ -14822,7 +14822,7 @@
                   ]
                 },
                 "pending_changes": {
-                  "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                  "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                   "items": {
                     "type": "string"
                   },
@@ -16024,7 +16024,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -17154,7 +17154,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -18078,7 +18078,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -19007,7 +19007,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -20123,7 +20123,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -21150,7 +21150,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -22031,7 +22031,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -22941,7 +22941,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },
@@ -23975,7 +23975,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
                 "items": {
                   "type": "string"
                 },

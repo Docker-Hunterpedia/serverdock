@@ -309,8 +309,8 @@ func TestNoGoroutineWhenIdle(t *testing.T) {
 func TestRestoreTestFailureAlertsAndPassClears(t *testing.T) {
 	e, f, _, st := rig(t)
 	seedService(t, st)
-	e.RestoreTestFinished(1, "42 tables", false)
-	e.RestoreTestFinished(1, "the restore command failed (exit 1)", true)
+	e.RestoreTestFinished(1, "passed", "42 tables")
+	e.RestoreTestFinished(1, "failed", "the restore command failed (exit 1)")
 	e.Wait()
 	if f.count() != 1 || f.sent[0].Kind != KindRestoreTestFailed || !strings.Contains(f.sent[0].Text, "A test restore of a backup of shop/api failed: the restore command failed (exit 1). The live database was not touched") {
 		t.Fatalf("sent %+v", f.sent)
@@ -326,10 +326,32 @@ func TestRestoreTestFailureAlertsAndPassClears(t *testing.T) {
 	if resolved() != nil {
 		t.Fatal("a backup cleared the alert of the test")
 	}
-	e.RestoreTestFinished(1, "42 tables", false)
+	e.RestoreTestFinished(1, "passed", "42 tables")
 	e.Wait()
 	if resolved() == nil || f.count() != 1 {
 		t.Fatalf("resolved %v, sent %+v", resolved(), f.sent)
+	}
+}
+
+// A test that did not run is not told like a backup that cannot be restored, and does not
+// touch the alert of one; a test that passes clears both.
+func TestRestoreTestThatDidNotRun(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	open := func() (n int) {
+		_ = st.R.QueryRow(`SELECT count(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&n)
+		return n
+	}
+	e.RestoreTestFinished(1, "failed", "the restore command failed (exit 1)")
+	e.RestoreTestFinished(1, "not_run", "not enough free memory")
+	e.Wait()
+	if f.count() != 2 || open() != 2 || !strings.Contains(f.sent[1].Title, "Restore test did not run") || !strings.Contains(f.sent[1].Text, "says nothing about the backup") || strings.Contains(f.sent[1].Text, "failed") {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+	e.RestoreTestFinished(1, "passed", "42 tables")
+	e.Wait()
+	if f.count() != 2 || open() != 0 {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
 	}
 }
 

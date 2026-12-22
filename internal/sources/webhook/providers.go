@@ -239,7 +239,8 @@ func (r *Resolver) provider(ctx context.Context, publicID, provider string, secr
 		return nil, err
 	}
 	sum := sha256.Sum256(body)
-	err = r.Cache.AddAll(ctx, "hook:"+publicID, []string{"body:" + hex.EncodeToString(sum[:]), "id:" + delivery}, ProviderReplayTTL, ProviderQuota, now)
+	source, ids := "hook:"+publicID, []string{"body:" + hex.EncodeToString(sum[:]), "id:" + delivery}
+	err = r.Cache.AddAll(ctx, source, ids, ProviderReplayTTL, ProviderQuota, now)
 	if errors.Is(err, ErrUnauthorized) {
 		return nil, IgnoredRepeat // not a refusal: GitLab switches a hook off after those
 	}
@@ -263,5 +264,7 @@ func (r *Resolver) provider(ctx context.Context, publicID, provider string, secr
 	case SkipsBuild(p.message):
 		return nil, IgnoredSkipped
 	}
-	return []Call{buildCall(publicID, project, service, p.commit)}, nil
+	call := buildCall(publicID, project, service, p.commit)
+	call.Forget = func(ctx context.Context) error { return r.Cache.Forget(ctx, source, ids) }
+	return []Call{call}, nil
 }

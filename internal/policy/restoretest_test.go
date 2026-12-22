@@ -20,7 +20,7 @@ func restoreTestTree() map[string]any {
 			"RestartPolicy": map[string]any{"Name": "no"},
 			"LogConfig":     map[string]any{"Type": "none", "Config": map[string]any{}},
 			"NetworkMode":   "none", "PidsLimit": PidsLimit, "Memory": 256 << 20, "MemorySwap": 256 << 20,
-			"SecurityOpt": []any{"no-new-privileges:true"},
+			"SecurityOpt": []any{"no-new-privileges:true"}, "CpuShares": 128, "OomScoreAdj": 1000,
 		},
 		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{}},
 	}
@@ -56,6 +56,9 @@ func TestRestoreTestBody(t *testing.T) {
 		"a deploy label":         {label(LabelDeploy, "1"), "not allowed"},
 		"a task label":           {label(LabelTask, "1"), "not allowed"},
 		"a label of someone":     {label("com.example", "1"), "not allowed"},
+		"more CPU":               {host("CpuShares", 1024), "behind everything else"},
+		"spared by the kernel":   {host("OomScoreAdj", -1000), "behind everything else"},
+		"no OOM preference":      {without("OomScoreAdj", "HostConfig"), "OomScoreAdj"},
 		"another test":           {label(LabelRestoreTest, "13"), "unexpected value"},
 		"another install":        {label(LabelInstance, strings.Repeat("f", 32)), "unexpected value"},
 		"no test label":          {without(LabelRestoreTest, "Labels"), "missing"},

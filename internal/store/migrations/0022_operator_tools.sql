@@ -141,7 +141,7 @@ CREATE TABLE restore_tests (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
 	service_id  INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
 	backup_id   INTEGER REFERENCES backups(id) ON DELETE SET NULL,
-	state       TEXT NOT NULL CHECK (state IN ('running', 'passed', 'failed')),
+	state       TEXT NOT NULL CHECK (state IN ('running', 'passed', 'failed', 'not_run')), -- not_run: nothing was learned about the backup
 	detail      TEXT NOT NULL DEFAULT '' CHECK (length(detail) <= 512),   -- ServerDock's own words
 	job_id      INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
 	started_at  TEXT NOT NULL,

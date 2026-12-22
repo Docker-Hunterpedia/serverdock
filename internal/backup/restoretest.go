@@ -50,7 +50,7 @@ var restoreTestLimit = RestoreTestLimit
 type RestoreTestOut struct {
 	ID         int64  `json:"id"`
 	Backup     int64  `json:"backup,omitempty" doc:"the backup that was tested; absent when its record is gone"`
-	State      string `json:"state" doc:"running, passed or failed"`
+	State      string `json:"state" doc:"running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup)"`
 	Detail     string `json:"detail,omitempty" doc:"what was read back, such as 42 tables, or why the test failed. Never what the database printed"`
 	StartedAt  string `json:"started_at"`
 	FinishedAt string `json:"finished_at,omitempty"`
@@ -166,7 +166,7 @@ func (r *Runner) queueDueTest(ctx context.Context, service, backup int64) {
 		return
 	}
 	var last sql.NullString
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT max(started_at) FROM restore_tests WHERE service_id = ?`, service).Scan(&last); err != nil {
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT max(started_at) FROM restore_tests WHERE service_id = ? AND state <> 'not_run'`, service).Scan(&last); err != nil {
 		d.Log.Warn("the last restore test could not be read", "service", service, "err", err.Error())
 		return
 	}
@@ -193,6 +193,7 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 	}
 	r.testMu.Lock()
 	defer r.testMu.Unlock()
+	r.settleStale(ctx)
 	info, err := databases.Lookup(ctx, d.DB.R, p.Service)
 	if err != nil {
 		return testOut{}, errors.New("the database no longer exists")
@@ -213,7 +214,10 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 	case errors.Is(context.Cause(ctx), jobs.ErrShutdown):
 		return testOut{Test: id, State: "running"}, context.Cause(ctx)
 	case ctx.Err() != nil:
-		detail, err = "it was cancelled", context.Cause(ctx)
+		detail, err = "it was cancelled", notRun{context.Cause(ctx)}
+		if cc := (jobs.CancelCause{}); errors.As(err, &cc) && cc.Reason == jobs.ReasonGaveWay {
+			detail = cc.Reason
+		}
 	case tctx.Err() != nil:
 		detail = fmt.Sprintf("it took longer than %d minutes", int(RestoreTestLimit.Minutes()))
 		err = errors.New(detail)
@@ -224,15 +228,42 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 	if err != nil {
 		state = "failed"
 	}
+	if errors.As(err, &notRun{}) {
+		state = TestNotRun
+	}
 	detail = agent.CleanText(detail, 500)
 	if _, werr := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE restore_tests SET state = ?, detail = ?, finished_at = ? WHERE id = ?`,
-		state, detail, d.Now().UTC().Format(timeLayout), id); werr != nil && err == nil {
-		return testOut{Test: id}, werr
+		state, detail, d.Now().UTC().Format(timeLayout), id); werr != nil {
+		d.Log.Error("the end of a restore test could not be recorded; the next test or the next start settles it", "test", id, "err", werr.Error())
+		if err == nil {
+			return testOut{Test: id}, werr
+		}
 	}
 	if d.OnTested != nil && ctx.Err() == nil { // a cancelled test says nothing about the backup
-		d.OnTested(p.Service, detail, err != nil)
+		d.OnTested(p.Service, state, detail)
 	}
 	return testOut{Test: id, State: state}, err
+}
+
+// TestNotRun is the state of a test that says nothing about the backup: it could not start,
+// or was cut off. It does not count for restore_test_days, so the next scheduled backup is
+// tested again.
+const TestNotRun = "not_run"
+
+// notRun marks the errors that end a test in TestNotRun.
+type notRun struct{ error }
+
+func (e notRun) Unwrap() error { return e.error }
+
+func notRunf(format string, args ...any) error { return notRun{fmt.Errorf(format, args...)} }
+
+// settleStale ends the rows that say "running" with no test behind them: the process stopped,
+// or the end of a test could not be written. The caller holds testMu, so none of them runs.
+func (r *Runner) settleStale(ctx context.Context) {
+	if _, err := r.d.DB.W.ExecContext(ctx, `UPDATE restore_tests SET state = 'not_run', detail = ?, finished_at = ? WHERE state = 'running'`,
+		deploy.RestoreTestInterrupted, r.d.Now().UTC().Format(timeLayout)); err != nil {
+		r.d.Log.Warn("the interrupted restore tests could not be settled", "err", err.Error())
+	}
 }
 
 // testRestore restores one backup into a throwaway container and reads it back. It returns
@@ -240,11 +271,11 @@ func (r *Runner) runTest(ctx context.Context, job int64) (testOut, error) {
 func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPayload, info databases.Info) (string, error) {
 	d := r.d
 	if d.Ops == nil {
-		return "", errors.New("the local agent is not available")
+		return "", notRunf("the local agent is not available")
 	}
 	// A container an earlier test left behind (a crash) goes first; only one test runs at a time.
 	if _, err := d.Ops.RestoreTestEnd(ctx, 0); err != nil {
-		return "", errors.New("the container of an earlier test could not be removed")
+		return "", notRunf("the container of an earlier test could not be removed")
 	}
 	var b struct {
 		key, sha, state string
@@ -259,10 +290,10 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}
 	var image sql.NullString
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.image_id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, p.Service).Scan(&image); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", errors.New("the database's image cannot be read")
+		return "", notRunf("the database's image cannot be read")
 	}
 	if image.String == "" {
-		return "", errors.New("the database has no live version: deploy it first")
+		return "", notRunf("the database has no live version: deploy it first")
 	}
 	mem := testMemoryMB(info.Engine, b.raw)
 	if d.MemAvailable == nil {
@@ -271,18 +302,18 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	if free, ok := d.MemAvailable(); !ok {
 		return "", errMemUnknown
 	} else if need := uint64(mem) + restoreTestMemReserveMB; free>>20 < need {
-		return "", fmt.Errorf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free", need, restoreTestMemReserveMB, free>>20)
+		return "", notRunf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free", need, restoreTestMemReserveMB, free>>20)
 	}
 	t, ok, err := d.loadTarget(ctx)
 	if err != nil {
-		return "", errors.New("the S3 target cannot be read")
+		return "", notRunf("the S3 target cannot be read")
 	}
 	if !ok {
-		return "", errors.New("no S3 target is saved")
+		return "", notRunf("no S3 target is saved")
 	}
 	var rnd [24]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return "", errors.New("no randomness for the test's password")
+		return "", notRunf("no randomness for the test's password")
 	}
 	pw := base64.RawURLEncoding.EncodeToString(rnd[:])
 	tpl, _ := databases.TemplateFor(info.Engine)
@@ -321,10 +352,13 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}()
 	cid, err := d.Ops.RestoreTestStart(ctx, agentops.RestoreTestStartArgs{DB: db, ImageID: image.String, MemoryMB: mem, RawBytes: b.raw})
 	if err != nil {
-		return "", errors.New(r.clean(pp, err))
+		return "", notRunf("%s", r.clean(pp, err))
 	}
 	if err := d.Ops.RestoreTestLoad(ctx, agentops.RestoreTestLoadArgs{DB: db, Backup: agentops.BackupArgs{Container: cid, Service: p.Service, Target: t.S3Target, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw}}); err != nil {
+		if agentops.IsCode(err, agent.CodeDiskFull) {
+			return "", notRunf("%s", r.clean(pp, err))
+		}
 		return "", errors.New(r.clean(pp, err))
 	}
 	n, err := d.Ops.RestoreTestCheck(ctx, agentops.RestoreTestCheckArgs{DB: db, ID: cid})
@@ -341,7 +375,7 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	return fmt.Sprintf("%d %s", n, what), nil
 }
 
-var errMemUnknown = errors.New("the server's free memory cannot be read, so nothing was restored")
+var errMemUnknown = notRunf("the server's free memory cannot be read, so nothing was restored")
 
 // testMemoryMB is the memory limit of a test's container: what the engine needs to start and
 // load a dump with its default settings, and for Redis, which keeps everything in memory, the
@@ -363,6 +397,7 @@ func (r *Runner) SweepRestoreTests(ctx context.Context) {
 		return
 	}
 	defer r.testMu.Unlock()
+	r.settleStale(ctx)
 	ctx, cancel := context.WithTimeout(ctx, restoreTestEndTimeout)
 	defer cancel()
 	n, err := r.d.Ops.RestoreTestEnd(ctx, 0)
@@ -378,7 +413,7 @@ func (d *Deps) settleTests(ctx context.Context, since time.Time) {
 	if d.OnTested == nil {
 		return
 	}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT service_id FROM restore_tests WHERE state = 'failed' AND detail = ? AND finished_at >= ?`,
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT service_id FROM restore_tests WHERE state = 'not_run' AND detail = ? AND finished_at >= ?`,
 		deploy.RestoreTestInterrupted, since.UTC().Format(timeLayout))
 	if err != nil {
 		return
@@ -387,7 +422,7 @@ func (d *Deps) settleTests(ctx context.Context, since time.Time) {
 	for rows.Next() {
 		var service int64
 		if rows.Scan(&service) == nil {
-			d.OnTested(service, deploy.RestoreTestInterrupted, true)
+			d.OnTested(service, TestNotRun, deploy.RestoreTestInterrupted)
 		}
 	}
 }

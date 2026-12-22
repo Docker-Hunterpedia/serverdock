@@ -1,0 +1,29 @@
+# Deploy on a push from GitLab, Gitea, Forgejo or Bitbucket
+
+A push to your branch can build and deploy an app, and the result can show beside the commit ([plan 0038](../plans/0038-operator-tools.md)). GitHub has its own app: see Settings › Builds. ServerDock's tests follow the providers' documents; a delivery from the real services was not tested yet.
+
+## The webhook
+
+1. On the app's **Builds** tab, set the **Source** (repository and branch).
+2. On the same tab, choose the provider and create the webhook. The address and the secret are shown once.
+3. Add the webhook at the provider, for **push events** only, as **JSON**:
+
+| Provider | Where the secret goes | Good to know |
+|---|---|---|
+| GitLab | **Secret token** | GitLab sends the secret itself with each delivery, inside TLS. Changing the provider makes a new secret |
+| Gitea, Forgejo | **Secret** | The delivery is signed with it |
+| Bitbucket Cloud | **Secret** | The delivery is signed with it. Without a secret Bitbucket signs nothing and ServerDock refuses it |
+
+The provider must reach your panel at a public address with a valid certificate.
+
+- Only a push to the app's own repository and branch builds. Other branches, tags and events are answered and ignored.
+- `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build.
+- The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build. If a build is missing, start it by hand on the app's page.
+
+## Commit statuses
+
+Save a second token under Settings › Builds, then choose it as the **Status token** of the app's source. Give it only the right to write commit statuses, and give the token that fetches the code read rights only: a Dockerfile can read the fetch token, never the status token.
+
+- The status is sent only to the repository's own host (for Bitbucket, its API).
+- Bitbucket needs a link, so a panel domain must be set.
+- A git server on a private address gets no status.

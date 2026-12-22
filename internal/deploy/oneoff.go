@@ -129,6 +129,13 @@ func (c *Cron) startOneOff(id, service int64, command []string, timeout time.Dur
 // StopOneOff asks a one-off command to end; false when it is not running.
 func (c *Cron) StopOneOff(id int64) bool { return c.Stop(-id) }
 
+// ready reports whether the engine takes commands.
+func (c *Cron) ready() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.life != nil
+}
+
 // leftOneOffs are the one-off commands an earlier process left running.
 func (c *Cron) leftOneOffs(ctx context.Context) []leftRun {
 	rows, err := c.cfg.Runner.cfg.DB.R.QueryContext(ctx, `SELECT t.id, t.service_id, t.command_json, ifnull(t.container_id, ''), t.started_at, ifnull(t.deadline_at, t.started_at), ifnull(t.version, 0), p.server_name
@@ -217,6 +224,9 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 	if err := d.tasksGate(ctx, r.id); err != nil {
 		return RunCommandOut{}, err
 	}
+	if d.Cron == nil || !d.Cron.ready() { // before a row is written: a start of ServerDock settles the open rows it finds
+		return RunCommandOut{}, errNoCommandsNow
+	}
 	raw, err := json.Marshal(in.Command)
 	if err != nil {
 		return RunCommandOut{}, err
@@ -261,10 +271,12 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		if err := finishTask(context.WithoutCancel(ctx), d.DB, id, taskEnd{State: TaskFailed, Reason: "it was not started: ServerDock is starting or stopping, or the app is being deleted"}, d.Now()); err != nil {
 			return RunCommandOut{}, err
 		}
-		return RunCommandOut{}, actions.Unavailable("commands can't start right now; try again in a moment")
+		return RunCommandOut{}, errNoCommandsNow
 	}
 	return d.oneOff(ctx, r.id, id, "")
 }
+
+var errNoCommandsNow = actions.Unavailable("commands can't start right now; try again in a moment")
 
 func (d *svcDeps) commandStop(ctx context.Context, in CommandStopIn) (RunCommandOut, error) {
 	r, err := d.load(ctx, d.DB.R, in.Service)
@@ -275,10 +287,24 @@ func (d *svcDeps) commandStop(ctx context.Context, in CommandStopIn) (RunCommand
 	if err != nil {
 		return RunCommandOut{}, err
 	}
-	if d.Cron == nil || !d.Cron.StopOneOff(in.Run) {
+	if d.Cron == nil || !d.Cron.ready() {
+		return RunCommandOut{}, actions.Unavailable("commands can't be stopped right now; try again in a moment")
+	}
+	if d.Cron.StopOneOff(in.Run) {
+		return out, nil
+	}
+	// Read again: it may have ended since. If the row still says "running" while nothing runs, its
+	// end could not be written; settle it, because an open row holds a place.
+	if out, err = d.oneOff(ctx, r.id, in.Run, "Its end could not be recorded when it came, so how it ended is not known."); err != nil {
+		return RunCommandOut{}, err
+	}
+	if out.Run.State != TaskRunning {
 		return RunCommandOut{}, actions.Conflict("this command is not running")
 	}
-	return out, nil
+	if err := finishTask(ctx, d.DB, in.Run, taskEnd{State: TaskFailed, Reason: "its end is not known"}, d.Now()); err != nil {
+		return RunCommandOut{}, err
+	}
+	return d.oneOff(ctx, r.id, in.Run, out.Notice)
 }
 
 func registerOneOffActions(r *actions.Registry, d *svcDeps) {

@@ -399,22 +399,6 @@ func TestRestoreTestKeepsOutputToItself(t *testing.T) {
 	}
 }
 
-// Only an agent that can reach a backup target says it can test one.
-func TestRestoreTestCapability(t *testing.T) {
-	has := func(r *rig) bool {
-		infoDocker(r.fd)
-		info, _, err := r.cl.ServerInfo(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return info.HasCap(agent.CapRestoreTest)
-	}
-	r, _, _ := backupRig(t)
-	if !has(r) || has(newRig(t)) {
-		t.Fatal("restore_test/1 must be listed with the S3 dialer, and only then")
-	}
-}
-
 // What watches the apps never sees a test: its container is listed as not one of ours, and
 // its events are not passed on.
 func TestRestoreTestIsNoApp(t *testing.T) {

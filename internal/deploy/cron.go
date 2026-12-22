@@ -96,6 +96,9 @@ func (c *Cron) Wake() {
 // containers go on, and the next start picks them up.
 func (c *Cron) Run(ctx context.Context) {
 	life, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	// Read before the engine takes commands: a command queued from here on has a row of this
+	// process, which must not be taken for one that an earlier process left.
+	left := c.leftRuns(ctx)
 	c.mu.Lock()
 	c.life = life
 	c.mu.Unlock()
@@ -106,7 +109,7 @@ func (c *Cron) Run(ctx context.Context) {
 		cancel(errLeave)
 		c.wg.Wait()
 	}()
-	c.adopt(ctx)
+	c.adopt(ctx, left)
 	c.wg.Go(func() { c.sweepLocal(life) })
 	for {
 		next, ok, err := c.tick(ctx)
@@ -576,15 +579,14 @@ func (l leaveOps) TaskEnd(ctx context.Context, id string, grace int) (agentops.T
 
 // ---- after a start of ServerDock, or a sync of a server ----
 
-// adopt takes over what an earlier process left running: scheduled runs and one-off commands are waited for again;
-// the command of a deploy that ended with that process is ended.
-func (c *Cron) adopt(ctx context.Context) {
+// leftRuns are the scheduled runs and one-off commands an earlier process left running.
+func (c *Cron) leftRuns(ctx context.Context) []leftRun {
 	r := c.cfg.Runner
 	rows, err := r.cfg.DB.R.QueryContext(ctx, `SELECT `+cronJobCols+`, t.id, ifnull(t.container_id, ''), ifnull(t.deadline_at, 0), p.server_name, ifnull(t.version, 0)
 		FROM task_runs t JOIN cron_jobs c ON c.id = t.cron_id JOIN services s ON s.id = t.service_id JOIN projects p ON p.id = s.project_id WHERE t.state = 'running'`)
 	if err != nil {
 		c.cfg.Log.Error("the running scheduled jobs could not be read", "err", err.Error())
-		return
+		return c.leftOneOffs(ctx)
 	}
 	var all []leftRun
 	for rows.Next() {
@@ -599,8 +601,14 @@ func (c *Cron) adopt(ctx context.Context) {
 		all = append(all, l)
 	}
 	rows.Close()
-	all = append(all, c.leftOneOffs(ctx)...)
-	for _, l := range all {
+	return append(all, c.leftOneOffs(ctx)...)
+}
+
+// adopt takes over what an earlier process left running: scheduled runs and one-off commands are waited for again;
+// the command of a deploy that ended with that process is ended.
+func (c *Cron) adopt(ctx context.Context, left []leftRun) {
+	r := c.cfg.Runner
+	for _, l := range left {
 		if l.cid == "" {
 			c.finish(l.id, l.job, taskEnd{State: TaskFailed, Reason: "ServerDock stopped before it had started"})
 			continue

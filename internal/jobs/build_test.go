@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -201,6 +203,56 @@ func TestRestoreTestWaitsForItsBackupAndLocksNoService(t *testing.T) {
 	}
 	if _, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a}); err == nil {
 		t.Fatal("a test of no backup was queued")
+	}
+}
+
+// Nobody waits for a restore test: a running one is stopped by a restore or a build, a queued
+// one starts after every other due job, and a backup leaves both alone.
+func TestRestoreTestGivesWay(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a, b := e.service(t, "a"), e.service(t, "b")
+	var mu sync.Mutex
+	var order []string
+	free := make(chan struct{})
+	s, _ := start(t, e, func(ctx context.Context, j Job) error {
+		mu.Lock()
+		order = append(order, j.Kind)
+		mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-free:
+			return nil
+		}
+	}, nil)
+	first, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a, Backup: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: b, Backup: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.OpenGate()
+	waitFor(t, "the first test", func() bool { return e.state(t, first) == StateRunning })
+	if _, err := s.Enqueue(ctx, NewJob{Kind: KindBackup, LockKey: LockKey(b), Actor: testActor, Payload: json.RawMessage(`{}`), TimeoutS: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := e.js.Get(ctx, first); j.State != StateRunning || j.CancelRequested {
+		t.Fatalf("a backup stopped the test: %+v", j)
+	}
+	restore, err := s.Enqueue(ctx, NewJob{Kind: KindRestore, LockKey: LockKey(a), Actor: testActor, Payload: json.RawMessage(`{}`), TimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the test stopped", func() bool { return e.state(t, first) == StateCancelled })
+	close(free)
+	waitFor(t, "the rest", func() bool { return e.state(t, second) == StateSucceeded && e.state(t, restore) == StateSucceeded })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 4 || order[3] != KindRestoreTestScheduled {
+		t.Fatalf("order %v", order)
 	}
 }
 

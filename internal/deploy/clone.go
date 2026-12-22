@@ -306,6 +306,13 @@ func (d *svcDeps) clone(ctx context.Context, c actions.Call, in CloneIn) (CloneO
 			}
 			out.Services = append(out.Services, ref)
 		}
+		var narrowed bool // every channel is for chosen projects, so none hears of this one
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 AND ifnull(SUM(projects_json IS NULL), 0) = 0 FROM notify_channels WHERE enabled = 1`).Scan(&narrowed); err != nil {
+			return err
+		}
+		if narrowed {
+			out.Notes = append(out.Notes, CloneNote{Service: in.To, Text: "no alert channel covers this project: add it to one in Settings › Notifications"})
+		}
 		return nil
 	})
 	if err != nil {

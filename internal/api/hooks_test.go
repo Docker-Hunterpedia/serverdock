@@ -47,6 +47,40 @@ func (r *recordingActions) Invoke(_ context.Context, a actions.Actor, name strin
 func (r *recordingActions) Lookup(string) (actions.Info, bool) { return actions.Info{}, false }
 func (r *recordingActions) List() []actions.Info               { return nil }
 
+// A call that failed is forgotten, so the sender can repeat the delivery; one that ran is not.
+func TestHookForgetsOnlyWhatFailed(t *testing.T) {
+	for _, fail := range []error{nil, actions.Conflict("the queue is full")} {
+		forgot := 0
+		srv := New(Config{Hooks: &forgetHooks{f: func(context.Context) error { forgot++; return nil }}, Actions: &failingActions{err: fail}})
+		r := httptest.NewRequest("POST", "/api/v1/hooks/abc", strings.NewReader("{}"))
+		r.Host = "127.0.0.1:8443"
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, r)
+		if want := map[bool]int{true: 1}[fail != nil]; rec.Code != 202 || forgot != want {
+			t.Errorf("%v: %d %s, forgotten %d times", fail, rec.Code, rec.Body, forgot)
+		}
+	}
+}
+
+type forgetHooks struct {
+	fakeHooks
+	f func(context.Context) error
+}
+
+func (h *forgetHooks) Generic(context.Context, string, http.Header, []byte) ([]webhook.Call, error) {
+	return []webhook.Call{{ActorID: "abc", Target: "p/abc", Action: "builds.start", Forget: h.f}}, nil
+}
+
+type failingActions struct {
+	recordingActions
+	err error
+}
+
+func (a *failingActions) Invoke(context.Context, actions.Actor, string, json.RawMessage, actions.Options) (actions.Result, error) {
+	return actions.Result{}, a.err
+}
+
 func TestHookRoutes(t *testing.T) {
 	h := &fakeHooks{}
 	ra := &recordingActions{}

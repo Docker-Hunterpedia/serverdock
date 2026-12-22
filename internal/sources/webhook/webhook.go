@@ -105,6 +105,8 @@ type Replay interface {
 	// AddAll remembers every id of one delivery, or none: any of them already seen is
 	// ErrUnauthorized.
 	AddAll(ctx context.Context, source string, ids []string, ttl time.Duration, quota int, now time.Time) error
+	// Forget drops the ids of a delivery whose build could not be queued, so it can be sent again.
+	Forget(ctx context.Context, source string, ids []string) error
 }
 
 // DBReplay is the Replay of a running server: the webhook_deliveries table. Each insert
@@ -160,6 +162,18 @@ func (r DBReplay) AddAll(ctx context.Context, source string, ids []string, ttl t
 	return out
 }
 
+// Forget implements Replay.
+func (r DBReplay) Forget(ctx context.Context, source string, ids []string) error {
+	return r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE source = ? AND delivery = ?`, source, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // PruneExpired deletes every expired delivery id, of all sources (the daily
 // housekeeping job: a source that stops receiving deliveries never prunes its own
 // rows on insert). Batches of 1,000 rows, each its own short write.
@@ -194,6 +208,8 @@ type Call struct {
 	Target  string
 	Action  string
 	Input   json.RawMessage
+	// Forget, when set, is called when the call failed: the sender may repeat the delivery.
+	Forget func(ctx context.Context) error
 }
 
 // Resolver verifies generic deliveries against the webhooks table.

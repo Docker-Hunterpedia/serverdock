@@ -49,6 +49,10 @@ type HostConfig struct {
 	MemorySwap  int64    `json:"MemorySwap,omitempty"` // bytes; equal to Memory, so no swap
 	NanoCpus    int64    `json:"NanoCpus,omitempty"`
 	SecurityOpt []string `json:"SecurityOpt,omitempty"`
+
+	// A restore test only: it gets little CPU while others want it, and goes first when memory runs out.
+	CPUShares   int64 `json:"CpuShares,omitempty"`
+	OomScoreAdj int64 `json:"OomScoreAdj,omitempty"`
 }
 
 // Mount is one HostConfig.Mounts entry: a named volume or a bind mount. No

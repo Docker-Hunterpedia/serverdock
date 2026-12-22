@@ -30,11 +30,14 @@ func (r *cronRig) newService(id int64, name string) {
 
 func TestOneOffRunsInTheLiveVersion(t *testing.T) {
 	r := newCronRig(t, withSecret("hunter2-long"))
+	answered := make(chan struct{}) // the command ends only once the first answer was given
 	r.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult {
+		<-answered
 		return agentops.TaskWaitResult{Done: true, ExitCode: 3, Output: "used hunter2-long\n"}
 	}
 	r.run()
 	out := r.runCmd("npm", "run", "migrate")
+	close(answered)
 	if out.Run.ID < 1 || out.Run.Kind != TaskRun || out.Run.State != TaskRunning || out.Run.Version != 1 || strings.Join(out.Run.Command, " ") != "npm run migrate" {
 		t.Fatalf("%+v", out)
 	}
@@ -59,6 +62,38 @@ func TestOneOffRunsInTheLiveVersion(t *testing.T) {
 	}
 	if r.ops.left() != 0 {
 		t.Error("the container was left")
+	}
+}
+
+// A run whose end could not be written does not hold its place for ever: stopping it settles it.
+func TestStoppingARunThatIsGoneSettlesIt(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	stop := func(run int64) (RunCommandOut, error) {
+		out, err := r.invoke(actions.TokenActor("1", actions.ScopeAdmin), "services.command_stop", m{"service": "p/web", "run": run})
+		o, _ := out.(RunCommandOut)
+		return o, err
+	}
+	if _, err := r.invoke(actions.TokenActor("1", actions.ScopeAdmin), "services.run_command", m{"service": "p/web", "command": []string{"x"}}); err == nil || !strings.Contains(err.Error(), "right now") {
+		t.Fatalf("before the engine runs: %v", err)
+	}
+	var n int
+	if r.st.R.QueryRow(`SELECT count(*) FROM task_runs`).Scan(&n); n != 0 {
+		t.Fatal("a refused command left a row")
+	}
+	r.run()
+	mustExec(t, r.st, `INSERT INTO task_runs(id, service_id, kind, version, manual, state, started_at, deadline_at, command_json) VALUES (90, ?, 'run', 1, 1, 'running', 1, 2, '["x"]')`, r.svc)
+	if _, err := r.invoke(actions.TokenActor("1", actions.ScopeAdmin), "services.run_command", m{"service": "p/web", "command": []string{"x"}}); err == nil {
+		t.Fatal("the open row holds no place")
+	}
+	if o, err := stop(90); err != nil || o.Run.State != TaskFailed || !strings.Contains(o.Run.Reason, "not known") || o.Notice == "" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	if _, err := stop(90); !errors.Is(err, actions.ErrConflict) {
+		t.Fatalf("a second stop: %v", err)
+	}
+	if out := r.runCmd("y"); out.Run.State != TaskRunning {
+		t.Fatalf("%+v", out)
 	}
 }
 

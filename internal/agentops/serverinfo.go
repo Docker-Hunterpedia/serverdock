@@ -42,9 +42,6 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.DockerRootFreeBytes = int64(free)
 		}
 	}
-	if h.S3Dial != nil {
-		r.Caps = append(r.Caps, agent.CapRestoreTest)
-	}
 	if h.Upgrade != nil {
 		r.Caps = append(r.Caps, agent.CapUpgrade)
 		r.LastUpgrade = h.Upgrade.Last()

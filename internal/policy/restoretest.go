@@ -19,6 +19,14 @@ type RestoreTestExpect struct {
 	Cmd         []string // the argv the agent built; empty: Cmd absent (the image's own)
 }
 
+// What puts a restore test behind the apps: an eighth of the CPU share a container has by
+// default (it counts only while others want the CPU), and the first to go when the server runs
+// out of memory.
+const (
+	RestoreTestCPUShares   = 128
+	RestoreTestOomScoreAdj = 1000
+)
+
 // CheckRestoreTest judges the final create body of a restore test's container. It is a check
 // of its own, not a variant of checkCreate, because it allows less: exactly three labels
 // (managed, instance, restore_test), the network mode "none", no mounts (the image's own
@@ -80,7 +88,7 @@ func checkRestoreTestHost(v any, exp RestoreTestExpect) error {
 	if !ok {
 		return errors.New("HostConfig must be an object")
 	}
-	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit", "Memory", "MemorySwap", "SecurityOpt"}, nil); err != nil {
+	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit", "Memory", "MemorySwap", "SecurityOpt", "CpuShares", "OomScoreAdj"}, nil); err != nil {
 		return err
 	}
 	if rp, ok := hc["RestartPolicy"].(map[string]any); !ok || len(rp) != 1 || rp["Name"] != "no" {
@@ -101,6 +109,9 @@ func checkRestoreTestHost(v any, exp RestoreTestExpect) error {
 	}
 	if hc["PidsLimit"] != json.Number(strconv.Itoa(PidsLimit)) {
 		return fmt.Errorf("HostConfig.PidsLimit must be %d", PidsLimit)
+	}
+	if hc["CpuShares"] != json.Number(strconv.Itoa(RestoreTestCPUShares)) || hc["OomScoreAdj"] != json.Number(strconv.Itoa(RestoreTestOomScoreAdj)) {
+		return errors.New("HostConfig.CpuShares and OomScoreAdj must put the test behind everything else")
 	}
 	mem := json.Number(strconv.FormatInt(exp.MemoryBytes, 10))
 	if hc["Memory"] != mem || hc["MemorySwap"] != mem {

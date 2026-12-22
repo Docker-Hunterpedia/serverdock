@@ -3786,7 +3786,7 @@ export interface components {
                 finished_at?: string;
                 id: number;
                 started_at: string;
-                /** @description running, passed or failed */
+                /** @description running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup) */
                 state: string;
             } | null;
             /** @description days between restore tests of the scheduled backups; 0: off */
@@ -7454,7 +7454,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -7888,7 +7888,7 @@ export interface components {
                 /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                 memory_mb?: number;
             } | null;
-            /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+            /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
             pending_changes?: string[];
             project: string;
             /** @description visitors must sign in to open the app */
@@ -8155,7 +8155,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -8548,7 +8548,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -8927,7 +8927,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -9234,7 +9234,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -9547,7 +9547,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -9918,7 +9918,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -10258,7 +10258,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -10553,7 +10553,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -10858,7 +10858,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */
@@ -11196,7 +11196,7 @@ export interface components {
                     /** @description the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set */
                     memory_mb?: number;
                 } | null;
-                /** @description what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges */
+                /** @description what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges */
                 pending_changes?: string[];
                 project: string;
                 /** @description visitors must sign in to open the app */

@@ -157,6 +157,9 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 			notice = "The next plain deploy of " + in.To + " uses its own image again: an image built here cannot be pulled."
 			return nil
 		}
+		if image != live.ImageRef {
+			notice = "The image of " + in.To + " is now " + live.ImageRef + ": its next plain deploy pulls what that name points to then."
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, live.ImageRef, d.stamp(), to.id)
 		return err
 	})

@@ -212,6 +212,7 @@ func (s *Scheduler) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued
 		s.cancelRunning(id, ReasonSuperseded)
 	}
 	if !out.Duplicate {
+		s.yieldTests(ctx)
 		s.Notify()
 	}
 	return out, nil

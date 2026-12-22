@@ -577,12 +577,21 @@ func (m *maintenance) setup(ctx context.Context) (housekeeping.SetupOut, error) 
 	return out, nil
 }
 
-// memAvailable is the memory a restore test may count on (/proc/meminfo).
+// memAvailable is the memory a restore test may count on, and memTotal all there is (/proc/meminfo).
 func memAvailable() (uint64, bool) {
+	m := meminfo()
+	return m.MemAvailable, m.HasMemAvailable
+}
+
+func memTotal() (uint64, bool) {
+	m := meminfo()
+	return m.MemTotal, m.HasMemTotal
+}
+
+func meminfo() checks.Meminfo {
 	b, err := checks.OSFS{}.ReadFile("/proc/meminfo", 64<<10)
 	if err != nil {
-		return 0, false
+		return checks.Meminfo{}
 	}
-	m := checks.ParseMeminfo(b)
-	return m.MemAvailable, m.HasMemAvailable
+	return checks.ParseMeminfo(b)
 }

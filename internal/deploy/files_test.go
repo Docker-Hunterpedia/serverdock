@@ -349,6 +349,37 @@ func TestAFileThatCannotBeWrittenFailsTheDeploy(t *testing.T) {
 }
 
 // Everything that can be known early ends the deploy before anything is pulled.
+// A stop-first app is stopped only once the files are in the new container: a path that the
+// image makes impossible must not cost an outage.
+func TestStopFirstWritesFilesBeforeTheStop(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		c := newCfgRig(t)
+		c.runner.cfg.Secrets = (&Secrets{DB: c.st, Box: c.box}).For
+		old := c.live(c.svc, 1, "10.250.0.2")
+		mustExec(t, c.st, `UPDATE services SET strategy = 'stop_first' WHERE id = ?`, c.svc)
+		c.mustSetFiles(0, plain("/var/run/app.conf", plainFile))
+		if fails {
+			c.ops.filesErr = opErr(agent.CodePolicy, "/var/run is a symbolic link in this image and leads to /run")
+		}
+		out := c.deployVia(rigWrite)
+		c.sched.OpenGate()
+		c.wait(out.Job)
+		r, calls := c.row(c.deployID(out.Job)), c.ops.names()
+		at := func(op string) int {
+			return slices.IndexFunc(calls, func(s string) bool { return strings.HasPrefix(s, op+":") })
+		}
+		if fails { // the one stop is the clean-up of the new container; the old one was never touched
+			if r.status != StatusFailed || r.code != CodeFilesFailed || r.appSafe != AppSafeYes || r.stage != StageCheck || c.ops.count("stop") > 1 || c.ops.count("start") != 0 || c.activeDeploy(c.svc) != old {
+				t.Errorf("%+v, %v", r, calls)
+			}
+			continue
+		}
+		if cr, fp, sp, st := at("create"), at("files_put"), at("stop"), at("start"); r.status != StatusSucceeded || cr < 0 || fp < cr || sp < fp || st < sp || c.ops.count("create") != 1 {
+			t.Errorf("%+v, order: %v", r, calls)
+		}
+	}
+}
+
 func TestRunTimeRefusesLostGoneForeignAndUnreadableFiles(t *testing.T) {
 	for name, tc := range map[string]struct {
 		prep func(c *cfgRig) int64

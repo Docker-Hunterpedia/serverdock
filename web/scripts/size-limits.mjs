@@ -146,7 +146,12 @@ export const JS_TRACKS = {
 	// the logins, redirects and maintenance cards, a domain's redirect and a deploy's commands. All in lazy route chunks; the first
 	// load does not grow. Measured 354.9 KB in all, 9.3 KB over the allowance, rounded up to 9,400 B; 351.8 KB (x64) after the
 	// shared vendor chunk.
-	dailyFeatures: 9_400
+	dailyFeatures: 9_400,
+	// Plan 0038 (operator tools): the Change requests page with its review and the Overview row, the five alert channels and the
+	// projects of a channel, the git providers with status tokens, the config files card with its form, promoting a version, the
+	// clone page and restore tests. All in lazy route chunks; the first load stays at 43.7 KB. Measured 366.2 KB in all, 11.2 KB
+	// over the allowance, rounded up to 11,300 B. The maintainer set the ceiling (BUDGET) to 500 KB in writing on 2026-12-22 (ADR 0036).
+	operatorTools: 11_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

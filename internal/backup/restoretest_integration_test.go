@@ -285,7 +285,7 @@ SQL
 			if _, err := deploy.ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil); err != nil {
 				t.Fatal(err)
 			}
-			if l := g.lastTest(); l.State != "failed" || l.Detail != deploy.RestoreTestInterrupted {
+			if l := g.lastTest(); l.State != "not_run" || l.Detail != deploy.RestoreTestInterrupted {
 				t.Fatalf("%+v", l)
 			}
 			g.run.SweepRestoreTests(context.Background())

@@ -13,9 +13,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Config files.** Write files such as `/etc/app/app.conf` in the panel. They are encrypted, versioned like variables, and in place before the app starts. A secret file is never shown again without a fresh code.
 - **Promote a version** to another service, for example from staging to production: the exact same image, with the other service's own variables, files and domains.
 - **Clone a project:** the same services under a new name, with empty volumes and new database passwords. Nothing is deployed, and a list says what was left out.
-- **Restore tests.** Every 1 to 90 days a scheduled database backup is restored into a temporary database without a network and read back; also on demand. You get an alert when it fails. A MySQL test needs about 1 GB of free memory, so a 1 GB server refuses it and says so.
+- **Restore tests.** Every 1 to 90 days a scheduled database backup is restored into a temporary database without a network and read back; also on demand. You get an alert when it fails, and another one when it could not run. A restore or a build never waits for a test. A MySQL test needs 1 GB of free memory, so a 1 GB server refuses it and says so.
 - **A smaller program:** 1.9 MB less to download, by leaving out database drivers that ServerDock never used.
-- **Remote servers need the new agent** for config files and restore tests. An older one is refused with that advice.
+- **Remote servers need the new agent** for config files. An older one is refused with that advice.
 
 ### Daily app features (plan 0037)
 - **Scheduled jobs.** Run a command of your app on a schedule, with its own timezone, in a separate short-lived container. A job never overlaps itself, keeps its recent runs and their output, and alerts when it fails. The new **Jobs** tab of a service has it all.

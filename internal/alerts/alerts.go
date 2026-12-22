@@ -466,6 +466,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 // for every alert, never to other projects' channels unless there is no other.
 func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []notify.Channel {
 	var projects []int64
+	gone := false
 	for _, service := range append([]int64{a.Service}, a.Also...) {
 		if service < 1 {
 			continue
@@ -473,21 +474,25 @@ func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []n
 		var p int64
 		err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p)
 		if errors.Is(err, sql.ErrNoRows) {
-			var all []notify.Channel
-			for _, c := range chans {
-				if len(c.Projects) == 0 {
-					all = append(all, c)
-				}
-			}
-			if len(all) == 0 {
-				return chans
-			}
-			return all
+			gone = true
+			continue
 		}
 		if err != nil {
 			return chans
 		}
 		projects = append(projects, p)
+	}
+	if gone && len(projects) == 0 { // about deleted services only: the channels for everything, or every channel
+		var all []notify.Channel
+		for _, c := range chans {
+			if len(c.Projects) == 0 {
+				all = append(all, c)
+			}
+		}
+		if len(all) == 0 {
+			return chans
+		}
+		return all
 	}
 	var out []notify.Channel
 	for _, c := range chans {
@@ -632,23 +637,35 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 
 // RestoreTestFinished is the backup runner's hook for restore tests. A test that fails opens
 // one alert per database, which a test that passes clears; reason is ServerDock's own words,
-// never what the database printed.
-func (e *Engine) RestoreTestFinished(service int64, reason string, failed bool) {
+// never what the database printed. A test that did not run (state not_run) says so in an alert
+// of its own: it must not read like a backup that cannot be restored.
+func (e *Engine) RestoreTestFinished(service int64, state, reason string) {
 	if e == nil || service < 1 {
 		return
 	}
 	key := fmt.Sprintf("%s:%d", KindRestoreTestFailed, service)
-	if !failed {
+	skipped := key + ":not_run"
+	a := Alert{Key: key, Kind: KindRestoreTestFailed, Service: service, Event: true}
+	title, first, last := "Restore test failed: ", "A test restore of a backup of %s failed: ", "The live database was not touched. Open the database in the panel to test again."
+	switch state {
+	case "passed":
 		e.Resolve(key)
+		e.Resolve(skipped)
 		return
+	case "failed":
+		e.Resolve(skipped)
+	default:
+		a.Key = skipped
+		title, first, last = "Restore test did not run: ", "A backup of %s was not tested: ", "This says nothing about the backup. The next scheduled backup is tested again."
 	}
 	e.enqueue(func(ctx context.Context) {
 		ref, _, ok := e.serviceRef(ctx, service)
 		if !ok {
 			return
 		}
-		e.raise(ctx, Alert{Key: key, Kind: KindRestoreTestFailed, Service: service, ServiceRef: ref, Title: "Restore test failed: " + ref,
-			Detail: "A test restore of a backup of " + ref + " failed: " + strings.TrimSuffix(reason, ".") + ". The live database was not touched. Open the database in the panel to test again.", Event: true})
+		a.ServiceRef, a.Title = ref, title+ref
+		a.Detail = fmt.Sprintf(first, ref) + strings.TrimSuffix(reason, ".") + ". " + last
+		e.raise(ctx, a)
 	})
 }
 

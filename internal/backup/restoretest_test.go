@@ -57,9 +57,8 @@ func (f *fakeOps) RestoreTestEnd(_ context.Context, test int64) (int, error) {
 const testImage = "sha256:" + "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
 
 type tested struct {
-	service int64
-	reason  string
-	failed  bool
+	service       int64
+	state, reason string
 }
 
 // testRig is a database with a target, one verified backup and a live image.
@@ -72,7 +71,7 @@ func testRig(t *testing.T, engine string) (*rig, *[]tested) {
 		t.Fatal(err)
 	}
 	var heard []tested
-	g.deps.OnTested = func(s int64, r string, f bool) { heard = append(heard, tested{s, r, f}) }
+	g.deps.OnTested = func(s int64, state, r string) { heard = append(heard, tested{s, state, r}) }
 	g.deps.MemAvailable = func() (uint64, bool) { return 4 << 30, true }
 	g.manualBackup()
 	return g, &heard
@@ -121,7 +120,7 @@ func TestRestoreTestPasses(t *testing.T) {
 			if l := g.lastTest(); l.State != "passed" || l.Detail != c.want || l.Backup != 1 || l.FinishedAt == "" {
 				t.Fatalf("%+v", l)
 			}
-			if len(*heard) != 1 || (*heard)[0] != (tested{1, c.want, false}) {
+			if len(*heard) != 1 || (*heard)[0] != (tested{1, "passed", c.want}) {
 				t.Fatalf("%+v", *heard)
 			}
 			s, l := g.ops.starts[0], g.ops.loads[0]
@@ -170,26 +169,27 @@ func TestRestoreTestFailures(t *testing.T) {
 		change func(g *rig)
 		want   string
 		starts int
+		state  string
 	}{
-		"free memory too small": {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 512<<20 - 1, true } }, "not enough free memory: the test needs 512 MB (256 MB of them stay free for everything else) and 511 MB are free", 0},
-		"free memory unknown":   {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 0, false } }, "free memory cannot be read", 0},
-		"no memory reader":      {func(g *rig) { g.deps.MemAvailable = nil }, "free memory cannot be read", 0},
+		"free memory too small": {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 512<<20 - 1, true } }, "not enough free memory: the test needs 512 MB (256 MB of them stay free for everything else) and 511 MB are free", 0, "not_run"},
+		"free memory unknown":   {func(g *rig) { g.deps.MemAvailable = func() (uint64, bool) { return 0, false } }, "free memory cannot be read", 0, "not_run"},
+		"no memory reader":      {func(g *rig) { g.deps.MemAvailable = nil }, "free memory cannot be read", 0, "not_run"},
 		"disk too small": {func(g *rig) {
 			g.ops.startErr = op("not enough free disk space: the test needs 1024 MB and 3 MB are free")
-		}, "not enough free disk space", 1},
-		"no live version": {func(g *rig) { g.st.W.Exec(`UPDATE deploys SET image_id = NULL`) }, "deploy it first", 0},
-		"backup gone":     {func(g *rig) { g.st.W.Exec(`UPDATE backups SET state = 'deleted'`) }, "backup 1 is deleted: only a verified backup can be tested", 0},
-		"no target":       {func(g *rig) { g.st.W.Exec(`DELETE FROM backup_target`) }, "no S3 target is saved", 0},
+		}, "not enough free disk space", 1, "not_run"},
+		"no live version": {func(g *rig) { g.st.W.Exec(`UPDATE deploys SET image_id = NULL`) }, "deploy it first", 0, "not_run"},
+		"backup gone":     {func(g *rig) { g.st.W.Exec(`UPDATE backups SET state = 'deleted'`) }, "backup 1 is deleted: only a verified backup can be tested", 0, "failed"},
+		"no target":       {func(g *rig) { g.st.W.Exec(`DELETE FROM backup_target`) }, "no S3 target is saved", 0, "not_run"},
 		"another key": {func(g *rig) {
 			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) { return nil, errors.New("the key is wrong") }
-		}, "the key is wrong", 0},
-		"a leftover that stays": {func(g *rig) { g.ops.endErr = op("busy") }, "earlier test could not be removed", 0},
+		}, "the key is wrong", 0, "failed"},
+		"a leftover that stays": {func(g *rig) { g.ops.endErr = op("busy") }, "earlier test could not be removed", 0, "not_run"},
 		"disk full during the load": {func(g *rig) {
-			g.ops.loadErr = op("not enough free disk space: the restore was stopped when only 900 MB were free")
-		}, "the restore was stopped when only 900 MB were free", 1},
-		"a damaged dump":        {func(g *rig) { g.ops.loadErr = op("the restore command failed (exit 1)") }, "the restore command failed (exit 1)", 1},
-		"not readable":          {func(g *rig) { g.ops.checkErr = op("the restored database could not be read back") }, "could not be read back", 1},
-		"a secret in the error": {func(g *rig) { g.ops.loadErr = op("denied for " + secretSentinel) }, "denied for", 1},
+			g.ops.loadErr = &agent.OpError{Code: agent.CodeDiskFull, Msg: "not enough free disk space: the restore was stopped when only 900 MB were free"}
+		}, "the restore was stopped when only 900 MB were free", 1, "not_run"},
+		"a damaged dump":        {func(g *rig) { g.ops.loadErr = op("the restore command failed (exit 1)") }, "the restore command failed (exit 1)", 1, "failed"},
+		"not readable":          {func(g *rig) { g.ops.checkErr = op("the restored database could not be read back") }, "could not be read back", 1, "failed"},
+		"a secret in the error": {func(g *rig) { g.ops.loadErr = op("denied for " + secretSentinel) }, "denied for", 1, "failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, heard := testRig(t, "postgres")
@@ -200,10 +200,10 @@ func TestRestoreTestFailures(t *testing.T) {
 			c.change(g)
 			err = g.runJob(out.(QueuedOut).Job)
 			l := g.lastTest()
-			if err == nil || l.State != "failed" || !strings.Contains(l.Detail, c.want) || strings.Contains(l.Detail+err.Error(), secretSentinel) {
+			if err == nil || l.State != c.state || !strings.Contains(l.Detail, c.want) || strings.Contains(l.Detail+err.Error(), secretSentinel) {
 				t.Fatalf("%v, %+v", err, l)
 			}
-			if len(*heard) != 1 || !(*heard)[0].failed || (*heard)[0].reason != l.Detail {
+			if len(*heard) != 1 || (*heard)[0] != (tested{1, c.state, l.Detail}) {
 				t.Fatalf("%+v", *heard)
 			}
 			if len(g.ops.starts) != c.starts || (c.starts == 1 && g.ops.ends[len(g.ops.ends)-1] != 1) {
@@ -236,7 +236,7 @@ func TestRestoreTestTimesOutAndIsCancelled(t *testing.T) {
 		t.Fatal("no error")
 	}
 	// A test somebody stopped is recorded and raises nothing, and its container goes.
-	if l := g.lastTest(); l.State != "failed" || l.Detail != "it was cancelled" || len(*heard) != 1 || g.ops.ends[len(g.ops.ends)-1] != 2 {
+	if l := g.lastTest(); l.State != "not_run" || l.Detail != "it was cancelled" || len(*heard) != 1 || g.ops.ends[len(g.ops.ends)-1] != 2 {
 		t.Fatalf("%+v %+v %v", l, *heard, g.ops.ends)
 	}
 }
@@ -289,10 +289,10 @@ func TestInterruptedRestoreTest(t *testing.T) {
 				t.Fatalf("%d %v", n, err)
 			}
 			g.deps.SettleInterrupted(context.Background(), since)
-			if l := g.lastTest(); l.State != "failed" || l.Detail != "ServerDock stopped while it was running" {
+			if l := g.lastTest(); l.State != "not_run" || l.Detail != "ServerDock stopped while it was running" {
 				t.Fatalf("%+v", l)
 			}
-			if len(*heard) != 1 || !(*heard)[0].failed {
+			if len(*heard) != 1 || (*heard)[0].state != TestNotRun {
 				t.Fatalf("%+v", *heard)
 			}
 			n := len(g.ops.ends)
@@ -450,6 +450,80 @@ func TestScheduledBackupQueuesADueTest(t *testing.T) {
 	// Every scheduled run was the system's, in the audit log too.
 	if g.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'backups.run_scheduled_test' AND actor_kind = 'system'`).Scan(&n); n == 0 {
 		t.Fatal("no audit row of the system")
+	}
+}
+
+// A test that did not run leaves the interval alone, so the next scheduled backup is tested.
+func TestATestThatDidNotRunIsTriedAgain(t *testing.T) {
+	g, heard := testRig(t, "postgres")
+	g.st.W.Exec(`UPDATE databases SET restore_test_days = 30`)
+	g.deps.MemAvailable = func() (uint64, bool) { return 1 << 20, true }
+	if err := g.test(map[string]any{}); err == nil || g.lastTest().State != TestNotRun || (*heard)[0].state != TestNotRun {
+		t.Fatalf("%+v %+v", g.lastTest(), *heard)
+	}
+	queued := func() (n int) {
+		g.run.queueDueTest(context.Background(), 1, 1)
+		g.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE state = 'queued' AND kind = ?`, jobs.KindRestoreTestScheduled).Scan(&n)
+		g.st.W.Exec(`UPDATE jobs SET state = 'succeeded', finished_at = 'x' WHERE state = 'queued'`)
+		return n
+	}
+	if queued() != 1 {
+		t.Fatal("the next backup is not tested")
+	}
+	g.deps.MemAvailable = func() (uint64, bool) { return 4 << 30, true }
+	if err := g.test(map[string]any{}); err != nil || queued() != 0 {
+		t.Fatalf("after a test that ran: %v", err)
+	}
+}
+
+// A test that made room for a restore or a build says so. A row nothing runs behind (its end
+// could not be written) is settled by the next test, whatever became of its job.
+func TestRestoreTestGivesWayAndSettlesStaleRows(t *testing.T) {
+	g, heard := testRig(t, "postgres")
+	g.st.W.Exec(`INSERT INTO restore_tests(id, service_id, backup_id, state, started_at) VALUES (1, 1, 1, 'running', 'x')`)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	g.ops.onLoad = func(context.Context) { cancel(jobs.CancelCause{Reason: jobs.ReasonGaveWay}) }
+	out, err := g.call(admin(), "backups.test_restore", map[string]any{"service": "shop/db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, _ := g.sched.Store().Get(context.Background(), out.(QueuedOut).Job)
+	if err := g.run.Run(ctx, j); err == nil {
+		t.Fatal("no error")
+	}
+	if l := g.lastTest(); l.ID != 2 || l.State != TestNotRun || l.Detail != jobs.ReasonGaveWay || len(*heard) != 0 {
+		t.Fatalf("%+v %+v", l, *heard)
+	}
+	var state, detail string
+	g.st.R.QueryRow(`SELECT state, detail FROM restore_tests WHERE id = 1`).Scan(&state, &detail)
+	if state != TestNotRun || detail != deploy.RestoreTestInterrupted {
+		t.Fatalf("the stale row is %s: %s", state, detail)
+	}
+}
+
+// Tests that can never fit this server are refused when they are turned on.
+func TestScheduleRefusesTestsThatNeverFit(t *testing.T) {
+	g := newRig(t)
+	g.database("mysql")
+	total := uint64(1024<<20 - 1)
+	g.deps.MemTotal = func() (uint64, bool) { return total, true }
+	set := func(days int) error {
+		_, err := g.call(admin(), "backups.schedule_set", map[string]any{"service": "shop/db", "schedule": "@daily", "restore_test_days": days})
+		return err
+	}
+	if err := set(7); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "needs 1024 MB free") {
+		t.Fatalf("%v", err)
+	}
+	if err := set(0); err != nil {
+		t.Fatal(err)
+	}
+	total++
+	if err := set(7); err != nil {
+		t.Fatal(err)
+	}
+	total = 1 // already on: a change of the schedule is not refused
+	if err := set(7); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -65,7 +65,7 @@ func settleBackupJob(ctx context.Context, tx *sql.Tx, job int64, kind, ts string
 	switch kind {
 	case "backup", "backup_scheduled", "restore":
 	case "restore_test", "restore_test_scheduled":
-		_, err := tx.ExecContext(ctx, `UPDATE restore_tests SET state = 'failed', detail = ?, finished_at = ? WHERE job_id = ? AND state = 'running'`, RestoreTestInterrupted, ts, job)
+		_, err := tx.ExecContext(ctx, `UPDATE restore_tests SET state = 'not_run', detail = ?, finished_at = ? WHERE job_id = ? AND state = 'running'`, RestoreTestInterrupted, ts, job)
 		return err
 	default:
 		return nil

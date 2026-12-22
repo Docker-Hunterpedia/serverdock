@@ -479,6 +479,10 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 // workers one is always free for a deploy, a restart or a delete (LongKinds).
 const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'restore_test', 'restore_test_scheduled', 'housekeeping', 'autoupdate')"
 
+// restoreTestKindsSQL are the long kinds nobody waits for: they start only when no other due
+// job is waiting, and one that runs gives way to a restore or a build (yieldTests).
+const restoreTestKindsSQL = "('restore_test', 'restore_test_scheduled')"
+
 // Pick moves the next due job to running, or returns (zero, false). A job is due
 // when its run_after has passed, no job with the same lock key is running and, for a
 // long kind, no other long job is running (a long job that waits stays queued and
@@ -495,7 +499,7 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
 				AND (kind NOT IN `+longKindsSQL+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL+`))
-				ORDER BY run_after, id LIMIT 1)
+				ORDER BY kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
 		j, err = scanJob(row)

@@ -126,6 +126,16 @@ Every other open Phase 2 line. In particular: PR previews and Compose diff revie
 - **Binary:** 23,252,853 B before the work, ceiling 23,500,000 (ADR 0034). Expected about +170 KB. That leaves under 100 KB, which ADR 0034 asks to be justified in writing: hub features, no new module. If the total passes the ceiling, it is put to the maintainer; this plan does not raise it.
 - **Panel JS:** 351.8 KB of 355.5. The screens are estimated at +9 KB. **Going over needs the maintainer's written approval before the push** (ADR 0035). Without it the screens are cut in this order until it fits: clone, promote, files, change requests' details; the features stay in the API and, where a token may call them, in the CLI.
 
+## What changed while it was built
+
+- **Restore tests:** the disk check asks for 8 times the dump's raw size for Postgres and 3 times for the others, plus 1 GiB, and the agent stops a test below 1 GiB. 256 MB of memory stay free beside the test. A test that could not start or was cut off is `not_run`, not failed; it does not use up the interval. A queued test starts last, and a restore or a build stops a running one (systems review). `restore_test/1` was dropped: the ops are local-only.
+- **Config files of a stop-first app** are written before the old version stops (systems review). An image with a named user and a mode without world-read is refused for every file, not only secret ones.
+- **Promote** says that the target's image reference changed, because a moving tag can mean something else at the next deploy.
+- **Clone** also leaves out commands, jobs, redirects and health paths that hold an old database password, and swaps the password in variables and files, with a note, instead of only listing them (security review).
+- **Change requests** cannot carry line breaks in one-line settings; the texts of a client are quoted (security review).
+- **A delivery whose build could not be queued** is forgotten, so it can be sent again.
+- **The binary** is built with the tags of Caddy's own releases, which leaves out unused database drivers, so the ceiling holds. **The panel's JS ceiling** is 500 KB, set by the maintainer (ADR 0036).
+
 ## Security notes
 
 `security` reviews the diff of every track; `accessibility` the screens; `systems` E's snapshot change, A's adoption and the migration; `footprint` the numbers.

@@ -77,12 +77,14 @@ type Deps struct {
 	// OnFinished, if set, hears how each backup job ended (manual or scheduled; not a
 	// restore): the M8 alert engine (Phase 1 integration). It must not block.
 	OnFinished func(service int64, scheduled, failed bool)
-	// OnTested, if set, hears how each restore test ended; reason is ServerDock's own words.
-	// It must not block.
-	OnTested func(service int64, reason string, failed bool)
+	// OnTested, if set, hears how each restore test ended: passed, failed or not_run; reason is
+	// ServerDock's own words. It must not block.
+	OnTested func(service int64, state, reason string)
 	// MemAvailable is the memory the server can use without swapping; false when it cannot be
 	// read, and then no restore test starts.
 	MemAvailable func() (uint64, bool)
+	// MemTotal is the server's memory: a test that can never fit is refused when it is turned on.
+	MemTotal func() (uint64, bool)
 
 	inv *actions.SystemInvoker
 }
@@ -382,6 +384,12 @@ func (d *Deps) scheduleSet(ctx context.Context, in ScheduleIn) (ScheduleOut, err
 	days := info.RestoreTestDays
 	if in.RestoreTestDays != nil {
 		days = *in.RestoreTestDays
+	}
+	if days > 0 && days != info.RestoreTestDays && d.MemTotal != nil {
+		// The kernel keeps some memory for itself, so a "1 GB" server has less than 1024 MB.
+		if total, ok := d.MemTotal(); ok && total>>20 < uint64(testMemoryMB(info.Engine, 0)+restoreTestMemReserveMB) {
+			return ScheduleOut{}, actions.Conflict("this server has %d MB of memory and a restore test of %s needs %d MB free, so it could never run here: set restore_test_days to 0", total>>20, info.Engine, testMemoryMB(info.Engine, 0)+restoreTestMemReserveMB)
+		}
 	}
 	if _, err := d.DB.W.ExecContext(ctx, `UPDATE databases SET schedule_cron = ?, schedule_tz = ?, keep = ?, restore_test_days = ? WHERE service_id = ?`, expr, tz, keep, days, info.ServiceID); err != nil {
 		return ScheduleOut{}, err

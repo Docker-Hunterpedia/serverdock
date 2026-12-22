@@ -263,6 +263,29 @@ func TestProviderSourceReadFailureSpendsNothing(t *testing.T) {
 }
 
 // Repositories are compared by host and path only.
+// A delivery whose build could not be queued may be sent again; one that built may not.
+func TestProviderForgetsAFailedStart(t *testing.T) {
+	ctx := context.Background()
+	r, _ := providerRig(t)
+	body := push(ProviderGitea, "refs/heads/main", sha, "x", providerRepos[ProviderGitea])
+	send := func() ([]Call, error) {
+		return r.Generic(ctx, providerHooks[ProviderGitea], sign(ProviderGitea, "delivery-1", body), body)
+	}
+	calls, err := send()
+	if err != nil || len(calls) != 1 || calls[0].Forget == nil {
+		t.Fatalf("%v %v", calls, err)
+	}
+	if _, err := send(); !ignored(err, string(IgnoredRepeat)) {
+		t.Fatalf("a repeat: %v", err)
+	}
+	if err := calls[0].Forget(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls, err := send(); err != nil || len(calls) != 1 {
+		t.Fatalf("sent again: %v %v", calls, err)
+	}
+}
+
 func TestRepoKey(t *testing.T) {
 	want := repoKey("https://git.example.com/Acme/App.git")
 	for _, same := range []string{"http://git.example.com/acme/app", "https://GIT.example.com:443/acme/app/"} {

@@ -182,6 +182,7 @@ type run struct {
 	digest       string
 	subnet       string
 	cid          string // the candidate's container id, once known
+	reused       bool   // the create found this attempt's container
 	createSent   bool   // a create was sent: the candidate may exist even if cid is ""
 	started      bool
 	failedDB     bool // a database write failed (logged once)
@@ -480,6 +481,14 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 	sctx, cancelS := context.WithTimeoutCause(pctx, bound, errPreSwitch)
 	defer cancelS()
 	if rn.stopFirst {
+		if len(rn.input.Files) > 0 {
+			// Whether a file can be written depends on the image (a symlink in its path, its
+			// user), so the container is made and gets its files while the old version still
+			// serves: a path that cannot work must not cost an outage. It starts after the stop.
+			if f := rn.createWithFiles(sctx); f != nil {
+				return f
+			}
+		}
 		pausePoint("maintenance:before")
 		if f := rn.maintenance(sctx); f != nil {
 			return f
@@ -1190,6 +1199,32 @@ func (rn *run) start(ctx context.Context) *failure {
 	if f := rn.enter(ctx, StageStart); f != nil {
 		return f
 	}
+	if rn.cid == "" { // a stop-first app with files has its container already (goLive)
+		if f := rn.createWithFiles(ctx); f != nil {
+			return f
+		}
+	}
+	if err := rn.r.cfg.Ops.ContainerStart(ctx, rn.cid); err != nil {
+		rn.op(ctx, err)
+		if ctx.Err() != nil {
+			return rn.ctxFailure(ctx)
+		}
+		return &failure{code: CodeStartFailed, msg: "the new version could not be started: " + rn.opText(err, "Docker did not answer")}
+	}
+	rn.op(ctx, nil)
+	if f := rn.confirm(ctx); f != nil {
+		return f
+	}
+	detail := "started at " + rn.ip
+	if rn.reused {
+		detail = "reused this attempt's container, started at " + rn.ip
+	}
+	return rn.leave(ctx, StageStart, detail)
+}
+
+// createWithFiles creates this attempt's container and writes the config files into it. It
+// does not start it.
+func (rn *run) createWithFiles(ctx context.Context) *failure {
 	ops := rn.r.cfg.Ops
 	var res agentops.CreateResult
 	var err error
@@ -1228,26 +1263,8 @@ func (rn *run) start(ctx context.Context) *failure {
 	// The container exists: from here a network that is removed would be refused by the
 	// agent (a project's network is never removed while one of its containers exists).
 	rn.releaseProject()
-	rn.cid = res.ID
-	if f := rn.putFiles(ctx); f != nil {
-		return f
-	}
-	if err := ops.ContainerStart(ctx, rn.cid); err != nil {
-		rn.op(ctx, err)
-		if ctx.Err() != nil {
-			return rn.ctxFailure(ctx)
-		}
-		return &failure{code: CodeStartFailed, msg: "the new version could not be started: " + rn.opText(err, "Docker did not answer")}
-	}
-	rn.op(ctx, nil)
-	if f := rn.confirm(ctx); f != nil {
-		return f
-	}
-	detail := "started at " + rn.ip
-	if res.Existed {
-		detail = "reused this attempt's container, started at " + rn.ip
-	}
-	return rn.leave(ctx, StageStart, detail)
+	rn.cid, rn.reused = res.ID, res.Existed
+	return rn.putFiles(ctx)
 }
 
 func (rn *run) createFailure(ctx context.Context, err error) *failure {
