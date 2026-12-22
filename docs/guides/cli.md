@@ -24,7 +24,7 @@ From then on only that certificate is accepted. There is no switch that skips th
 **In a CI job**, give the token on standard input and, if the panel has its own certificate, the fingerprint:
 
 ```sh
-printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --fingerprint sha256:...
+printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --fingerprint AB:CD:...
 ```
 
 ## Commands

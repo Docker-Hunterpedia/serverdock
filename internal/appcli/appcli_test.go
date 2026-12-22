@@ -137,10 +137,11 @@ func TestLogin(t *testing.T) {
 	// From a pipe an unknown certificate is refused, and its fingerprint is not offered.
 	r.in = strings.NewReader(goodToken + "\n")
 	r.does(t, exitFailed, "", "does not trust", "login", p.srv.URL)
-	if strings.Contains(r.stderr.String(), p.pin()) {
+	shown := pki.PanelFingerprint(p.srv.Certificate().Raw) // the form of the server's log
+	if strings.Contains(r.stderr.String(), p.pin()) || strings.Contains(r.stderr.String(), shown) {
 		t.Error("the unverified fingerprint was offered to a script")
 	}
-	for _, fp := range []string{"", "sha256:", "sha256:12", strings.Repeat("a", 64)} {
+	for _, fp := range []string{"", "sha256:", "sha256:12", strings.Repeat("a", 64), "AB:CD", strings.Repeat("AB:", 32)} {
 		r.does(t, exitUsage, "", "fingerprint", "login", p.srv.URL, "--fingerprint", fp)
 	}
 	r.in = strings.NewReader(goodToken + "\n")
@@ -152,7 +153,7 @@ func TestLogin(t *testing.T) {
 	// At a terminal a person compares it; anything but yes is no.
 	r.tty = true
 	r.in = strings.NewReader("y\n")
-	r.does(t, exitFailed, "", p.pin(), "login", p.srv.URL)
+	r.does(t, exitFailed, "", shown, "login", p.srv.URL)
 	if len(p.got) != 0 || stored() {
 		t.Fatal("signed in without a yes")
 	}
@@ -172,7 +173,7 @@ func TestLogin(t *testing.T) {
 	r.does(t, exitOK, "still works until you revoke it", "", "logout")
 	r.tty = false
 	r.in = strings.NewReader("sd_wrong\n")
-	r.does(t, exitFailed, "", "did not accept the token", "login", p.srv.URL, "--fingerprint", p.pin())
+	r.does(t, exitFailed, "", "did not accept the token", "login", p.srv.URL, "--fingerprint", shown)
 	r.in = strings.NewReader("hunter2\n")
 	r.does(t, exitFailed, "", "not an API token", "login", p.srv.URL, "--fingerprint", p.pin())
 	if stored() || strings.Contains(r.stderr.String(), "hunter2") {

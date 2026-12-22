@@ -117,7 +117,6 @@
 		flex-wrap: wrap;
 		gap: 0.75rem;
 		align-items: end;
-		padding: 0 1.25rem 1.25rem;
 	}
 	.field {
 		margin: 0;

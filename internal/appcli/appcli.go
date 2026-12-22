@@ -40,7 +40,7 @@ const (
 
 const usageText = `usage: serverdock app <command>
 
-  login https://PANEL [--fingerprint sha256:...]   sign in with an API token (asked for, never an argument)
+  login https://PANEL [--fingerprint AB:CD:...]   sign in with an API token (asked for, never an argument)
   logout                                           forget the token on this computer
   list                                             the apps
   info APP                                         one app
@@ -300,7 +300,7 @@ func (c *cli) login(ctx context.Context, args []string) error {
 	var pin string
 	given := false
 	pos, err := c.parse("login", args, 1, func(fl *flag.FlagSet) {
-		fl.Func("fingerprint", "", func(s string) error { pin, given = strings.ToLower(strings.TrimSpace(s)), true; return nil })
+		fl.Func("fingerprint", "", func(s string) error { pin, given = pinOf(s), true; return nil })
 	})
 	if err != nil {
 		return err
@@ -320,7 +320,7 @@ func (c *cli) login(ctx context.Context, args []string) error {
 			return err
 		}
 		if leaf != nil {
-			if pin, err = c.trust(in, base, pki.Fingerprint(leaf.Raw)); err != nil {
+			if pin, err = c.trust(in, base, leaf.Raw); err != nil {
 				return err
 			}
 		}
@@ -347,18 +347,27 @@ func (c *cli) login(ctx context.Context, args []string) error {
 	return nil
 }
 
+// pinOf also takes a fingerprint as the server's log and browsers show it: AB:CD:… .
+func pinOf(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) == 95 && strings.Count(s, ":") == 31 {
+		return "sha256:" + strings.ReplaceAll(s, ":", "")
+	}
+	return s
+}
+
 // trust asks a person to compare a certificate the system does not trust.
-func (c *cli) trust(in *bufio.Reader, base, fp string) (string, error) {
+func (c *cli) trust(in *bufio.Reader, base string, der []byte) (string, error) {
 	const where = "On the server, `sudo journalctl -u serverdock | grep 'panel certificate'` prints the real one."
 	if !c.tty {
-		return "", errors.New("this computer does not trust the certificate of " + base + ". Give the panel's own with --fingerprint sha256:... " + where)
+		return "", errors.New("this computer does not trust the certificate of " + base + ". Give the panel's own with --fingerprint AB:CD:... " + where)
 	}
-	fmt.Fprintf(c.err, "This computer does not trust the certificate of %s. A panel without a domain has its own.\n\n  %s\n\n%s\nType yes only if they are the same: ", base, fp, where)
+	fmt.Fprintf(c.err, "This computer does not trust the certificate of %s. A panel without a domain has its own.\n\n  %s\n\n%s\nType yes only if they are the same: ", base, pki.PanelFingerprint(der), where)
 	line, _ := in.ReadString('\n')
 	if strings.TrimSpace(line) != "yes" {
 		return "", errors.New("not signed in: the certificate was not accepted")
 	}
-	return fp, nil
+	return pki.Fingerprint(der), nil
 }
 
 func (c *cli) token(in *bufio.Reader) (string, error) {

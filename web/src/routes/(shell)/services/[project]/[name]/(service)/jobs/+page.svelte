@@ -294,7 +294,7 @@
 {/if}
 
 <Card id="once" title="Run a command once" subpage>
-	<form novalidate onsubmit={runOnce}>
+	<form novalidate class="once" onsubmit={runOnce}>
 		<p class="hint">Runs in its own short-lived copy of the live version, with the same variables, volumes and limits. Nothing can be typed into it. It is stopped after one hour.</p>
 		<CommandField id="once-command" label="Command to run" bind:line={cmd} error={cmdErr} hint="For example: npm run migrate" />
 		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Run command</button></div>
@@ -351,6 +351,9 @@
 </Dialog>
 
 <style>
+	.once {
+		margin-bottom: 1rem;
+	}
 	.cmd {
 		overflow-wrap: anywhere;
 		font-weight: 400;
