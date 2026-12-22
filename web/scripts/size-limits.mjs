@@ -41,7 +41,7 @@
 // 100 B) still gates every change, so any new growth still needs its own track and a written reason.
 //
 // Raised to 355.5 KB for plan 0037 (jobs, deploy commands, .env import, redirects, logins, maintenance page): 345.5 -> 354.9 KB
-// measured. ADR 0035 has the reason. Needs the maintainer's written approval in the PR.
+// measured. ADR 0035 has the reason. The maintainer approved it in writing (2026-12-22).
 export const BUDGET = 355_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.

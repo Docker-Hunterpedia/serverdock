@@ -1,6 +1,6 @@
 # 0035 — Commands run in task containers, a job timer, site rules in the proxy, and 355.5 KB of panel JS
 
-**Status:** accepted for plan 0037; the JS ceiling needs the maintainer's written approval in the PR. **Date:** 2026-12-22. **Amends:** the "one next-due timer" rule and the JS row in [`docs/architecture.md`](../architecture.md).
+**Status:** accepted for plan 0037. The maintainer approved the JS ceiling in writing (2026-12-22). **Date:** 2026-12-22. **Amends:** the "one next-due timer" rule and the JS row in [`docs/architecture.md`](../architecture.md).
 
 **Context.** Apps need commands that are not the app itself: a migration before a deploy, a nightly cleanup. They also need simple rules in front of them: a login, a redirect, a maintenance page. ServerDock's budgets allow no container per feature and no polling.
 
