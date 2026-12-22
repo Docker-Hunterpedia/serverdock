@@ -58,7 +58,7 @@ test.describe('redesigned pages', () => {
 
 	test('Features: the release wording is on the page, and What’s next lists the built, not closed milestones in order', async ({ page }) => {
 		await page.goto('/features/');
-		await expect(page.locator('.page-head .lead')).toContainText(status.release ? `ServerDock v${status.release.version} is the first release.` : 'ServerDock is pre-release.');
+		await expect(page.locator('.page-head .lead')).toContainText(status.release ? `ServerDock v${status.release.version} is the current release.` : 'ServerDock is pre-release.');
 		await expect(page.locator('.page-head .lead')).toContainText('Nothing planned is shown as available.');
 		const got = await page.locator('section[aria-labelledby="next-title"] ol.milestones li').evaluateAll((lis) => lis.map((l) => l.textContent!.replace(/\s+/g, ' ').trim()));
 		expect(got).toEqual(status.milestones.filter((m) => m.state === 'built').map((m) => `${m.id} ${m.title}`));
