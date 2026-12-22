@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 )
 
@@ -111,6 +112,46 @@ func TestNoDatabaseWithAnActiveUnitIsRefusedEvenWithNothingElse(t *testing.T) {
 	code, out := h.run(h.release("0.2.0", "0.1.0"))
 	if code != 1 || !strings.Contains(out, "no serverdock.db") || h.callIndex("systemctl stop") >= 0 || h.snapshot() != before {
 		t.Fatalf("%d\n%s", code, out)
+	}
+}
+
+// An install cut after "host-units", "apparmor" or "floor" leaves the empty host-requests
+// directory: the same command must finish it (the known limit of v0.1.1).
+func TestNoDatabaseWithTheEmptyHostRequestsDirIsFresh(t *testing.T) {
+	h := noDBHost(t, false)
+	if err := os.MkdirAll(h.p(checks.HostRequestsDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, out := h.run(h.release("0.2.0", "0.1.0"))
+	if code != 0 || !strings.Contains(out, "This run is: FRESH.") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+}
+
+// A host-requests that holds something, or that is not a directory, was not left by the
+// installer: a server ran here, so the missing database is still refused.
+func TestNoDatabaseWithAUsedHostRequestsIsRefused(t *testing.T) {
+	for name, prepare := range map[string]func(h *fakeHost) error{
+		"a request inside": func(h *fakeHost) error {
+			if err := os.MkdirAll(h.p(checks.HostRequestsDir), 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(h.p(checks.HostRequestsDir+"/check"), nil, 0o600)
+		},
+		"a plain file": func(h *fakeHost) error { return os.WriteFile(h.p(checks.HostRequestsDir), nil, 0o600) },
+		"a link":       func(h *fakeHost) error { return os.Symlink(t.TempDir(), h.p(checks.HostRequestsDir)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := noDBHost(t, false)
+			if err := prepare(h); err != nil {
+				t.Fatal(err)
+			}
+			before := h.snapshot()
+			code, out := h.run(h.release("0.2.0", "0.1.0"))
+			if code != 1 || !strings.Contains(out, "no serverdock.db") || h.snapshot() != before {
+				t.Fatalf("%d\n%s", code, out)
+			}
+		})
 	}
 }
 

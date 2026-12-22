@@ -151,7 +151,7 @@ survey() {
 		if [ "$COMPLETE" = yes ]; then
 			tok=
 			if [ -f "$DATA/setup-token" ]; then tok=" The setup token is in a file: sudo cat $DATA/setup-token (docs/install.md)."; fi
-			refuse "ServerDock $iv is installed and complete. Update it with: sudo serverdock upgrade (repair it with: sudo serverdock upgrade --reinstall).$tok"
+			refuse "ServerDock $iv is installed and complete. Update it with: sudo serverdock update (repair it with: sudo serverdock upgrade --reinstall).$tok"
 		fi
 		say "ServerDock $iv is installed but the install is not complete (the unit is not ours, or not enabled and running, or a lifecycle event is pending). Continuing as a repair."
 	else
