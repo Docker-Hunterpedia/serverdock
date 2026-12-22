@@ -37,8 +37,9 @@ func TestIntegrationRemoteServesWithoutHub(t *testing.T) {
 	if st.Mode().Perm() != 0o600 {
 		t.Errorf("%s has mode %v, want 0600", agentops.ProxyStateFile, st.Mode().Perm())
 	}
-	if b, _ := os.ReadFile(state); !strings.Contains(string(b), fmt.Sprintf(`"v":%d`, agentops.ProxyStateVersion)) {
-		t.Errorf("%s has no \"v\":%d", agentops.ProxyStateFile, agentops.ProxyStateVersion)
+	// No site here asks for a login, so the file has the plain version, which an older binary reads too.
+	if b, _ := os.ReadFile(state); !strings.Contains(string(b), `"v":1`) {
+		t.Errorf("%s has no \"v\":1", agentops.ProxyStateFile)
 	}
 	decks := r.countDeploys(ref)
 

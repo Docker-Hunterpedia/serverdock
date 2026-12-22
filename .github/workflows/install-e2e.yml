@@ -202,6 +202,17 @@ jobs:
           set -eu
           chmod +x bundle/e2e.test
           find bundle/release/site -type f -name 'serverdock-linux-*' -exec chmod +x {} +
+      # Some GitHub machines run a program of GitHub's own on 127.0.0.2:443. ServerDock is right to refuse such a host, so
+      # nothing can be tested there: say it at once instead of failing inside a scenario.
+      - name: ports 80 and 443 are free on this machine
+        run: |
+          set -eu
+          held="$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')"
+          if [ -n "$held" ]; then
+            echo "::error::This GitHub machine already uses port 80 or 443. This is not a ServerDock failure: run the job again to get another machine."
+            printf '%s\n' "$held"
+            exit 1
+          fi
       - name: apt timeouts
         run: |
           set -eu

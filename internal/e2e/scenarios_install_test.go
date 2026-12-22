@@ -622,6 +622,8 @@ func TestE2ERootNeverExecsDataBinary(t *testing.T) {
 	if h.sha(dataBin) != real {
 		t.Error("the real binary was not restored")
 	}
+	// The service still runs the file that was moved away, and doctor says so: start it from the restored one.
+	h.restartAndWait()
 	h.expectCode(h.sd("doctor"), 0, "doctor after the restore")
 }
 

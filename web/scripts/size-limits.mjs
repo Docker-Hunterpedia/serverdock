@@ -41,7 +41,8 @@
 // 100 B) still gates every change, so any new growth still needs its own track and a written reason.
 //
 // Raised to 355.5 KB for plan 0037 (jobs, deploy commands, .env import, redirects, logins, maintenance page): 345.5 -> 354.9 KB
-// measured. ADR 0035 has the reason. The maintainer approved it in writing (2026-12-22).
+// measured. ADR 0035 has the reason. The maintainer approved it in writing (2026-12-22). Sharing the Svelte and SvelteKit modules
+// in one chunk (vite.config.ts) then took the total to 350.8 KB on an arm64 Mac and 351.8 KB on the CI's x64 machines.
 export const BUDGET = 355_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
@@ -139,7 +140,8 @@ export const JS_TRACKS = {
 	remoteServers: 12_100,
 	// Plan 0037 (daily app features): the Jobs tab with its form and the output dialog, the .env import with its reader and preview,
 	// the logins, redirects and maintenance cards, a domain's redirect and a deploy's commands. All in lazy route chunks; the first
-	// load stays 45.2 KB. Measured 354.9 KB in all, 9.3 KB over the allowance, rounded up to 9,400 B.
+	// load does not grow. Measured 354.9 KB in all, 9.3 KB over the allowance, rounded up to 9,400 B; 351.8 KB (x64) after the
+	// shared vendor chunk.
 	dailyFeatures: 9_400
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);

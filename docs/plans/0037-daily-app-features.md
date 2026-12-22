@@ -44,5 +44,5 @@ Patterns in redirects, custom error pages, single sign-on in front of an app, co
 ## Footprint
 
 - Binary (linux/amd64, `gzip -9`): 23,221,050 B of 23,500,000. No new module.
-- Panel JS: 345.5 to 354.9 KB, over the old 350 KB ceiling, so the ceiling is 355.5 KB (ADR 0035). First load unchanged (45.2 KB).
+- Panel JS: 345.5 to 354.9 KB, over the old 350 KB ceiling, so the ceiling is 355.5 KB (ADR 0035). Sharing the Svelte and SvelteKit modules in one chunk then brought it to 351.8 KB as the CI measures it, and the first load from 45.2 to 43.6 KB.
 - Idle: one goroutine on the hub. Its timer exists only while a job is on.

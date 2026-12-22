@@ -14,7 +14,7 @@
 6. **Site rules are answered in the proxy's own route table**, next to stop-first's maintenance page. No Caddy reload, no extra process. Order: maintenance, login, redirect.
 7. **Site passwords are PBKDF2-HMAC-SHA256, 600,000 rounds**, from the standard library. The panel's own argon2id costs 19 MiB a try, too much for a proxy that strangers can ask. One check runs at a time, wrong tries make an address wait, and a right password is remembered in memory only as a keyed digest.
 8. **It fails closed.** An agent that does not know the rules is not given a protected app.
-9. **The panel's JS ceiling goes from 350 to 355.5 KB.** The new screens measure +9.4 KB, all in lazy route chunks; the first load does not grow. The alternative was to leave out a screen for something the API can do.
+9. **The panel's JS ceiling goes from 350 to 355.5 KB.** The new screens measure +9.4 KB, all in lazy route chunks; the first load does not grow. (One shared chunk for the Svelte and SvelteKit modules has since brought the total to 351.8 KB.) The alternative was to leave out a screen for something the API can do.
 
 **Consequences.**
 

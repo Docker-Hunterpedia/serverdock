@@ -56,18 +56,29 @@ function announcerWithoutInlineStyle(): Plugin {
 // Field, Card, api, ...): about 40 files, most under 2 KB, each compressed on its own and each
 // adding an import line to every page that uses it. Together they compress far better, which
 // cut about 9 KB of gzip from the embedded total (size gate, plan 0016 R5). Only src/lib modules
-// go in (includeDependenciesRecursively: false keeps the Svelte and SvelteKit runtime chunks as
-// they were), so the first load (index.html's preloads) does not grow. The cost: the first
+// go in the lib group (includeDependenciesRecursively: false keeps the Svelte and SvelteKit runtime out of
+// it), so the first load (index.html's preloads) does not grow. The cost: the first
 // signed-in page fetches the whole chunk (about 57 KB of gzip) once, and the browser caches it.
 // It was three routes until the December 2026 dashboard clean-up; two took the total from 346.5 to 340.6 KB (77 files
-// instead of 90) and the first load from 45.4 to 45.2 KB. Modules used by one route stay in or next to that route. includeDependenciesRecursively
+// instead of 90) and the first load from 45.4 to 45.2 KB. Modules used by one route stay in or next to that route.
+//
+// The vendor group (plan 0037) does the same for the Svelte and SvelteKit modules that two or more chunks use: the total went from
+// 354.9 to 350.8 KB and the first load from 45.2 to 43.6 KB, with 7 shared chunks instead of 14. SvelteKit's payload.js and entry.js
+// stay out: payload.js must run before any other module, and with it inside the group the error pages did not show (shell.spec.ts
+// covers them). For the same files, gzip on the CI's x64 machines gives about 1 KB more than on an arm64 Mac: leave that much room
+// under the limit.
+//
+// includeDependenciesRecursively
 // needs preserveEntrySignatures other than SvelteKit's 'strict'; 'allow-extension' lets a route
 // chunk export more than SvelteKit reads, which SvelteKit ignores. The client build only.
 const clientChunks = {
 	preserveEntrySignatures: 'allow-extension' as const,
 	output: {
 		codeSplitting: {
-			groups: [{ name: 'lib', test: /\/src\/lib\//, minShareCount: 2, includeDependenciesRecursively: false }]
+			groups: [
+				{ name: 'lib', test: /\/src\/lib\//, minShareCount: 2, includeDependenciesRecursively: false },
+				{ name: 'vendor', test: /\/node_modules\/(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
+			]
 		}
 	}
 };
