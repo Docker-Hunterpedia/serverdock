@@ -14,7 +14,7 @@
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
-	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, size, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
+	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
 	import { loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 	import { takeDbCreated } from '../../../../../lib/flow.svelte';
@@ -36,6 +36,8 @@
 	let links: { id: string; text: string }[] = $state([]);
 	let tz = $state('UTC');
 	let keep = $state('7');
+	let testDays = $state('0');
+	let loadedAt = $state(0);
 	let schedErrors: Record<string, string> = $state({});
 	let busy = $state(false);
 
@@ -48,11 +50,13 @@
 			db = all.find((d) => d.service === ref);
 			list = l;
 			loadError = null;
+			loadedAt = Date.now();
 			if (!busy) {
 				cron = l.schedule ?? '';
 				choice = presetOf(cron);
 				tz = l.timezone || 'UTC';
 				keep = String(l.keep);
+				testDays = String(l.restore_test_days ?? 0);
 			}
 			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}.`;
 		} catch (e) {
@@ -78,12 +82,14 @@
 		const errs: Record<string, string> = {};
 		const k = Number(keep);
 		if (!/^\d+$/.test(keep.trim()) || k < 1 || k > 90) errs.keep = 'A whole number from 1 to 90.';
+		const days = Number(testDays);
+		if (!/^\d+$/.test(testDays.trim()) || days > 90) errs.test = 'A whole number from 0 (off) to 90.';
 		const want = choice === 'custom' ? cron.trim() : (PRESETS.find((p) => p.id === choice)?.cron ?? '');
 		if (choice === 'custom' && cron.trim() !== '' && cron.trim().split(/\s+/).length !== 5 && !cron.trim().startsWith('@')) errs.cron = 'Five fields: minute hour day-of-month month day-of-week, for example 30 3 * * * (03:30 every day).';
 		schedErrors = errs;
 		if (Object.keys(errs).length) {
 			alert = 'The schedule was not saved. Check the fields marked below.';
-			links = Object.keys(errs).map((k) => ({ id: `sch-${k}`, text: `${k === 'cron' ? 'Custom schedule' : 'Backups to keep'}: ${errs[k]}` }));
+			links = Object.keys(errs).map((k) => ({ id: `sch-${k}`, text: `${k === 'cron' ? 'Custom schedule' : k === 'test' ? 'Days between restore tests' : 'Backups to keep'}: ${errs[k]}` }));
 			await tick();
 			alerts?.focus();
 			return;
@@ -93,7 +99,7 @@
 		links = [];
 		status = 'Saving…';
 		try {
-			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: want, timezone: tz.trim() || 'UTC', keep: k });
+			const out = await runAction<ScheduleOutput>('backups.schedule_set', { service: ref, schedule: want, timezone: tz.trim() || 'UTC', keep: k, restore_test_days: days });
 			status = out.schedule ? `Saved. The next backup runs at ${absolute(out.next_run)}.` : 'Saved. Scheduled backups are off.';
 			busy = false;
 			await load();
@@ -106,20 +112,22 @@
 		}
 	}
 
-	async function backupNow() {
+	// The two buttons that queue a job: a backup, and a restore test of the newest backup.
+	async function queue(action: 'backups.run' | 'backups.test_restore') {
 		if (busy) return;
+		const what = action === 'backups.run' ? 'backup' : 'restore test';
 		busy = true;
 		alert = null;
-		status = 'Queuing a backup…';
+		status = `Queuing a ${what}…`;
 		try {
-			const out = await runAction<Queued>('backups.run', { service: ref });
-			status = `Backup queued (job ${out.job}). It runs when the database has no other job; choose Refresh to see it.`;
+			const out = await runAction<Queued>(action, { service: ref });
+			status = action === 'backups.run' ? `Backup queued (job ${out.job}). It runs when the database has no other job; choose Refresh to see it.` : `Restore test queued (job ${out.job}). The live database is not touched; choose Refresh to see the result.`;
 			busy = false;
 			await load();
 		} catch (err) {
 			status = '';
 			busy = false;
-			alert = err instanceof ApiError ? err.message : 'The backup could not be queued.';
+			alert = err instanceof ApiError ? err.message : `The ${what} could not be queued.`;
 			await tick();
 			alerts?.focus();
 		}
@@ -222,16 +230,22 @@
 			</div>
 			<Field id="sch-tz" label="Timezone" bind:value={tz} hint="The times above are in this timezone: an IANA name, for example UTC or Europe/Berlin." autocomplete="off" />
 			<Field id="sch-keep" label="Backups to keep" bind:value={keep} error={schedErrors.keep} inputmode="numeric" hint="Scheduled and manual backups beyond this number are deleted from the bucket after each backup." />
+			<Field id="sch-test" label="Days between restore tests" bind:value={testDays} error={schedErrors.test} inputmode="numeric" hint="When the last test is this old, the next scheduled backup is restored into a temporary database, read back and removed. It needs free memory and disk space. 0 is off." autocomplete="off" />
 			{#if list?.next_run}<p>Next scheduled backup: {absolute(list.next_run)}.</p>{/if}
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save schedule</button>
-				<button type="button" onclick={backupNow} aria-disabled={busy || (list && !list.target) ? 'true' : undefined}>Back up now</button>
+				<button type="button" onclick={() => queue('backups.run')} aria-disabled={busy || (list && !list.target) ? 'true' : undefined}>Back up now</button>
 			</div>
 		</form>
 	</Card>
 
 	<Card id="backups" title="Backups">
 		{#if list}
+			{@const t = list.restore_test}
+			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>
+			<div class="actions">
+				<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
+			</div>
 			<ResponsiveTable
 				caption="Backups"
 				hideCaption
@@ -324,6 +338,9 @@
 		color: var(--muted);
 	}
 	.wrap {
+		overflow-wrap: anywhere;
+	}
+	.tested {
 		overflow-wrap: anywhere;
 	}
 	/* "Gone from the bucket": a circle with a slash (decoration) and the words (plan 0026 C mockup). */

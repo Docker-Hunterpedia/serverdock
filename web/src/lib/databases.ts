@@ -2,6 +2,7 @@
 import type { components } from './api-types';
 import { runAction } from './api';
 import type { Mark } from './mark';
+import { absolute, relative } from './time';
 
 type Schemas = components['schemas'];
 
@@ -54,6 +55,13 @@ export function backupState(s: string): Mark & { tone: 'normal' | 'strong' | 'da
 }
 
 export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', pre_restore: 'Before a restore', pre_update: 'Before auto-update' })[k] ?? k;
+
+/** The newest restore test in a sentence (plan 0038 G): what was read back, or why it failed. */
+export function testWords(t: BackupList['restore_test'], now: number): string {
+	if (!t) return 'Restore never tested.';
+	if (t.state === 'running') return `Restore test running since ${absolute(t.started_at)}.`;
+	return `Restore ${t.state === 'passed' ? 'tested' : 'test failed'} ${relative(t.finished_at, now)} (${absolute(t.finished_at)}): ${t.detail}`;
+}
 
 /** Bytes for people: "unknown" when the size was not recorded, never 0 for unknown. */
 export function size(n: number | undefined | null): string {
