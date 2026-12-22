@@ -1,6 +1,6 @@
 // The Roll back dialog's text (plan 0005 step 14): it names the environment version the rollback will run
 // (a rollback takes its target's variables) and warns when that differs from the variables now, or when the
-// target ran with none. Two reads, on demand, when the dialog is about to open; nothing is polled.
+// target ran with none; the config files the same way (plan 0038 E). Three reads, on demand, when the dialog is about to open; nothing is polled.
 import { runAction } from './api';
 import type { EnvGet } from './env';
 import { getDeploy, rollbackConsequence } from './services';
@@ -11,14 +11,18 @@ export type RollbackSpec = { title: string; lines: string[]; warnings: string[];
 export async function rollbackSpec(ref: string, target: { number: number; image_ref?: string; strategy?: string; rollback?: string }, fallbackStrategy: string): Promise<RollbackSpec> {
 	const n = target.number;
 	// The target's env version (what its snapshot froze) and the current one: if either read fails, the dialog says so and the server still decides.
-	const [t, c] = await Promise.all([
+	const [t, c, files] = await Promise.all([
 		getDeploy(ref, n).then(
-			(d) => ({ ok: true as const, version: d.config?.env_version ?? 0 }),
-			() => ({ ok: false as const, version: 0 })
+			(d) => ({ ok: true as const, version: d.config?.env_version ?? 0, files: d.config?.file_version ?? 0 }),
+			() => ({ ok: false as const, version: 0, files: 0 })
 		),
 		runAction<EnvGet>('services.env_get', { service: ref }).then(
 			(e) => ({ ok: true as const, version: e.version, lost: e.lost }),
 			() => ({ ok: false as const, version: 0, lost: false })
+		),
+		runAction<{ version: number }>('services.files_get', { service: ref }).then(
+			(f) => f.version,
+			() => -1
 		)
 	]);
 	const lines = [
@@ -43,6 +47,10 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 	} else if (c.version > 0) {
 		// Whether a record exists or not, only the fact is said: no cause is claimed for it.
 		warnings.push(`Deploy #${n} ran with no variables of its own. This rollback starts the app with none of your current variables (version ${c.version}), and it may not start. Your saved variables are not changed.`);
+	}
+	if (t.ok && t.files !== files) {
+		const ran = t.files ? `config files version ${t.files}, including secrets you replaced since` : 'no config files';
+		warnings.push(files < 0 ? `ServerDock could not check the config files. The rollback runs with ${ran}.` : `The rollback runs with ${ran}, not with the files saved now${files ? ` (version ${files})` : ''}. Your saved files are not changed.`);
 	}
 	return { title: `Roll back ${ref} to #${n}?`, lines, warnings, confirm: `Roll back to #${n}` };
 }

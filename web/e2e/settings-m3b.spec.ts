@@ -101,10 +101,10 @@ test.describe('Settings: Resources', () => {
 
 test.describe('Settings: Network, Storage and Strategy', () => {
 	test('what is saved and not deployed yet is named on the service page', async ({ page, server, admin }) => {
-		await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', pending_changes: ['environment', 'memory'], memory_mb: 256 }), [deployFixture({ number: 1, active: true, was_live: true })]);
+		await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', pending_changes: ['environment', 'files', 'memory'], memory_mb: 256 }), [deployFixture({ number: 1, active: true, was_live: true })]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/${REF}`);
-		await expect(page.getByTestId('pending-changes')).toContainText('Saved, not deployed yet: variables and memory limit. The next deploy applies them.');
+		await expect(page.getByTestId('pending-changes')).toContainText('Saved, not deployed yet: variables, config files and memory limit. The next deploy applies them.');
 	});
 
 	test('Network names the service and the project', async ({ page, server, admin }) => {
@@ -494,6 +494,18 @@ test.describe('Roll back: variables warnings', () => {
 		await expect(d).toContainText('ran with no variables');
 		await expect(d).toContainText('it may not start. Your saved variables are not changed.');
 		await expectNoAxeViolations(page, 'rollback, no variables');
+	});
+
+	test('other config files: a warning names what the rollback runs with', async ({ page, server, admin }) => {
+		seedHistory(server);
+		await mockAction(page, 'deploys.get', { ...deployGetFixture({ deploy: { number: 1, status: 'succeeded', stage: 'done', was_live: true } }), config: { env_version: 6, file_version: 2 } });
+		await mockAction(page, 'services.env_get', { service: REF, version: 6, live_version: 6, applied: true, lost: false, vars: [] });
+		await mockAction(page, 'services.files_get', { service: REF, version: 3, applied: true, lost: false, files: [] });
+		await signIn(page, server, admin);
+		await openDeploys(page, server);
+		const d = await askRollback(page);
+		await expect(d.locator('[data-icon="warn"]')).toHaveCount(1);
+		await expect(d).toContainText('The rollback runs with config files version 2, including secrets you replaced since, not with the files saved now (version 3). Your saved files are not changed.');
 	});
 
 	test('if the variables cannot be checked the dialog says so', async ({ page, server, admin, allow5xx }) => {
