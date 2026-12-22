@@ -13,6 +13,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Maintenance page** with your own message; the app keeps running behind it.
 - **Remote servers need the new agent for this.** Upgrade the agent from the server's page; an older one is refused with that advice.
 
+### Dashboard
+- **A clearer General tab.** What is wrong and what to do come first, then the live version, running time, CPU and memory in one line. Traffic, the container and image updates follow; each fact is said once. A stopped app no longer shows a running time.
+
 ### Install
 - **An install that was interrupted after its host-units step finishes** when `install.sh` runs again.
 

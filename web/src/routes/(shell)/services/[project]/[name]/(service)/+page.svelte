@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A service's General tab: what runs now, where it is reached, its containers, then usage and image updates.
+	// A service's General tab: the live version at a glance, then how it is reached beside its container and image updates, then usage.
 	import { onDestroy, tick } from 'svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import DomainState from '../../../../../../lib/DomainState.svelte';
@@ -11,7 +11,7 @@
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 	import { METRICS_TEXT } from '../../../../../../lib/servers';
 	import { useService } from '../../../../../../lib/servicectx.svelte';
-	import { SEC6_DOCS_URL, appAddress, breakable, healthText, servicePath, sharesPanelText, strategyConsequence, strategyWord } from '../../../../../../lib/services';
+	import { SEC6_DOCS_URL, appAddress, breakable, servicePath, sharesPanelText, strategyWord } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 
 	const ctx = useService();
@@ -24,6 +24,14 @@
 	const clock = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'unknown' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const forced = $derived(svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
+	const down = $derived(svc.state === 'exited' || svc.state === 'missing');
+	const restarts = (n: number) => `${n} ${n === 1 ? 'restart' : 'restarts'}`;
+	const health = $derived.by(() => {
+		const h = svc.health;
+		if (h.kind !== 'http' && h.kind !== 'tcp') return { what: 'Stays running', how: 'No port is checked.' };
+		const port = `port ${svc.container_port ?? '?'}`;
+		return { what: h.kind === 'http' ? `HTTP ${h.path || '/'}` : `TCP ${port}`, how: `${h.kind === 'http' ? `${port}, ` : ''}${h.passes} ${h.passes === 1 ? 'pass' : 'passes in a row'} within ${h.timeout_s} s` };
+	});
 	// Copy (plan 0020 D10): the status line says what happened; the text always stays selectable.
 	let copied = $state('');
 	let copyFailed = $state(false);
@@ -50,69 +58,81 @@
 </script>
 
 {#if !ctx.loadError}
-	<div class="row three">
-		<Card landmark={false} subpage id="c-running" title="Running now" testid="card-running">
-			{#snippet actions()}{#if rt}<span class="when">read <time datetime={rt.sampled_at}>{clock(rt.sampled_at)}</time></span>{/if}{/snippet}
-			{#if live}
-					<dl class="kv">
-						<dt>Live</dt>
-						<dd><strong>#{live.number}</strong> · <StateBadge state={svc.state} /><span class="sl">since {absolute(live.finished_at || live.created_at)}</span></dd>
-						<dt>Image</dt>
-						<dd><code>{#each breakable(live.image_ref ?? '') as part, i (i)}{part}<wbr />{/each}</code></dd>
-						{#if live.repo_digest}<dt>Digest</dt><dd><code>{live.repo_digest}</code></dd>{/if}
-						<dt>Up</dt>
-						{#if liveC?.started_at}
-							<dd><strong>{uptime(liveC.started_at, rt!.sampled_at)}</strong><span class="sl">since {clock(liveC.started_at)}</span></dd>
-						{:else}
-							<dd><span aria-hidden="true">◌</span> Unknown<span class="sl">{ctx.runtimeFailed ? 'Docker could not be asked just now' : rt ? 'not read from Docker' : 'reading…'}</span></dd>
-						{/if}
-						<dt>Restarts</dt>
-						{#if liveC?.restart_count !== undefined && liveC.restart_count !== null}
-							<dd><strong>{liveC.restart_count}</strong><span class="sl">since this deploy's container was created</span></dd>
-						{:else}
-							<dd><span aria-hidden="true">◌</span> Unknown</dd>
-						{/if}
-						{#if svc.metrics !== 'not_available'}
+	<Card landmark={false} subpage id="c-running" title="Live version" testid="card-running">
+		{#snippet actions()}{#if rt}<span class="when">Read <time datetime={rt.sampled_at}>{clock(rt.sampled_at)}</time></span>{/if}{/snippet}
+		{#if live}
+			<!-- What is wrong comes first; the state itself is the badge beside the page's title. -->
+			<div class="cardtext problem">
+				{#if svc.state === 'missing'}
+					<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> ServerDock cannot find the container of the live version. Redeploy to create it again.</p>
+				{:else if svc.state === 'exited'}
+					<p class="warn"><StatusIcon name="error" /> The live version has exited. Restart it, or Redeploy.</p>
+				{:else if svc.state === 'restarting'}
+					<p class="warn"><StatusIcon name="warn" /> The live version keeps restarting. Check its health settings, or roll back.</p>
+				{:else if svc.state === 'unknown' && remote}
+					<p class="warn"><span aria-hidden="true">◌</span> The state is not known until {svc.server} has been checked.{#if svc.last_known_state}{' '}It was last seen as {svc.last_known_state}{#if svc.state_age_s != null}, {Math.max(1, Math.round(svc.state_age_s / 60))} min ago{/if}.{/if}</p>
+				{:else if svc.state === 'unknown'}
+					<p class="warn"><span aria-hidden="true">◌</span> ServerDock cannot confirm the state with Docker right now. Use Refresh to ask again.</p>
+				{/if}
+			</div>
+			<dl class="facts">
+				<div>
+					<dt>Version</dt>
+					<dd>#{live.number}</dd>
+					<dd class="sl">live since {absolute(live.finished_at || live.created_at)}</dd>
+				</div>
+				<div>
+					<dt>Running for</dt>
+					{#if down}
+						<dd>Not running</dd>
+					{:else if liveC?.started_at}
+						<dd>{uptime(liveC.started_at, rt!.sampled_at)}</dd>
+					{:else}
+						<dd class="unk"><span aria-hidden="true">◌</span> Unknown</dd>
+						<dd class="sl">{ctx.runtimeFailed ? 'Docker could not be asked just now' : rt ? 'not read from Docker' : 'reading…'}</dd>
+					{/if}
+					{#if liveC?.restart_count !== undefined && liveC.restart_count !== null}<dd class="sl">{restarts(liveC.restart_count)}</dd>{/if}
+				</div>
+				{#if svc.metrics !== 'not_available' && !down}
+					<div>
 						<dt>CPU</dt>
 						{#if rt?.cpu_pct !== undefined && rt.cpu_pct !== null}
-							<dd><strong>{cpu(rt.cpu_pct)}</strong><span class="sl">of one core</span></dd>
+							<dd>{cpu(rt.cpu_pct)}</dd>
+							<dd class="sl">of one core</dd>
 						{:else}
-							<dd><span aria-hidden="true">◌</span> Unknown<span class="sl">no sample in the last minute yet</span></dd>
+							<dd class="unk"><span aria-hidden="true">◌</span> Unknown</dd>
+							<dd class="sl">no sample in the last minute</dd>
 						{/if}
+					</div>
+					<div>
 						<dt>Memory</dt>
 						{#if rt?.mem_bytes !== undefined && rt.mem_bytes !== null}
-							<dd>
-								<strong>{mem(rt.mem_bytes)}</strong>{#if rt.mem_limit_bytes}<span class="sl">/ {mem(rt.mem_limit_bytes)} limit</span>
-									<meter class="bar" aria-hidden="true" min="0" max={rt.mem_limit_bytes} value={Math.min(rt.mem_bytes, rt.mem_limit_bytes)}></meter>{/if}
-							</dd>
+							<dd>{mem(rt.mem_bytes)}</dd>
+							{#if rt.mem_limit_bytes}
+								<dd class="sl">of {mem(rt.mem_limit_bytes)} limit<meter class="bar" aria-hidden="true" min="0" max={rt.mem_limit_bytes} value={Math.min(rt.mem_bytes, rt.mem_limit_bytes)}></meter></dd>
+							{:else}
+								<dd class="sl">no limit set</dd>
+							{/if}
 						{:else}
-							<dd><span aria-hidden="true">◌</span> Unknown<span class="sl">no sample in the last minute yet{rt?.mem_limit_bytes ? `. Limit ${mem(rt.mem_limit_bytes)}` : ''}</span></dd>
+							<dd class="unk"><span aria-hidden="true">◌</span> Unknown</dd>
+							<dd class="sl">no sample in the last minute{rt?.mem_limit_bytes ? `. Limit ${mem(rt.mem_limit_bytes)}` : ''}</dd>
 						{/if}
-						{/if}
-					</dl>
-					{#if svc.metrics === 'not_available'}<p class="hint" data-testid="metrics-na"><span aria-hidden="true">◌</span> {METRICS_TEXT}</p>{/if}
-				<div class="cardtext">
-					{#if svc.state === 'missing'}
-						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> ServerDock cannot find the container of the live version. Redeploy to create it again.</p>
-					{:else if svc.state === 'exited'}
-						<p class="warn"><StatusIcon name="error" /> The live version has exited. Restart it, or Redeploy.</p>
-					{:else if svc.state === 'restarting'}
-						<p class="warn"><StatusIcon name="warn" /> The live version keeps restarting. Check its health settings, or roll back.</p>
-					{:else if svc.state === 'unknown' && remote}
-						<p class="warn"><span aria-hidden="true">◌</span> The state is not known until {svc.server} has been checked.{#if svc.last_known_state}{' '}It was last seen as {svc.last_known_state}{#if svc.state_age_s != null}, {Math.max(1, Math.round(svc.state_age_s / 60))} min ago{/if}.{/if}</p>
-					{:else if svc.state === 'unknown'}
-						<p class="warn"><span aria-hidden="true">◌</span> ServerDock cannot confirm the state with Docker right now. Use Refresh to ask again.</p>
-					{/if}
-				</div>
-			{:else}
-				<div class="cardtext">
-					<p>Nothing is running: this service has no live version yet.</p>
-					{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
-				</div>
-			{/if}
-		</Card>
+					</div>
+				{/if}
+			</dl>
+			<p class="image"><span class="lbl">Image</span> <code>{#each breakable(live.image_ref ?? '') as part, i (i)}{part}<wbr />{/each}</code></p>
+			{#if svc.metrics === 'not_available'}<p class="hint" data-testid="metrics-na"><span aria-hidden="true">◌</span> {METRICS_TEXT}</p>{/if}
+		{:else}
+			<div class="cardtext">
+				<p>Nothing is running: this service has no live version yet.</p>
+				{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
+			</div>
+		{/if}
+	</Card>
 
+	<div class="row two">
 		<Card landmark={false} id="c-traffic" title="Traffic" testid="card-traffic">
+			{#snippet actions()}<a class="edit" href="{servicePath(svc)}/settings">Change<span class="sr"> how this service is reached and deployed</span></a>{/snippet}
 			<dl class="kv">
 				<dt>Address</dt>
 				<dd>
@@ -120,9 +140,9 @@
 					{#if svc.public_port}<code>{appAddress(svc.public_port)}</code><span class="sl">Plain HTTP, public port</span>{:else if !domains?.length}Not exposed: the app has no public port{svc.container_port ? '' : ' and listens on no port'}. <a href="{servicePath(svc)}/domains">Add a domain</a>{/if}
 				</dd>
 				<dt>Health check</dt>
-				<dd>{healthText(svc)}</dd>
-				<dt>Strategy</dt>
-				<dd data-testid="card-strategy"><strong>{strategyWord(svc.strategy)}</strong><span class="sl">{strategyConsequence(svc.strategy)}</span><span class="sl">Drain {svc.drain_s} s · stop grace {svc.stop_grace_s} s</span></dd>
+				<dd><strong>{health.what}</strong><span class="sl">{health.how}</span></dd>
+				<dt>Deploys</dt>
+				<dd data-testid="card-strategy"><strong>{strategyWord(svc.strategy)}</strong><span class="sl">{svc.strategy === 'stop_first' ? 'Short downtime: the old version stops, then the new one starts.' : 'No downtime: traffic moves once the new version is healthy.'}</span></dd>
 			</dl>
 			<div class="cardtext">
 				{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> The next deploy runs stop-first: a writable mount forces it.</p>{/if}
@@ -142,8 +162,8 @@
 			</div>
 		</Card>
 
-		<Card landmark={false} id="c-runtime" title="Runtime" testid="card-runtime">
-			{#snippet actions()}{#if rt}<span class="when">from Docker, <time datetime={rt.sampled_at}>{clock(rt.sampled_at)}</time></span>{/if}{/snippet}
+		<div class="side">
+		<Card landmark={false} id="c-runtime" title="Container" testid="card-runtime">
 			{#if !live}
 				<p class="hint"><span aria-hidden="true">◌</span> No running container to show: this service has no live version yet.</p>
 			{:else if ctx.runtimeFailed}
@@ -162,10 +182,11 @@
 									<span class="hint"><span aria-hidden="true">◌</span> Name not confirmed</span>
 								{/if}
 							</div>
-							<span class="sl">{roleWord(c.role)} · <StateBadge state={c.state} />{#if c.started_at}{' · up '}{uptime(c.started_at, rt.sampled_at)}{/if}{#if c.restart_count !== undefined && c.restart_count !== null}{' · '}{c.restart_count} {c.restart_count === 1 ? 'restart' : 'restarts'}{/if}</span>
+							{#if rt.containers.length > 1}<span class="sl">{roleWord(c.role)} · <StateBadge state={c.state} />{#if c.started_at && c.state === 'running'}{' · up '}{uptime(c.started_at, rt.sampled_at)}{/if}{#if c.restart_count !== undefined && c.restart_count !== null}{' · '}{restarts(c.restart_count)}{/if}</span>{/if}
 						</li>
 					{/each}
 				</ul>
+				{#if live.repo_digest}<div><p class="lbl">Image digest</p><code class="digest">{live.repo_digest}</code></div>{/if}
 				{#if rt.note}<p class="hint"><span aria-hidden="true">◌</span> {rt.note}</p>{/if}
 				<details class="cmds">
 					<summary>Commands for the server</summary>
@@ -193,21 +214,82 @@
 				{#if copyFailed}<p class="sl" role="alert">{copied}</p>{:else if copied}<p class="sl" aria-hidden="true">{copied}</p>{/if}
 			{/if}
 		</Card>
+		{#if live}{#key ctx.ref}<UpdateCard service={ctx.ref} />{/key}{/if}
+		</div>
 	</div>
 {/if}
 
-{#key ctx.ref}<UsageCard service={ctx.ref} />{#if ctx.live}<UpdateCard service={ctx.ref} />{/if}{/key}
+{#key ctx.ref}<UsageCard service={ctx.ref} />{/key}
 
 <style>
-	.row.three :global(.panel) {
+	.row.two > :global(*) {
+		flex: 1 1 22rem;
+		min-width: 0;
+	}
+	.side {
 		display: flex;
 		flex-direction: column;
 	}
-	.row.three :global(.panel-body) {
+	.side > :global(.panel:last-child) {
 		flex: 1;
-		display: flex;
-		flex-direction: column;
+	}
+	.row.two :global(.panel-body) {
+		display: grid;
 		gap: 0.75rem;
+	}
+	.facts {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+		gap: 1rem 1.5rem;
+		margin: 0;
+	}
+	.facts dt {
+		color: var(--muted);
+		font-size: 0.8125rem;
+	}
+	.facts dd {
+		margin: 0;
+	}
+	.facts dt + dd {
+		font-size: 1.375rem;
+		font-weight: 600;
+		line-height: 1.4;
+	}
+	.facts dt + dd.unk {
+		font-size: 1rem;
+		line-height: 2;
+	}
+	.problem:not(:has(p)) {
+		display: none;
+	}
+	.problem {
+		margin-bottom: 1.125rem;
+		padding: 0.625rem 0.875rem;
+		border: 1px solid var(--line-2);
+		border-radius: 0.625rem;
+	}
+	.image {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 0.75rem;
+		align-items: baseline;
+		margin: 1rem 0 0;
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--line);
+	}
+	.image .lbl {
+		margin: 0;
+		color: var(--muted);
+		font-weight: 400;
+		font-size: 0.8125rem;
+	}
+	.image code,
+	.digest {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.edit {
+		font-size: 0.875rem;
 	}
 	.when {
 		color: var(--muted);
@@ -273,9 +355,6 @@
 	}
 	.cmdbox {
 		margin: 0;
-	}
-	.cmds {
-		border-top: 1px solid var(--line);
 	}
 	.cmds summary {
 		min-height: var(--target);

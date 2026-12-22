@@ -29,7 +29,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Running now', 'Traffic', 'Runtime', 'Usage', 'Image updates']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage']);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
@@ -981,12 +981,11 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await open(page, server.baseURL, 'shop/api');
 		const card = page.getByTestId('card-running');
 		await expect(card).toContainText('3 h 12 min');
-		await expect(card).toContainText('since 09:11 UTC');
-		await expect(card).toContainText("since this deploy's container was created");
+		await expect(card).toContainText('0 restarts');
 		await expect(card).toContainText('1.4 %');
 		await expect(card).toContainText('212 MiB');
-		await expect(card).toContainText('/ 512 MiB limit');
-		await expect(card).toContainText('read 12:23 UTC');
+		await expect(card).toContainText('of 512 MiB limit');
+		await expect(card).toContainText('Read 12:23 UTC');
 		await expect(card.locator('meter')).toHaveAttribute('aria-hidden', 'true');
 		await expect(card.locator('meter')).toHaveAttribute('max', String(512 * 1048576));
 		await expectNoAxeViolations(page, 'service detail, Running now');
@@ -999,7 +998,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await open(page, server.baseURL, 'shop/api');
 		const card = page.getByTestId('card-running');
 		await expect(card).toContainText('Unknown');
-		await expect(card).toContainText('no sample in the last minute yet');
+		await expect(card).toContainText('no sample in the last minute');
 		await expect(card).toContainText('Limit 512 MiB');
 		await expect(card.locator('meter')).toHaveCount(0);
 		await expect(page.getByTestId('card-runtime')).toContainText('Name not confirmed');
@@ -1015,7 +1014,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await open(page, server.baseURL, 'shop/api');
 		const rt = page.getByTestId('card-runtime');
 		await expect(rt).toContainText('sd-shop-api-d127-a1');
-		await expect(rt).toContainText('Live · ● Running · up 3 h 12 min · 0 restarts');
+		await expect(rt).not.toContainText('Running'); // said once, beside the title
 		await rt.getByText('Commands for the server').click(); // closed by default
 		await expect(rt.locator('code', { hasText: "docker ps --filter 'name=^sd-shop-'" })).toBeVisible();
 		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d127-a1 sh' })).toBeVisible();
@@ -1043,6 +1042,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const rt = page.getByTestId('card-runtime');
+		await expect(rt).toContainText('Live · ● Running · up 3 h 12 min · 0 restarts');
 		await expect(rt).toContainText('Candidate');
 		await rt.getByText('Commands for the server').click();
 		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d128-a1 sh' })).toBeVisible();
@@ -1070,19 +1070,28 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		expect(called).toBe(0);
 	});
 
-	test('the three cards have equal height at 1456 px and stack in reading order below 900 px', async ({ page, server, admin }, testInfo) => {
+	test('a stopped app says what to do first, and shows no running time or usage', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, running({ state: 'exited' }), runningHistory());
+		await mockAction(page, 'services.runtime', { ...RUNTIME, containers: [{ ...RUNTIME.containers[0], state: 'exited' }] });
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		const card = page.getByTestId('card-running');
+		await expect(card).toContainText('The live version has exited. Restart it, or Redeploy.');
+		await expect(card).toContainText('Not running');
+		await expect(card).not.toContainText('3 h 12 min');
+		await expect(card).not.toContainText('CPU');
+		await expectNoAxeViolations(page, 'service detail, stopped');
+	});
+
+	test('the live version is on top; Traffic and Container share a row on wide screens and stack on phones', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'phone-390'].includes(testInfo.project.name), 'two layouts');
 		await mockServiceDetail(page, running(), runningHistory());
 		await mockAction(page, 'services.runtime', RUNTIME);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
-		const boxes = await Promise.all(['card-running', 'card-traffic', 'card-runtime'].map((t) => page.getByTestId(t).boundingBox()));
-		if (testInfo.project.name === 'desktop') {
-			expect(boxes.every((b) => b!.y === boxes[0]!.y), 'one row at 1280 px').toBe(true);
-			expect(Math.max(...boxes.map((b) => b!.height)) - Math.min(...boxes.map((b) => b!.height))).toBeLessThanOrEqual(1);
-		} else {
-			expect(boxes[0]!.y).toBeLessThan(boxes[1]!.y);
-			expect(boxes[1]!.y).toBeLessThan(boxes[2]!.y);
-		}
+		const [live, traffic, container] = await Promise.all(['card-running', 'card-traffic', 'card-runtime'].map((t) => page.getByTestId(t).boundingBox()));
+		expect(live!.y).toBeLessThan(traffic!.y);
+		if (testInfo.project.name === 'desktop') expect(Math.abs(traffic!.y - container!.y), 'one row at 1280 px').toBeLessThanOrEqual(1);
+		else expect(traffic!.y).toBeLessThan(container!.y);
 	});
 });

@@ -95,13 +95,6 @@
 	{:else if !data}
 		<p class="note">Loading usage…</p>
 	{:else}
-		<dl class="now">
-			<div><dt>CPU now</dt><dd>{pct(data.latest?.cpu_pct)}{' '}<span class="hint">of one core</span></dd></div>
-			<div>
-				<dt>Memory now</dt>
-				<dd>{mib(data.latest?.mem_bytes)}{#if data.mem_limit_bytes}{' '}<span class="hint">of {mib(data.mem_limit_bytes)} limit</span>{/if}</dd>
-			</div>
-		</dl>
 		{#if data.points.length}
 			<div class="charts">
 				<figure>
@@ -113,6 +106,8 @@
 					<figcaption>Memory: {memStats ? `lowest ${mib(memStats.min)}, average ${mib(memStats.avg)}, highest ${mib(memStats.max)}` : 'unknown'}</figcaption>
 				</figure>
 			</div>
+		{:else if !data.note}
+			<p class="note">No samples for this period yet.</p>
 		{/if}
 		{#if data.note}<p class="note">{data.note}</p>{/if}
 	{/if}
@@ -133,24 +128,6 @@
 		font-weight: 650;
 		background: var(--surface-2);
 		border-color: var(--text);
-	}
-	.now {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-		gap: 0.5rem 1.5rem;
-		margin: 0 0 0.75rem;
-	}
-	.now dt {
-		color: var(--muted);
-	}
-	.now dd {
-		margin: 0;
-		font-size: 1.25rem;
-		font-weight: 600;
-	}
-	.now .hint {
-		font-size: 1rem;
-		font-weight: 400;
 	}
 	.charts {
 		display: grid;
