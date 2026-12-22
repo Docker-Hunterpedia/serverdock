@@ -1,0 +1,190 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// services.promote (plan 0038, track F): the exact image one service runs now goes live on another
+// one, with that one's own variables, files, limits and domains. "It worked on staging, now production".
+
+// CodeOtherImage is the 409 of a promote that would replace the program with another one.
+const CodeOtherImage = "other_image"
+
+// PromoteIn is the input of services.promote.
+type PromoteIn struct {
+	From          string `json:"from" doc:"<project>/<service> whose live version is copied"`
+	To            string `json:"to" doc:"<project>/<service> that gets it"`
+	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is from another repository than the one the target runs (an image built here always is)"`
+}
+
+// Validate implements actions.Validator.
+func (in PromoteIn) Validate() error {
+	for _, ref := range []string{in.From, in.To} {
+		if _, _, err := splitRef(ref); err != nil {
+			return err
+		}
+	}
+	if strings.EqualFold(in.From, in.To) {
+		return errors.New("from and to are the same service: use services.redeploy")
+	}
+	return nil
+}
+
+// PromoteOut is the output of services.promote.
+type PromoteOut struct {
+	Service string `json:"service" doc:"the target, as <project>/<service>"`
+	Deploy  int    `json:"deploy" doc:"the new deploy's number"`
+	Job     int64  `json:"job"`
+	Status  string `json:"status"`
+	Image   string `json:"image" doc:"the image reference the live version of from was made with; the deploy runs exactly that image"`
+	Notice  string `json:"notice"`
+}
+
+func builtHere(ref string) bool {
+	r, err := policy.ParseRef(ref)
+	return err == nil && strings.EqualFold(r.Host, build.ImageHost)
+}
+
+func isDatabase(ctx context.Context, q rowQuerier, service int64) (bool, error) {
+	var yes bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM databases WHERE service_id = ?)`, service).Scan(&yes)
+	return yes, err
+}
+
+func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
+	from, err := d.load(ctx, d.DB.R, in.From)
+	if err != nil {
+		return PromoteOut{}, err
+	}
+	to, err := d.load(ctx, d.DB.R, in.To)
+	if err != nil {
+		return PromoteOut{}, err
+	}
+	if !strings.EqualFold(from.server.String, to.server.String) {
+		return PromoteOut{}, actions.Conflict("%s and %s run on different servers: a version can be promoted on one server only", in.From, in.To)
+	}
+	for _, r := range []svcRow{from, to} {
+		if db, err := isDatabase(ctx, d.DB.R, r.id); err != nil {
+			return PromoteOut{}, err
+		} else if db {
+			return PromoteOut{}, actions.Conflict("%s/%s is a database: a database is not promoted", r.project, r.name)
+		}
+	}
+	if !from.activeDeploy.Valid {
+		return PromoteOut{}, actions.Conflict("%s has no live version to promote; deploy it first", in.From)
+	}
+	src, err := d.sourceByNumber(ctx, d.DB.R, from.id, int(from.activeNumber.Int64))
+	if err != nil {
+		return PromoteOut{}, err
+	}
+	live, err := pinned(src.snapshot, src.imageID, src.repoDigest)
+	if err != nil {
+		return PromoteOut{}, err
+	}
+	f, err := loadFrozen(ctx, d.DB.R, to.id)
+	if err != nil {
+		return PromoteOut{}, err
+	}
+	if err := f.refuseLost(); err != nil {
+		return PromoteOut{}, err
+	}
+	// The target's own settings, and the image of the source: only what says which program runs is copied.
+	snap := d.snapshotOf(to, live.ImageRef, f)
+	snap.ImageID, snap.RepoDigest, snap.Commit = live.ImageID, live.RepoDigest, live.Commit
+	if err := snap.Validate(); err != nil {
+		return PromoteOut{}, actions.InvalidInput("%v", err)
+	}
+
+	// The same rule as for changing the image (services.set_source): another program needs an admin who
+	// says so. An image built here belongs to one service, so on another one it is always another program.
+	rules := func(targetImage string) (other bool, err error) {
+		other = builtHere(live.ImageRef) || !policy.SameRepository(targetImage, live.ImageRef)
+		if !other {
+			return false, nil
+		}
+		if c.Actor.Scope() < actions.ScopeAdmin {
+			return true, &actions.DeniedError{Reason: "the live version of " + in.From + " is from another image repository than " + in.To + ": promoting it needs an admin token or a signed-in session"}
+		}
+		if !in.AckOtherImage {
+			return true, actions.ConflictCode(CodeOtherImage, "%s runs an image of another repository than %s: promoting it replaces the program. Send ack_other_image to go on", in.From, in.To)
+		}
+		return true, nil
+	}
+	if _, err := rules(to.imageRef); err != nil {
+		return PromoteOut{}, err
+	}
+	if err := d.bindGate(ctx, d.DB.R, c, to.id); err != nil {
+		return PromoteOut{}, err
+	}
+
+	notice := ""
+	q, err := d.queueFrom(ctx, c, to, "deploy", 0, snap, f, true, func(ctx context.Context, tx *sql.Tx, _ frozen) error {
+		// Again, on what both services are now: the live version of the source and the image and mounts of the target.
+		var liveID sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT active_deploy_id FROM services WHERE id = ?`, from.id).Scan(&liveID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if liveID.Int64 != src.id {
+			return actions.Conflict("the live version of %s changed while this request was being queued; try again", in.From)
+		}
+		var image string
+		if err := tx.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, to.id).Scan(&image); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return actions.NotFound("the service no longer exists")
+			}
+			return err
+		}
+		other, err := rules(image)
+		if err != nil {
+			return err
+		}
+		if err := d.bindGate(ctx, tx, c, to.id); err != nil {
+			return err
+		}
+		if other {
+			if err := autoupdate.TurnOff(ctx, tx, to.id, "a version of "+in.From+" was promoted, which is from another image repository"); err != nil {
+				return err
+			}
+		}
+		git, err := hasGit(ctx, tx, to.id)
+		switch {
+		case err != nil:
+			return err
+		case git:
+			notice = "The next build of " + in.To + " replaces this version."
+			return nil
+		case builtHere(live.ImageRef):
+			notice = "The next plain deploy of " + in.To + " uses its own image again: an image built here cannot be pulled."
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, live.ImageRef, d.stamp(), to.id)
+		return err
+	})
+	if err != nil {
+		return PromoteOut{}, err
+	}
+	return PromoteOut{Service: q.Service, Deploy: q.Deploy, Job: q.Job, Status: q.Status, Image: live.ImageRef, Notice: notice}, nil
+}
+
+func registerPromoteActions(r *actions.Registry, d *svcDeps) {
+	actions.Register(r, actions.Def[PromoteIn, PromoteOut]{
+		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. An image of another repository needs admin scope and ack_other_image.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in PromoteIn) string { return in.To },
+		Execute: func(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
+			return d.promote(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[CloneIn, CloneOut]{
+		Name: "projects.clone", Summary: "Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in CloneIn) string { return in.To },
+		Execute: func(ctx context.Context, c actions.Call, in CloneIn) (CloneOut, error) { return d.clone(ctx, c, in) },
+	})
+}

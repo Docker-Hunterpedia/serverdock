@@ -225,7 +225,7 @@ func snapshotDiffers(a, b Snapshot) []string {
 	}{
 		{"image", a.ImageRef, b.ImageRef}, {"commit", a.Commit, b.Commit}, {"port", a.ContainerPort, b.ContainerPort}, {"health_check", a.Health, b.Health},
 		{"strategy", a.Strategy, b.Strategy}, {"timings", [2]int{a.DrainS, a.StopGraceS}, [2]int{b.DrainS, b.StopGraceS}},
-		{"environment", a.EnvVersionID, b.EnvVersionID}, {"storage", append([]SnapMount{}, a.Mounts...), append([]SnapMount{}, b.Mounts...)},
+		{"environment", a.EnvVersionID, b.EnvVersionID}, {"files", a.FileVersionID, b.FileVersionID}, {"storage", append([]SnapMount{}, a.Mounts...), append([]SnapMount{}, b.Mounts...)},
 		{"memory", a.MemoryMB, b.MemoryMB}, {"cpus", a.CPUsMilli, b.CPUsMilli}, {"no_new_privileges", a.NoNewPrivileges, b.NoNewPrivileges},
 		{"command", append([]string{}, a.Command...), append([]string{}, b.Command...)}, {"deploy_commands", [2]*DeployCommand{a.Before, a.After}, [2]*DeployCommand{b.Before, b.After}},
 	} {

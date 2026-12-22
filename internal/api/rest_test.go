@@ -341,6 +341,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","name":"A"}`
 	case "registries.set", "registries.delete", "registries.set_servers":
 		return `{"host":"localhost:5000"}`
+	case "services.promote":
+		return `{"from":"p/x","to":"p/y"}`
+	case "projects.clone":
+		return `{"from":"p","to":"q","secrets":"names"}`
 	case "services.rollback":
 		return `{"service":"p/x","to":1}`
 	case "deploys.cancel", "deploys.get", "deploys.log":

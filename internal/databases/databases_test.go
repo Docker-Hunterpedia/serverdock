@@ -211,3 +211,17 @@ func TestListLastBackupAt(t *testing.T) {
 		t.Fatalf("the query does not use backups_service:\n%s", plan)
 	}
 }
+
+// projects.clone gives every database new passwords, by the names it knows.
+func TestDeployKnowsThePasswordVariables(t *testing.T) {
+	for engine, tpl := range templates {
+		got := deploy.DatabasePasswords(engine)
+		want := []string{tpl.PassVar}
+		if tpl.RootVar != "" {
+			want = append(want, tpl.RootVar)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: deploy.DatabasePasswords = %v, the template has %v", engine, got, want)
+		}
+	}
+}

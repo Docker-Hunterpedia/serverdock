@@ -1407,7 +1407,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Store or replace a git token for private repositories. It is sealed with the master key, sent only to its own host inside a build, and never returned. */
+        /** Store or replace a git token for private repositories. It is sealed with the master key, sent only to its own host (to fetch, inside a build; for commit statuses, by ServerDock itself), and never returned. A token that fetches cannot also send statuses. */
         post: operations["git_tokens.set"];
         delete?: never;
         options?: never;
@@ -1908,6 +1908,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/projects.clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        post: operations["projects.clone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/projects.list": {
         parameters: {
             query?: never;
@@ -2333,6 +2350,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.file_reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show one secret config file of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the file is read. */
+        post: operations["services.file_reveal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.files_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's config files: paths, sizes, modes, which are secret, and the content of the ones that are not. The content of a secret file is never returned. */
+        post: operations["services.files_get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.files_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace a service's config files (the complete list). They are written into the container before it starts, from the next deploy on. */
+        post: operations["services.files_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.get": {
         parameters: {
             query?: never;
@@ -2361,6 +2429,23 @@ export interface paths {
         put?: never;
         /** List the services with their state, live deploy, route problems and warnings. */
         post: operations["services.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. An image of another repository needs admin scope and ack_other_image. */
+        post: operations["services.promote"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2546,7 +2631,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. Needs fresh two-factor confirmation; API tokens cannot run it. */
         post: operations["services.set_git_source"];
         delete?: never;
         options?: never;
@@ -3022,7 +3107,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create (or replace) a service's build webhook and show its signing secret once. Replacing it stops the old URL and secret at once. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs fresh two-factor confirmation; API tokens cannot run it. */
         post: operations["webhooks.create"];
         delete?: never;
         options?: never;
@@ -3455,7 +3540,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -4249,6 +4334,7 @@ export interface components {
                     lines: {
                         label: string;
                         now?: string;
+                        quoted?: boolean;
                         then?: string;
                     }[];
                     /** @description how the service, or the deploy it is about, is right now */
@@ -4793,6 +4879,8 @@ export interface components {
                 cpus_milli?: number;
                 /** @description the number of the environment variables version this deploy runs with; 0 or absent: none */
                 env_version?: number;
+                /** @description the number of the config files version this deploy runs with; 0 or absent: none */
+                file_version?: number;
                 memory_mb?: number;
                 mounts?: {
                     /** @description volume or bind */
@@ -4840,6 +4928,8 @@ export interface components {
                 /** @description the deploy committed once: it can be rolled back to */
                 was_live: boolean;
             };
+            /** @description the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, deploy_commands */
+            differs_from_live?: string[];
             /** @description the pull's latest progress, only while the deploy is pulling */
             progress?: {
                 bytes: number;
@@ -5842,7 +5932,7 @@ export interface components {
                 host: string;
                 name: string;
                 updated_at: string;
-                /** @description how many services build with it */
+                /** @description how many services use it, to build or to send commit statuses */
                 used_by: number;
                 username: string;
             }[];
@@ -5856,7 +5946,7 @@ export interface components {
             name: string;
             /**
              * Format: password
-             * @description the token (8 to 2048 bytes); sealed with the master key and never returned. Use a read-only token limited to the repositories you build
+             * @description the token (8 to 2048 bytes); sealed with the master key and never returned. Use a read-only token limited to the repositories you build. A token for commit statuses needs write access: store it under another name
              */
             token?: string;
             /** @description x-access-token for GitHub tokens, oauth2 for GitLab personal tokens, or the deploy token's user name */
@@ -5869,7 +5959,7 @@ export interface components {
             host: string;
             name: string;
             updated_at: string;
-            /** @description how many services build with it */
+            /** @description how many services use it, to build or to send commit statuses */
             used_by: number;
             username: string;
         };
@@ -6468,6 +6558,26 @@ export interface components {
             trusted: boolean;
             trusted_for_redirects: boolean;
             unicode?: string;
+        };
+        ProjectsCloneInput: {
+            /** @description the project to copy */
+            from: string;
+            /** @description copy: the secret variables and files too; names: leave them out and list them */
+            secrets: string;
+            /** @description the name of the new project */
+            to: string;
+        };
+        ProjectsCloneOutput: {
+            /** @description what was not copied or was changed, by service; names only, never a value */
+            notes: {
+                /** @description <project>/<service> of the new project */
+                service: string;
+                /** @description what was not copied, or was changed */
+                text: string;
+            }[];
+            project: string;
+            /** @description the new services, as <project>/<service>; none is deployed */
+            services: string[];
         };
         ProjectsListInput: Record<string, never>;
         ProjectsListOutput: {
@@ -7071,6 +7181,10 @@ export interface components {
                 github?: boolean;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
+                /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
+                status_credential?: string;
+                /** @description send commit statuses to gitlab, gitea (also Forgejo) or bitbucket; empty: send none. Left out: unchanged, unless the repository changes. Not with github */
+                status_provider?: string | null;
             } | null;
             health?: {
                 /** @description http, tcp or running (default: tcp with a container port, running without) */
@@ -7268,6 +7382,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -7280,6 +7396,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -7479,6 +7600,67 @@ export interface components {
             service: string;
             version: number;
         };
+        ServicesFileRevealInput: {
+            path: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesFileRevealOutput: {
+            content: string;
+            path: string;
+            service: string;
+            version: number;
+        };
+        ServicesFilesGetInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesFilesGetOutput: {
+            /** @description the current version is the one the live deploy runs */
+            applied: boolean;
+            files: {
+                /** @description files that are not secret only */
+                content?: string | null;
+                mode: string;
+                path: string;
+                secret: boolean;
+                /** @description bytes */
+                size: number;
+            }[];
+            /** @description the files were lost with the master key; save them again before deploying */
+            lost: boolean;
+            service: string;
+            /** @description the current version number (0: none) */
+            version: number;
+        };
+        ServicesFilesSetInput: {
+            /** @description the version number files_get returned (0 when there is none); a different current version is refused with 409 */
+            base_version: number;
+            /** @description the complete list of files, at most 20: what is not listed is removed */
+            files: {
+                /**
+                 * Format: password
+                 * @description UTF-8 text, at most 32 KiB (48 KiB for all files together); omit it when keep is true
+                 */
+                content?: string;
+                /** @description keep the current content of this secret file (needs secret: true and no content) */
+                keep?: boolean;
+                /** @description 0400, 0440, 0444, 0600, 0640 or 0644 (default 0444) */
+                mode?: string;
+                /** @description where the file appears in the container: an absolute path, neither inside nor above a volume or bind mount */
+                path: string;
+                /** @description the content of a secret file is never returned by files_get */
+                secret: boolean;
+            }[];
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ServicesFilesSetOutput: {
+            applied: boolean;
+            notice?: string;
+            service: string;
+            version: number;
+        };
         ServicesGetInput: {
             /** @description <project>/<service> */
             service: string;
@@ -7632,6 +7814,8 @@ export interface components {
             effective_strategy?: string;
             /** @description the service's environment variables were lost with the master key; save them again before deploying */
             env_lost?: boolean;
+            /** @description the service's config files were lost with the master key; save them again before deploying */
+            files_lost?: boolean;
             /** @description set when the service builds from a git repository (services.get only) */
             git?: {
                 auto_deploy: boolean;
@@ -7644,6 +7828,11 @@ export interface components {
                 /** @description git (any https repository) or github (through the GitHub App) */
                 kind: string;
                 repo_url: string;
+                /** @description the name of the git token that sends them */
+                status_credential?: string;
+                /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                status_provider?: string;
+                status_token_lost?: boolean;
                 token_lost?: boolean;
             } | null;
             health: {
@@ -7890,6 +8079,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -7902,6 +8093,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -7997,6 +8193,25 @@ export interface components {
                     message: string;
                 }[];
             }[];
+        };
+        ServicesPromoteInput: {
+            /** @description needed when the image is from another repository than the one the target runs (an image built here always is) */
+            ack_other_image?: boolean;
+            /** @description <project>/<service> whose live version is copied */
+            from: string;
+            /** @description <project>/<service> that gets it */
+            to: string;
+        };
+        ServicesPromoteOutput: {
+            /** @description the new deploy's number */
+            deploy: number;
+            /** @description the image reference the live version of from was made with; the deploy runs exactly that image */
+            image: string;
+            job: number;
+            notice: string;
+            /** @description the target, as <project>/<service> */
+            service: string;
+            status: string;
         };
         ServicesRedeployInput: {
             /** @description <project>/<service> */
@@ -8255,6 +8470,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -8267,6 +8484,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -8625,6 +8847,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -8637,6 +8861,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -8923,6 +9152,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -8935,6 +9166,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -9047,6 +9283,10 @@ export interface components {
                 github?: boolean;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
+                /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
+                status_credential?: string;
+                /** @description send commit statuses to gitlab, gitea (also Forgejo) or bitbucket; empty: send none. Left out: unchanged, unless the repository changes. Not with github */
+                status_provider?: string | null;
             };
             /** @description <project>/<service> */
             service: string;
@@ -9223,6 +9463,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -9235,6 +9477,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -9585,6 +9832,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -9597,6 +9846,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -9916,6 +10170,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -9928,6 +10184,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -10202,6 +10463,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -10214,6 +10477,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -10498,6 +10766,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -10510,6 +10780,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -10827,6 +11102,8 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description the service's config files were lost with the master key; save them again before deploying */
+                files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
                 git?: {
                     auto_deploy: boolean;
@@ -10839,6 +11116,11 @@ export interface components {
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
                     repo_url: string;
+                    /** @description the name of the git token that sends them */
+                    status_credential?: string;
+                    /** @description where commit statuses are sent: gitlab, gitea or bitbucket */
+                    status_provider?: string;
+                    status_token_lost?: boolean;
                     token_lost?: boolean;
                 } | null;
                 health: {
@@ -11379,6 +11661,8 @@ export interface components {
             }[];
         };
         WebhooksCreateInput: {
+            /** @description whose deliveries it accepts: generic (signed by your own sender), gitlab, gitea (also Forgejo) or bitbucket (Cloud). Left out: the current webhook's, else generic */
+            provider?: string;
             /** @description <project>/<service> */
             service: string;
         };
@@ -11388,7 +11672,9 @@ export interface components {
             last_used_at?: string;
             /** @description POST here (on the panel's address) to build and deploy the service */
             path?: string;
-            /** @description the signing secret, shown only now: store it in the sender. Sign each request: X-ServerDock-Timestamp (unix seconds), X-ServerDock-Delivery (8 to 64 characters, unique), X-ServerDock-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + '.' + delivery + '.' + body)) */
+            /** @description whose deliveries it accepts: generic, gitlab, gitea (also Forgejo) or bitbucket */
+            provider?: string;
+            /** @description the secret, shown only now: store it in the sender. GitLab: its Secret token field. Gitea, Forgejo and Bitbucket: their Secret field. For generic, sign each request: X-ServerDock-Timestamp (unix seconds), X-ServerDock-Delivery (8 to 64 characters, unique), X-ServerDock-Signature: sha256=hex(HMAC-SHA256(secret, timestamp + '.' + delivery + '.' + body)) */
             secret: string;
             service: string;
         };
@@ -11402,6 +11688,8 @@ export interface components {
             last_used_at?: string;
             /** @description POST here (on the panel's address) to build and deploy the service */
             path?: string;
+            /** @description whose deliveries it accepts: generic, gitlab, gitea (also Forgejo) or bitbucket */
+            provider?: string;
             service: string;
         };
         WebhooksGetInput: {
@@ -11414,6 +11702,8 @@ export interface components {
             last_used_at?: string;
             /** @description POST here (on the panel's address) to build and deploy the service */
             path?: string;
+            /** @description whose deliveries it accepts: generic, gitlab, gitea (also Forgejo) or bitbucket */
+            provider?: string;
             service: string;
         };
     };
@@ -24541,6 +24831,123 @@ export interface operations {
             };
         };
     };
+    "projects.clone": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsCloneInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsCloneOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "projects.list": {
         parameters: {
             query?: never;
@@ -27468,6 +27875,357 @@ export interface operations {
             };
         };
     };
+    "services.file_reveal": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesFileRevealInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesFileRevealOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.files_get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesFilesGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesFilesGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.files_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesFilesSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesFilesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "services.get": {
         parameters: {
             query?: never;
@@ -27611,6 +28369,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.promote": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesPromoteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesPromoteOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

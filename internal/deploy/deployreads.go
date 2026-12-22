@@ -145,6 +145,7 @@ type DeploysGetOut struct {
 	Progress    *PullProgressOut `json:"progress,omitempty" doc:"the pull's latest progress, only while the deploy is pulling"`
 	Cancellable bool             `json:"cancellable" doc:"deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)"`
 	Commands    []TaskOut        `json:"commands,omitempty" doc:"the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output"`
+	Differs     []string         `json:"differs_from_live,omitempty" doc:"the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, deploy_commands"`
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
 }
 
@@ -314,7 +315,14 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 	}
 	out.Cancellable = live && hasJob && !cancelAsked && CancellableStage(r.item.Stage)
 	var raw string
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT snapshot_json FROM deploys WHERE id = ?`, r.id).Scan(&raw); err == nil {
+	var active sql.NullString
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.snapshot_json, l.snapshot_json FROM deploys d JOIN services s ON s.id = d.service_id
+		LEFT JOIN deploys l ON l.id = s.active_deploy_id AND l.id != d.id WHERE d.id = ?`, r.id).Scan(&raw, &active); err == nil {
+		if own, err := ParseSnapshot(raw); err == nil && active.Valid {
+			if now, err := ParseSnapshot(active.String); err == nil {
+				out.Differs = snapshotDiffers(own, now)
+			}
+		}
 		if snap, err := ParseSnapshot(raw); err == nil && snap.hasV2Fields() {
 			c := &DeployConfigOut{EnvVersion: snap.EnvVersion, FileVersion: snap.FileVersion, StrategyForced: snap.StrategyForced, MemoryMB: snap.MemoryMB, CPUsMilli: snap.CPUsMilli, NoNewPrivileges: snap.NoNewPrivileges}
 			for _, m := range snap.Mounts {
