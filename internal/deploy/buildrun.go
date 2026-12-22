@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 )
 
 // The build job (plan 0007): jobs.run_build, invoked by the job runner as the actor
@@ -91,6 +94,7 @@ type buildRow struct {
 	status, ref, commit      string
 	statusRepo               string
 	statusInst               int64
+	statusProvider           string
 	project, name, imageHint string
 }
 
@@ -99,11 +103,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return RunBuildOut{}, errors.New("builds are not wired on this server")
 	}
 	var b buildRow
-	var commit, repo sql.NullString
+	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
-	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, pr.name, s.name
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &b.project, &b.name)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -111,6 +115,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return RunBuildOut{}, fmt.Errorf("%w: the build is not of the service named", actions.ErrDenied)
 	}
 	b.commit, b.statusRepo, b.statusInst = commit.String, repo.String, inst.Int64
+	b.statusProvider = provider.String
+	// Whether the queued build already named its commit (and so already sent a status).
+	known := b.commit != ""
 	if b.status != "queued" && b.status != "running" {
 		return RunBuildOut{Build: b.number, Status: b.status}, nil
 	}
@@ -130,7 +137,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			if status != "failed" {
 				state = "error"
 			}
-			e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, state, statusText(msg))
+			e.report(b, state, statusText(msg))
 		}
 		if code == build.CodeCancelled {
 			return RunBuildOut{Build: b.number, Status: status}, ctx.Err()
@@ -181,7 +188,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
 	if b.statusRepo != "" {
-		e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, "pending", "Building on ServerDock")
+		e.report(b, commitstatus.Running, "Building on ServerDock")
 	}
 	res, err := e.Builder.Run(ctx, req, log, func(stage string) {
 		_ = e.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
@@ -247,8 +254,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail("deploy_not_queued", msg)
 	}
 	e.finishOK(b, depID, log)
-	if b.statusRepo != "" {
-		e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, "pending", fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
+	// GitLab refuses to set a status to the state it already has.
+	if b.statusRepo != "" && (!known || b.statusProvider != webhook.ProviderGitLab) {
+		e.report(b, commitstatus.Running, fmt.Sprintf("Built; deploying (#%d)", dep.Deploy))
 	}
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
 }
@@ -307,6 +315,48 @@ func (e *BuildEngine) storeLogTx(ctx context.Context, tx *sql.Tx, b buildRow, lo
 	return err
 }
 
+// queueStatus sends one status of a build in the background, after the ones queued
+// before it: a build's statuses arrive in the order they were made. One that says the
+// work goes on is dropped when the build or its deploy has ended by then. Each send is
+// bounded; nothing runs while no status is queued.
+func (e *BuildEngine) queueStatus(buildID int64, state string, send func(context.Context)) {
+	done := make(chan struct{})
+	e.statusMu.Lock()
+	if e.statusTail == nil {
+		e.statusTail = map[int64]chan struct{}{}
+	}
+	before := e.statusTail[buildID]
+	e.statusTail[buildID] = done
+	e.statusMu.Unlock()
+	go func() {
+		defer func() {
+			e.statusMu.Lock()
+			if e.statusTail[buildID] == done {
+				delete(e.statusTail, buildID)
+			}
+			e.statusMu.Unlock()
+			close(done)
+		}()
+		if before != nil {
+			<-before
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if (state == commitstatus.Pending || state == commitstatus.Running) && e.ended(ctx, buildID) {
+			return
+		}
+		send(ctx)
+	}()
+}
+
+// ended reports whether a build failed or was stopped, or its deploy is over.
+func (e *BuildEngine) ended(ctx context.Context, buildID int64) bool {
+	var over bool
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.status IN ('failed', 'cancelled', 'superseded') OR COALESCE(d.status IN ('succeeded', 'failed', 'cancelled', 'superseded'), 0)
+		FROM builds b LEFT JOIN deploys d ON d.id = b.deploy_id WHERE b.id = ?`, buildID).Scan(&over)
+	return errors.Is(err, sql.ErrNoRows) || over
+}
+
 // sendStatus posts a GitHub commit status in the background (bounded), so a slow
 // GitHub never holds a build, a request or the scheduler's done hook. It runs only
 // for GitHub-triggered builds; nothing runs while no build does.
@@ -314,9 +364,7 @@ func (e *BuildEngine) sendStatus(buildID, inst int64, repo, sha, state, desc str
 	if e.GitHub == nil || repo == "" || sha == "" {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+	e.queueStatus(buildID, state, func(ctx context.Context) {
 		if err := e.GitHub.SetStatus(ctx, inst, repo, sha, state, desc, ""); err != nil {
 			e.Log.Warn("a GitHub commit status could not be sent", "build", buildID, "state", state, "err", agent.CleanText(err.Error(), 200))
 			return
@@ -325,33 +373,93 @@ func (e *BuildEngine) sendStatus(buildID, inst int64, repo, sha, state, desc str
 			_, err := tx.ExecContext(ctx, `UPDATE builds SET status_sent = ? WHERE id = ?`, state, buildID)
 			return err
 		})
-	}()
+	})
+}
+
+// report sends a build's commit status where it was frozen to go. GitHub has no
+// "running" state: it is told "pending".
+func (e *BuildEngine) report(b buildRow, state, desc string) {
+	if b.statusProvider != "" {
+		e.sendProviderStatus(b.id, state, desc)
+		return
+	}
+	if state == commitstatus.Running {
+		state = commitstatus.Pending
+	}
+	e.sendStatus(b.id, b.statusInst, b.statusRepo, b.commit, state, desc)
+}
+
+// sendProviderStatus posts a status to GitLab, Gitea or Bitbucket in the background, from
+// what the build froze. The token is the source's status token of now, and only one for
+// the frozen host: it is read here, used once, and reaches no build, log or error.
+func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
+	if e.Statuses == nil {
+		return
+	}
+	e.queueStatus(buildID, state, func(ctx context.Context) {
+		st := commitstatus.Status{State: state, Description: desc}
+		var sha, project, name string
+		var cred int64
+		var credHost string
+		err := e.DB.R.QueryRowContext(ctx, `SELECT b.status_provider, b.status_host, b.status_repo, b.commit_sha, b.ref, pr.name, s.name, c.id, c.host
+			FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id
+			JOIN git_sources g ON g.service_id = b.service_id JOIN git_credentials c ON c.id = g.status_credential_id
+			WHERE b.id = ? AND b.status_provider IS NOT NULL AND b.commit_sha IS NOT NULL`, buildID).
+			Scan(&st.Provider, &st.Host, &st.Repo, &sha, &st.Ref, &project, &name, &cred, &credHost)
+		if err != nil || credHost != st.Host {
+			return // no commit yet, the status token was removed, or it is for another host now
+		}
+		st.SHA = sha
+		if e.PanelDomain != nil {
+			if d := e.PanelDomain(); d != "" {
+				st.URL = "https://" + d + "/services/" + url.PathEscape(project) + "/" + url.PathEscape(name) + "/builds"
+			}
+		}
+		if st.Provider == webhook.ProviderBitbucket && st.URL == "" {
+			return // Bitbucket takes no status without a link
+		}
+		if _, st.Token, err = e.gitToken(ctx, cred); err != nil {
+			e.Log.Warn("a commit status could not be sent: the status token could not be read", "build", buildID, "state", state)
+			return
+		}
+		if err := e.Statuses.Send(ctx, st); err != nil {
+			e.Log.Warn("a commit status could not be sent", "build", buildID, "provider", st.Provider, "state", state, "err", agent.CleanText(err.Error(), 200))
+			return
+		}
+		_ = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE builds SET status_sent = ? WHERE id = ?`, state, buildID)
+			return err
+		})
+	})
 }
 
 // DeployDone is called (from the scheduler's done hook) when a deploy job ends: if
-// the deploy came from a GitHub build, the final commit status is sent. It does
+// the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.
 func (e *BuildEngine) DeployDone(j jobs.Job) {
-	if j.Kind != jobs.KindDeploy || e.GitHub == nil {
+	if j.Kind != jobs.KindDeploy {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	var id, inst int64
+	var id int64
+	var inst sql.NullInt64 // NULL for the other hosts
+	var provider sql.NullString
 	var repo, sha, status string
 	var number int
-	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.status_installation, b.status_repo, b.commit_sha, d.status, d.number FROM builds b JOIN deploys d ON d.id = b.deploy_id
-		WHERE d.job_id = ? AND b.status_repo IS NOT NULL AND b.commit_sha IS NOT NULL`, j.ID).Scan(&id, &inst, &repo, &sha, &status, &number)
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.status_installation, b.status_repo, b.commit_sha, b.status_provider, d.status, d.number FROM builds b JOIN deploys d ON d.id = b.deploy_id
+		WHERE d.job_id = ? AND b.status_repo IS NOT NULL AND b.commit_sha IS NOT NULL`, j.ID).Scan(&id, &inst, &repo, &sha, &provider, &status, &number)
 	if err != nil {
 		return
 	}
+	b := buildRow{id: id, statusInst: inst.Int64, statusRepo: repo, commit: sha, statusProvider: provider.String}
 	switch status {
 	case "succeeded":
-		e.sendStatus(id, inst, repo, sha, "success", fmt.Sprintf("Deployed (#%d)", number))
+		e.report(b, "success", fmt.Sprintf("Deployed (#%d)", number))
 	case "failed":
-		e.sendStatus(id, inst, repo, sha, "failure", fmt.Sprintf("Deploy #%d failed; the previous version keeps serving", number))
+		e.report(b, "failure", fmt.Sprintf("Deploy #%d failed; the previous version keeps serving", number))
 	case "cancelled", "superseded":
-		e.sendStatus(id, inst, repo, sha, "error", fmt.Sprintf("Deploy #%d was %s", number, status))
+		e.report(b, "error", fmt.Sprintf("Deploy #%d was %s", number, status))
 	}
 }
 

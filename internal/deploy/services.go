@@ -419,6 +419,9 @@ func (in ServiceCreateIn) Validate() error {
 			// (services.set_git_source): the repository's Dockerfile can read it.
 			return errors.New("git: attach a stored git token with services.set_git_source (it needs fresh two-factor confirmation)")
 		}
+		if in.Git.StatusCredential != "" || in.Git.statusProvider() != "" {
+			return errors.New("git: set up commit statuses with services.set_git_source (it needs fresh two-factor confirmation)")
+		}
 	} else if _, err := policy.ParseRef(in.ImageRef); err != nil {
 		return fmt.Errorf("image_ref: %w", err)
 	}

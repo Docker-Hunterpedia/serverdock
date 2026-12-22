@@ -35,8 +35,13 @@ type NewBuild struct {
 	// StatusRepo and StatusInstallation name where GitHub commit statuses go (github only).
 	StatusRepo         string
 	StatusInstallation int64
-	Actor              Actor
-	TimeoutS           int
+	// StatusProvider (gitlab, gitea or bitbucket), StatusHost and StatusRepo name where
+	// the statuses of another host go, frozen here so an edited source cannot redirect
+	// them.
+	StatusProvider string
+	StatusHost     string
+	Actor          Actor
+	TimeoutS       int
 	// SkipSeenCommit: when Commit is set and the service already has a build of it that
 	// is queued, running or succeeded, nothing is queued and Duplicate is set (a GitHub
 	// delivery replayed after its delivery id was forgotten can only re-run nothing).
@@ -72,8 +77,17 @@ func (n NewBuild) validate() error {
 	default:
 		return invalid("unknown trigger %q", n.Trigger)
 	}
-	if (n.Trigger == TriggerGitHub) != (n.StatusRepo != "") {
-		return invalid("commit statuses go to a repository only for github builds")
+	switch n.StatusProvider {
+	case "":
+		if n.StatusHost != "" || (n.Trigger == TriggerGitHub) != (n.StatusRepo != "") {
+			return invalid("commit statuses go to a repository only for github builds")
+		}
+	case "gitlab", "gitea", "bitbucket":
+		if n.StatusHost == "" || n.StatusRepo == "" || n.StatusInstallation != 0 || n.Trigger == TriggerGitHub {
+			return invalid("commit statuses need a host and a repository, and are not a github build's")
+		}
+	default:
+		return invalid("unknown status provider")
 	}
 	return n.Actor.validate()
 }
@@ -156,15 +170,18 @@ func (s *Store) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued, er
 			return err
 		}
 		ts := FormatTime(now)
-		var commit, repo, inst any
+		var commit, repo, inst, provider, host any
 		if n.Commit != "" {
 			commit = n.Commit
 		}
-		if n.StatusRepo != "" {
+		switch {
+		case n.StatusProvider != "":
+			repo, provider, host = n.StatusRepo, n.StatusProvider, n.StatusHost
+		case n.StatusRepo != "":
 			repo, inst = n.StatusRepo, n.StatusInstallation
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, status_repo, status_installation, actor_kind, actor_id, created_at)
-			VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`, n.ServiceID, out.Number, n.Trigger, n.Ref, commit, repo, inst, n.Actor.Kind, n.Actor.ID, ts)
+		res, err := tx.ExecContext(ctx, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, status_repo, status_installation, status_provider, status_host, actor_kind, actor_id, created_at)
+			VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, n.ServiceID, out.Number, n.Trigger, n.Ref, commit, repo, inst, provider, host, n.Actor.Kind, n.Actor.ID, ts)
 		if err != nil {
 			return err
 		}

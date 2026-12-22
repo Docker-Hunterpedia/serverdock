@@ -12,6 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -61,7 +62,7 @@ func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Clien
 	gh := &github.App{DB: st, Box: box, Cache: cache, Policy: pol, Log: log}
 	w := &buildWiring{
 		builder: b, github: gh,
-		engine: &deploy.BuildEngine{DB: st, Box: box, Builder: b, GitHub: gh, Log: log},
+		engine: &deploy.BuildEngine{DB: st, Box: box, Builder: b, GitHub: gh, Log: log, Statuses: &commitstatus.Client{Policy: pol}},
 		hooks:  serverHooks{generic: &webhook.Resolver{DB: st, Box: box, Cache: cache}, gh: gh},
 	}
 	return w

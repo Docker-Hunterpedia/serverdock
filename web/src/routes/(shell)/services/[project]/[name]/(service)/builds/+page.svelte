@@ -268,11 +268,18 @@
 			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
 			<dt>Access</dt>
 			<dd>{git.kind === 'github' ? `The GitHub App${git.github_repo ? ` (${git.github_repo})` : ''}` : git.credential ? `Git token ${git.credential}` : 'Public repository, no sign-in'}</dd>
+			{#if git.status_provider}
+				<dt>Commit statuses</dt>
+				<dd data-testid="git-statuses">{git.status_provider === 'gitlab' ? 'GitLab' : git.status_provider === 'gitea' ? 'Gitea or Forgejo' : 'Bitbucket Cloud'}, with token {git.status_credential}</dd>
+			{/if}
 			<dt>Automatic builds</dt>
 			<dd data-testid="git-auto"><span aria-hidden="true">{git.auto_deploy ? '●' : '○'}</span> {git.auto_deploy ? 'On' : 'Off'}</dd>
 		</dl>
 		{#if git.token_lost}
 			<p class="warn" data-testid="token-lost"><StatusIcon name="error" /> The stored token was lost with the master key, so builds fail. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
+		{/if}
+		{#if git.status_token_lost}
+			<p class="warn"><StatusIcon name="error" /> The status token was lost with the master key, so no commit status is sent. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
 		{/if}
 		<div class="actions">
 			<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>

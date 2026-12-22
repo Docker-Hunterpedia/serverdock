@@ -768,7 +768,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return runner.Run(ctx, j)
 	},
 		OnDone: func(j jobs.Job) {
-			builds.engine.DeployDone(j) // a GitHub build's final commit status (non-blocking)
+			builds.engine.DeployDone(j) // a build's final commit status (non-blocking)
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
 				rec.ResyncService(svc)
@@ -901,7 +901,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return collector.HostCPU()
 		}})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
-	builds.engine.Jobs = sched
+	builds.engine.Jobs, builds.engine.PanelDomain = sched, routes.PanelDomain
 	// builds.sweep(schedCtx) (a Docker stop of a BuildKit container left running) waits for
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)

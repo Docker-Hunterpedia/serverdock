@@ -56,7 +56,10 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		} else {
 			calls, err = s.cfg.Hooks.Generic(r.Context(), r.PathValue("id"), r.Header, body)
 		}
+		var ignored webhook.Ignored // verified, and nothing to start
 		switch {
+		case errors.As(err, &ignored):
+			calls = nil
 		case errors.Is(err, webhook.ErrUnauthorized):
 			s.badTokens.Take(ip)
 			WriteError(w, http.StatusUnauthorized, "unauthenticated", "the delivery could not be verified")
@@ -70,8 +73,9 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		}
 		out := struct {
 			Accepted int          `json:"accepted"`
+			Ignored  string       `json:"ignored,omitempty"`
 			Results  []hookResult `json:"results"`
-		}{Results: []hookResult{}}
+		}{Ignored: string(ignored), Results: []hookResult{}}
 		for _, c := range calls {
 			actor := actions.WebhookActor(c.ActorID, c.Target)
 			if peer, ok := limits.PeerAddr(r); ok {

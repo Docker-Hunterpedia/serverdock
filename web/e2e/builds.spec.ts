@@ -282,6 +282,47 @@ test.describe('Builds tab: the webhook', () => {
 	});
 });
 
+test.describe('Builds tab: other git hosts', () => {
+	test('commit statuses with their own token, and a webhook for one provider', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await callAction(page, server, 'git_tokens.set', { name: 'gitea-write', host: 'git.example.com', username: 'bot', token: 'tok-12345678' });
+		await createGit(page, server, { git: { repo_url: 'https://git.example.com/acme/app', branch: 'main' } });
+		await openBuilds(page, server);
+		await page.getByRole('button', { name: 'Edit source' }).click();
+		await page.getByLabel('Commit statuses').selectOption('bitbucket');
+		await expect(page.getByLabel('Commit statuses')).toHaveAccessibleDescription(/only when the panel has its own domain/);
+		await page.getByLabel('Commit statuses').selectOption('gitea');
+		await expect(page.getByLabel('Status token')).toHaveAccessibleDescription(/different token from the one that fetches/);
+		// The token that fetches is not offered for the statuses.
+		await page.getByRole('radio', { name: 'A stored git token' }).check();
+		await page.getByLabel('Git token', { exact: true }).selectOption('gitea-write');
+		await expect(page.getByLabel('Status token').getByRole('option', { name: /gitea-write/ })).toHaveCount(0);
+		await page.getByRole('radio', { name: 'Public repository, no sign-in' }).check();
+		await page.getByRole('button', { name: 'Save source' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: '1 problem. Nothing was saved.' })).toBeFocused();
+		await expect(page.getByLabel('Status token')).toHaveAttribute('aria-invalid', 'true');
+		await expectNoAxeViolations(page, 'builds tab, status token missing');
+		await noHScroll(page);
+		await expectTargets(page, page.getByTestId('card-source'));
+		await page.getByLabel('Status token').selectOption('gitea-write');
+		await expireStepUp(server);
+		await page.getByRole('button', { name: 'Save source' }).click();
+		await stepUpWith(page, admin, 'to change the git source of shop/web');
+		await expect(page.getByTestId('git-statuses')).toHaveText('Gitea or Forgejo, with token gitea-write');
+
+		const card = page.getByTestId('card-webhook');
+		await card.getByLabel('Who calls it').selectOption('gitlab');
+		await card.getByRole('button', { name: 'Create webhook' }).click();
+		await expect(page.getByTestId('webhook-secret')).toBeVisible(); // the code above is still fresh
+		await expect(card.getByTestId('webhook-provider')).toHaveText('GitLab');
+		await expect(card).toContainText('Secret token');
+		await expect(card).not.toContainText('X-ServerDock-Signature');
+		await expectNoAxeViolations(page, 'webhook card, GitLab');
+		await noHScroll(page);
+		await expectTargets(page, card);
+	});
+});
+
 test.describe('Settings > Builds', () => {
 	test('limits: read-only builder image, validation, and a saved round trip', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
