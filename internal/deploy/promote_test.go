@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -379,19 +380,98 @@ func TestCloneRefusals(t *testing.T) {
 	}
 }
 
+// The old password must not go along in a setting that is copied as it is, whichever choice was made.
+func TestCloneLeavesOutSettingsThatHoldADatabasePassword(t *testing.T) {
+	for _, secrets := range []string{"copy", "names"} {
+		c := cloneRig(t)
+		arg, _ := json.Marshal([]string{"app", "--db", "postgres://app:" + url.QueryEscape(oldDB) + "@db/app"})
+		mustExec(t, c.st, `UPDATE services SET command_json = ?1, before_deploy_json = ?1, after_deploy_json = ?1, health_kind = 'http', health_path = ?2 WHERE id = ?3`, string(arg), "/up?key="+url.QueryEscape(oldDB), c.svc)
+		mustExec(t, c.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at) VALUES (?, 'dump', '0 3 * * *', 'UTC', ?, 60, 1, 5, 1, 1)`, c.svc, string(arg))
+		mustExec(t, c.st, `INSERT INTO path_redirects(service_id, path, target, created_at) VALUES (?, '/db', ?, 1)`, c.svc, "/x?p="+url.QueryEscape(oldDB))
+		out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": secrets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, id := c.inside("staging/web")
+		var got string
+		if err := c.st.R.QueryRow(`SELECT json_array(command_json, before_deploy_json, after_deploy_json, health_path,
+			(SELECT group_concat(name) FROM cron_jobs WHERE service_id = s.id), (SELECT group_concat(path) FROM path_redirects WHERE service_id = s.id)) FROM services s WHERE id = ?`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != `[null,null,null,"/","nightly","/old"]` {
+			t.Errorf("%s: %s", secrets, got)
+		}
+		var notes []string
+		for _, n := range out.Notes {
+			notes = append(notes, n.Text)
+		}
+		all := strings.Join(notes, "\n")
+		for _, part := range []string{"the command is left out", "the command before a deploy is left out", "the command after a deploy is left out", "the health check path (now /) is left out", "job dump is left out", "the redirect of /db is left out", "job nightly is switched off"} {
+			if !strings.Contains(all, part) {
+				t.Errorf("%s: the notes don't say %q", secrets, part)
+			}
+		}
+		if strings.Contains(all, "job dump is switched off") {
+			t.Error("a job that is not there is listed as switched off")
+		}
+	}
+}
+
+// Two databases with one password: the clone's have one too, so every value that holds it is right.
+func TestCloneOfDatabasesThatShareAPassword(t *testing.T) {
+	c := cloneRig(t)
+	if _, err := c.invoke(adminActor(), "services.create", m{"project": "p", "name": "cache", "image_ref": "redis:7", "strategy": "stop_first",
+		"env": []m{{"name": "REDIS_PASSWORD", "value": oldDB, "secret": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, c.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) SELECT id, 'redis', '', '', 'x' FROM services WHERE name = 'cache'`)
+	out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": "copy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, _, _ := c.inside("staging/db")
+	cache, _, _ := c.inside("staging/cache")
+	web, _, _ := c.inside("staging/web")
+	pw := db["POSTGRES_PASSWORD"].Value
+	if pw == oldDB || cache["REDIS_PASSWORD"].Value != pw || !strings.Contains(web["DATABASE_URL"].Value, pw) {
+		t.Error("the passwords do not match")
+	}
+	if raw, _ := json.Marshal(out.Notes); !strings.Contains(string(raw), "DATABASE_URL has the new password of cache and db") {
+		t.Errorf("%s", raw)
+	}
+}
+
 func TestSwapPasswords(t *testing.T) {
-	swaps := []swap{{"longer-password-1", "NEW1", "db"}, {"longer-password", "NEW2", "cache"}, {"app", "NEW3", "small"}}
+	swaps := []swap{{"longer-password-1", "NEW1", []string{"db"}}, {"longer-password", "NEW2", []string{"cache"}}, {"app", "NEW3", []string{"small"}}}
 	for in, want := range map[string]struct {
 		out, held string
 		ok        bool
 	}{
 		"x longer-password-1 y longer-password": {"x NEW1 y NEW2", "db cache", true},
 		"nothing here":                          {"nothing here", "", true},
+		"100% of \\ and \\u12":                  {"100% of \\ and \\u12", "", true},
 		"redis://:app@small":                    {"", "small", false}, // too short to replace: it may be part of another word
 	} {
 		out, held, ok := swapPasswords(in, swaps)
 		if ok != want.ok || strings.Join(held, " ") != want.held || (ok && out != want.out) {
 			t.Errorf("%q: %q %v %v", in, out, held, ok)
+		}
+	}
+	// Written another way it is not replaced, so the value is left out.
+	typed := `p w"+&/é\9-long`
+	one := []swap{{typed, "NEW", []string{"db"}}}
+	js, _ := json.Marshal(typed)
+	for name, in := range map[string]string{
+		"JSON":                        `{"url":` + string(js) + `}`,
+		"lower-case percent encoding": strings.ToLower(url.QueryEscape(typed)),
+		"encodeURIComponent":          strings.ReplaceAll(url.QueryEscape(typed), "+", "%20"),
+		"base64":                      base64.StdEncoding.EncodeToString([]byte(typed)),
+		"base64 after 1":              base64.StdEncoding.EncodeToString([]byte("a" + typed + "b")),
+		"base64 after 2":              "Basic " + base64.StdEncoding.EncodeToString([]byte("a:"+typed)),
+		"base64 for URLs":             base64.RawURLEncoding.EncodeToString([]byte("user:" + typed + ":x")),
+	} {
+		if out, held, ok := swapPasswords(in, one); strings.Join(held, "") != "db" || (ok && len(holders(out, one)) > 0) || (ok && !strings.Contains(out, "NEW")) {
+			t.Errorf("%s: %q %v %v", name, out, held, ok)
 		}
 	}
 }

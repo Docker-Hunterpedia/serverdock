@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -82,7 +84,16 @@ const minSwapPassword = 12
 // swap is one database password of the original and the one the clone has instead.
 type swap struct {
 	old, new string
-	of       string // the database service's name
+	of       []string // the services whose password it is: two databases may share one
+}
+
+func addNames(held []string, names []string) []string {
+	for _, n := range names {
+		if !slices.Contains(held, n) {
+			held = append(held, n)
+		}
+	}
+	return held
 }
 
 // swapPasswords replaces the old database passwords in value. held names the databases whose password was
@@ -102,11 +113,120 @@ func swapPasswords(value string, swaps []swap) (out string, held []string, ok bo
 			}
 			out = strings.ReplaceAll(out, form, s.new) // the new one needs no escaping
 		}
-		if hit && !slices.Contains(held, s.of) {
-			held = append(held, s.of)
+		if hit {
+			held = addNames(held, s.of)
 		}
 	}
+	// Written another way (base64, escaped for JSON, another percent-encoding) it is found, not replaced.
+	if left := holders(out, swaps); len(left) > 0 {
+		return out, addNames(held, left), false
+	}
 	return out, held, ok
+}
+
+// minBase64Password is the shortest password that is looked for inside base64 text: a shorter one leaves
+// so few whole characters that any long text has them.
+const minBase64Password = 6
+
+// holders names the databases whose old password is in value, plain or in a usual encoding.
+func holders(value string, swaps []swap) []string {
+	var out []string
+	plain := unpercent(value)
+	views := []string{value, plain, strings.ReplaceAll(plain, "+", " "), unpercent(strings.ReplaceAll(value, "+", " ")), unbackslash(value)}
+	for _, s := range swaps {
+		needles := []string{s.old}
+		if len(s.old) >= minBase64Password {
+			needles = append(needles, base64Cores(s.old)...)
+		}
+		if slices.ContainsFunc(needles, func(n string) bool {
+			return slices.ContainsFunc(views, func(v string) bool { return strings.Contains(v, n) })
+		}) {
+			out = addNames(out, s.of)
+		}
+	}
+	return out
+}
+
+// jsonHolders is holders for every text in a JSON value (a stored command); text that is not JSON is read as it is.
+func jsonHolders(raw string, swaps []swap) []string {
+	var v any
+	if json.Unmarshal([]byte(raw), &v) != nil {
+		return holders(raw, swaps)
+	}
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			out = addNames(out, holders(x, swaps))
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+// base64Cores are the characters that s always gives inside a longer base64 text, at each of the three
+// places it can start, in both alphabets.
+func base64Cores(s string) []string {
+	var out []string
+	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+		for k := range 3 {
+			e := enc.EncodeToString(append(make([]byte, k), s...))
+			out = append(out, e[(8*k+5)/6:8*(k+len(s))/6])
+		}
+	}
+	return out
+}
+
+// unpercent decodes every valid %XX and leaves the rest, unlike url.PathUnescape, which refuses the whole text.
+func unpercent(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// unbackslash undoes the escapes of JSON, YAML and a shell: \uXXXX, and a backslash before any character.
+func unbackslash(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		if s[i] == 'u' && i+4 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+5], 16, 16); err == nil {
+				b.WriteRune(rune(n))
+				i += 4
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // newPassword is 24 random bytes, base64url, as package databases makes them.
@@ -238,11 +358,15 @@ func (d *svcDeps) cloneSources(ctx context.Context, tx *sql.Tx, project int64, n
 			if v.Value == "" || !slices.Contains(DatabasePasswords(s.engine), v.Name) {
 				continue
 			}
+			if k := slices.IndexFunc(swaps, func(w swap) bool { return w.old == v.Value }); k >= 0 {
+				swaps[k].of = addNames(swaps[k].of, []string{s.name}) // one password stays one: other values cannot tell them apart
+				continue
+			}
 			pw, err := newPassword()
 			if err != nil {
 				return nil, nil, err
 			}
-			swaps = append(swaps, swap{old: v.Value, new: pw, of: s.name})
+			swaps = append(swaps, swap{old: v.Value, new: pw, of: []string{s.name}})
 		}
 	}
 	slices.SortStableFunc(swaps, func(a, b swap) int { return len(b.old) - len(a.old) })
@@ -294,7 +418,10 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 			return err
 		}
 	}
-	if err := d.cloneNotes(ctx, tx, s, note); err != nil {
+	if err := dropPasswords(ctx, tx, id, swaps, note); err != nil {
+		return err
+	}
+	if err := d.cloneNotes(ctx, tx, s, id, note); err != nil {
 		return err
 	}
 	vars, err := cloneVars(in, s, swaps, note)
@@ -326,22 +453,63 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	return nil
 }
 
+// dropPasswords leaves out a copied setting that holds a database password of the original: commands, redirects
+// and the health path are settings that every reader sees, so the new password is not written into them either.
+func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note func(string, ...any)) error {
+	const why = "%s is left out: it holds the password of %s. Use a variable instead, as $(NAME)"
+	for _, q := range []struct{ sel, what, drop string }{
+		{`SELECT id, '', ifnull(command_json, '') FROM services WHERE id = ?`, "the command", `UPDATE services SET command_json = NULL WHERE id = ?`},
+		{`SELECT id, '', ifnull(before_deploy_json, '') FROM services WHERE id = ?`, "the command before a deploy", `UPDATE services SET before_deploy_json = NULL WHERE id = ?`},
+		{`SELECT id, '', ifnull(after_deploy_json, '') FROM services WHERE id = ?`, "the command after a deploy", `UPDATE services SET after_deploy_json = NULL WHERE id = ?`},
+		{`SELECT id, '', ifnull(health_path, '') FROM services WHERE id = ?`, "the health check path (now /)", `UPDATE services SET health_path = '/' WHERE id = ?`},
+		{`SELECT id, name, command_json FROM cron_jobs WHERE service_id = ? ORDER BY id`, "job ", `DELETE FROM cron_jobs WHERE id = ?`},
+		{`SELECT id, path, target FROM path_redirects WHERE service_id = ? ORDER BY id`, "the redirect of ", `DELETE FROM path_redirects WHERE id = ?`},
+	} {
+		rows, err := tx.QueryContext(ctx, q.sel, id)
+		if err != nil {
+			return err
+		}
+		var drop []int64
+		for rows.Next() {
+			var row int64
+			var name, text string
+			if err := rows.Scan(&row, &name, &text); err != nil {
+				rows.Close()
+				return err
+			}
+			if held := jsonHolders(text, swaps); len(held) > 0 {
+				drop = append(drop, row)
+				note(why, q.what+name, strings.Join(held, " and "))
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, row := range drop {
+			if _, err := tx.ExecContext(ctx, q.drop, row); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // cloneNotes says what of the original's settings the new service does not have.
-func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, note func(string, ...any)) error {
+func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clone int64, note func(string, ...any)) error {
 	if s.publicPort.Valid {
 		note("public port %d is not copied", s.publicPort.Int64)
 	}
 	for _, q := range []struct{ sql, text string }{
-		{`SELECT host_path || ' at ' || target FROM service_volumes WHERE service_id = ? AND kind = 'bind' AND detached_at IS NULL ORDER BY id`, "host folder %s is not mounted: it would write to the original's files"},
-		{`SELECT name FROM domains WHERE service_id = ? ORDER BY name`, "domain %s is not copied"},
-		{`SELECT name FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, "volume %s starts empty"},
-		{`SELECT name FROM cron_jobs WHERE service_id = ? ORDER BY name`, "job %s is switched off"},
-		{`SELECT COUNT(*) FROM site_logins WHERE service_id = ? HAVING COUNT(*) > 0`, "logins (%s) are not copied: the app is open to everyone once it has a domain"},
-		{`SELECT branch FROM git_sources WHERE service_id = ? AND auto_deploy = 1`, "automatic deploys of branch %s are off"},
-		{`SELECT level FROM auto_update_policies WHERE service_id = ? AND enabled = 1`, "automatic updates (%s) are off"},
-		{`SELECT schedule_cron FROM databases WHERE service_id = ? AND schedule_cron IS NOT NULL`, "the backup schedule (%s) is not copied"},
+		{`SELECT host_path || ' at ' || target FROM service_volumes WHERE service_id = ?1 AND kind = 'bind' AND detached_at IS NULL ORDER BY id`, "host folder %s is not mounted: it would write to the original's files"},
+		{`SELECT name FROM domains WHERE service_id = ?1 ORDER BY name`, "domain %s is not copied"},
+		{`SELECT name FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, "volume %s starts empty"},
+		{`SELECT name FROM cron_jobs WHERE service_id = ?2 ORDER BY name`, "job %s is switched off"},
+		{`SELECT COUNT(*) FROM site_logins WHERE service_id = ?1 HAVING COUNT(*) > 0`, "logins (%s) are not copied: the app is open to everyone once it has a domain"},
+		{`SELECT branch FROM git_sources WHERE service_id = ?1 AND auto_deploy = 1`, "automatic deploys of branch %s are off"},
+		{`SELECT level FROM auto_update_policies WHERE service_id = ?1 AND enabled = 1`, "automatic updates (%s) are off"},
+		{`SELECT schedule_cron FROM databases WHERE service_id = ?1 AND schedule_cron IS NOT NULL`, "the backup schedule (%s) is not copied"},
 	} {
-		rows, err := tx.QueryContext(ctx, q.sql, s.id)
+		rows, err := tx.QueryContext(ctx, q.sql, s.id, clone)
 		if err != nil {
 			return err
 		}
@@ -369,7 +537,7 @@ func cloneVars(in CloneIn, s cloneSource, swaps []swap, note func(string, ...any
 		switch {
 		case slices.Contains(own, v.Name) && v.Value != "":
 			for _, w := range swaps {
-				if w.of == s.name && w.old == v.Value {
+				if w.old == v.Value {
 					value = w.new
 				}
 			}
