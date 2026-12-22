@@ -276,6 +276,17 @@ type ContainerInfo struct {
 	RestartCount  int
 	NetworkMode   string
 	Networks      map[string]ContainerNet
+	// User is who the container's process runs as ("" is root): the image's own choice.
+	User string
+	// Mounts are the paths that are not the container's own files.
+	Mounts []ContainerMount
+}
+
+// ContainerMount is one mount of a container.
+type ContainerMount struct {
+	Target string
+	// Anonymous: a volume Docker made for this container alone, from the image's VOLUME.
+	Anonymous bool
 }
 
 // ContainerInspect inspects a container by full id or by name (a 409 on create
@@ -304,7 +315,11 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			OOMKilled  bool
 			StartedAt  string
 		}
-		Config     struct{ Labels map[string]string }
+		Config struct {
+			Labels map[string]string
+			User   string
+		}
+		Mounts     []struct{ Type, Name, Destination string }
 		HostConfig struct{ NetworkMode string }
 		Network    struct {
 			Networks map[string]struct {
@@ -326,6 +341,10 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		State: ContainerState{Status: agent.CleanText(r.State.Status, 32), Running: r.State.Running, Restarting: r.State.Restarting,
 			ExitCode: r.State.ExitCode, OOMKilled: r.State.OOMKilled},
 		Networks: map[string]ContainerNet{},
+		User:     r.Config.User,
+	}
+	for _, m := range r.Mounts {
+		info.Mounts = append(info.Mounts, ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name)})
 	}
 	if t, err := time.Parse(time.RFC3339Nano, r.State.StartedAt); err == nil && t.Year() > 1 {
 		info.State.StartedAt = t

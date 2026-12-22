@@ -56,6 +56,11 @@ const (
 	OpTaskWait  = "task_wait"
 	OpTaskEnd   = "task_end"
 	OpTaskList  = "task_list"
+	// Plan 0038: config files, written into a container before its first start. A task that
+	// has any is made in three steps instead of task_start's one.
+	OpFilesPut   = "files_put"
+	OpTaskCreate = "task_create"
+	OpTaskBegin  = "task_begin"
 	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only.
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
@@ -147,6 +152,11 @@ var opSpecs = []OpSpec{
 	{Name: OpTaskWait, EnrolledOK: true, MaxResult: 256 << 10, Timeout: MaxTaskWait + 2*shortOpTimeout},
 	{Name: OpTaskEnd, EnrolledOK: true, MaxResult: 256 << 10, Timeout: stopOpTimeout + shortOpTimeout},
 	{Name: OpTaskList, EnrolledOK: true, MaxResult: 256 << 10, Timeout: shortOpTimeout},
+	// Plan 0038. files_put takes one file: it writes only into this install's own container
+	// that was never started, and refuses every path that leaves that container's own files.
+	{Name: OpFilesPut, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // an inspect, a look at each parent, the write
+	{Name: OpTaskCreate, EnrolledOK: true, Timeout: 4 * shortOpTimeout},
+	{Name: OpTaskBegin, EnrolledOK: true, Timeout: 2 * shortOpTimeout},
 	{Name: OpEvents, MaxProgressLines: 1, Timeout: 0}, // one progress line: "the stream is open"
 	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the

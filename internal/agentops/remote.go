@@ -37,11 +37,21 @@ func checkRemoteDeps(d Deps) error {
 }
 
 // opSecrets returns the secret material of a request, for the per-op redactor: the Env
-// values of container_create and the auth value of image_pull. A request that does not
+// values of container_create, the content of files_put and the auth value of image_pull. A request that does not
 // decode has none (the handler refuses it before it could echo anything).
 func opSecrets(op string, raw json.RawMessage) []string {
 	switch op {
-	case agent.OpContainerCreate, agent.OpTaskStart:
+	case agent.OpFilesPut:
+		var a FilePutArgs
+		if json.Unmarshal(raw, &a) != nil || a.Content == "" {
+			return nil
+		}
+		out := []string{a.Content}
+		if dec, err := base64.StdEncoding.DecodeString(a.Content); err == nil {
+			out = append(out, redact.FileLines(string(dec))...)
+		}
+		return out
+	case agent.OpContainerCreate, agent.OpTaskStart, agent.OpTaskCreate:
 		var a struct {
 			Spec struct {
 				Env []string `json:"Env"`

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 const sentinel = "S3NTINEL-value-ab12"
@@ -166,5 +167,31 @@ func TestCloseTruncatedDropsWhatMayBeASecretsStart(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.String(), "tail of") {
 		t.Errorf("the log before the held-back bytes must be written: %q", out.String())
+	}
+}
+
+func TestFileLines(t *testing.T) {
+	long := strings.Repeat("x", 3*maxFilePiece-1) + "é" + "tail"
+	content := "[db]\r\n  password = hunter2-long  \n\n         \n a: bcde\n" + long + "\n"
+	got := FileLines(content)
+	want := []string{"password = hunter2-long", " a: bcde"}
+	if len(got) != 5 || got[0] != want[0] || got[1] != want[1] || strings.Join(got[2:], "") != long {
+		t.Fatalf("%d values: %.200q", len(got), got)
+	}
+	for _, v := range got {
+		if len(v) < minPiece || len(v) > maxFilePiece+minPiece || !utf8.ValidString(v) {
+			t.Errorf("a piece of %d bytes", len(v))
+		}
+	}
+	r := ForSecrets(got...)
+	if s := r.String("read: password = hunter2-long; " + long + "."); strings.Contains(s, "hunter2") || strings.Contains(s, "xxxx") || strings.Contains(s, "tail") {
+		t.Errorf("%.300q", s)
+	}
+	// A whole large file never becomes one value: at most a line's piece is dropped from a cut text.
+	if r := ForSecrets(FileLines(strings.Repeat("key = some value of the app\n", 1000))...); r.MaxLen() > 64 {
+		t.Errorf("longest %d", r.MaxLen())
+	}
+	if FileLines("") != nil {
+		t.Error("an empty file has values")
 	}
 }

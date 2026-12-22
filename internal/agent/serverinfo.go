@@ -19,6 +19,8 @@ const (
 	CapProxy = "proxy/1"
 	// CapTasks is the capability of the task ops (scheduled jobs, commands around a deploy).
 	CapTasks = "tasks/1"
+	// CapFiles is the capability of files_put, task_create and task_begin (config files).
+	CapFiles = "files/1"
 	// CapRules is the capability of the site rules in proxy_apply (redirects, logins,
 	// maintenance), listed when the proxy is on.
 	CapRules = "rules/1"

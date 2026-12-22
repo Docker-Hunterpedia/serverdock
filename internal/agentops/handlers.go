@@ -212,6 +212,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTaskEnd:   h.taskEnd,
 		agent.OpTaskList:  h.taskList,
 
+		agent.OpFilesPut:   h.filesPut,
+		agent.OpTaskCreate: h.taskCreate,
+		agent.OpTaskBegin:  h.taskBegin,
+
 		agent.OpVolumeEnsure:         h.volumeEnsure,
 		agent.OpVolumeRemove:         h.volumeRemove,
 		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,

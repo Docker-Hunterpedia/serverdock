@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -57,6 +58,35 @@ func ForSecrets(values ...string) *Redactor {
 		add(q[1 : len(q)-1])
 	}
 	return New(forms...)
+}
+
+// maxFilePiece bounds one registered piece of a secret file's line.
+const maxFilePiece = 1 << 10
+
+// FileLines are the values to hide for the text of a secret config file: its lines of 8 bytes
+// or more, without the space around them, a long one in pieces of 1 KiB. The text is never one
+// value: a reader that drops as much as the longest secret from a cut output would drop all.
+func FileLines(content string) []string {
+	var out []string
+	for _, line := range strings.FieldsFunc(content, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if t := strings.TrimSpace(line); t == "" {
+			continue
+		} else if len(t) >= minPiece {
+			line = t
+		}
+		if len(line) < minPiece {
+			continue
+		}
+		for len(line) >= maxFilePiece+minPiece {
+			n := maxFilePiece
+			for n > maxFilePiece-utf8.UTFMax && !utf8.RuneStart(line[n]) {
+				n-- // never inside a character
+			}
+			out, line = append(out, line[:n]), line[n:]
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // jsonInner is v as a JSON string without the quotes.

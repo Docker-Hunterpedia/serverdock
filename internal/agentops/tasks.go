@@ -36,6 +36,9 @@ type TaskStartArgs struct {
 	Name    string               `json:"name"`
 	Spec    dockerapi.CreateSpec `json:"spec"`
 	ImageID string               `json:"image_id"`
+	// Files are the config files to write before the task starts. They are not part of the
+	// request: Client.TaskStart sends each one with files_put.
+	Files []FileMount `json:"-"`
 }
 
 // TaskStartResult is the task_start result.
@@ -98,53 +101,98 @@ func (h *handlers) ownTask(ctx context.Context, op, id string) (dockerapi.Contai
 	return info, nil
 }
 
+// taskStart creates and starts a task in one op.
 func (h *handlers) taskStart(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	var a TaskStartArgs
+	id, err := h.createTask(ctx, agent.OpTaskStart, raw)
+	if err != nil {
+		return nil, err
+	}
+	return h.beginTask(ctx, agent.OpTaskStart, id)
+}
+
+// taskCreate is the first half of taskStart, for a task that gets config files in between.
+func (h *handlers) taskCreate(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	id, err := h.createTask(ctx, agent.OpTaskCreate, raw)
+	if err != nil {
+		return nil, err
+	}
+	return TaskStartResult{ID: id}, nil
+}
+
+// taskBegin starts a task that task_create made. A task runs once.
+func (h *handlers) taskBegin(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	var a IDArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	info, err := h.fresh(ctx, agent.OpTaskBegin, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !taskLabels(info.Labels, info.LabelsDropped, h.Instance) {
+		return nil, opErr(agent.CodeRefusedUnowned, "this container is not a task of this ServerDock install")
+	}
+	return h.beginTask(ctx, agent.OpTaskBegin, info.ID)
+}
+
+func (h *handlers) beginTask(ctx context.Context, op, id string) (any, error) {
+	if err := h.Docker.ContainerStart(ctx, id); err != nil {
+		// Nothing ran (the program is not in the image, say): leave nothing behind.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		h.discard(cctx, id)
+		return nil, h.fail(ctx, op, err)
+	}
+	return TaskStartResult{ID: id}, nil
+}
+
+func (h *handlers) createTask(ctx context.Context, op string, raw json.RawMessage) (string, error) {
+	var a TaskStartArgs
+	if err := decode(raw, &a); err != nil {
+		return "", err
+	}
 	nm := taskName().FindStringSubmatch(a.Name)
 	if nm == nil || len(a.Name) > maxContainerName {
-		return nil, opErr(agent.CodeInvalid, "name must be sd-<project>-<service>-t<task>")
+		return "", opErr(agent.CodeInvalid, "name must be sd-<project>-<service>-t<task>")
 	}
 	if nm[3] != a.Spec.Labels[LabelTask] {
-		return nil, opErr(agent.CodePolicy, "the name's task must equal the label")
+		return "", opErr(agent.CodePolicy, "the name's task must equal the label")
 	}
 	if !imageIDRe().MatchString(a.ImageID) || a.Spec.Image != a.ImageID {
-		return nil, opErr(agent.CodeInvalid, "the image must be the expected sha256:<64 hex> image id")
+		return "", opErr(agent.CodeInvalid, "the image must be the expected sha256:<64 hex> image id")
 	}
 	if _, ok := a.Spec.Labels[LabelInstance]; ok {
-		return nil, opErr(agent.CodePolicy, "the caller may not set serverdock.instance")
+		return "", opErr(agent.CodePolicy, "the caller may not set serverdock.instance")
 	}
 	if h.pulled != nil && !h.pulled.has(a.ImageID) {
-		return nil, opErr(agent.CodePolicy, "this agent did not pull that image: pull it first")
+		return "", opErr(agent.CodePolicy, "this agent did not pull that image: pull it first")
 	}
 	if h.Remote {
 		if err := refuseRemoteBinds(a.Spec.HostConfig.Mounts); err != nil {
-			return nil, err
+			return "", err
 		}
 	}
 	if a.Spec.HostConfig.NetworkMode != h.network {
-		return nil, opErr(agent.CodePolicy, "the container must join the app network")
+		return "", opErr(agent.CodePolicy, "the container must join the app network")
 	}
-	n, err := h.ourNetwork(ctx, agent.OpTaskStart)
+	n, err := h.ourNetwork(ctx, op)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if _, err := h.checkProjectEndpoint(ctx, a.Spec); err != nil {
-		return nil, err
+		return "", err
 	}
 	img, err := h.Docker.ImageInspect(ctx, a.ImageID)
 	if err != nil {
-		return nil, h.fail(ctx, agent.OpTaskStart, err)
+		return "", h.fail(ctx, op, err)
 	}
 	if img.HasReservedLabel {
-		return nil, opErr(agent.CodePolicy, "the image carries serverdock.* labels")
+		return "", opErr(agent.CodePolicy, "the image carries serverdock.* labels")
 	}
 	spec := a.Spec
 	mounts, err := h.resolveBinds(a.Spec.HostConfig.Mounts)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if len(mounts) > 0 {
 		spec.HostConfig.Mounts = mounts
@@ -155,7 +203,7 @@ func (h *handlers) taskStart(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	spec.Labels[LabelInstance] = h.Instance
 	if err := h.checkVolumeMounts(ctx, spec); err != nil {
-		return nil, err
+		return "", err
 	}
 	exp := CreateExpect{Instance: h.Instance, Network: h.network, ImageID: a.ImageID, Subnet: n.Subnet, Gateway: n.Gateway, IPRange: n.IPRange}
 	var refused error
@@ -166,18 +214,11 @@ func (h *handlers) taskStart(ctx context.Context, raw json.RawMessage, _ *agent.
 	switch {
 	case refused != nil:
 		// The client's error is the check's text with every env value removed; never `refused` itself.
-		return nil, opErr(agent.CodePolicy, "create refused: %s", strings.TrimPrefix(err.Error(), "dockerapi: create refused: "))
+		return "", opErr(agent.CodePolicy, "create refused: %s", strings.TrimPrefix(err.Error(), "dockerapi: create refused: "))
 	case err != nil:
-		return nil, h.fail(ctx, agent.OpTaskStart, err)
+		return "", h.fail(ctx, op, err)
 	}
-	if err := h.Docker.ContainerStart(ctx, id); err != nil {
-		// Nothing ran (the program is not in the image, say): leave nothing behind.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		h.discard(cctx, id)
-		return nil, h.fail(ctx, agent.OpTaskStart, err)
-	}
-	return TaskStartResult{ID: id}, nil
+	return id, nil
 }
 
 // discard stops and removes a task container; a failure is logged and left to the sweep.
@@ -303,16 +344,32 @@ func (t *tailBuffer) text() (string, bool) {
 
 // ---- the client side ----
 
-// TaskStart creates and starts a task container.
+// TaskStart creates and starts a task container, with its config files in place before it
+// starts. After an error of a task that has files its container may exist: the caller looks for
+// it by its task id and ends it.
 func (c *Client) TaskStart(ctx context.Context, a TaskStartArgs) (string, error) {
+	op := agent.OpTaskStart
+	if len(a.Files) > 0 {
+		op = agent.OpTaskCreate
+	}
 	var r TaskStartResult
-	if err := c.call(ctx, agent.OpTaskStart, a, &r, nil); err != nil {
+	if err := c.call(ctx, op, a, &r, nil); err != nil {
 		return "", err
 	}
 	if !okID(r.ID) {
-		return "", bad(agent.OpTaskStart, "container id")
+		return "", bad(op, "container id")
 	}
-	return r.ID, nil
+	if len(a.Files) == 0 {
+		return r.ID, nil
+	}
+	if err := c.FilesPut(ctx, r.ID, a.Files); err != nil {
+		return "", err
+	}
+	id := r.ID
+	if err := c.call(ctx, agent.OpTaskBegin, IDArgs{ID: id}, &r, nil); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // TaskWait waits up to wait (at most agent.MaxTaskWait) for a task to end.
