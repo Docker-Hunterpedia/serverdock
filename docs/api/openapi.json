@@ -513,7 +513,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
                   "type": "string"
                 },
                 "last_at": {
@@ -536,7 +536,7 @@
                   "type": "string"
                 },
                 "send_state": {
-                  "description": "what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)",
+                  "description": "what became of its last delivery: sent, no_channels (no enabled channel for it), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)",
                   "type": "string"
                 },
                 "sent_to": {
@@ -1244,6 +1244,46 @@
           "next_run": {
             "type": "string"
           },
+          "restore_test": {
+            "additionalProperties": false,
+            "description": "the newest restore test; absent: never tested",
+            "properties": {
+              "backup": {
+                "description": "the backup that was tested; absent when its record is gone",
+                "type": "integer"
+              },
+              "detail": {
+                "description": "what was read back, such as 42 tables, or why the test failed. Never what the database printed",
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, passed or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "restore_test_days": {
+            "description": "days between restore tests of the scheduled backups; 0: off",
+            "type": "integer"
+          },
           "restores": {
             "items": {
               "additionalProperties": false,
@@ -1303,7 +1343,8 @@
           "keep",
           "target",
           "backups",
-          "restores"
+          "restores",
+          "restore_test_days"
         ],
         "type": "object"
       },
@@ -1387,6 +1428,13 @@
             "description": "how many scheduled and manual backups to keep, 1 to 90 (default 7)",
             "type": "integer"
           },
+          "restore_test_days": {
+            "description": "test-restore a scheduled backup when the last test is this many days old, 1 to 90; 0 turns the tests off (left out: unchanged)",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "schedule": {
             "description": "5-field cron (minute hour day-of-month month day-of-week) or @daily, @weekly...; empty clears the schedule",
             "type": "string"
@@ -1416,6 +1464,10 @@
             "description": "UTC; empty when there is no schedule",
             "type": "string"
           },
+          "restore_test_days": {
+            "description": "days between restore tests; 0: off",
+            "type": "integer"
+          },
           "schedule": {
             "type": "string"
           },
@@ -1430,7 +1482,8 @@
           "service",
           "schedule",
           "timezone",
-          "keep"
+          "keep",
+          "restore_test_days"
         ],
         "type": "object"
       },
@@ -1602,6 +1655,44 @@
         "required": [
           "ok",
           "message"
+        ],
+        "type": "object"
+      },
+      "BackupsTestRestoreInput": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "description": "the id of a verified backup of this database; left out: the newest one",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "BackupsTestRestoreOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: poll backups.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
         ],
         "type": "object"
       },
@@ -9307,11 +9398,11 @@
                   "type": "boolean"
                 },
                 "has_secret": {
-                  "description": "whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned",
+                  "description": "whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned",
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "webhook, telegram or email",
+                  "description": "webhook, telegram, email, discord, slack, ntfy, gotify or pushover",
                   "type": "string"
                 },
                 "last_attempt_at": {
@@ -9329,9 +9420,16 @@
                 "name": {
                   "type": "string"
                 },
+                "projects": {
+                  "description": "the channel gets the alerts of these projects (and those about no project); absent: every alert",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "settings": {
                   "additionalProperties": false,
-                  "description": "the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients",
+                  "description": "the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server",
                   "properties": {
                     "chat_id": {
                       "type": "string"
@@ -9340,6 +9438,9 @@
                       "type": "string"
                     },
                     "host": {
+                      "type": "string"
+                    },
+                    "server": {
                       "type": "string"
                     },
                     "smtp_host": {
@@ -9404,11 +9505,11 @@
             "type": "string"
           },
           "keep_secret": {
-            "description": "keep the stored URL and signing key, bot token or password unchanged",
+            "description": "keep the stored URL and signing key, tokens, ntfy topic or password unchanged (not across a change of the ntfy or Gotify server)",
             "type": "boolean"
           },
           "kind": {
-            "description": "webhook, telegram or email",
+            "description": "webhook, telegram, email, discord, slack, ntfy, gotify or pushover",
             "type": "string"
           },
           "name": {
@@ -9420,6 +9521,17 @@
             "format": "password",
             "type": "string",
             "writeOnly": true
+          },
+          "projects": {
+            "description": "names of the projects whose alerts go to this channel; empty or left out: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server": {
+            "description": "ntfy and gotify: the https:// address of the server, at a public address",
+            "type": "string"
           },
           "signing_key": {
             "description": "webhook: 16 to 256 characters; each request carries X-ServerDock-Signature: sha256=\u003chex HMAC-SHA256 of \"\u003cX-ServerDock-Timestamp\u003e.\u003cbody\u003e\"\u003e",
@@ -9442,8 +9554,26 @@
             },
             "type": "array"
           },
+          "token": {
+            "description": "ntfy: the access token (optional); gotify and pushover: the application token; sealed, never returned",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "topic": {
+            "description": "ntfy: the topic; sealed, never returned (without an access token, whoever knows it can read and send)",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
           "url": {
-            "description": "webhook: the https:// URL to POST to; it is sealed (many services put a token in it) and never returned",
+            "description": "webhook: the https:// URL to POST to; discord and slack: the webhook URL (on discord.com or hooks.slack.com); it is sealed (it holds a token) and never returned",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "user_key": {
+            "description": "pushover: the user or group key; sealed, never returned",
             "format": "password",
             "type": "string",
             "writeOnly": true
@@ -9469,11 +9599,11 @@
                 "type": "boolean"
               },
               "has_secret": {
-                "description": "whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned",
+                "description": "whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned",
                 "type": "boolean"
               },
               "kind": {
-                "description": "webhook, telegram or email",
+                "description": "webhook, telegram, email, discord, slack, ntfy, gotify or pushover",
                 "type": "string"
               },
               "last_attempt_at": {
@@ -9491,9 +9621,16 @@
               "name": {
                 "type": "string"
               },
+              "projects": {
+                "description": "the channel gets the alerts of these projects (and those about no project); absent: every alert",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "settings": {
                 "additionalProperties": false,
-                "description": "the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients",
+                "description": "the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server",
                 "properties": {
                   "chat_id": {
                     "type": "string"
@@ -9502,6 +9639,9 @@
                     "type": "string"
                   },
                   "host": {
+                    "type": "string"
+                  },
+                  "server": {
                     "type": "string"
                   },
                   "smtp_host": {
@@ -30089,7 +30229,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep. The next run is queued on the job scheduler; no timer of its own.",
+        "summary": "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep, and how often a scheduled backup is restored as a test. The next run is queued on the job scheduler; no timer of its own.",
         "tags": [
           "backups"
         ],
@@ -30633,6 +30773,188 @@
           }
         ],
         "summary": "Test the saved S3 target: write a small object, read it back and delete it.",
+        "tags": [
+          "backups"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/backups.test_restore": {
+      "post": {
+        "operationId": "backups.test_restore",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupsTestRestoreInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/BackupsTestRestoreOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Queue a restore test of one of a database's verified backups: it is restored into a throwaway container without a network, read back, and the container is removed. The live database is not touched. Poll backups.list.",
         "tags": [
           "backups"
         ],
@@ -44079,7 +44401,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The notification channels (webhook, Telegram, e-mail) with their public settings and the outcome of their last send. Secrets are never returned.",
+        "summary": "The notification channels (webhook, Telegram, e-mail, Discord, Slack, ntfy, Gotify, Pushover) with their public settings and the outcome of their last send. Secrets are never returned.",
         "tags": [
           "notify"
         ],
@@ -44258,7 +44580,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
+        "summary": "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
         "tags": [
           "notify"
         ],

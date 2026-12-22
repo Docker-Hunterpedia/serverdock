@@ -472,7 +472,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep. The next run is queued on the job scheduler; no timer of its own. */
+        /** Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep, and how often a scheduled backup is restored as a test. The next run is queued on the job scheduler; no timer of its own. */
         post: operations["backups.schedule_set"];
         delete?: never;
         options?: never;
@@ -525,6 +525,23 @@ export interface paths {
         put?: never;
         /** Test the saved S3 target: write a small object, read it back and delete it. */
         post: operations["backups.target_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/backups.test_restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a restore test of one of a database's verified backups: it is restored into a throwaway container without a network, read back, and the container is removed. The live database is not touched. Poll backups.list. */
+        post: operations["backups.test_restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1781,7 +1798,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The notification channels (webhook, Telegram, e-mail) with their public settings and the outcome of their last send. Secrets are never returned. */
+        /** The notification channels (webhook, Telegram, e-mail, Discord, Slack, ntfy, Gotify, Pushover) with their public settings and the outcome of their last send. Secrets are never returned. */
         post: operations["notify.list"];
         delete?: never;
         options?: never;
@@ -1798,7 +1815,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot or e-mail over SMTP with TLS required. The host is checked against the network policy first. Secrets are sealed with the master key and never returned. */
+        /** Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned. */
         post: operations["notify.set"];
         delete?: never;
         options?: never;
@@ -3463,7 +3480,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -3474,7 +3491,7 @@ export interface components {
                 resolved_at?: string;
                 /** @description why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply) */
                 send_error?: string;
-                /** @description what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded) */
+                /** @description what became of its last delivery: sent, no_channels (no enabled channel for it), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded) */
                 send_state?: string;
                 /** @description the channels that accepted the last send */
                 sent_to?: string[];
@@ -3675,6 +3692,20 @@ export interface components {
             engine: string;
             keep: number;
             next_run?: string;
+            /** @description the newest restore test; absent: never tested */
+            restore_test?: {
+                /** @description the backup that was tested; absent when its record is gone */
+                backup?: number;
+                /** @description what was read back, such as 42 tables, or why the test failed. Never what the database printed */
+                detail?: string;
+                finished_at?: string;
+                id: number;
+                started_at: string;
+                /** @description running, passed or failed */
+                state: string;
+            } | null;
+            /** @description days between restore tests of the scheduled backups; 0: off */
+            restore_test_days: number;
             restores: {
                 backup: number;
                 error?: string;
@@ -3717,6 +3748,8 @@ export interface components {
         BackupsScheduleSetInput: {
             /** @description how many scheduled and manual backups to keep, 1 to 90 (default 7) */
             keep?: number;
+            /** @description test-restore a scheduled backup when the last test is this many days old, 1 to 90; 0 turns the tests off (left out: unchanged) */
+            restore_test_days?: number | null;
             /** @description 5-field cron (minute hour day-of-month month day-of-week) or @daily, @weekly...; empty clears the schedule */
             schedule: string;
             /** @description <project>/<service> of a database */
@@ -3728,6 +3761,8 @@ export interface components {
             keep: number;
             /** @description UTC; empty when there is no schedule */
             next_run?: string;
+            /** @description days between restore tests; 0: off */
+            restore_test_days: number;
             schedule: string;
             service: string;
             timezone: string;
@@ -3787,6 +3822,18 @@ export interface components {
         BackupsTargetTestOutput: {
             message: string;
             ok: boolean;
+        };
+        BackupsTestRestoreInput: {
+            /** @description the id of a verified backup of this database; left out: the newest one */
+            backup?: number;
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        BackupsTestRestoreOutput: {
+            job: number;
+            service: string;
+            /** @description queued: poll backups.list */
+            status: string;
         };
         BuildsCancelInput: {
             number: number;
@@ -6212,9 +6259,9 @@ export interface components {
         NotifyListOutput: {
             channels: {
                 enabled: boolean;
-                /** @description whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned */
+                /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
-                /** @description webhook, telegram or email */
+                /** @description webhook, telegram, email, discord, slack, ntfy, gotify or pushover */
                 kind: string;
                 /** @description when a send (an alert or a test) was last tried, whatever the outcome */
                 last_attempt_at?: string;
@@ -6223,11 +6270,14 @@ export interface components {
                 /** @description when a send last succeeded */
                 last_sent_at?: string;
                 name: string;
-                /** @description the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients */
+                /** @description the channel gets the alerts of these projects (and those about no project); absent: every alert */
+                projects?: string[];
+                /** @description the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server */
                 settings: {
                     chat_id?: string;
                     from?: string;
                     host?: string;
+                    server?: string;
                     smtp_host?: string;
                     smtp_port?: number;
                     to?: string[];
@@ -6248,9 +6298,9 @@ export interface components {
             disabled?: boolean;
             /** @description email: the sender address */
             from?: string;
-            /** @description keep the stored URL and signing key, bot token or password unchanged */
+            /** @description keep the stored URL and signing key, tokens, ntfy topic or password unchanged (not across a change of the ntfy or Gotify server) */
             keep_secret?: boolean;
-            /** @description webhook, telegram or email */
+            /** @description webhook, telegram, email, discord, slack, ntfy, gotify or pushover */
             kind: string;
             /** @description a short name: lowercase letters, digits and -, 1 to 32 characters */
             name: string;
@@ -6259,6 +6309,10 @@ export interface components {
              * @description email: the SMTP password; sealed, never returned
              */
             password?: string;
+            /** @description names of the projects whose alerts go to this channel; empty or left out: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert */
+            projects?: string[];
+            /** @description ntfy and gotify: the https:// address of the server, at a public address */
+            server?: string;
             /**
              * Format: password
              * @description webhook: 16 to 256 characters; each request carries X-ServerDock-Signature: sha256=<hex HMAC-SHA256 of "<X-ServerDock-Timestamp>.<body>">
@@ -6272,18 +6326,33 @@ export interface components {
             to?: string[];
             /**
              * Format: password
-             * @description webhook: the https:// URL to POST to; it is sealed (many services put a token in it) and never returned
+             * @description ntfy: the access token (optional); gotify and pushover: the application token; sealed, never returned
+             */
+            token?: string;
+            /**
+             * Format: password
+             * @description ntfy: the topic; sealed, never returned (without an access token, whoever knows it can read and send)
+             */
+            topic?: string;
+            /**
+             * Format: password
+             * @description webhook: the https:// URL to POST to; discord and slack: the webhook URL (on discord.com or hooks.slack.com); it is sealed (it holds a token) and never returned
              */
             url?: string;
+            /**
+             * Format: password
+             * @description pushover: the user or group key; sealed, never returned
+             */
+            user_key?: string;
             /** @description email: the SMTP user name (optional) */
             username?: string;
         };
         NotifySetOutput: {
             channel: {
                 enabled: boolean;
-                /** @description whether the secret part is stored (the URL and signing key, the bot token, or the SMTP password); it is never returned */
+                /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
-                /** @description webhook, telegram or email */
+                /** @description webhook, telegram, email, discord, slack, ntfy, gotify or pushover */
                 kind: string;
                 /** @description when a send (an alert or a test) was last tried, whatever the outcome */
                 last_attempt_at?: string;
@@ -6292,11 +6361,14 @@ export interface components {
                 /** @description when a send last succeeded */
                 last_sent_at?: string;
                 name: string;
-                /** @description the public settings: the webhook's host (its URL is secret), the Telegram chat, the SMTP server, sender and recipients */
+                /** @description the channel gets the alerts of these projects (and those about no project); absent: every alert */
+                projects?: string[];
+                /** @description the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server */
                 settings: {
                     chat_id?: string;
                     from?: string;
                     host?: string;
+                    server?: string;
                     smtp_host?: string;
                     smtp_port?: number;
                     to?: string[];
@@ -14891,6 +14963,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["BackupsTargetTestOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "backups.test_restore": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupsTestRestoreInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BackupsTestRestoreOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
