@@ -306,7 +306,7 @@ func buildBinary(repo, dst string, r Release, base int) error {
 		}
 		replace[filepath.Join(repo, migDir, name)] = src
 	}
-	args := []string{"build", "-trimpath", "-tags", "releasetestkeys",
+	args := []string{"build", "-trimpath", "-tags", "releasetestkeys,nobadger,nomysql,nopgx",
 		"-ldflags", fmt.Sprintf("-s -w -X main.version=%s -X main.floor=%s -X main.testNoSelfUpdate=1", r.Version, r.Floor), "-o", dst}
 	if len(replace) > 0 {
 		ov, _ := json.Marshal(map[string]map[string]string{"Replace": replace})

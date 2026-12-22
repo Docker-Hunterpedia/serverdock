@@ -907,13 +907,13 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// Plan 0005 step 8: storage is admin, mutate and Sensitive (fresh 2FA, no tokens).
 		"services.set_volumes": {actions.RiskMutate, actions.ScopeAdmin},
-		// What a finished delete did to each volume (read by the Storage screen).
 		// Plan 0038: one-off commands are what runs in production; their output needs write, as a job's does.
 		"services.run_command": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_stop": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.command_runs": {actions.RiskRead, actions.ScopeWrite},
 		"investigate.overview":  {actions.RiskRead, actions.ScopeRead}, "investigate.deploy": {actions.RiskRead, actions.ScopeRead}, "investigate.changes": {actions.RiskRead, actions.ScopeRead},
-		"services.promote":       {actions.RiskMutate, actions.ScopeWrite}, // another repository needs admin: TestPromoteOfAnotherImageNeedsAnAdminWhoSaysSo
-		"projects.clone":         {actions.RiskMutate, actions.ScopeAdmin},
+		"services.promote": {actions.RiskMutate, actions.ScopeWrite}, // another repository needs admin: TestPromoteOfAnotherImageNeedsAnAdminWhoSaysSo
+		"projects.clone":   {actions.RiskMutate, actions.ScopeAdmin},
+		// What a finished delete did to each volume (read by the Storage screen).
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
 		"services.set_resources": {actions.RiskMutate, actions.ScopeAdmin},
