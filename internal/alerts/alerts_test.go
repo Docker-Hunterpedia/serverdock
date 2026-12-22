@@ -304,6 +304,35 @@ func TestNoGoroutineWhenIdle(t *testing.T) {
 	}
 }
 
+// A failed restore test alerts once per database with ServerDock's reason, apart from the
+// alert of a failed backup; a test that passes clears it and sends nothing.
+func TestRestoreTestFailureAlertsAndPassClears(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	e.RestoreTestFinished(1, "42 tables", false)
+	e.RestoreTestFinished(1, "the restore command failed (exit 1)", true)
+	e.Wait()
+	if f.count() != 1 || f.sent[0].Kind != KindRestoreTestFailed || !strings.Contains(f.sent[0].Text, "A test restore of a backup of shop/api failed: the restore command failed (exit 1). The live database was not touched") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.BackupFinished(1, true, false) // a good backup says nothing about the test
+	e.Wait()
+	resolved := func() (v any) {
+		if err := st.R.QueryRow(`SELECT resolved_at FROM alerts WHERE key = 'restore_test_failed:1'`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if resolved() != nil {
+		t.Fatal("a backup cleared the alert of the test")
+	}
+	e.RestoreTestFinished(1, "42 tables", false)
+	e.Wait()
+	if resolved() == nil || f.count() != 1 {
+		t.Fatalf("resolved %v, sent %+v", resolved(), f.sent)
+	}
+}
+
 // Phase 1 integration: a failed backup (M6) alerts once per database; a success clears
 // it and sends nothing.
 func TestBackupFailureAlertsAndSuccessClears(t *testing.T) {
