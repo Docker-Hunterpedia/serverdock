@@ -28,6 +28,10 @@ const (
 	// never a version of the app: the ownership rule of the deploy containers refuses it, so
 	// it is never routed to, adopted, restarted or removed by that code.
 	LabelTask = "serverdock.task"
+	// LabelRestoreTest marks the throwaway database of a restore test: the id of its
+	// restore_tests row. Such a container carries no project, service or deploy label, so no
+	// code that looks for a service's containers can take it for the live database.
+	LabelRestoreTest = "serverdock.restore_test"
 )
 
 // CreateExpect is what the checker knows about the create it is judging.

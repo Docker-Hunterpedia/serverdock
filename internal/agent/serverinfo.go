@@ -19,6 +19,9 @@ const (
 	CapProxy = "proxy/1"
 	// CapTasks is the capability of the task ops (scheduled jobs, commands around a deploy).
 	CapTasks = "tasks/1"
+	// CapRestoreTest is the capability of the restore test ops. They are local-only, like the
+	// backup ops, so only an agent that has the S3 dialer lists it.
+	CapRestoreTest = "restore_test/1"
 	// CapRules is the capability of the site rules in proxy_apply (redirects, logins,
 	// maintenance), listed when the proxy is on.
 	CapRules = "rules/1"

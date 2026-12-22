@@ -44,6 +44,7 @@ type fakeContainer struct {
 	State           string
 	IP, Configured  string
 	Ports           []map[string]any
+	OOM             bool
 }
 
 // fakeDocker is a small stateful dockerd on a unix socket.
@@ -89,13 +90,14 @@ type fakeDocker struct {
 	taskOut []byte // what /containers/<id>/logs answers (plan 0037)
 
 	// Plan 0008: exec and archive upload.
-	execOut    []byte            // what an exec writes to stdout
-	execStderr string            // and to stderr
-	execCode   int               // its exit code
-	execs      []execCall        // every exec created
-	execStdin  [][]byte          // what each exec started with stdin attached received (until a clean end of input)
-	execCut    int               // execs whose input was cut short (the connection closed without a clean end)
-	archives   map[string][]byte // "<dir>/<name>" -> content, from PUT archive
+	execOut    []byte                                    // what an exec writes to stdout
+	execStderr string                                    // and to stderr
+	execCode   int                                       // its exit code
+	execs      []execCall                                // every exec created
+	execStdin  [][]byte                                  // what each exec started with stdin attached received (until a clean end of input)
+	execReply  func(cmd []string) (out string, code int) // when set, answers instead of execOut and execCode
+	execCut    int                                       // execs whose input was cut short (the connection closed without a clean end)
+	archives   map[string][]byte                         // "<dir>/<name>" -> content, from PUT archive
 }
 
 type fakeVolume struct {
@@ -417,7 +419,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			running := c.State == "running"
 			json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.ID, "Name": "/" + c.Name, "Image": c.Image, "RestartCount": 0,
-				"State":      map[string]any{"Status": c.State, "Running": running},
+				"State":      map[string]any{"Status": c.State, "Running": running, "OOMKilled": c.OOM},
 				"Config":     map[string]any{"Labels": c.Labels},
 				"HostConfig": map[string]string{"NetworkMode": testNet},
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{
@@ -487,7 +489,7 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.execCut++
 			return
 		}
-		if _, werr := conn.Write(dockerFrame(1, f.execOut)); werr != nil {
+		if _, werr := conn.Write(dockerFrame(1, f.execOutput(path))); werr != nil {
 			f.execCut++ // the client went away: it closed the whole connection
 			return
 		}
@@ -497,12 +499,12 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/start"):
 		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
-		w.Write(dockerFrame(1, f.execOut))
+		w.Write(dockerFrame(1, f.execOutput(path)))
 		if f.execStderr != "" {
 			w.Write(dockerFrame(2, []byte(f.execStderr)))
 		}
 	case strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
-		json.NewEncoder(w).Encode(map[string]any{"Running": false, "ExitCode": f.execCode})
+		json.NewEncoder(w).Encode(map[string]any{"Running": false, "ExitCode": f.execExit(path)})
 	case path == "/events":
 		f.mu.Unlock()
 		f.events(w, r)
@@ -510,6 +512,30 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		jerr(404, "unknown path "+path)
 	}
+}
+
+func (f *fakeDocker) replyTo(path string) (string, int, bool) {
+	for i := range f.execs {
+		if f.execReply != nil && strings.Contains(path, containerID(fmt.Sprint("exec", i+1))) {
+			out, code := f.execReply(f.execs[i].Cmd)
+			return out, code, true
+		}
+	}
+	return "", 0, false
+}
+
+func (f *fakeDocker) execOutput(path string) []byte {
+	if out, _, ok := f.replyTo(path); ok {
+		return []byte(out)
+	}
+	return f.execOut
+}
+
+func (f *fakeDocker) execExit(path string) int {
+	if _, code, ok := f.replyTo(path); ok {
+		return code
+	}
+	return f.execCode
 }
 
 // rig is an agent (real Serve over a pipe, ModeLocal) with a hub session in
