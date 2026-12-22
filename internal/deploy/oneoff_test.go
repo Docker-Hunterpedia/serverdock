@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,27 @@ func TestOneOffLimitsAndRefusals(t *testing.T) {
 	mustExec(t, r.st, `UPDATE task_runs SET state = 'succeeded', finished_at = 2 WHERE service_id = ?`, r.svc)
 	mustExec(t, r.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (51, 'run', 'running', 1, '["x"]')`)
 	refused(adminTok, "most this installation", m{"service": "p/web", "command": []string{"b"}})
+}
+
+// A bind mount that was removed from the service is in the live version until the next deploy.
+func TestACommandReadsNoBindMountThatOnlyTheLiveVersionHas(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	r.run()
+	mustExec(t, r.st, `DROP TRIGGER deploys_snapshot_immutable`)
+	mustExec(t, r.st, `UPDATE deploys SET snapshot_json = json_set(snapshot_json, '$.mounts', json('[{"kind":"bind","source":"/srv/data","target":"/data"}]')) WHERE service_id = ?`, r.svc)
+	for name, in := range map[string]m{
+		"services.run_command": {"service": "p/web", "command": []string{"cat", "/data/x"}},
+		"cron.create":          {"service": "p/web", "name": "n", "schedule": "@daily", "command": []string{"cat", "/data/x"}},
+	} {
+		var de *actions.DeniedError
+		if _, err := r.invoke(adminTok, name, in); !errors.As(err, &de) {
+			t.Errorf("%s by a token: %v", name, err)
+		}
+	}
+	if r.states() != "" {
+		t.Errorf("something ran: %s", r.states())
+	}
 }
 
 func TestOneOffWithABindMountNeedsAPerson(t *testing.T) {
@@ -204,7 +226,12 @@ func TestOneOffAuditKeepsNoArguments(t *testing.T) {
 	if err := r.st.R.QueryRow(`SELECT group_concat(args_json) FROM audit_log WHERE action = 'services.run_command'`).Scan(&args); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(args, "correct-horse") || strings.Contains(args, "/usr/bin") || !strings.Contains(args, `"program":"psql"`) || !strings.Contains(args, `"arguments":1`) {
+	// Typed as in a shell, the first word is a secret, not a program.
+	r.invoke(adminTok, "services.run_command", m{"service": "p/web", "command": []string{"API_KEY=correct-horse", "npm", "start"}})
+	if err := r.st.R.QueryRow(`SELECT group_concat(args_json) FROM audit_log WHERE action = 'services.run_command'`).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(args, "(not recorded)") || strings.Contains(args, "correct-horse") || strings.Contains(args, "/usr/bin") || !strings.Contains(args, `"program":"psql"`) || !strings.Contains(args, `"arguments":1`) {
 		t.Errorf("audit args: %s", args)
 	}
 }

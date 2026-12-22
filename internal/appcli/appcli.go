@@ -66,6 +66,7 @@ type cli struct {
 	poll     time.Duration
 	patience time.Duration // how long an unreachable panel is waited for
 	signals  chan os.Signal
+	listen   func() // from here on a signal goes to signals
 	json     bool
 }
 
@@ -76,15 +77,29 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "serverdock app:", err)
 		return exitFailed
 	}
-	sig := make(chan os.Signal, 2)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sig)
 	c := &cli{
 		in: os.Stdin, out: stdout, err: stderr, path: filepath.Join(dir, "serverdock", "cli.json"),
-		tty: term.IsTerminal(int(os.Stdin.Fd())), poll: time.Second, patience: 2 * time.Minute, signals: sig,
+		tty: term.IsTerminal(int(os.Stdin.Fd())), poll: time.Second, patience: 2 * time.Minute, signals: make(chan os.Signal, 2),
 	}
+	// Ctrl-C ends the program as usual, except while it waits for something that goes on.
+	c.listen = func() { signal.Notify(c.signals, os.Interrupt, syscall.SIGTERM) }
 	c.password = func() (string, error) {
-		b, err := term.ReadPassword(int(os.Stdin.Fd()))
+		fd := int(os.Stdin.Fd())
+		if was, err := term.GetState(fd); err == nil { // a Ctrl-C here must not leave the terminal silent
+			sig, done := make(chan os.Signal, 1), make(chan struct{})
+			signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+			defer func() { signal.Stop(sig); close(done) }()
+			go func() {
+				select {
+				case <-sig:
+					_ = term.Restore(fd, was)
+					fmt.Fprintln(stderr)
+					os.Exit(exitStopped)
+				case <-done:
+				}
+			}()
+		}
+		b, err := term.ReadPassword(fd)
 		fmt.Fprintln(stderr)
 		return string(b), err
 	}

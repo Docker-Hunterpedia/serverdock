@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -126,6 +127,10 @@ const maxDepth = 32
 // secretValues collects every value held by an sd:"secret" field anywhere in v:
 // through pointers and interfaces, slices and arrays, map values, nested and
 // embedded structs (exported or not).
+// minListSecret is the shortest element of a tagged list that is searched for in texts, as
+// policy.MinSecretLen is for a secret variable.
+const minListSecret = 8
+
 func secretValues(v reflect.Value) []string { return walkSecrets(v, 0) }
 
 func walkSecrets(v reflect.Value, depth int) []string {
@@ -148,7 +153,13 @@ func walkSecrets(v reflect.Value, depth int) []string {
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
 			if f.Tag.Get("sd") == TagSecret {
-				out = append(out, stringsIn(v.Field(i), 0)...)
+				vals := stringsIn(v.Field(i), 0)
+				if f.Type.Kind() == reflect.Slice {
+					// The arguments of a command: hiding a "run" or a "." everywhere in an error
+					// text would only make it unreadable. The recorded input hides them all.
+					vals = slices.DeleteFunc(vals, func(s string) bool { return len(s) < minListSecret })
+				}
+				out = append(out, vals...)
 				continue
 			}
 			out = append(out, walkSecrets(v.Field(i), depth+1)...)

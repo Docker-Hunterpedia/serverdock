@@ -351,7 +351,7 @@ func (d *svcDeps) cronCreate(ctx context.Context, c actions.Call, in CronCreateI
 		if r, err = d.load(ctx, tx, in.Service); err != nil {
 			return err
 		}
-		if err := d.bindGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
+		if err := d.commandGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
 			return err
 		}
 		var n int
@@ -412,7 +412,7 @@ func (d *svcDeps) cronUpdate(ctx context.Context, c actions.Call, in CronUpdateI
 		if id, err = cronID(ctx, tx, r.id, in.Name); err != nil {
 			return err
 		}
-		if err := d.bindGate(ctx, tx, c, r.id); err != nil {
+		if err := d.commandGate(ctx, tx, c, r.id); err != nil {
 			return err
 		}
 		if name != in.Name {

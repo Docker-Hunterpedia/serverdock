@@ -19,9 +19,30 @@ var errInterrupted = errors.New("interrupted")
 // again asks for something until step says it is done. A panel that restarts or a network
 // that is away for a moment is waited for. A signal ends it with errInterrupted.
 func (c *cli) again(ctx context.Context, step func(context.Context) (bool, error)) error {
+	c.listen()
+	type answer struct {
+		done bool
+		err  error
+	}
 	var away time.Time
 	for {
-		done, err := step(ctx)
+		// A signal also ends a request that hangs.
+		sctx, cancel := context.WithCancel(ctx)
+		got := make(chan answer, 1)
+		go func() {
+			done, err := step(sctx)
+			got <- answer{done, err}
+		}()
+		var a answer
+		select {
+		case a = <-got:
+			cancel()
+		case <-c.signals:
+			cancel()
+			<-got
+			return errInterrupted
+		}
+		done, err := a.done, a.err
 		switch {
 		case err == nil:
 			away = time.Time{}
@@ -243,6 +264,7 @@ func (c *cli) command(ctx context.Context, args []string) error {
 		return notRun(err)
 	}
 	var started deploy.RunCommandOut
+	c.listen() // a Ctrl-C from here on stops the command, even one that came while it was being started
 	if err := cl.call(ctx, "services.run_command", m{"service": pos[0], "command": argv, "timeout_s": int(timeout / time.Second)}, &started); err != nil {
 		return notRun(unsure(err))
 	}

@@ -101,7 +101,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	r := &rig{}
 	r.cli = &cli{in: strings.NewReader(""), out: &r.stdout, err: &r.stderr, path: filepath.Join(t.TempDir(), "serverdock", "cli.json"),
-		poll: time.Millisecond, patience: 50 * time.Millisecond, signals: make(chan os.Signal, 2),
+		poll: time.Millisecond, patience: 50 * time.Millisecond, signals: make(chan os.Signal, 2), listen: func() {},
 		password: func() (string, error) { return goodToken, nil }}
 	return r
 }

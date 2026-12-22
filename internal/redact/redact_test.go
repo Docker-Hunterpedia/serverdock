@@ -55,6 +55,18 @@ func TestForInputCollectsSecretValues(t *testing.T) {
 	}
 }
 
+// A command's short words would garble every error text; its long ones stay hidden, and the
+// recorded input hides all of them.
+func TestShortListElementsAreNotSearchedFor(t *testing.T) {
+	i := in{Keys: []string{"npm", "run", ".", "--password=correct-horse"}}
+	if got := ForInput(i).String("a command is running already. not --password=correct-horse"); got != "a command is running already. not "+Placeholder {
+		t.Errorf("%q", got)
+	}
+	if got, err := ArgsJSON(i); err != nil || strings.Contains(string(got), "npm") {
+		t.Errorf("%s %v", got, err)
+	}
+}
+
 func TestArgsJSONRedactsSecretsAndKeepsTheRest(t *testing.T) {
 	got, err := ArgsJSON(sample())
 	if err != nil {

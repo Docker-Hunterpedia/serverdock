@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -157,6 +158,19 @@ func (c *Cron) leftOneOffs(ctx context.Context) []leftRun {
 
 // ---- the actions ----
 
+// auditProgram is a program's name for the audit log. Anything but a plain name, such as a
+// shell's NAME=value typed first, can be a secret.
+func auditProgram(arg string) string {
+	p := path.Base(arg)
+	plain := func(c rune) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._+-", c)
+	}
+	if len(p) > 64 || strings.ContainsFunc(p, func(c rune) bool { return !plain(c) }) {
+		return "(not recorded)"
+	}
+	return p
+}
+
 func (d *svcDeps) oneOffs(ctx context.Context, service, run int64) ([]OneOffOut, error) {
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT `+taskCols+`, t.command_json`+taskFrom+` WHERE t.service_id = ? AND t.kind = 'run' AND (? = 0 OR t.id = ?) ORDER BY t.id DESC LIMIT ?`, service, run, run, keepOneOffs)
 	if err != nil {
@@ -214,7 +228,7 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 		if r, err = d.load(ctx, tx, in.Service); err != nil {
 			return err
 		}
-		if err := d.bindGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
+		if err := d.commandGate(ctx, tx, c, r.id); err != nil { // the command reads the bind mounts too
 			return err
 		}
 		if !r.activeDeploy.Valid {
@@ -276,7 +290,7 @@ func registerOneOffActions(r *actions.Registry, d *svcDeps) {
 			if len(in.Command) == 0 {
 				return nil
 			}
-			return map[string]any{"program": agent.CleanText(path.Base(in.Command[0]), 64), "arguments": len(in.Command) - 1}
+			return map[string]any{"program": auditProgram(in.Command[0]), "arguments": len(in.Command) - 1}
 		},
 		Execute: func(ctx context.Context, c actions.Call, in RunCommandIn) (RunCommandOut, error) {
 			return d.runCommand(ctx, c, in)

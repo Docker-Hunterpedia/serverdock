@@ -459,6 +459,24 @@ func (d *svcDeps) bindGate(ctx context.Context, q queryer, c actions.Call, servi
 	if n == 0 {
 		return nil
 	}
+	return d.bindPerson(c)
+}
+
+// commandGate is bindGate for a command that runs in the live version: that one keeps a bind
+// mount which was removed from the service since, until the next deploy.
+func (d *svcDeps) commandGate(ctx context.Context, q queryer, c actions.Call, service int64) error {
+	var live bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services s JOIN deploys d ON d.id = s.active_deploy_id, json_each(d.snapshot_json, '$.mounts') m
+		WHERE s.id = ? AND json_extract(m.value, '$.kind') = 'bind')`, service).Scan(&live); err != nil {
+		return err
+	}
+	if live {
+		return d.bindPerson(c)
+	}
+	return d.bindGate(ctx, q, c, service)
+}
+
+func (d *svcDeps) bindPerson(c actions.Call) error {
 	if c.Actor.Kind() != actions.KindUser {
 		return &actions.DeniedError{Reason: BindGateMessage}
 	}
