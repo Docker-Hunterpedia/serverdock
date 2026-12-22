@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -328,5 +330,41 @@ func TestRestoreTestCapability(t *testing.T) {
 	r, _, _ := backupRig(t)
 	if !has(r) || has(newRig(t)) {
 		t.Fatal("restore_test/1 must be listed with the S3 dialer, and only then")
+	}
+}
+
+// What watches the apps never sees a test: its container is listed as not one of ours, and
+// its events are not passed on.
+func TestRestoreTestIsNoApp(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.fd.execReply = func([]string) (string, int) { return "", 0 }
+	id, err := r.cl.RestoreTestStart(ctx, startArgs("postgres"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := r.cl.ContainerList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range l.Containers {
+		if e.ID == id && (!e.Unowned || e.Labels.Service != "") {
+			t.Errorf("listed as a version of an app: %+v", e)
+		}
+	}
+	if err := r.cl.ContainerStop(ctx, id, 0); !IsCode(err, agent.CodeRefusedUnowned) {
+		t.Errorf("container_stop on a test: %v", err)
+	}
+	app := strings.Repeat("a", 64)
+	r.fd.events = func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, strings.Replace(eventLine("die", id), `"Attributes":{`, `"Attributes":{"serverdock.restore_test":"4",`, 1))
+		io.WriteString(w, eventLine("die", app))
+	}
+	var got []Event
+	if err := r.cl.Events(ctx, nil, func(e Event) error { got = append(got, e); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != app {
+		t.Fatalf("events: %+v", got)
 	}
 }
