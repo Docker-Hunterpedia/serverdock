@@ -229,7 +229,8 @@ function removeDockerLeftovers(dbPath: string, socket: string) {
 	if (!/^[0-9a-f]{32}$/.test(id)) return;
 	const docker = (...args: string[]) => spawnSync('docker', ['-H', `unix://${socket}`, ...args], { encoding: 'utf8' });
 	for (const c of docker('ps', '-aq', '--filter', `label=serverdock.instance=${id}`).stdout.split(/\s+/).filter(Boolean)) docker('rm', '-f', '-v', c);
-	docker('network', 'rm', `serverdock-${id.slice(0, 8)}`);
+	// Its networks (one of its own, one per project) and volumes too: what stays takes a subnet from later runs.
+	for (const kind of ['network', 'volume']) for (const x of docker(kind, 'ls', '-q', '--filter', `label=serverdock.instance=${id}`).stdout.split(/\s+/).filter(Boolean)) docker(kind, 'rm', x);
 }
 
 /**
