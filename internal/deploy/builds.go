@@ -15,6 +15,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -49,6 +51,11 @@ type GitHubApp interface {
 	SetStatus(ctx context.Context, installation int64, repo, sha, state, description, targetURL string) error
 }
 
+// CommitStatuses is *commitstatus.Client.
+type CommitStatuses interface {
+	Send(ctx context.Context, s commitstatus.Status) error
+}
+
 // BuildEngine is the build feature's state: set it on ServiceDeps.Builds.
 type BuildEngine struct {
 	DB      *store.Store
@@ -56,10 +63,14 @@ type BuildEngine struct {
 	Jobs    BuildQueue
 	Builder BuildRunner
 	GitHub  GitHubApp // nil: no GitHub App support
-	Inv     *actions.SystemInvoker
-	Refresh ActorRefresher
-	Log     *slog.Logger
-	Now     func() time.Time
+	// Statuses sends commit statuses to GitLab, Gitea and Bitbucket (nil: none), with a
+	// link to PanelDomain's panel when one is set.
+	Statuses    CommitStatuses
+	PanelDomain func() string
+	Inv         *actions.SystemInvoker
+	Refresh     ActorRefresher
+	Log         *slog.Logger
+	Now         func() time.Time
 	// Disk, if set, has its cached answer dropped when the build cache is emptied, and
 	// says how big the cache was (from its cached answer, never a new read).
 	Disk *DiskUse
@@ -90,6 +101,43 @@ type GitSourceIn struct {
 	Credential string `json:"credential,omitempty" doc:"the name of a stored git token (git_tokens.set) for a private repository; not with github"`
 	GitHub     bool   `json:"github,omitempty" doc:"build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it"`
 	AutoDeploy *bool  `json:"auto_deploy,omitempty" doc:"whether a push (GitHub) or a webhook call builds and deploys; default true"`
+	// StatusProvider and StatusCredential are where commit statuses of a GitLab, Gitea or
+	// Bitbucket repository go, with a token of their own: it needs write access, and a
+	// Dockerfile can read the fetch token (G18).
+	StatusProvider   *string `json:"status_provider,omitempty" doc:"send commit statuses to gitlab, gitea (also Forgejo) or bitbucket; empty: send none. Left out: unchanged, unless the repository changes. Not with github"`
+	StatusCredential string  `json:"status_credential,omitempty" doc:"the stored git token (with write access to commit statuses) that sends them; with status_provider"`
+}
+
+func (g GitSourceIn) statusProvider() string {
+	if g.StatusProvider == nil {
+		return ""
+	}
+	return *g.StatusProvider
+}
+
+// checkStatus checks the commit status settings against the repository.
+func (g GitSourceIn) checkStatus(repo build.Repo) error {
+	p := g.statusProvider()
+	if p == "" {
+		if g.StatusCredential != "" {
+			return errors.New("status_credential: choose a status_provider too")
+		}
+		return nil
+	}
+	segments := strings.Count(strings.TrimSuffix(strings.Trim(repo.Path, "/"), ".git"), "/") + 1
+	switch {
+	case p != webhook.ProviderGitLab && p != webhook.ProviderGitea && p != webhook.ProviderBitbucket:
+		return errors.New("status_provider: gitlab, gitea or bitbucket")
+	case g.GitHub:
+		return errors.New("status_provider: a GitHub App source sends its statuses through the app")
+	case g.StatusCredential == "" || !okText(g.StatusCredential, 64):
+		return errors.New("status_credential: name the stored git token that sends the statuses")
+	case p == webhook.ProviderBitbucket && repo.HostKey() != "bitbucket.org":
+		return errors.New("status_provider: bitbucket is for repositories on bitbucket.org")
+	case p != webhook.ProviderGitLab && segments != 2:
+		return errors.New("status_provider: the repository address must be https://host/owner/repo")
+	}
+	return nil
 }
 
 func (g GitSourceIn) normalised() GitSourceIn {
@@ -130,7 +178,7 @@ func (g GitSourceIn) Validate() error {
 	if g.Credential != "" && !okText(g.Credential, 64) {
 		return errors.New("credential: not a valid name")
 	}
-	return nil
+	return g.checkStatus(repo)
 }
 
 func githubRepoOf(r build.Repo) (string, error) {
@@ -140,14 +188,18 @@ func githubRepoOf(r build.Repo) (string, error) {
 
 // GitSourceOut is a service's git source as services.get shows it. No token.
 type GitSourceOut struct {
-	Kind       string `json:"kind" doc:"git (any https repository) or github (through the GitHub App)"`
-	RepoURL    string `json:"repo_url"`
-	Branch     string `json:"branch"`
-	Dockerfile string `json:"dockerfile"`
-	ContextDir string `json:"context_dir,omitempty"`
-	Credential string `json:"credential,omitempty" doc:"the name of the git token used, if any"`
-	GitHubRepo string `json:"github_repo,omitempty"`
-	AutoDeploy bool   `json:"auto_deploy"`
+	Kind             string `json:"kind" doc:"git (any https repository) or github (through the GitHub App)"`
+	RepoURL          string `json:"repo_url"`
+	Branch           string `json:"branch"`
+	Dockerfile       string `json:"dockerfile"`
+	ContextDir       string `json:"context_dir,omitempty"`
+	Credential       string `json:"credential,omitempty" doc:"the name of the git token used, if any"`
+	GitHubRepo       string `json:"github_repo,omitempty"`
+	AutoDeploy       bool   `json:"auto_deploy"`
+	StatusProvider   string `json:"status_provider,omitempty" doc:"where commit statuses are sent: gitlab, gitea or bitbucket"`
+	StatusCredential string `json:"status_credential,omitempty" doc:"the name of the git token that sends them"`
+	// StatusTokenLost: no status is sent until that token is saved again.
+	StatusTokenLost bool `json:"status_token_lost,omitempty"`
 	// TokenLost: the stored token was lost with the master key; builds fail until it is saved again.
 	TokenLost bool `json:"token_lost,omitempty"`
 }
@@ -307,13 +359,17 @@ type gitRow struct {
 	installation                                  sql.NullInt64
 	githubRepo                                    sql.NullString
 	autoDeploy                                    bool
+	statusProvider, statusName, statusHost        sql.NullString
+	statusLost                                    bool
 }
 
 func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, error) {
 	var g gitRow
 	err := q.QueryRowContext(ctx, `SELECT g.kind, g.repo_url, g.branch, g.dockerfile, g.context_dir, g.credential_id, c.name, c.id IS NOT NULL AND c.token IS NULL,
-		g.github_installation, g.github_repo, g.auto_deploy FROM git_sources g LEFT JOIN git_credentials c ON c.id = g.credential_id WHERE g.service_id = ?`, service).
-		Scan(&g.kind, &g.repoURL, &g.branch, &g.dockerfile, &g.contextDir, &g.credentialID, &g.credentialName, &g.tokenLost, &g.installation, &g.githubRepo, &g.autoDeploy)
+		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL
+		FROM git_sources g LEFT JOIN git_credentials c ON c.id = g.credential_id LEFT JOIN git_credentials sc ON sc.id = g.status_credential_id WHERE g.service_id = ?`, service).
+		Scan(&g.kind, &g.repoURL, &g.branch, &g.dockerfile, &g.contextDir, &g.credentialID, &g.credentialName, &g.tokenLost, &g.installation, &g.githubRepo, &g.autoDeploy,
+			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gitRow{}, false, nil
 	}
@@ -322,7 +378,8 @@ func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, er
 
 func (g gitRow) out() *GitSourceOut {
 	return &GitSourceOut{Kind: g.kind, RepoURL: g.repoURL, Branch: g.branch, Dockerfile: g.dockerfile, ContextDir: g.contextDir,
-		Credential: g.credentialName.String, GitHubRepo: g.githubRepo.String, AutoDeploy: g.autoDeploy, TokenLost: g.tokenLost}
+		Credential: g.credentialName.String, GitHubRepo: g.githubRepo.String, AutoDeploy: g.autoDeploy, TokenLost: g.tokenLost,
+		StatusProvider: g.statusProvider.String, StatusCredential: g.statusName.String, StatusTokenLost: g.statusLost}
 }
 
 // hasGit reports whether a service builds from git.
@@ -371,14 +428,51 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 		}
 		cred = id
 	}
+	var statusProvider, statusCred any
+	if g.StatusProvider == nil && g.StatusCredential == "" && !g.GitHub {
+		// Left out: kept, but only for the same repository. A token must not follow an
+		// edited address to another one.
+		var oldURL string
+		var p sql.NullString
+		var c sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT repo_url, status_provider, status_credential_id FROM git_sources WHERE service_id = ?`, service).Scan(&oldURL, &p, &c)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if old, perr := build.ParseRepoURL(oldURL); err == nil && perr == nil && p.Valid && c.Valid && sameRepo(old, repo) {
+			statusProvider, statusCred = p.String, c.Int64
+		}
+	}
+	if g.statusProvider() != "" {
+		var id int64
+		var host string
+		err := tx.QueryRowContext(ctx, `SELECT id, host FROM git_credentials WHERE name = ?`, g.StatusCredential).Scan(&id, &host)
+		if errors.Is(err, sql.ErrNoRows) {
+			return actions.InvalidInput("status_credential: no git token named %q (git_tokens.set)", g.StatusCredential)
+		}
+		if err != nil {
+			return err
+		}
+		if host != repo.HostKey() {
+			return actions.InvalidInput("status_credential: that token is for another host; a token is only ever sent to its own host")
+		}
+		statusProvider, statusCred = g.statusProvider(), id
+	}
 	auto := g.AutoDeploy == nil || *g.AutoDeploy
-	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, status_provider, status_credential_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(service_id) DO UPDATE SET kind = excluded.kind, repo_url = excluded.repo_url, branch = excluded.branch, dockerfile = excluded.dockerfile,
 			context_dir = excluded.context_dir, credential_id = excluded.credential_id, github_installation = excluded.github_installation,
-			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, updated_at = excluded.updated_at`,
-		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, now, now)
+			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,
+			status_credential_id = excluded.status_credential_id, updated_at = excluded.updated_at`,
+		service, kind, repo.URL, g.Branch, g.Dockerfile, g.ContextDir, cred, inst, ghRepo, auto, statusProvider, statusCred, now, now)
 	return err
+}
+
+// sameRepo compares two repository addresses by host and path.
+func sameRepo(a, b build.Repo) bool {
+	path := func(r build.Repo) string { return strings.TrimSuffix(strings.Trim(r.Path, "/"), ".git") }
+	return a.HostKey() == b.HostKey() && path(a) == path(b)
 }
 
 // githubInstallation looks up the installation for a GitHub source (outside any
@@ -468,6 +562,13 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 	if trigger == jobs.TriggerGitHub && nb.StatusRepo == "" {
 		nb.Trigger = jobs.TriggerWebhook
 	}
+	// The other hosts' statuses, for any build of the source (GitHub's stay the app's own).
+	if g.kind == "git" && g.statusProvider.Valid && nb.Trigger != jobs.TriggerGitHub {
+		if repo, err := build.ParseRepoURL(g.repoURL); err == nil && repo.HostKey() == g.statusHost.String {
+			nb.StatusProvider, nb.StatusHost = g.statusProvider.String, repo.HostKey()
+			nb.StatusRepo = strings.TrimSuffix(strings.Trim(repo.Path, "/"), ".git")
+		}
+	}
 	q, err := e.Jobs.EnqueueBuild(ctx, nb)
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
@@ -484,7 +585,11 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 		out.Status = "duplicate"
 	}
 	if nb.StatusRepo != "" && !q.Duplicate {
-		e.sendStatus(q.BuildID, nb.StatusInstallation, nb.StatusRepo, in.Commit, "pending", "Queued on ServerDock")
+		if nb.StatusProvider != "" {
+			e.sendProviderStatus(q.BuildID, commitstatus.Pending, "Queued on ServerDock")
+		} else {
+			e.sendStatus(q.BuildID, nb.StatusInstallation, nb.StatusRepo, in.Commit, "pending", "Queued on ServerDock")
+		}
 	}
 	return out, nil
 }
@@ -634,7 +739,7 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		e.Log = slog.New(slog.DiscardHandler)
 	}
 	actions.Register(r, actions.Def[SetGitSourceIn, ServiceChangeOut]{
-		Name: "services.set_git_source", Summary: "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Name: "services.set_git_source", Summary: "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. Needs fresh two-factor confirmation; API tokens cannot run it.",
 		// Sensitive (fresh two-factor confirmation, no API tokens): it decides which
 		// repository a stored git token is sent to, and that repository's Dockerfile can
 		// read the token (ADR 0021, G18).

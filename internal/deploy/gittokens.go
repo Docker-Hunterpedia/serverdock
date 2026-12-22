@@ -29,7 +29,7 @@ type GitTokenOut struct {
 	Host      string `json:"host" doc:"the only host the token is ever sent to"`
 	Username  string `json:"username"`
 	HasToken  bool   `json:"has_token" doc:"false after the master key was lost (admin reset --forget-app-secrets): save it again"`
-	UsedBy    int    `json:"used_by" doc:"how many services build with it"`
+	UsedBy    int    `json:"used_by" doc:"how many services use it, to build or to send commit statuses"`
 	UpdatedAt string `json:"updated_at"`
 }
 
@@ -43,7 +43,7 @@ type GitTokenSetIn struct {
 	Name      string `json:"name" doc:"a label of your choice (1 to 64 characters)"`
 	Host      string `json:"host" doc:"the git host, with its port when not 443 (github.com, gitlab.example.com:8443)"`
 	Username  string `json:"username" doc:"x-access-token for GitHub tokens, oauth2 for GitLab personal tokens, or the deploy token's user name"`
-	Token     string `json:"token,omitempty" sd:"secret" doc:"the token (8 to 2048 bytes); sealed with the master key and never returned. Use a read-only token limited to the repositories you build"`
+	Token     string `json:"token,omitempty" sd:"secret" doc:"the token (8 to 2048 bytes); sealed with the master key and never returned. Use a read-only token limited to the repositories you build. A token for commit statuses needs write access: store it under another name"`
 	KeepToken bool   `json:"keep_token,omitempty" doc:"keep the stored token (change only the user name)"`
 }
 
@@ -95,7 +95,7 @@ func (in GitTokenNameIn) Validate() error {
 }
 
 func (e *BuildEngine) gitTokens(ctx context.Context) (GitTokensOut, error) {
-	rows, err := e.DB.R.QueryContext(ctx, `SELECT c.name, c.host, c.username, c.token IS NOT NULL, (SELECT COUNT(*) FROM git_sources g WHERE g.credential_id = c.id), c.updated_at
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT c.name, c.host, c.username, c.token IS NOT NULL, (SELECT COUNT(*) FROM git_sources g WHERE g.credential_id = c.id OR g.status_credential_id = c.id), c.updated_at
 		FROM git_credentials c ORDER BY c.name`)
 	if err != nil {
 		return GitTokensOut{}, err
@@ -182,11 +182,11 @@ func (e *BuildEngine) gitTokenDelete(ctx context.Context, in GitTokenNameIn) (Gi
 			return err
 		}
 		var used int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM git_sources WHERE credential_id = ?`, id).Scan(&used); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM git_sources WHERE credential_id = ? OR status_credential_id = ?`, id, id).Scan(&used); err != nil {
 			return err
 		}
 		if used > 0 {
-			return actions.Conflict("%d service(s) build with this token: change their git source first", used)
+			return actions.Conflict("%d service(s) use this token: change their git source first", used)
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM git_credentials WHERE id = ?`, id)
 		return err
