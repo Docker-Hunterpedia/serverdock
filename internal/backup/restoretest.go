@@ -255,6 +255,9 @@ type notRun struct{ error }
 
 func (e notRun) Unwrap() error { return e.error }
 
+// noStorage starts with a whole sentence: an alert shows what stands before the colon.
+const noStorage = "the backup storage did not answer: %s"
+
 func notRunf(format string, args ...any) error { return notRun{fmt.Errorf(format, args...)} }
 
 // settleStale ends the rows that say "running" with no test behind them: the process stopped,
@@ -330,8 +333,12 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 		}
 		return "", errors.New(MissingNotice)
 	}
+	if se != nil && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden) {
+		// A real restore would be refused too: that is a finding, not an outage.
+		return "", errors.New("the backup storage refused to hand out the backup: " + r.clean(pp, err))
+	}
 	if err != nil && !errors.Is(err, errWrongKey) && !errors.Is(err, stream.ErrFormat) {
-		return "", notRunf("%s", r.clean(pp, err)) // the storage did not answer
+		return "", notRunf(noStorage, r.clean(pp, err))
 	}
 	if err != nil {
 		return "", errors.New(r.clean(pp, err))
@@ -360,7 +367,10 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	if err := d.Ops.RestoreTestLoad(ctx, agentops.RestoreTestLoadArgs{DB: db, Backup: agentops.BackupArgs{Container: cid, Service: p.Service, Target: t.S3Target, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw}}); err != nil {
 		// The test met a limit, or the storage did not answer; the backup may be whole.
-		if agentops.IsCode(err, agent.CodeDiskFull) || agentops.IsCode(err, agent.CodeOutOfMemory) || agentops.IsCode(err, agent.CodeUnavailable) {
+		if agentops.IsCode(err, agent.CodeUnavailable) {
+			return "", notRunf(noStorage, r.clean(pp, err))
+		}
+		if agentops.IsCode(err, agent.CodeDiskFull) || agentops.IsCode(err, agent.CodeOutOfMemory) {
 			return "", notRunf("%s", r.clean(pp, err))
 		}
 		return "", errors.New(r.clean(pp, err))

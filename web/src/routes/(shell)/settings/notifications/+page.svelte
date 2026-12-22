@@ -123,7 +123,7 @@
 	const HOOK_HOSTS: Record<string, string> = { discord: 'discord.com', slack: 'hooks.slack.com' };
 	/** The projects that no channel would get alerts of, with the form as it is now. */
 	const uncovered = $derived.by(() => {
-		const scopes = (channels ?? []).filter((c) => c.enabled && !(mode === 'edit' && c.name === name)).map((c) => c.projects ?? []);
+		const scopes = (channels ?? []).filter((c) => c.enabled && c.has_secret && !(mode === 'edit' && c.name === name)).map((c) => c.projects ?? []);
 		if (!disabled) scopes.push(picked);
 		return scopes.some((s) => !s.length) ? [] : projects.filter((p) => !scopes.some((s) => s.includes(p)));
 	});

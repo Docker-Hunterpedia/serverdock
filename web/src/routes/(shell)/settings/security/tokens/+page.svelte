@@ -171,7 +171,7 @@
 			</fieldset>
 			{#if tokenScope === 'read'}
 				<label class="radio"><input type="checkbox" bind:checked={canAsk} aria-describedby="can-ask-h" /> May ask for changes</label>
-				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart or deleting a service. Nothing happens before you approve it on Change requests.</p>
+				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart or the deletion of a service. Nothing happens before you approve it on Change requests.</p>
 			{/if}
 			<div class="field">
 				<label for="token-expiry">Expires</label>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Promote (plan 0038, track F): deploy the exact image this service runs now on another one, with that one's own settings.
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { ApiError, runAction, withStepUp } from './api';
@@ -39,7 +39,10 @@
 		const target = targets.find((s) => s.service === to);
 		if (!live || !ctx.idle()) return;
 		missing = !target;
-		if (!target) return document.getElementById('promote-to')?.focus();
+		if (!target) {
+			await tick(); // the error is there to be read with the field
+			return document.getElementById('promote-to')?.focus();
+		}
 		const from = ctx.ref;
 		const lines = [`${target.service} deploys the image that ${from} runs now: ${live.image_ref} (deploy #${live.number}). Nothing is built or pulled again.`, `It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.`];
 		if (!(await dialog?.ask({ title: `Promote to ${target.service}?`, lines, confirm: 'Promote' })) || ctx.ref !== from) return;

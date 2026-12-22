@@ -77,22 +77,28 @@
 	/** Saves the list with `next` in the place of `gone`. The error stays in the dialog when it is open. */
 	async function put(gone: string | undefined, next: object | undefined, done: string) {
 		const end = ctx.begin('Saving…');
-		if (!end) return;
+		if (!end) return false;
 		const files = data!.files.filter((f) => f.path !== gone).map((f) => ({ path: f.path, mode: f.mode, secret: f.secret, ...(f.secret ? { keep: true } : { content: f.content ?? '' }) }));
 		try {
 			const out = await withStepUp(() => runAction<{ version: number; applied: boolean }>('services.files_set', { service: ctx.ref, base_version: data!.version, files: next ? [...files, next] : files }), 'to change the config files of an app that uses folders of the server', 'Save');
 			dialog?.close();
 			await Promise.all([load(), ctx.load(false)]);
 			ctx.say(`${done} ${out.applied ? 'The live deploy already runs with these files.' : 'Deploy to apply.'}`);
+			return true;
 		} catch (e) {
-			if (!(e instanceof ApiError) || e.status === 401) return await ctx.fail(e);
+			if (!(e instanceof ApiError) || e.status === 401) await ctx.fail(e);
+			if (!(e instanceof ApiError) || e.status === 401) return false;
 			const was = data!.version;
 			if (e.status === 409) await load();
 			const editing = dialog?.opened();
 			const text = data!.version === was ? `Not saved: ${mutationMessage(e)}` : `Not saved: somebody else changed the files. ${editing ? 'Saving again replaces their version of this file. To see it first, copy your text, then close this.' : 'The list is up to date now. Check it, then try again.'}`;
-			if (!editing) return await ctx.alert(text);
+			if (!editing) {
+				await ctx.alert(text);
+				return false;
+			}
 			ctx.clearMessages();
 			await complain(text);
+			return false;
 		} finally {
 			end();
 		}
@@ -108,8 +114,7 @@
 	}
 	async function remove(f: File) {
 		if (!(await confirmDialog?.ask({ title: `Remove ${f.path}?`, lines: ['The next deploy starts the app without it.', ...(f.secret ? ['Its text cannot be shown again after this.'] : [])], confirm: 'Remove file', danger: true }))) return;
-		await put(f.path, undefined, `${f.path} is removed.`);
-		if (!ctx.error) document.getElementById('files-title')?.focus();
+		if (await put(f.path, undefined, `${f.path} is removed.`)) document.getElementById('files-title')?.focus();
 	}
 </script>
 

@@ -356,6 +356,11 @@ func TestRestoreTestThatDidNotRun(t *testing.T) {
 	if f.count() != 2 || open() != 0 {
 		t.Fatalf("%d open, sent %+v", open(), f.sent)
 	}
+	e.RestoreTestFinished(1, "not_run", "the backup storage did not answer: s3: get object: HTTP 503 (SlowDown)")
+	e.Wait()
+	if f.count() != 3 || !strings.Contains(f.sent[2].Text, "was not tested: the backup storage did not answer. This says") {
+		t.Fatalf("sent %+v", f.sent)
+	}
 }
 
 // Phase 1 integration: a failed backup (M6) alerts once per database; a success clears

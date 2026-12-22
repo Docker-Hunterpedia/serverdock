@@ -89,13 +89,14 @@ test('Promote to an app that uses a folder of the server asks for a fresh code, 
 	await page.getByRole('dialog', { name: 'Promote to shop/web?' }).getByRole('button', { name: 'Promote' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(step).toContainText('to promote to shop/web');
+	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop'")).toEqual([{ image_ref: 'nginx:1.27' }]);
 	await expect(step.getByRole('button', { name: 'Promote' })).toBeVisible();
 	await sound(page, 'the code for a promote');
 	await step.getByRole('textbox').fill(nextCode(admin));
 	const go = step.getByRole('button', { name: 'Promote' });
 	if (await go.isVisible()) await go.click();
-	await expect(step).toBeHidden();
-	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop'")).toEqual([{ image_ref: 'nginx:1.27' }]);
+	await expect(card.getByRole('link', { name: 'Follow deploy #2 of shop/web' })).toBeVisible(slow);
+	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop'")).toEqual([{ image_ref: 'nginx:1.28' }]);
 });
 
 test('Clone a project', async ({ page, server, admin }) => {

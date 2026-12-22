@@ -191,10 +191,15 @@ func TestRestoreTestFailures(t *testing.T) {
 			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) {
 				return nil, &stream.StatusError{Op: "get object", Status: 503, Code: "SlowDown"}
 			}
-		}, "HTTP 503", 0, "not_run"},
+		}, "the backup storage did not answer: s3: get object: HTTP 503", 0, "not_run"},
+		"storage key that may not read": {func(g *rig) {
+			g.run.openKeyFn = func(context.Context, target, string) ([]byte, error) {
+				return nil, &stream.StatusError{Op: "get object", Status: 403, Code: "AccessDenied"}
+			}
+		}, "the backup storage refused to hand out the backup: s3: get object: HTTP 403", 0, "failed"},
 		"storage down while it loads": {func(g *rig) {
 			g.ops.loadErr = &agent.OpError{Code: agent.CodeUnavailable, Msg: "s3: get object: timed out"}
-		}, "timed out", 1, "not_run"},
+		}, "the backup storage did not answer: s3: get object: timed out", 1, "not_run"},
 		"a leftover that stays": {func(g *rig) { g.ops.endErr = op("busy") }, "earlier test could not be removed", 0, "not_run"},
 		"disk full during the load": {func(g *rig) {
 			g.ops.loadErr = &agent.OpError{Code: agent.CodeDiskFull, Msg: "not enough free disk space: the restore was stopped when only 900 MB were free"}
