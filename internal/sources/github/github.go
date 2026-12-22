@@ -524,7 +524,10 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		Ref     string `json:"ref"`
 		After   string `json:"after"`
 		Deleted bool   `json:"deleted"`
-		Repo    struct {
+		Head    struct {
+			Message string `json:"message"`
+		} `json:"head_commit"`
+		Repo struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
 		Installation struct {
@@ -537,6 +540,9 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	branch, ok := strings.CutPrefix(p.Ref, "refs/heads/")
 	if !ok || p.Deleted || p.After == zeroSHA || build.ValidBranch(branch) != nil || build.ValidCommit(p.After) != nil {
 		return nil, nil // a tag, a deleted branch, or an odd name: nothing to build
+	}
+	if webhook.SkipsBuild(p.Head.Message) {
+		return nil, nil // the commit asks for no build
 	}
 	repo, err := build.ValidGitHubRepo(p.Repo.FullName)
 	if err != nil {

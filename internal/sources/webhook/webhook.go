@@ -102,6 +102,9 @@ func VerifyGitHub(secret []byte, signature string, body []byte) error {
 // over its quota ErrBusy.
 type Replay interface {
 	Add(ctx context.Context, source, delivery string, ttl time.Duration, quota int, now time.Time) error
+	// AddAll remembers every id of one delivery, or none: any of them already seen is
+	// ErrUnauthorized.
+	AddAll(ctx context.Context, source string, ids []string, ttl time.Duration, quota int, now time.Time) error
 }
 
 // DBReplay is the Replay of a running server: the webhook_deliveries table. Each insert
@@ -113,6 +116,11 @@ const tsLayout = "2006-01-02T15:04:05.000Z"
 
 // Add implements Replay.
 func (r DBReplay) Add(ctx context.Context, source, delivery string, ttl time.Duration, quota int, now time.Time) error {
+	return r.AddAll(ctx, source, []string{delivery}, ttl, quota, now)
+}
+
+// AddAll implements Replay, in one transaction.
+func (r DBReplay) AddAll(ctx context.Context, source string, ids []string, ttl time.Duration, quota int, now time.Time) error {
 	ts := now.UTC().Format(tsLayout)
 	var out error
 	err := r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -120,25 +128,31 @@ func (r DBReplay) Add(ctx context.Context, source, delivery string, ttl time.Dur
 		if _, err := tx.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE rowid IN (SELECT rowid FROM webhook_deliveries WHERE source = ? AND expires_at <= ? LIMIT 500)`, source, ts); err != nil {
 			return err
 		}
-		var seen bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE source = ? AND delivery = ? AND expires_at > ?)`, source, delivery, ts).Scan(&seen); err != nil {
-			return err
-		}
-		if seen {
-			out = ErrUnauthorized
-			return nil
+		for _, id := range ids {
+			var seen bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE source = ? AND delivery = ? AND expires_at > ?)`, source, id, ts).Scan(&seen); err != nil {
+				return err
+			}
+			if seen {
+				out = ErrUnauthorized
+				return nil
+			}
 		}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM webhook_deliveries WHERE source = ? AND expires_at > ?`, source, ts).Scan(&n); err != nil {
 			return err
 		}
-		if n >= quota {
+		if n+len(ids) > quota {
 			out = ErrBusy
 			return nil
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES (?, ?, ?)
-			ON CONFLICT(source, delivery) DO UPDATE SET expires_at = excluded.expires_at`, source, delivery, now.Add(ttl).UTC().Format(tsLayout))
-		return err
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES (?, ?, ?)
+				ON CONFLICT(source, delivery) DO UPDATE SET expires_at = excluded.expires_at`, source, id, now.Add(ttl).UTC().Format(tsLayout)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -199,7 +213,7 @@ var publicIDRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompil
 var dummySecret = []byte("serverdock-webhook-dummy-secret-0000000000000000")
 
 // Generic verifies a delivery to /api/v1/hooks/{id} and returns the build it asks
-// for. The body may be empty or a JSON object with an optional "commit" (40 hex);
+// for, by the hook's provider (providers.go). For the generic provider the body may be empty or a JSON object with an optional "commit" (40 hex);
 // it is parsed only after the signature, the window and the replay check passed.
 func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, body []byte) ([]Call, error) {
 	now := time.Now()
@@ -209,10 +223,11 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 	secret := dummySecret
 	known := false
 	var project, service string
+	provider := ProviderGeneric
 	if publicIDRe().MatchString(publicID) && r.Box != nil {
 		var ct []byte
-		err := r.DB.R.QueryRowContext(ctx, `SELECT w.secret, p.name, s.name FROM webhooks w JOIN services s ON s.id = w.service_id JOIN projects p ON p.id = s.project_id
-			WHERE w.public_id = ?`, publicID).Scan(&ct, &project, &service)
+		err := r.DB.R.QueryRowContext(ctx, `SELECT w.secret, w.provider, p.name, s.name FROM webhooks w JOIN services s ON s.id = w.service_id JOIN projects p ON p.id = s.project_id
+			WHERE w.public_id = ?`, publicID).Scan(&ct, &provider, &project, &service)
 		switch {
 		case err == nil:
 			if pt, oerr := r.Box.Open(SecretAAD(publicID), ct); oerr == nil {
@@ -221,6 +236,9 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 		case !errors.Is(err, sql.ErrNoRows):
 			return nil, err
 		}
+	}
+	if provider != ProviderGeneric {
+		return r.provider(ctx, publicID, provider, secret, known, project, service, h, body, now)
 	}
 	ts, delivery := h.Get(HeaderTimestamp), h.Get(HeaderDelivery)
 	verr := VerifyGeneric(secret, ts, delivery, h.Get(HeaderSignature), body, now)
@@ -239,13 +257,22 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 			return nil, errors.New("webhook: the body must be empty or a JSON object")
 		}
 	}
+	r.used(ctx, publicID, now)
+	return []Call{buildCall(publicID, project, service, strings.ToLower(in.Commit))}, nil
+}
+
+// buildCall is the build a verified delivery to a service's webhook asks for.
+func buildCall(publicID, project, service, commit string) Call {
 	input, _ := json.Marshal(struct {
 		Service string `json:"service"`
 		Commit  string `json:"commit,omitempty"`
-	}{project + "/" + service, strings.ToLower(in.Commit)})
+	}{project + "/" + service, commit})
+	return Call{ActorID: "hook:" + publicID, Target: project + "/" + service, Action: "builds.start", Input: input}
+}
+
+func (r *Resolver) used(ctx context.Context, publicID string, now time.Time) {
 	_ = r.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE webhooks SET last_used_at = ? WHERE public_id = ?`, now.UTC().Format("2006-01-02T15:04:05.000Z"), publicID)
 		return err
 	})
-	return []Call{{ActorID: "hook:" + publicID, Target: project + "/" + service, Action: "builds.start", Input: input}}, nil
 }
