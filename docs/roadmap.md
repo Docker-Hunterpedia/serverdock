@@ -74,21 +74,25 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [x] Slim agent build (no SQLite/SPA/control plane); scenario 3 gate ≤ 20 MB, hard fail 25 (ADR 0008) — shipped in v0.1.1; 12.0 MB median in CI
 - [ ] Builder servers; CI build mode (generated GitHub Actions)
 - [ ] Railpack zero-config builds
-- [ ] GitLab, Gitea, Bitbucket; PR previews incl. Compose; Compose diff review
+- [x] Push to deploy and commit statuses from GitLab, Gitea/Forgejo and Bitbucket Cloud ([plan 0038](plans/0038-operator-tools.md)); tested against their documented deliveries, not against the real services
+- [ ] PR previews incl. Compose; Compose diff review
 - [ ] Environments
 - [x] Cron jobs, pre/post-deploy commands ([plan 0037](plans/0037-daily-app-features.md))
 - [ ] Move/copy app between servers
 - [ ] Web terminal (container; host shell behind 2FA + hostname confirmation)
 - [ ] Template catalog with CI-tested templates
-- [ ] Volume backups + automated restore tests
+- [x] Automated restore tests of database backups ([plan 0038](plans/0038-operator-tools.md))
+- [ ] Volume backups
 - [x] Redirects, basic auth, maintenance mode ([plan 0037](plans/0037-daily-app-features.md))
 - [ ] Wildcard domains (DNS-01), Cloudflare awareness (DNS-01 uses the DNS provider token below)
 - [ ] IPv6 for container networks (moved from Phase 1 by the maintainer, 2026-12-10; ingress over IPv6 is implemented in M4a)
 - [ ] ShieldDock app protection: rate limit, IP rules, timed bans, probe packs, JS challenge, CDN-aware (moved from Phase 5 by QSEC-2; [plan 0015](plans/0015-abuse-and-host-protection.md) P2-1 to P2-7)
-- [ ] CLI; request-ID tracing
-- [ ] **MCP write actions**: dry-run → `pending_approval` → approve in the panel → execute; destructive actions need typed confirmation (ADR 0006)
-- [ ] MCP investigation tools (failing services, explain deploy failure, logs around, what changed, trace request); Claude Code skills
-- [ ] More notification channels (passkeys moved to Phase 1, M4b)
+- [x] CLI: `serverdock app` ([plan 0038](plans/0038-operator-tools.md))
+- [ ] Request-ID tracing
+- [x] **MCP write actions**: a client asks → `pending_approval` → a person approves in the panel → it runs as that person; a delete needs the typed name and a fresh code (ADR 0006, [plan 0038](plans/0038-operator-tools.md)). The request shows what would change instead of a dry run
+- [x] MCP investigation tools: what is failing, why a deploy failed, what changed ([plan 0038](plans/0038-operator-tools.md))
+- [ ] Logs for AI clients (needs its own ADR and a per-token opt-in), trace request; Claude Code skills
+- [x] More notification channels: Discord, Slack, ntfy, Gotify, Pushover; alerts of a project to its own channels ([plan 0038](plans/0038-operator-tools.md); passkeys moved to Phase 1, M4b)
 - [ ] Docker resources view per server: containers, images, volumes, networks (incl. unmanaged), prune with preview
 - [ ] Web + worker processes from one repo; replicas on one server
 - [ ] Deploy from a local folder (`serverdock up`)
@@ -97,13 +101,16 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [x] App auto-update policies for registry images (patch or minor, a window, backup first, through the health gate + rollback; [plan 0021](plans/0021-auto-update-policies.md), [ADR 0024](decisions/0024-unattended-app-updates.md)); templates and floating tags (`follow`) are not built
 - [ ] Minimal multi-user (admin + member)
 - [x] Import `.env` ([plan 0037](plans/0037-daily-app-features.md))
-- [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers; mounted config files
-- [ ] One-off run commands; release phase semantics for migrations
+- [x] Config files: edited in the panel, encrypted, in place before the app starts ([plan 0038](plans/0038-operator-tools.md))
+- [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers
+- [x] One-off run commands: `serverdock app run` ([plan 0038](plans/0038-operator-tools.md))
+- [ ] Release phase semantics for migrations (a command before a deploy is built, plan 0037)
 - [ ] Static sites served by Caddy; TCP/UDP exposure; external DB access with TLS + IP allowlist
-- [ ] Promote staging → prod; clone environment; preview lifecycle (auto-delete, cap, DB seed, fork approval)
+- [x] Promote a version to another service; clone a project ([plan 0038](plans/0038-operator-tools.md))
+- [ ] Preview lifecycle (auto-delete, cap, DB seed, fork approval)
 - [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP
 - [ ] Build for target architecture (arm64); templates tested on arm64
-- [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), reviews pending): agent certificate renewal and master key re-key** (`admin rekey-master`); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Still open: per-project alert routing *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
+- [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), reviews pending): agent certificate renewal and master key re-key** (`admin rekey-master`); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Per-project alert routing is built ([plan 0038](plans/0038-operator-tools.md)) *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
 - [ ] Compose conformance test suite
 
 Big features added by the maintainer on 2026-12-11 ("record all the features for phase 2, the big ones only; the small ones we ship before the first release"). Details in [features.md §14](features.md#14-big-phase-2-features-maintainer-2026-12-11); each needs its own plan. The small items go into v0.1.0 through [plan 0026](plans/0026-small-pre-release-items.md).

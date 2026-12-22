@@ -4,6 +4,19 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Operator tools (plan 0038)
+- **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).
+- **Change requests from AI clients.** Tick **May ask for changes** on a read token, and an MCP client can ask for a deploy, a restart, a rollback and more. Nothing runs until you approve it on the new **Change requests** page, which shows what would change. [Guide](docs/guides/mcp.md).
+- **AI clients can investigate:** what is failing and since when, why a deploy failed, what changed. Log lines and values are never in the answers.
+- **Alerts to Discord, Slack, ntfy, Gotify and Pushover.** A channel can be limited to chosen projects. Alerts about the server itself still go to every channel; the daily digest goes only to channels for every alert. Limiting a channel is announced on every channel first.
+- **Push to deploy from GitLab, Gitea/Forgejo and Bitbucket Cloud**, with commit statuses through a separate token. `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build, for the GitHub App too (not for the generic webhook).
+- **Config files.** Write files such as `/etc/app/app.conf` in the panel. They are encrypted, versioned like variables, and in place before the app starts. A secret file is never shown again without a fresh code.
+- **Promote a version** to another service, for example from staging to production: the exact same image, with the other service's own variables, files and domains.
+- **Clone a project:** the same services under a new name, with empty volumes and new database passwords. Nothing is deployed, and a list says what was left out.
+- **Restore tests.** Every 1 to 90 days a scheduled database backup is restored into a temporary database without a network and read back; also on demand. You get an alert when it fails. A MySQL test needs about 1 GB of free memory, so a 1 GB server refuses it and says so.
+- **A smaller program:** 1.9 MB less to download, by leaving out database drivers that ServerDock never used.
+- **Remote servers need the new agent** for config files and restore tests. An older one is refused with that advice.
+
 ### Daily app features (plan 0037)
 - **Scheduled jobs.** Run a command of your app on a schedule, with its own timezone, in a separate short-lived container. A job never overlaps itself, keeps its recent runs and their output, and alerts when it fails. The new **Jobs** tab of a service has it all.
 - **Commands before and after a deploy**, for example a database migration. If the one before fails, the deploy stops and the old version keeps running. If the one after fails, the new version stays and you get an alert.

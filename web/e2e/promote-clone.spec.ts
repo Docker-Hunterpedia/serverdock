@@ -29,6 +29,7 @@ function real(server: TestServer, service: number, image: string, port: number |
 const slow = { timeout: 20_000 };
 
 test('Promote the live version to another service', async ({ page, server, admin }) => {
+	test.setTimeout(90_000); // two deploys are queued, each with that wait
 	const live = { number: 1, live: true, wasLive: true };
 	real(server, seedService(server, { project: 'staging', name: 'web', image: 'nginx:1.28', containerPort: 8080 }), 'nginx:1.28', 8080);
 	seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080, deploys: [live] });

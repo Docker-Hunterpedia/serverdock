@@ -27,7 +27,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Deploy from Dockerfile in a git repo | P1 | all |
 | Deploy Docker Compose stacks (parsed with compose-go, policy-checked) | P1 | Dokploy, Komodo |
 | Railpack auto-build (no Dockerfile needed) | P2 | Railway; Nixpacks is deprecated |
-| GitHub / GitLab / Gitea / Bitbucket integration, push-to-deploy webhooks, commit status + PR comment | P1 (GitHub, generic webhook) / P2 (others) | Coolify, Dokploy |
+| GitHub / GitLab / Gitea / Bitbucket integration, push-to-deploy webhooks, commit status (**built, plan 0038** for GitLab, Gitea/Forgejo and Bitbucket Cloud); PR comment is open | P1 (GitHub, generic webhook) / P2 (others) | Coolify, Dokploy |
 | Zero-downtime blue-green handover with **post-deploy health gate and automatic rollback** | P1 | Kamal + ours |
 | One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes); a deleted version's image is pulled again by digest, or rollback says it is unavailable | P1 | Openship |
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
@@ -70,7 +70,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | MongoDB, ClickHouse, others | P2 | |
 | Scheduled backups to S3-compatible storage (zstd, encrypted) | P1 | all |
 | Volume / directory backups (restic-style incremental) | P2 | Cosmos, Coolify |
-| **Automated restore tests**: restore into a throwaway container and verify | P2 | gap nobody fills |
+| **Automated restore tests**: every 1 to 90 days a scheduled database backup is restored into a throwaway container and read back; also on demand — **built, plan 0038** | P2 | gap nobody fills |
 | Restore with approval and a pre-restore snapshot | P1 | ours |
 
 ## 6. Servers & multi-server
@@ -93,7 +93,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Cross-service log search (grep on the agent) over app container logs | P1 | ours. Corrected 2026-12-11: the embedded proxy keeps no access log ([plan 0011](plans/0011-m8-observability.md), Out of scope), so P1 search covers app services only. Proxy access logs come with the request logs in [§14](#14-big-phase-2-features-maintainer-2026-12-11) (P2) |
 | Request ID tracing from proxy to app logs | P2 | ours |
 | Alerts (container down, restart loop, disk/RAM thresholds, cert expiry, backup failed, and a check that every service came back after Docker or the server restarted) | P1 | all |
-| Notifications: email, webhook, Telegram, Discord, Slack, ntfy | P1 (email, webhook, Telegram) / P2 (rest) | all |
+| Notifications: email, webhook, Telegram, Discord, Slack, ntfy (the last three **built, plan 0038**) | P1 (email, webhook, Telegram) / P2 (rest) | all |
 | Request analytics from the proxy log | P3 | Coolify |
 | Prometheus `/metrics` endpoint; log/OTLP export | P3 | Dokploy |
 | Uptime checks and public status page | P5 | Temps |
@@ -112,8 +112,8 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 |---|---|---|
 | **One typed action registry** behind UI, REST, CLI, MCP and the later built-in AI — AI can never do more than the caller | P1 | research/03 |
 | MCP endpoint, **read-only**, scoped `read` tokens, secret redaction, tool output treated as untrusted | P1 | ours, Coolify, Dokploy |
-| MCP investigation tools: failing services, explain deploy failure, search logs, logs around a time, what changed, trace request, audit trail | P2 | ours |
-| MCP write actions: dry-run → `pending_approval` → approve in the panel → execute; destructive needs typed confirmation | P2 | research/03 |
+| MCP investigation tools: failing services, explain deploy failure, what changed (**built, plan 0038**); search logs, logs around a time, trace request, audit trail | P2 | ours |
+| MCP write actions: a client asks → `pending_approval` → approve in the panel → execute; destructive needs typed confirmation — **built, plan 0038** | P2 | research/03 |
 | Claude Code skills (`/serverdock deploy`) | P2 | Temps |
 | Light built-in AI, BYO key (encrypted), model per job: Haiku 5.5 triage, Sonnet 5.5 chat, Opus 5.5 deep diagnosis, Fable 5.2 opt-in | P3 | |
 | Automatic alert / failed-deploy explanations ("restarted 5×, OOM at 512 MB limit") | P3 | MCP can't do this |
@@ -134,7 +134,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 |---|---|---|
 | Single admin + 2FA (TOTP), passkeys | P1 | TOTP in M2; passkeys in M4b (after M6; plan 0002 Revision 1), once the panel has a domain and a trusted certificate |
 | Clear sign-in and guided first setup: one card, Show/Hide password, a Caps Lock hint, one-time code cells, a cancellable passkey request, a six-step wizard with an optional panel address, and one status icon for each meaning (error, warning, high, info, ok), never colour alone | P1 | plan 0025, maintainer 2026-12-11 |
-| REST API (OpenAPI) + CLI | P1 (API) / P2 (CLI) | all |
+| REST API (OpenAPI) + CLI (`serverdock app`, **built, plan 0038**) | P1 (API) / P2 (CLI) | all |
 | Organizations, projects, roles (owner/admin/developer/viewer), per-project access — **free** | P4 | paywalled elsewhere |
 | OIDC/SAML SSO | P4 | Dokploy Enterprise |
 | Hash-chained audit log, exportable | P1 (log) / P4 (export) | ours |
@@ -155,10 +155,10 @@ These are features competitors have that the first draft missed. They were found
 | Docker resources view: all containers, images, volumes, networks on a server (incl. ones ServerDock didn't create), prune with preview | P1 | Dokploy, Portainer. **Built (plan 0022, ADR 0025):** a read-only Docker page with four tabs; clean-up of foreign objects only by an admin after a preview, a typed confirmation and a fresh two-factor code; never unattended |
 | Multiple processes from one repo (web + worker), replicas on one server | P2 | Dokku (Procfile), Coolify |
 | Deploy from a local folder / upload (`serverdock up`) | P2 | Dokploy, Openship |
-| `[skip ci]` commit markers | P2 | Coolify |
+| `[skip ci]` commit markers — **built, plan 0038** | P2 | Coolify |
 | Cloudflare Tunnel support (expose apps with no public IP) | P2 | Coolify |
 | More DB engines: MongoDB, ClickHouse, KeyDB/Dragonfly, libSQL | P2 | Coolify, Dokploy |
-| More notifications: Pushover, Gotify | P2 | Coolify, Dokploy |
+| More notifications: Pushover, Gotify — **built, plan 0038** | P2 | Coolify, Dokploy |
 | Container image vulnerability scanning (opt-in, on the builder) | P3 | Coolify v4.7 |
 | Custom proxy config snippets (advanced escape hatch) | P3 | Coolify |
 | Project export/import between ServerDock instances | P3 | Dokploy, Coolify |
@@ -211,12 +211,12 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Minimal multi-user (admin + member) before full RBAC | P2 | Dokploy #707 (58) |
 | Per-repo config as code (`serverdock.toml`) | P2 | Dokploy #4008 |
 | **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**) | P2 | Portainer #1857, Komodo #377 |
-| Config files edited in UI and mounted; Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |
-| **One-off run commands** (`serverdock run app -- cmd`) in a fresh container, audited | P2 | Heroku |
+| Config files edited in the panel and written into the container before it starts (**built, plan 0038**); Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |
+| **One-off run commands** (`serverdock app run shop/web -- cmd`) in a fresh container, audited — **built, plan 0038** | P2 | Heroku |
 | **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead | P2 | Heroku |
 | **Static sites served by Caddy** (no container), SPA fallback, atomic switch | P2 | CapRover #905; Netlify/Vercel |
 | **TCP/UDP exposure**; external DB access with TLS + IP allowlist (off by default) | P2 | Coolify #3976; Railway |
-| Promote staging → prod (same image digest), clone environment | P2 | Heroku pipelines |
+| Promote staging → prod (the same image), clone a project — **built, plan 0038** | P2 | Heroku pipelines |
 | Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval | P2 | Dokploy #2462, #2386 |
 | DB major-version upgrade (guided, old volume kept); optional PgBouncer | P2 | pg_upgrade |
 | Backup targets: local disk, SFTP | P2 | Dokploy #416 |
@@ -224,7 +224,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Master key re-key; agent cert renewal/revocation; server decommission | P2 | security |
 | Bring-your-own TLS certificate (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)"). **Stored certificates (plan 0027, [ADR 0026](decisions/0026-stored-certificates.md)):** upload once under Settings › Certificates, then any domain whose names (a wildcard covers one label) the certificate covers can choose it; Replace switches every domain at once, Delete is refused while in use, one expiry alert per certificate | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)); stored certificates 2026-12-11 ([plan 0027](plans/0027-settings-home-and-certificates.md)) |
 | Internal CA for private names | P2 | companies |
-| Per-project/service alert routing | P2 | Dokploy #572 |
+| Per-project alert routing (**built, plan 0038**); per service | P2 | Dokploy #572 |
 | Compose conformance test suite (behave like `docker compose`) | P2 | Coolify #7655, #5921 |
 | Postgres point-in-time recovery (WAL-G) | P3 | Coolify #7423 |
 | **Scale-to-zero**: sleep idle apps/previews, Caddy wakes them on request | P3 | Dokploy #2154; Fly autostop |
