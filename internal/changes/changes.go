@@ -149,7 +149,9 @@ func (s *Service) mayAsk(ctx context.Context, q querier, token int64) (name, why
 	var can bool
 	var expires int64
 	var revoked sql.NullInt64
-	err = q.QueryRowContext(ctx, `SELECT name, scope, can_propose, expires_at, revoked_at FROM api_tokens WHERE id = ?`, token).Scan(&name, &scope, &can, &expires, &revoked)
+	var owner bool // as VerifyToken asks: a token is worth nothing while its owner cannot sign in
+	err = q.QueryRowContext(ctx, `SELECT name, scope, can_propose, expires_at, revoked_at,
+		user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL) FROM api_tokens WHERE id = ?`, token).Scan(&name, &scope, &can, &expires, &revoked, &owner)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", "its token no longer exists", nil
@@ -159,6 +161,8 @@ func (s *Service) mayAsk(ctx context.Context, q querier, token int64) (name, why
 		return name, "its token was revoked", nil
 	case s.Now().Unix() >= expires:
 		return name, "its token has expired", nil
+	case !owner:
+		return name, "the owner of its token cannot sign in", nil
 	case !can || scope != "read":
 		return name, "its token may not ask for changes", nil
 	}
@@ -273,7 +277,7 @@ func (s *Service) plainInput(raw json.RawMessage) error {
 	walk = func(v any) error {
 		switch x := v.(type) {
 		case string:
-			if agent.CleanLogText(x, maxInput) != x {
+			if agent.CleanLogText(x, maxInput) != x || strings.ContainsAny(x, "\r\n") {
 				return actions.InvalidInput("the input has characters that can't be shown")
 			}
 			if s.rd.Text(x) != x {
@@ -373,7 +377,7 @@ func (s *Service) Describe(ctx context.Context, token int64, in DescribeIn) (Des
 // ---- deciding ----
 
 // digest binds an approval to what the person saw: the action, its input, which service it is
-// about and the plan shown. What changes by itself (Plan.State) is not part of it.
+// about, the plan shown and the settings behind it. What changes by itself (Plan.State) is not part of it.
 func digest(r request, p Plan) string {
 	b, _ := json.Marshal(struct {
 		Request int64
@@ -382,7 +386,8 @@ func digest(r request, p Plan) string {
 		Service int64
 		Title   string
 		Lines   []Line
-	}{r.id, r.action, r.input, r.service, p.Title, p.Lines})
+		Config  string
+	}{r.id, r.action, r.input, r.service, p.Title, p.Lines, p.config})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

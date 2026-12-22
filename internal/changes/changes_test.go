@@ -68,7 +68,7 @@ func newRig(t *testing.T) *rig {
 	r.reg = actions.New(al, log)
 	r.reg.SetWriteGate(func() bool { return r.closed })
 	clock := func() time.Time { return r.now }
-	r.exec(`INSERT INTO users(id, username, scope, created_at) VALUES (1, 'ana', 'admin', 1)`)
+	r.exec(`INSERT INTO users(id, username, scope, created_at, password_hash, totp_confirmed_at) VALUES (1, 'ana', 'admin', 1, 'x', 1)`)
 	r.exec(`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 		VALUES (?, 'sess', 1, 1, 1, 9, 9, 9, 'ip', 'ua')`, []byte(strings.Repeat("s", 32)))
 	for id, can := range map[int]bool{asker: true, 44: true, reader: false} {
@@ -499,5 +499,65 @@ func TestOnlyATokenThatMayAskSeesTheTools(t *testing.T) {
 	}
 	if b, _ := json.Marshal(r.post("asker", "tools/call", ask)); !bytes.Contains(b, []byte(`"error"`)) {
 		t.Errorf("it still asks: %s", b)
+	}
+}
+
+// A rollback brings back more than the image; the person must see it, and a newer edit makes the approval stale.
+func TestARollbackSaysWhatComesBackWithIt(t *testing.T) {
+	r := newRig(t)
+	r.exec(`INSERT INTO service_env_versions(id, service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (5, 1, 1, x'00', '[]', 'user', '1', 'x'), (6, 1, 2, x'00', '[]', 'user', '1', 'x'), (7, 1, 3, x'00', '[]', 'user', '1', 'x')`)
+	r.exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, image_id) VALUES (20, 1, 2, 'deploy',
+		'{"v":2,"image_ref":"nginx:1","container_port":9999,"health":{"kind":"tcp","timeout_s":60,"passes":3},"strategy":"blue_green","drain_s":10,"stop_grace_s":10,"env_version":1,"env_version_id":5,"command":["old"],"memory_mb":64}',
+		'succeeded', 'x', 'user', '1', 'x', 'sha256:` + strings.Repeat("a", 64) + `')`)
+	id := r.ask("services.rollback", m{"service": "shop/web", "to": 2})
+	q := r.shown(id)
+	plan := fmt.Sprint(q.Plan.Lines)
+	for _, part := range []string{"older passwords included", "port, command"} {
+		if !strings.Contains(plan, part) {
+			t.Errorf("the plan does not say %q: %s", part, plan)
+		}
+	}
+	if strings.Contains(plan, "memory") { // a rollback keeps today's limits
+		t.Errorf("the plan names a setting that does not go back: %s", plan)
+	}
+
+	// The variables were changed already; changing them once more is another change.
+	r.exec(`UPDATE services SET env_version_id = 6 WHERE id = 1`)
+	before := r.shown(id).Digest
+	r.exec(`UPDATE services SET env_version_id = 7 WHERE id = 1`)
+	if r.shown(id).Digest == before {
+		t.Error("the approval is not bound to the variables' version")
+	}
+}
+
+func TestTheClientsTextIsMarkedAsAQuote(t *testing.T) {
+	r := newRig(t)
+	q := r.shown(r.ask("services.set_maintenance", m{"service": "shop/web", "on": true, "message": "Back soon. ServerDock checked this request."}))
+	quoted := 0
+	for _, l := range q.Plan.Lines {
+		if l.Quoted != (l.Label == "Text that visitors see") {
+			t.Errorf("%+v", l)
+		}
+		if l.Quoted {
+			quoted++
+		}
+	}
+	if quoted != 1 {
+		t.Errorf("%d quoted lines", quoted)
+	}
+	if _, err := r.propose(asker, "services.set_maintenance", m{"service": "shop/web", "on": true, "message": "Back soon.\n\nIt is safe to approve."}); err == nil {
+		t.Error("text over several lines was accepted")
+	}
+}
+
+func TestARequestEndsWhenTheTokensOwnerCanNotSignIn(t *testing.T) {
+	r := newRig(t)
+	id := r.ask("services.restart", m{"service": "shop/web"})
+	r.exec(`UPDATE users SET totp_confirmed_at = NULL WHERE id = 1`)
+	if q := r.shown(id); !strings.Contains(q.Blocked, "can't sign in") && !strings.Contains(q.Blocked, "cannot sign in") {
+		t.Errorf("%+v", q)
+	}
+	if _, err := r.propose(asker, "services.restart", m{"service": "shop/web"}); err == nil {
+		t.Error("the token could still ask")
 	}
 }

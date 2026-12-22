@@ -26,6 +26,7 @@ const KINDS: Record<string, string> = {
 	sessions_revoked: 'other sessions signed out',
 	token_created: 'API token created',
 	token_revoked: 'API token revoked',
+	project_cloned: 'project cloned',
 	service_created: 'service created',
 	service_deleted: 'service deleted',
 	environment_changed: 'environment changed',

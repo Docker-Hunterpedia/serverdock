@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -17,6 +18,9 @@ type Line struct {
 	Label string `json:"label"`
 	Now   string `json:"now,omitempty"`
 	Then  string `json:"then,omitempty"`
+	// Quoted: Then is the client's own text, which ServerDock did not check. It is shown as a
+	// quote and never in the confirmation.
+	Quoted bool `json:"quoted,omitempty"`
 }
 
 // Plan is what a person decides on, in ServerDock's words and from its own records.
@@ -26,7 +30,16 @@ type Plan struct {
 	// State changes by itself (a container restarts, a deploy moves on), so an approval is not
 	// bound to it.
 	State string `json:"state,omitempty" doc:"how the service, or the deploy it is about, is right now"`
+	// config is every setting that a deploy or a build of the service would use now. An approval is
+	// bound to it too: the lines name a setting that changed, but not that it changed once more.
+	config string
 }
+
+const configSQL = `SELECT json_array(s.env_version_id, s.file_version_id, s.image_ref, s.container_port, s.health_kind, s.health_path, s.health_timeout_s, s.health_passes,
+	s.strategy, s.drain_s, s.stop_grace_s, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.before_deploy_json, s.after_deploy_json, p.server_name,
+	(SELECT json_array(kind, repo_url, branch, dockerfile, context_dir, credential_id, github_repo) FROM git_sources WHERE service_id = s.id),
+	(SELECT json_group_array(json_array(id, kind, name, host_path, target, read_only)) FROM service_volumes WHERE service_id = s.id AND detached_at IS NULL))
+	FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`
 
 // plan describes a request from what actor may read, and returns the id of its service.
 func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, raw json.RawMessage) (int64, Plan, error) {
@@ -73,7 +86,10 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		return 0, Plan{}, err
 	}
 	p := Plan{Title: title(action, in.Service), State: strings.ReplaceAll(sv.State, "_", " ")}
-	add := func(label, now, then string) { p.Lines = append(p.Lines, Line{label, now, then}) }
+	if err := s.DB.R.QueryRowContext(ctx, configSQL, id).Scan(&p.config); err != nil {
+		return 0, Plan{}, err
+	}
+	add := func(label, now, then string) { p.Lines = append(p.Lines, Line{Label: label, Now: now, Then: then}) }
 	live := "none"
 	if sv.ActiveDeploy != nil {
 		live = fmt.Sprintf("#%d", *sv.ActiveDeploy)
@@ -106,6 +122,22 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 			return 0, Plan{}, err
 		}
 		add("Version to run", "", fmt.Sprintf("#%d, %s", in.To, d.Deploy.ImageRef))
+		// What comes back with it. An older variable may be a password that was replaced since.
+		var back []string
+		for _, x := range d.Differs {
+			switch x {
+			case "environment":
+				add("Variables", "the current ones", fmt.Sprintf("the ones #%d ran with, older passwords included", in.To))
+			case "files":
+				add("Config files", "the current ones", fmt.Sprintf("the ones #%d ran with", in.To))
+			case "storage", "memory", "cpus", "no_new_privileges", "deploy_commands": // a rollback keeps today's, and runs no command
+			default:
+				back = append(back, strings.ReplaceAll(x, "_", " "))
+			}
+		}
+		if len(back) > 0 {
+			add("Also goes back", strings.Join(back, ", "), "")
+		}
 	case "services.set_resources":
 		mem := func(n int) string {
 			if n == 0 {
@@ -126,11 +158,11 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 	case "services.set_maintenance":
 		add("Maintenance mode", onOff(sv.Maintenance), onOff(in.On))
 		if in.Message != nil {
-			text := *in.Message
-			if text == "" {
-				text = "ServerDock's own text"
+			if *in.Message == "" {
+				add("Text that visitors see", "", "ServerDock's own text")
+			} else {
+				p.Lines = append(p.Lines, Line{Label: "Text that visitors see", Then: *in.Message, Quoted: true})
 			}
-			add("Text that visitors see", "", text)
 		}
 	case "services.delete":
 		for _, d := range sv.Domains {
@@ -161,6 +193,7 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		}
 		add("Repository", sv.Git.RepoURL, "")
 		add("Branch", sv.Git.Branch, "")
+		add("Dockerfile", path.Join("/", sv.Git.ContextDir, sv.Git.Dockerfile), "")
 		if in.Commit != "" {
 			add("Commit", "", in.Commit+" (not checked: it may not be on the branch)")
 		} else {

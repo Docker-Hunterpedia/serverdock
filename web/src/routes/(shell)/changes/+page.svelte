@@ -65,7 +65,7 @@
 		setStepUpHandler(undefined);
 	});
 
-	const line = (l: NonNullable<Request['plan']>['lines'][number]) => `${l.label}: ${l.now && l.then ? `${l.now} → ${l.then}` : (l.then ?? l.now)}`;
+	const line = (l: NonNullable<Request['plan']>['lines'][number]) => l.quoted ? `${l.label}: changed too, to the text quoted on the page` : `${l.label}: ${l.now && l.then ? `${l.now} → ${l.then}` : (l.then ?? l.now)}`;
 
 	async function decide(name: 'changes.approve' | 'changes.reject', input: Record<string, unknown>, said: (d: Decision) => string) {
 		busy = true;
@@ -128,7 +128,7 @@
 			<dl class="kv wide">
 				{#each r.plan!.lines as l, i (i)}
 					<dt>{l.label}</dt>
-					<dd>{l.now}{#if l.now && l.then}{' '}<span aria-hidden="true">→</span><span class="sr">becomes</span>{' '}{/if}{#if l.then}<strong>{l.then}</strong>{/if}</dd>
+					<dd>{l.now}{#if l.now && l.then}{' '}<span aria-hidden="true">→</span><span class="sr">becomes</span>{' '}{/if}{#if l.quoted}<q>{l.then}</q><br /><span class="hint">Text from an AI client, not checked.</span>{:else if l.then}<strong>{l.then}</strong>{/if}</dd>
 				{/each}
 				{#if r.plan!.state}<dt>State now</dt><dd>{r.plan!.state}</dd>{/if}
 				<dt>Asked by</dt>
