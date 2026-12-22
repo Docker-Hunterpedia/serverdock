@@ -53,12 +53,6 @@ func builtHere(ref string) bool {
 	return err == nil && strings.EqualFold(r.Host, build.ImageHost)
 }
 
-func isDatabase(ctx context.Context, q rowQuerier, service int64) (bool, error) {
-	var yes bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM databases WHERE service_id = ?)`, service).Scan(&yes)
-	return yes, err
-}
-
 func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
 	from, err := d.load(ctx, d.DB.R, in.From)
 	if err != nil {
@@ -72,9 +66,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 		return PromoteOut{}, actions.Conflict("%s and %s run on different servers: a version can be promoted on one server only", in.From, in.To)
 	}
 	for _, r := range []svcRow{from, to} {
-		if db, err := isDatabase(ctx, d.DB.R, r.id); err != nil {
-			return PromoteOut{}, err
-		} else if db {
+		if r.database {
 			return PromoteOut{}, actions.Conflict("%s/%s is a database: a database is not promoted", r.project, r.name)
 		}
 	}

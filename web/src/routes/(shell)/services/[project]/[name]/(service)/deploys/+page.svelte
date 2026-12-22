@@ -4,6 +4,7 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import KeptVersions from '../../../../../../../lib/KeptVersions.svelte';
+	import PromoteCard from '../../../../../../../lib/PromoteCard.svelte';
 	import { runAction } from '../../../../../../../lib/api';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
@@ -100,7 +101,10 @@
 	{/if}
 </Card>
 
-{#key ctx.ref}<KeptVersions />{/key}
+{#key ctx.ref}
+	<PromoteCard />
+	<KeptVersions />
+{/key}
 
 <style>
 	.nw {

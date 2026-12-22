@@ -315,6 +315,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
+			<p class="pfoot"><a href="/services/clone?project={encodeURIComponent(project)}">Clone project<span class="sr">{' '}{project}</span></a></p>
 		</details>
 	{/each}
 {/if}
@@ -554,5 +555,15 @@
 			-webkit-line-clamp: unset;
 			line-clamp: unset;
 		}
+	}
+	.pfoot {
+		margin: 0;
+		padding: 0.25rem 1.25rem;
+		border-top: 1px solid var(--line);
+	}
+	.pfoot a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 </style>

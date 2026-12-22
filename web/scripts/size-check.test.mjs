@@ -65,5 +65,5 @@ test('every recent track is a multiple of 100, and the hard budget (a ceiling th
 		assert.equal(JS_TRACKS[name] % 100, 0, name);
 	assert.ok(JS_TRACKS.uxPolish > 0);
 	assert.ok(BUDGET >= JS_BASELINE + JS_ALLOWANCE, 'the tracks fit under the hard budget');
-	assert.ok(BUDGET <= 355_500, 'the hard budget is not raised past the maintainer\'s 355.5 KB without a new written approval');
+	assert.ok(BUDGET <= 500_000, 'the hard budget is not raised past the maintainer\'s 500 KB (2026-12-22, ADR 0036) without a new written approval');
 });

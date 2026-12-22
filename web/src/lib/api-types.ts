@@ -7310,6 +7310,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -7742,6 +7744,8 @@ export interface components {
             /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
             cpus_milli?: number;
             created_at: string;
+            /** @description the service is a database that ServerDock manages (databases.list) */
+            database?: boolean;
             /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
             detached_volumes?: {
                 /** @description the volume's short name */
@@ -8007,6 +8011,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -8398,6 +8404,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -8775,6 +8783,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -9080,6 +9090,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -9391,6 +9403,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -9760,6 +9774,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -10098,6 +10114,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -10391,6 +10409,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -10694,6 +10714,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */
@@ -11030,6 +11052,8 @@ export interface components {
                 /** @description the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none */
                 cpus_milli?: number;
                 created_at: string;
+                /** @description the service is a database that ServerDock manages (databases.list) */
+                database?: boolean;
                 /** @description named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only) */
                 detached_volumes?: {
                     /** @description the volume's short name */

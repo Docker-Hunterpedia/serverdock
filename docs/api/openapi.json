@@ -12300,6 +12300,10 @@
               "created_at": {
                 "type": "string"
               },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -13619,6 +13623,10 @@
           "created_at": {
             "type": "string"
           },
+          "database": {
+            "description": "the service is a database that ServerDock manages (databases.list)",
+            "type": "boolean"
+          },
           "detached_volumes": {
             "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
             "items": {
@@ -14405,6 +14413,10 @@
                 },
                 "created_at": {
                   "type": "string"
+                },
+                "database": {
+                  "description": "the service is a database that ServerDock manages (databases.list)",
+                  "type": "boolean"
                 },
                 "detached_volumes": {
                   "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
@@ -15604,6 +15616,10 @@
               "created_at": {
                 "type": "string"
               },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -16730,6 +16746,10 @@
               "created_at": {
                 "type": "string"
               },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -17649,6 +17669,10 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
               },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
@@ -18574,6 +18598,10 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
               },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
@@ -19687,6 +19715,10 @@
               "created_at": {
                 "type": "string"
               },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -20710,6 +20742,10 @@
               "created_at": {
                 "type": "string"
               },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -21586,6 +21622,10 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
               },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
@@ -22492,6 +22532,10 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
               },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
@@ -23522,6 +23566,10 @@
               },
               "created_at": {
                 "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
               },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",

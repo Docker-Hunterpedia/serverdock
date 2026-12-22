@@ -216,6 +216,8 @@ type ServiceOut struct {
 	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
 	// FilesLost is the same for the config files (plan 0038).
 	FilesLost bool `json:"files_lost,omitempty" doc:"the service's config files were lost with the master key; save them again before deploying"`
+	// Database: made by databases.create, so it is not promoted.
+	Database bool `json:"database,omitempty" doc:"the service is a database that ServerDock manages (databases.list)"`
 	// DNSName is the name the project's other services reach this one at (its service
 	// name: the alias on the project's network). A service gets it at its next deploy.
 	DNSName string `json:"dns_name,omitempty" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
@@ -805,7 +807,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
-	s.file_version_id, s.files_lost`
+	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -855,6 +857,7 @@ type svcRow struct {
 	// Plan 0038: the config files.
 	fileID    sql.NullInt64
 	filesLost bool
+	database  bool
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -873,7 +876,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
-		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost)
+		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	return r, err
 }
@@ -983,7 +986,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.Metrics = "not_available"
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
-	o.EnvLost, o.FilesLost = r.envLost, r.filesLost
+	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy
