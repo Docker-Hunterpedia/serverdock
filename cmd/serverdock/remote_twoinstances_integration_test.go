@@ -142,7 +142,7 @@ func TestIntegrationTwoInstancesOnOneHost(t *testing.T) {
 		}
 	}
 	r.admin.reauth()
-	r.admin.must("services.delete", map[string]any{"service": "rem/web", "delete_volumes": true})
+	r.admin.mustConfirm("services.delete", "rem/web", map[string]any{"service": "rem/web", "delete_volumes": true})
 	r.waitFor("rem/web to be deleted", 120*time.Second, func() bool { return r.serviceID("rem/web") == 0 })
 	r.waitFor("the agent's container, volume and project network to go", 60*time.Second, func() bool {
 		if len(r.containers(a.instance, 0)) != 0 || r.docker("volume", "ls", "-q", "--filter", "label=serverdock.instance="+a.instance) != "" {
@@ -360,7 +360,7 @@ func (r *remoteRig) hostileHub(t *testing.T, local, remote ctr, locID, remID int
 			}
 		}
 	}
-	if _, err := c.ProxyApplyArgs(ctx, agentops.ApplyArgs{Domains: []agentops.DomainSpec{{Host: "hostile.test", Upstream: ownIP + ":8080", Paused: true}}}); err != nil {
+	if _, err := c.ProxyApplyArgs(ctx, agentops.ApplyArgs{Domains: []agentops.DomainSpec{{Host: "hostile.example.com", Upstream: ownIP + ":8080", Paused: true}}}); err != nil {
 		t.Errorf("proxy_apply (own upstream): %v", err)
 	}
 	if _, err := c.ProjectNetworkEnsure(ctx, ownProj, "", 1); err != nil {
@@ -394,11 +394,17 @@ func (r *remoteRig) hostileHub(t *testing.T, local, remote ctr, locID, remID int
 		}
 	}
 	for _, name := range []string{local.ID, localName} {
+		// The logs op opens a stream and answers in it: a refusal is its only line.
 		rc, err := s.LogsOnce(ctx, name, 10)
-		if rc != nil {
-			rc.Close()
+		if err != nil {
+			t.Errorf("logs of %s: %v", name[:min(12, len(name))], err)
+			continue
 		}
-		wantOpRefused(t, "logs of "+name[:min(12, len(name))], err, agent.CodeRefusedUnowned)
+		text, err := io.ReadAll(io.LimitReader(rc, 4096))
+		rc.Close()
+		if err != nil || strings.Count(string(text), "\n") != 1 || !strings.HasPrefix(string(text), "serverdock-agent: refused_unowned:") {
+			t.Errorf("logs of %s: %q %v, want one refused_unowned line", name[:min(12, len(name))], text, err)
+		}
 	}
 	m := regexp.MustCompile(`^sd-loc-web-d(\d+)-a(\d+)$`).FindStringSubmatch(localName)
 	if m != nil {
@@ -481,8 +487,8 @@ func (r *remoteRig) hostileHub(t *testing.T, local, remote ctr, locID, remID int
 		{"the Pebble ACME directory", agentops.ApplyArgs{ACME: &agentops.ACMESpec{Directory: r.pebble.DirURL}}, []string{"Let's Encrypt"}},
 		{"a CA root file", agentops.ApplyArgs{ACME: &agentops.ACMESpec{CARootFile: "/etc/ssl/certs/ca-certificates.crt"}}, []string{"only an ACME directory"}},
 		{"an issuer", agentops.ApplyArgs{ACME: &agentops.ACMESpec{Issuer: "internal"}}, []string{"only an ACME directory"}},
-		{"a panel domain", agentops.ApplyArgs{Panel: &agentops.PanelSpec{Domain: "panel.hostile.test"}}, []string{"no panel"}},
-		{"the local container's IP as an upstream", agentops.ApplyArgs{Domains: []agentops.DomainSpec{{Host: "x.hostile.test", Upstream: localIP + ":8080", Paused: true}}}, nil},
+		{"a panel domain", agentops.ApplyArgs{Panel: &agentops.PanelSpec{Domain: "panel.hostile.example.com"}}, []string{"no panel"}},
+		{"the local container's IP as an upstream", agentops.ApplyArgs{Domains: []agentops.DomainSpec{{Host: "x.hostile.example.com", Upstream: localIP + ":8080", Paused: true}}}, nil},
 	} {
 		_, err := c.ProxyApplyArgs(ctx, ap.args)
 		wantOpRefused(t, "proxy_apply with "+ap.what, err, agent.CodePolicy, ap.words...)
@@ -507,6 +513,9 @@ func (r *remoteRig) hostileHub(t *testing.T, local, remote ctr, locID, remID int
 		t.Errorf("the other agent's objects changed:\nbefore:\n%safter:\n%s", remBefore, got)
 	}
 	// Clean the hostile agent's own objects through the same agent (positive controls).
+	if err := c.ContainerStop(ctx, own.ID, 1); err != nil {
+		t.Errorf("stop (own): %v", err)
+	}
 	if err := c.ContainerRemove(ctx, own.ID); err != nil {
 		t.Errorf("remove (own): %v", err)
 	}

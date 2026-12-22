@@ -18,7 +18,7 @@ import (
 // when the hub comes back, the sync changes nothing.
 func TestIntegrationRemoteServesWithoutHub(t *testing.T) {
 	r := newRemoteRig(t, rigOpts{})
-	const server, ref, host = "nh1", "nh/web", "web.nh.test"
+	const server, ref, host = "nh1", "nh/web", "web.nh.example.com"
 	a := r.addAgent(server, true)
 	r.waitSynced(server, 60*time.Second)
 	d1, c1 := r.deployWithDomain(ref, server, host, nil)

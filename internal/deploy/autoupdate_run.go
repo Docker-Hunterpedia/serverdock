@@ -434,7 +434,7 @@ func (h *Housekeeping) resolveDigest(ctx context.Context, ref string) (string, e
 	}
 	auth := ""
 	if h.Registries != nil {
-		a, err := h.Registries.ForPull(ctx, ref)
+		a, _, err := h.Registries.ForPull(ctx, ref)
 		if err != nil {
 			return "", err
 		}

@@ -119,4 +119,13 @@
 			border-top: 1px solid var(--line2);
 		}
 	}
+	/* On a very short screen (200 % zoom) a pinned bar would hide much of the form and half cover the control above it. */
+	@media (max-width: 56.1875rem) and (max-height: 30rem) {
+		dialog {
+			scroll-padding-bottom: 1rem;
+		}
+		dialog :global(.actions) {
+			position: static;
+		}
+	}
 </style>

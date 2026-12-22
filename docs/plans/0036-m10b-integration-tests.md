@@ -346,7 +346,7 @@ If an invariant fails, the test stops (`t.FailNow`): later rows would be meaning
 | `bg/pull:before-fast` (see below) | the transient retry through a new synced session | attempt 1 `server_disconnected`; attempt 2, about 15 s later, `succeeded` | the new version serves; the old container is removed |
 | `bg/switch:before` | after health, before the switch | `failed`, `server_disconnected`, `app_safe` yes; the candidate exists | the sync removes the candidate; the old version serves |
 | `bg/health:before` | after `start`, before `switch` | `failed`, `server_disconnected`, `app_safe` yes; the candidate exists; ends **at once** (D3) | the candidate is removed; the old version serves |
-| `bg/switch:after` | after the switch's proxy apply; the commit is database-only | **`succeeded`**, with the warning "the proxy did not confirm the final routes" | the new version serves; the old one is removed |
+| `bg/switch:after` | after the switch's proxy apply; the commit is database-only | **`succeeded`**, with the warning "the previous container could not be stopped" (the switch's routes were confirmed before the kill) | the new version serves; the old one is removed |
 | `bg/commit:after` | after `commit` | `succeeded` | the old container is removed; the new version serves |
 | `sf/stop_old_first:after` | stop-first gap | `failed`, `server_disconnected`, `app_safe` no; attention `previous_down` | the candidate (if any) is removed before the old version starts; the old version serves |
 | `sf/health:before` | stop-first gap | `failed`, `server_disconnected`, `app_safe` no; attention; ends at once (D3) | the candidate is removed, then the old version serves |
@@ -525,7 +525,7 @@ The earlier claim that "no event was delivered" is dropped: the hub refuses `eve
    - **the hub logged no "agent connected" line for this server after the noted position**.
 6. **Honest state:**
    - `servers.list` shows `revoked`;
-   - `services.list` shows `rv/web` `unknown`, with its last known state and time;
+   - `services.get` shows `rv/web` `unknown` (a revoke drops the hub's memory of the server, the last known state included);
    - `services.deploy` answers 409 with the revoked reason.
 
 **Expected runtime:** about 70 s.
@@ -589,7 +589,7 @@ The earlier claim that "no event was delivered" is dropped: the hub refuses `eve
 ### D11. Amendments to plan 0031 D10 and the guide (step 8)
 
 - **The pull/check row:** if the agent is still down when the 15 s retry runs, the deploy fails `server_offline` with `app_safe` unknown. If the agent is back and synced, the retry runs on the new session.
-- **The switch row:** at a stage boundary after the switch's proxy apply, the deploy commits and succeeds with "the proxy did not confirm the final routes". A failure **inside** the switch's own `proxy_apply` is the row as written (`TestRemoteDisconnectDuringSwitch`).
+- **The switch row:** at a stage boundary after the switch's proxy apply, the deploy commits and succeeds with a warning that the previous container could not be stopped. A failure **inside** the switch's own `proxy_apply` is the row as written (`TestRemoteDisconnectDuringSwitch`).
 - **The revoke row:** the deploy ends `server_revoked` at once, including in a health gate (D3).
 - **New line (maintainer):** "An agent crash also stops that server's proxy. Nothing serves until the agent restarts; then it serves its saved routes until the sync. Only a crash inside the switch's own `proxy_apply` can leave a saved, uncommitted candidate serving."
 - **The follow-up:** set `app_safe` explicitly on the `pickErr` path.
@@ -763,7 +763,7 @@ No integration test could be run where this was written (no Docker, macOS). Ever
 4. **`armMu`**: a process mutex around the arm-file claim in `armedPause`. On Linux `os.Remove` is atomic; on macOS (APFS) two concurrent removes of one file can both succeed.
 5. **`ResolverConfig.Log`** was added (wired in `server.go`) for the WARN of a registry read error, and `revokedReadTimeout` is a variable so tests can shorten it.
 6. **The matrix table lives in the untagged `m10b_matrix_test.go`.** The non-PR rows are checked by outcome class, not pinned to a reason or `app_safe`. Subtests are named `bg-<name>` and `sf-<name>` (the plan's bare names collide between the two strategies).
-7. **D5's "domain list shows the server" check** uses `services.get.server` plus the domain's `state == "secure"`, because `domains.list` items carry no server field.
+7. **D5's "domain list shows the server" check** uses `services.get.server` plus the domain's `state == "not_public"` (Pebble's root is a test CA), because `domains.list` items carry no server field.
 8. **`waitSynced`** is `servers.get.status == "connected"`.
 9. **The hostile agent's hook variables** are blanked through `Options.Env` (empty values): `testbin` cannot remove inherited variables.
 10. **`gateSessionGone` also applies to `gateOld`'s probe** in a stop-first restore, because `probe` is shared.
@@ -771,3 +771,4 @@ No integration test could be run where this was written (no Docker, macOS). Ever
 12. **The audit pin** follows the code: one `jobs.run_deploy` intent per attempt (`request_id` is `job-<id>-a<attempt>`), each with exactly one outcome. The offline and fast rows pin 2 attempts; the other rows check one intent and one outcome per attempt that ran.
 13. **`cmd/serverdock` tests** cannot run on macOS (a Linux-only test file). The matrix and listing tests were run from a temporary copy in a scratch package; the shipped-imports test was only vetted.
 14. **Run URLs and the measured agent heap** are not written in plan 0031, `security-evidence.md` or `05-phase0-measurements.md`: the first CI run has not happened. Each says so in place.
+15. **The first real run found one product bug and several test mistakes.** The bug: the hub did not send a registry's `allow_private` with `image_pull`, so a remote agent refused every private registry (`TestPullTellsTheAgentTheRegistrysAllowPrivate`). The test mistakes: a `docker ps` filter without `label=`, names under `.test` (refused by D16), agents tied to a finished sub-test, a redeploy where a deploy was needed (a redeploy keeps the live version's health check), and refused log reads that were never read. After the fixes all five tests passed on Linux (arm64, Docker 29 in Docker, a maintainer's machine, 2026-12-22), with 23 of 23 matrix rows; CI's own run is still the evidence of record.

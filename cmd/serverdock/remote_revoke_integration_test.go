@@ -18,7 +18,7 @@ import (
 // the agent keeps running and is not let back in.
 func TestIntegrationRevokeStopsTheNextOp(t *testing.T) {
 	r := newRemoteRig(t, rigOpts{})
-	const server, ref, host = "rv1", "rv/web", "web.rv.test"
+	const server, ref, host = "rv1", "rv/web", "web.rv.example.com"
 	a := r.addAgent(server, true)
 	r.waitSynced(server, 60*time.Second)
 	_, c1 := r.deployWithDomain(ref, server, host, nil)
@@ -28,7 +28,8 @@ func TestIntegrationRevokeStopsTheNextOp(t *testing.T) {
 	r.admin.must("services.update", map[string]any{"service": ref, "health": map[string]any{"kind": "http", "path": "/cgi-bin/peer?name=nosuch", "timeout_s": 120, "passes": 1}})
 
 	// 1. Deploy 2 is in its health gate with a running candidate.
-	r.admin.must("services.redeploy", map[string]any{"service": ref})
+	// A redeploy keeps the live version's health check; a deploy uses the one just saved.
+	r.admin.must("services.deploy", map[string]any{"service": ref})
 	d2 := r.waitDeploy(ref, 2, 120*time.Second, "its health gate", func(d dstate) bool { return d.Stage == "health" })
 	var c2 string
 	r.waitFor("the candidate to run", 60*time.Second, func() bool {
@@ -110,8 +111,9 @@ func TestIntegrationRevokeStopsTheNextOp(t *testing.T) {
 	if !found {
 		t.Error("servers.list does not show the server")
 	}
-	if sv := r.admin.must("services.get", map[string]any{"service": ref}); sv["state"] != "unknown" || sv["last_known_state"] == nil || sv["last_known_state"] == "" {
-		t.Errorf("services.get shows state %v, last known %v; want unknown with the last known state", sv["state"], sv["last_known_state"])
+	// A revoke drops what the hub remembers of the server (servers.Deps.Forget), the last known state included.
+	if sv := r.admin.must("services.get", map[string]any{"service": ref}); sv["state"] != "unknown" {
+		t.Errorf("services.get shows state %v, want unknown", sv["state"])
 	}
 	code, out := r.admin.action("services.deploy", map[string]any{"service": ref})
 	if code != 409 || !strings.Contains(strings.ToLower(fmt.Sprint(out["error_message"])), "revoked") {

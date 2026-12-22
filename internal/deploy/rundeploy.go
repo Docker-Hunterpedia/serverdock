@@ -111,7 +111,8 @@ func (f *failure) Error() string { return f.msg }
 type RunnerOps interface {
 	// ImagePullAuth pulls ref with an X-Registry-Auth value ("" sends none). The
 	// value is a secret: it is sent on this one pull and never logged or kept.
-	ImagePullAuth(ctx context.Context, ref, auth string, stall time.Duration, onProgress func(agentops.PullProgress)) (agentops.PullResult, error)
+	// allowPrivate is the registry's own allow_private, for a remote agent's check.
+	ImagePullAuth(ctx context.Context, ref, auth string, allowPrivate bool, stall time.Duration, onProgress func(agentops.PullProgress)) (agentops.PullResult, error)
 	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
 	ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, imageID string) (agentops.CreateResult, error)
 	ContainerStart(ctx context.Context, id string) error
@@ -819,11 +820,11 @@ func (rn *run) pull(ctx context.Context) *failure {
 	// for the host of the reference being pulled (the tag, or the digest of a
 	// rollback): read now, so a credential changed since the deploy was queued is the
 	// one used. Nothing is kept: the header lives in this call.
-	auth, f := rn.pullAuth(ctx, pullRef)
+	auth, allowPrivate, f := rn.pullAuth(ctx, pullRef)
 	if f != nil {
 		return f
 	}
-	res, err := rn.r.cfg.Ops.ImagePullAuth(ctx, pullRef, auth, rn.r.cfg.StallTimeout, func(p agentops.PullProgress) { rn.r.setProgress(rn.deploy, p) })
+	res, err := rn.r.cfg.Ops.ImagePullAuth(ctx, pullRef, auth, allowPrivate, rn.r.cfg.StallTimeout, func(p agentops.PullProgress) { rn.r.setProgress(rn.deploy, p) })
 	auth = ""
 	rn.op(ctx, err)
 	if err != nil {
@@ -862,25 +863,25 @@ func (rn *run) pull(ctx context.Context) *failure {
 // pullAuth asks the registry resolver (rule 10) to check the registry host's
 // addresses and build the credential header for ref. Nil Registries keeps the M3a
 // behaviour: no check beyond the reference's own, no credential.
-func (rn *run) pullAuth(ctx context.Context, ref string) (string, *failure) {
+func (rn *run) pullAuth(ctx context.Context, ref string) (auth string, allowPrivate bool, f *failure) {
 	if rn.r.cfg.Registries == nil {
-		return "", nil
+		return "", false, nil
 	}
-	auth, err := rn.r.cfg.Registries.ForPull(ctx, ref)
+	auth, allowPrivate, err := rn.r.cfg.Registries.ForPull(ctx, ref)
 	if err == nil {
-		return auth, nil
+		return auth, allowPrivate, nil
 	}
 	if ctx.Err() != nil {
-		return "", rn.ctxFailure(ctx)
+		return "", false, rn.ctxFailure(ctx)
 	}
 	var re *RegistryError
 	if errors.As(err, &re) {
 		if re.Transient {
-			return "", &failure{code: CodePullFailed, msg: "the registry could not be checked: " + re.Msg, retry: rn.canRetry()}
+			return "", false, &failure{code: CodePullFailed, msg: "the registry could not be checked: " + re.Msg, retry: rn.canRetry()}
 		}
-		return "", &failure{code: CodePolicy, msg: "the registry is not allowed: " + re.Msg}
+		return "", false, &failure{code: CodePolicy, msg: "the registry is not allowed: " + re.Msg}
 	}
-	return "", &failure{code: CodePullFailed, msg: "the registry credentials could not be prepared"}
+	return "", false, &failure{code: CodePullFailed, msg: "the registry credentials could not be prepared"}
 }
 
 func (rn *run) recordImage(ctx context.Context, detail string) *failure {

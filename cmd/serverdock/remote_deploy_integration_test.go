@@ -21,7 +21,7 @@ import (
 // serves HTTPS from it; a blue-green redeploy and a rollback under load drop nothing.
 func TestIntegrationRemoteDeployAndDomain(t *testing.T) {
 	r := newRemoteRig(t, rigOpts{})
-	const server, ref, host = "edge1", "rd/web", "web.rd.test"
+	const server, ref, host = "edge1", "rd/web", "web.rd.example.com"
 	a := r.addAgent(server, true)
 	r.waitSynced(server, 60*time.Second)
 
@@ -144,8 +144,9 @@ func TestIntegrationRemoteDeployAndDomain(t *testing.T) {
 		for _, d := range ds {
 			if m, _ := d.(map[string]any); m != nil && m["name"] == host {
 				found = true
-				if m["state"] != "secure" {
-					t.Errorf("the domain's state is %v, want secure", m["state"])
+				// Pebble's root is a test CA, not one browsers trust: "not_public" is the honest word for a served certificate.
+				if m["state"] != "not_public" {
+					t.Errorf("the domain's state is %v, want not_public", m["state"])
 				}
 			}
 		}

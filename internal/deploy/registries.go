@@ -271,11 +271,13 @@ func shownHost(h string) string { return agent.CleanText(h, 64) }
 // ForPull returns the X-Registry-Auth value for pulling ref ("" when no credential
 // is stored for the image's registry), after checking the registry's addresses.
 // The credential is for the host of the reference only: never a default, never
-// another host's. An image on Docker Hub uses the "docker.io" row.
-func (r *RegistryResolver) ForPull(ctx context.Context, ref string) (string, error) {
+// another host's. An image on Docker Hub uses the "docker.io" row. allowPrivate is that
+// row's allow_private (false when there is no row): the caller passes it to the agent,
+// which checks the addresses again as its own server resolves them.
+func (r *RegistryResolver) ForPull(ctx context.Context, ref string) (auth string, allowPrivate bool, err error) {
 	pr, err := policy.ParseRef(ref)
 	if err != nil {
-		return "", &RegistryError{Msg: "the image reference is not valid"}
+		return "", false, &RegistryError{Msg: "the image reference is not valid"}
 	}
 	key := policy.RegistryKeyOfRef(pr)
 	var user sql.NullString
@@ -283,29 +285,29 @@ func (r *RegistryResolver) ForPull(ctx context.Context, ref string) (string, err
 	var allow int
 	err = r.DB.R.QueryRowContext(ctx, `SELECT username, secret, allow_private FROM registries WHERE host = ?`, key).Scan(&user, &ct, &allow)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", r.CheckHost(ctx, key, false)
+		return "", false, r.CheckHost(ctx, key, false)
 	}
 	if err != nil {
-		return "", &RegistryError{Msg: "the registry settings could not be read", Transient: true}
+		return "", false, &RegistryError{Msg: "the registry settings could not be read", Transient: true}
 	}
 	if err := r.CheckHost(ctx, key, allow == 1); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if ct == nil {
-		return "", nil // an anonymous entry: only allow_private
+		return "", allow == 1, nil // an anonymous entry: only allow_private
 	}
 	if r.Box == nil || !user.Valid {
-		return "", &RegistryError{Msg: "the registry credential cannot be read right now (the master key or the stored password)"}
+		return "", false, &RegistryError{Msg: "the registry credential cannot be read right now (the master key or the stored password)"}
 	}
 	pw, err := r.Box.Open(registryAAD(key), ct)
 	if err != nil {
-		return "", &RegistryError{Msg: "the registry credential cannot be read right now (the master key or the stored password)"}
+		return "", false, &RegistryError{Msg: "the registry credential cannot be read right now (the master key or the stored password)"}
 	}
-	auth, err := registryAuth(key, user.String, string(pw))
+	auth, err = registryAuth(key, user.String, string(pw))
 	if err != nil {
-		return "", &RegistryError{Msg: "the registry credential cannot be used"}
+		return "", false, &RegistryError{Msg: "the registry credential cannot be used"}
 	}
-	return auth, nil
+	return auth, allow == 1, nil
 }
 
 func registryAAD(key string) string { return "registries/" + key + "/secret" }

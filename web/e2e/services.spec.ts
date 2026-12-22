@@ -857,7 +857,12 @@ test.describe('Services list, plan 0020 D1', () => {
 		await expect(page.locator('[data-row="shop/api"]:visible')).toHaveCount(0);
 		await expect(summary).toContainText('1 failed deploy');
 		await expect(summary).toContainText('1 out of memory');
-		expect(await summary.locator('.pill.bad').first().evaluate((el) => getComputedStyle(el).borderTopColor === getComputedStyle(el).color)).toBe(false); // a red border, not only a word
+		// Marked by its border too, not only by a word: red, or thicker where the system sets the colours.
+		const mark = await summary.locator('.pill.bad').first().evaluate((el) => {
+			const cs = getComputedStyle(el);
+			return { red: cs.borderTopColor !== cs.color, width: parseFloat(cs.borderTopWidth), forced: matchMedia('(forced-colors: active)').matches };
+		});
+		expect(mark.forced ? mark.width >= 2 : mark.red).toBe(true);
 		await page.reload();
 		await expect(page.locator('details[data-project="shop"]')).not.toHaveAttribute('open', '');
 		await expect(page.locator('details[data-project="blog"]')).toHaveAttribute('open', '');

@@ -27,7 +27,7 @@ func TestIntegrationAgentKillNineMatrix(t *testing.T) {
 	r.waitSynced(server, 60*time.Second)
 	health := map[string]any{"kind": "tcp", "timeout_s": 10, "passes": 1}
 	svcs := map[string]string{"blue_green": "km/bg", "stop_first": "km/sf"}
-	hosts := map[string]string{"km/bg": "bg.km.test", "km/sf": "sf.km.test"}
+	hosts := map[string]string{"km/bg": "bg.km.example.com", "km/sf": "sf.km.example.com"}
 	r.deployWithDomain("km/bg", server, hosts["km/bg"], map[string]any{"strategy": "blue_green", "health": health})
 	r.deployWithDomain("km/sf", server, hosts["km/sf"], map[string]any{"strategy": "stop_first", "health": health})
 
@@ -258,8 +258,8 @@ func (r *remoteRig) killRow(a *rigAgent, server, ref, host, name string, row m10
 			t.Errorf("after the job: %s %s: %s, want succeeded", d.Status, d.Code, d.Reason)
 		}
 	case m10bSucceededWarn:
-		if d.Status != "succeeded" || d.Code != "warning" || !strings.Contains(d.Reason, "did not confirm the final routes") {
-			t.Errorf("after the job: %s code %q reason %q, want succeeded with the proxy warning", d.Status, d.Code, d.Reason)
+		if d.Status != "succeeded" || d.Code != "warning" || !strings.Contains(d.Reason, "previous container could not be stopped") {
+			t.Errorf("after the job: %s code %q reason %q, want succeeded with the warning about the old container", d.Status, d.Code, d.Reason)
 		}
 	}
 	if row.PR {

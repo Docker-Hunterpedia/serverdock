@@ -467,6 +467,15 @@
 		border-color: var(--red);
 		color: var(--text);
 	}
+	/* Without colours a thicker border marks the problem and the pressed filter. */
+	@media (forced-colors: active) {
+		.pill.bad {
+			border-width: 2px;
+		}
+		.chip[aria-pressed='true'] {
+			border-width: 3px;
+		}
+	}
 	.tw {
 		padding: 0.25rem 1.125rem 0.625rem;
 	}

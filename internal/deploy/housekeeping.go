@@ -881,7 +881,7 @@ func (h *Housekeeping) checkOne(ctx context.Context, t updTarget) (state, remote
 	}
 	auth := ""
 	if h.Registries != nil {
-		a, err := h.Registries.ForPull(ctx, t.ref)
+		a, _, err := h.Registries.ForPull(ctx, t.ref)
 		if err != nil {
 			var re *RegistryError
 			if errors.As(err, &re) {

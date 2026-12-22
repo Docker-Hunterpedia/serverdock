@@ -10,6 +10,11 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **A service opens on General** (what runs now, traffic, container, usage). The deploy history and the kept versions have their own **Deploys** tab, at `/services/<project>/<name>/deploys`.
 - **Adding something is shorter.** Four choices (Docker image, Git repository, Docker Compose, Database) and a short form; public port, health check, strategy and timings are under **Advanced**. A service can now be created from a git repository in one step.
 
+### Remote servers
+- **A remote server can pull from a registry on a private address** when that registry has "Allow private addresses" on. The hub never passed the setting to the agent, so every such pull was refused.
+- **Revoking a server ends its running deploy at once**, with the reason "revoked"; it used to wait for the health check to time out. The app keeps running on that server.
+- **Five integration tests against real agents** now run in CI (plan 0036): deploy with a domain, an agent killed at each stage of a deploy, the hub being down, a revoke during a deploy, and two installs on one Docker daemon.
+
 ## v0.1.1-rc.3 — 2026-12-15
 
 Third release candidate for v0.1.1, for the rehearsal; not for production. Everything in the v0.1.1 section of CHANGELOG.md is in it. New since rc.2: the agent installer makes its key directories readable whatever root's umask is, so the agent can upgrade itself on hardened hosts. rc.2 was not published.

@@ -11,7 +11,7 @@
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 	import { METRICS_TEXT } from '../../../../../../lib/servers';
 	import { useService } from '../../../../../../lib/servicectx.svelte';
-	import { SEC6_DOCS_URL, appAddress, breakable, healthText, pendingText, servicePath, sharesPanelText, strategyConsequence, strategyWord } from '../../../../../../lib/services';
+	import { SEC6_DOCS_URL, appAddress, breakable, healthText, servicePath, sharesPanelText, strategyConsequence, strategyWord } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 
 	const ctx = useService();
@@ -23,7 +23,6 @@
 	const domains = $derived(svc.domains);
 	const clock = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'unknown' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
-	const pending = $derived(pendingText(svc?.pending_changes));
 	const forced = $derived(svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
 	// Copy (plan 0020 D10): the status line says what happened; the text always stays selectable.
 	let copied = $state('');
@@ -111,7 +110,6 @@
 					{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
 				</div>
 			{/if}
-			{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 		</Card>
 
 		<Card landmark={false} id="c-traffic" title="Traffic" testid="card-traffic">

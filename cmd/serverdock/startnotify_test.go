@@ -64,6 +64,7 @@ type running struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed when runServer has returned
 	err    error         // its result, valid once done is closed
+	up     chan struct{} // closed when the start has finished: after READY and the end of the heartbeat
 }
 
 func (r *running) stop(t *testing.T) error {
@@ -91,8 +92,11 @@ func startNotified(t *testing.T, cfg serverConfig, sock *sdnotifytest.Socket) *r
 	}
 	cfg.notify = n
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &running{cancel: cancel, done: make(chan struct{})}
-	go func() { r.err = runServer(ctx, cfg, quietLog(), nil); close(r.done) }()
+	r := &running{cancel: cancel, done: make(chan struct{}), up: make(chan struct{})}
+	go func() {
+		r.err = runServer(ctx, cfg, quietLog(), func(serverAddrs) { close(r.up) })
+		close(r.done)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -258,7 +262,13 @@ func TestOneMoreExtendAfterRunnerAndUntilReady(t *testing.T) {
 		if between < 10 {
 			t.Fatalf("only %d extensions between the end of the migration and READY (2.2 s at 20 ms; far more than 10 even when loaded)", between)
 		}
-		// Nothing runs in the background after READY: the heartbeat is joined.
+		// Nothing runs in the background once the start has finished: the heartbeat is joined right after
+		// READY is sent (one last beat may fall between the two).
+		select {
+		case <-r.up:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the start did not finish after READY")
+		}
 		sock.Sync(t)
 		n := len(sock.Extends())
 		time.Sleep(150 * time.Millisecond)

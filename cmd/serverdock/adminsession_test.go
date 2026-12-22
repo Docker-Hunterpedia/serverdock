@@ -33,7 +33,8 @@ type adminSession struct {
 	seed    []byte
 	b32     string
 	pass    string
-	lastCtr int64 // the last TOTP step used (a step is accepted once: replay protection)
+	confirm string // the SD-Confirm header of the next request (mustConfirm)
+	lastCtr int64  // the last TOTP step used (a step is accepted once: replay protection)
 }
 
 const adminSessionCookie = "__Host-sd_session"
@@ -68,6 +69,9 @@ func newAdminSession(t testing.TB, httpsAddr, data string) *adminSession {
 	if a.cookies[adminSessionCookie] == "" || a.csrf == "" {
 		t.Fatalf("setup/complete gave no session (keys: %v)", keysOf(done))
 	}
+	// A job queued in the same second as a password or authenticator change is refused at run time
+	// (auth.RefreshJobActor fails closed on a tie), and the setup is such a change: let that second pass.
+	time.Sleep(1100 * time.Millisecond)
 	return a
 }
 
@@ -115,6 +119,9 @@ func (a *adminSession) post(path string, body any) (int, map[string]any) {
 		req.Header.Set("Origin", "https://"+a.addr)
 		if a.cookies[adminSessionCookie] != "" && a.csrf != "" {
 			req.Header.Set("X-SD-CSRF", a.csrf)
+		}
+		if a.confirm != "" {
+			req.Header.Set("SD-Confirm", a.confirm)
 		}
 		if len(parts) > 0 {
 			req.Header.Set("Cookie", strings.Join(parts, "; "))
@@ -175,6 +182,14 @@ func (a *adminSession) action(name string, in any) (int, map[string]any) {
 		data["status"] = code
 	}
 	return code, data
+}
+
+// mustConfirm is must for a destructive action: target is typed to confirm it, as in the panel.
+func (a *adminSession) mustConfirm(name, target string, in any) map[string]any {
+	a.t.Helper()
+	a.confirm = target
+	defer func() { a.confirm = "" }()
+	return a.must(name, in)
 }
 
 // must runs an action that must answer 200; a failure shows the status and the key names, not a value.

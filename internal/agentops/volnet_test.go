@@ -377,7 +377,7 @@ func TestPullAuthNeverInAgentLogsOrErrors(t *testing.T) {
 	}
 
 	// The header goes on that one request, and only there.
-	if _, err := r.cl.ImagePullAuth(ctx5(t), ref, auth, 0, nil); err != nil {
+	if _, err := r.cl.ImagePullAuth(ctx5(t), ref, auth, false, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.cl.ImagePull(ctx5(t), ref, 0, nil); err != nil {
@@ -392,7 +392,7 @@ func TestPullAuthNeverInAgentLogsOrErrors(t *testing.T) {
 
 	// Errors that carry the credential back in every form.
 	r.fd.pullErr = "pull access denied for " + ref + ": " + auth + " " + password
-	_, err := r.cl.ImagePullAuth(ctx5(t), ref, auth, 0, nil)
+	_, err := r.cl.ImagePullAuth(ctx5(t), ref, auth, false, 0, nil)
 	if err == nil {
 		t.Fatal("pull error expected")
 	}
@@ -401,7 +401,7 @@ func TestPullAuthNeverInAgentLogsOrErrors(t *testing.T) {
 	r.fd.pull = func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"errorDetail":{"message":"unauthorized: ` + password + `"},"error":"unauthorized: ` + auth + `"}` + "\n"))
 	}
-	_, err = r.cl.ImagePullAuth(ctx5(t), ref, auth, 0, nil)
+	_, err = r.cl.ImagePullAuth(ctx5(t), ref, auth, false, 0, nil)
 	if err == nil {
 		t.Fatal("pull stream error expected")
 	}
@@ -410,7 +410,7 @@ func TestPullAuthNeverInAgentLogsOrErrors(t *testing.T) {
 	// Bad values are refused without being echoed (the control plane client and
 	// the agent each).
 	bad := auth + "!" + password
-	if _, err := r.cl.ImagePullAuth(ctx5(t), ref, bad, 0, nil); err == nil {
+	if _, err := r.cl.ImagePullAuth(ctx5(t), ref, bad, false, 0, nil); err == nil {
 		t.Error("invalid auth accepted by the client")
 	} else {
 		clean("client refusal", err.Error())
@@ -721,7 +721,7 @@ func TestPullAuthIsTiedToTheImagesRegistry(t *testing.T) {
 		{"someone/app:1", "registry-1.docker.io"},
 	}
 	for _, c := range ok {
-		if _, err := r.cl.ImagePullAuth(ctx5(t), c.ref, authFor(c.server), 0, nil); err != nil {
+		if _, err := r.cl.ImagePullAuth(ctx5(t), c.ref, authFor(c.server), false, 0, nil); err != nil {
 			t.Errorf("%s with %s: %v", c.ref, c.server, err)
 		}
 	}
@@ -736,7 +736,7 @@ func TestPullAuthIsTiedToTheImagesRegistry(t *testing.T) {
 		{"registry.example/app:1", ""},
 	}
 	for _, c := range refused {
-		_, err := r.cl.ImagePullAuth(ctx5(t), c.ref, authFor(c.server), 0, nil)
+		_, err := r.cl.ImagePullAuth(ctx5(t), c.ref, authFor(c.server), false, 0, nil)
 		if !IsCode(err, agent.CodePolicy) && !IsCode(err, agent.CodeInvalid) {
 			t.Errorf("%s with %q: %v", c.ref, c.server, err)
 		} else if strings.Contains(err.Error(), "pw-Sentinel") || strings.Contains(err.Error(), c.server+"\"") {
@@ -745,7 +745,7 @@ func TestPullAuthIsTiedToTheImagesRegistry(t *testing.T) {
 	}
 	// Not JSON, or JSON with no serveraddress.
 	for _, a := range []string{base64.URLEncoding.EncodeToString([]byte("not json")), base64.URLEncoding.EncodeToString([]byte(`{"username":"u"}`))} {
-		_, err := r.cl.ImagePullAuth(ctx5(t), "registry.example/app:1", a, 0, nil)
+		_, err := r.cl.ImagePullAuth(ctx5(t), "registry.example/app:1", a, false, 0, nil)
 		wantCode(t, err, agent.CodeInvalid)
 	}
 	if len(r.fd.pullAuths) != 0 {

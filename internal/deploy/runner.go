@@ -138,9 +138,11 @@ type HostFactsSource interface {
 }
 
 // PullAuther is what the runner asks of the registry settings for each pull:
-// *RegistryResolver. The value it returns is a secret.
+// *RegistryResolver. auth is a secret. allowPrivate is the registry's own stored
+// allow_private: a remote agent judges the registry's addresses itself and refuses a
+// private one unless the pull says so.
 type PullAuther interface {
-	ForPull(ctx context.Context, ref string) (auth string, err error)
+	ForPull(ctx context.Context, ref string) (auth string, allowPrivate bool, err error)
 }
 
 // Runner runs the jobs of the scheduler (jobs.RunFunc). Every run, and every

@@ -98,6 +98,7 @@
 		};
 	});
 	const live = $derived(ctx.live);
+	const pending = $derived(pendingText(svc?.pending_changes));
 	// One list for the tabs, the title and the current mark: the last part of the route id names the section.
 	const SECTIONS = [
 		['', 'General'],
@@ -327,6 +328,9 @@
 				{/each}
 			</ul>
 		</nav>
+
+		<!-- On every tab: Environment and Settings are where a change is saved. -->
+		{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
 		{@render children()}
 	{/if}

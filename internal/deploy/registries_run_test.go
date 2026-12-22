@@ -114,6 +114,26 @@ func TestPullSendsNoCredentialToAnotherRegistryInARealRun(t *testing.T) {
 	}
 }
 
+// The registry's stored allow_private goes to the agent with each pull: a remote agent checks
+// the registry's addresses itself and refuses a private one without it.
+func TestPullTellsTheAgentTheRegistrysAllowPrivate(t *testing.T) {
+	g, _, dns := regRunRig(t)
+	dns.set("reg.lan", "10.0.0.9")
+	mustExec(t, g.st, `INSERT INTO registries(host, allow_private, created_at, updated_at) VALUES ('reg.lan', 1, 'x', 'x')`)
+	g.start(false)
+	for _, ref := range []string{"reg.lan/app:1", "reg.example/app:1"} {
+		d, j := g.deploy(g.svc, func(sn *Snapshot) { sn.ImageRef = ref })
+		if s := g.wait(j); s != jobs.StateSucceeded {
+			t.Fatalf("%s: job %s %+v", ref, s, g.row(d))
+		}
+	}
+	g.ops.mu.Lock()
+	defer g.ops.mu.Unlock()
+	if got := g.ops.pullPrivate; len(got) != 2 || !got[0] || got[1] {
+		t.Fatalf("allow_private sent with the pulls: %v, want [true false]", got)
+	}
+}
+
 // A rollback whose image is gone pulls it by digest, and the credential used is the
 // one stored NOW, not the one that existed when the rollback was queued.
 func TestRollbackByDigestUsesTheCurrentCredential(t *testing.T) {

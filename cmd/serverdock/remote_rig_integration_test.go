@@ -83,7 +83,8 @@ type rigAgent struct {
 
 type remoteRig struct {
 	t           *testing.T
-	dir         string // 0700, short
+	owner       *testing.T // the whole test: it owns the processes, which outlive a row's sub-test (t)
+	dir         string     // 0700, short
 	hubData     string
 	sock        string
 	hubListen   string
@@ -118,7 +119,7 @@ type rigOpts struct {
 func newRemoteRig(t *testing.T, o rigOpts) *remoteRig {
 	t.Helper()
 	local, remote := m10bNeed(t)
-	r := &remoteRig{t: t, localImage: local, remoteImage: remote, secrets: map[string]string{}}
+	r := &remoteRig{t: t, owner: t, localImage: local, remoteImage: remote, secrets: map[string]string{}}
 	r.dir = testbin.ShortDir(t)
 	r.hubData = filepath.Join(r.dir, "hub")
 	r.sock = filepath.Join(r.dir, "cp.sock")
@@ -199,7 +200,7 @@ func (r *remoteRig) startHub() {
 	r.releaseHub()
 	umaskMu.Lock()
 	old := syscall.Umask(0)
-	p := testbin.Start(r.t, testbin.Options{Args: r.hubArgs, Env: r.hubEnv})
+	p := testbin.Start(r.owner, testbin.Options{Args: r.hubArgs, Env: r.hubEnv})
 	syscall.Umask(old)
 	umaskMu.Unlock()
 	r.hub = p
@@ -310,7 +311,7 @@ func (r *remoteRig) startAgent(a *rigAgent) {
 		env = append(env, "SSL_CERT_FILE="+r.minica, "SERVERDOCK_TESTHOOK_ACME_DIRECTORY="+r.pebble.DirURL)
 	}
 	for try := 0; ; try++ {
-		p := testbin.Start(r.t, testbin.Options{Args: r.agentArgs(a), Env: env})
+		p := testbin.Start(r.owner, testbin.Options{Args: r.agentArgs(a), Env: env})
 		a.proc = p
 		if a.proxy {
 			if err := p.WaitLog("edge proxy listening", 30*time.Second); err == nil {
@@ -460,13 +461,17 @@ type ctr struct{ ID, Deploy, Service, State string }
 
 // containers lists the containers one install owns (all states), optionally of one service.
 func (r *remoteRig) containers(instance string, serviceID int64) []ctr {
-	args := []string{"ps", "-a", "--no-trunc", "--filter", agentops.LabelInstance + "=" + instance}
+	args := []string{"ps", "-a", "--no-trunc", "--filter", "label=" + agentops.LabelInstance + "=" + instance}
 	if serviceID != 0 {
-		args = append(args, "--filter", agentops.LabelService+"="+strconv.FormatInt(serviceID, 10))
+		args = append(args, "--filter", "label="+agentops.LabelService+"="+strconv.FormatInt(serviceID, 10))
 	}
 	args = append(args, "--format", `{{.ID}} {{.Label "`+agentops.LabelDeploy+`"}} {{.Label "`+agentops.LabelService+`"}} {{.State}}`)
+	list, err := exec.Command("docker", args...).Output()
+	if err != nil {
+		r.t.Fatalf("docker ps: %v (a list that could not be read is not an empty list)", err)
+	}
 	var out []ctr
-	for _, l := range strings.Split(r.docker(args...), "\n") {
+	for _, l := range strings.Split(strings.TrimSpace(string(list)), "\n") {
 		if f := strings.Fields(l); len(f) >= 4 {
 			out = append(out, ctr{f[0], f[1], f[2], f[3]})
 		}

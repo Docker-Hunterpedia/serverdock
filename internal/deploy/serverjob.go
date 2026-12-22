@@ -197,10 +197,10 @@ type serverRegistries struct {
 	server string
 }
 
-func (g *serverRegistries) ForPull(ctx context.Context, ref string) (string, error) {
+func (g *serverRegistries) ForPull(ctx context.Context, ref string) (string, bool, error) {
 	pr, err := policy.ParseRef(ref)
 	if err != nil {
-		return "", &RegistryError{Msg: "the image reference is not valid"}
+		return "", false, &RegistryError{Msg: "the image reference is not valid"}
 	}
 	key := policy.RegistryKeyOfRef(pr)
 	var hasCred bool
@@ -209,15 +209,15 @@ func (g *serverRegistries) ForPull(ctx context.Context, ref string) (string, err
 	case errors.Is(err, sql.ErrNoRows):
 		hasCred = false
 	case err != nil:
-		return "", &RegistryError{Msg: "the registry settings could not be read", Transient: true}
+		return "", false, &RegistryError{Msg: "the registry settings could not be read", Transient: true}
 	}
 	if hasCred {
 		ok, err := servers.RegistryAllowedOn(ctx, g.inner.DB.R, key, g.server)
 		if err != nil {
-			return "", &RegistryError{Msg: "the registry settings could not be read", Transient: true}
+			return "", false, &RegistryError{Msg: "the registry settings could not be read", Transient: true}
 		}
 		if !ok {
-			return "", &RegistryError{Msg: "the credentials stored for " + shownHost(key) + " are not allowed on " + g.server + " (Settings > Registries)"}
+			return "", false, &RegistryError{Msg: "the credentials stored for " + shownHost(key) + " are not allowed on " + g.server + " (Settings > Registries)"}
 		}
 	}
 	return g.inner.ForPull(ctx, ref)

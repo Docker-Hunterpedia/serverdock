@@ -27,7 +27,8 @@ const (
 	m10bFailedGap = "failed-gap"
 	// m10bSucceeded: the commit is database-only, so the deploy succeeded; what needed the agent is left to the sync.
 	m10bSucceeded = "succeeded"
-	// m10bSucceededWarn: as m10bSucceeded, with the warning that the proxy did not confirm the final routes.
+	// m10bSucceededWarn: as m10bSucceeded, with the warning that the previous container could not be stopped (the
+	// agent had confirmed the switch's routes before it died, and the commit sends them no more).
 	m10bSucceededWarn = "succeeded-warn"
 )
 

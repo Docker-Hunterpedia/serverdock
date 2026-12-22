@@ -50,17 +50,18 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
-	mu         sync.Mutex
-	calls      []string
-	ctxErrs    map[string][]error         // ctx.Err() seen by an op, by op name (a fresh context has none)
-	dls        map[string][]time.Duration // time left to each call's context deadline, by op name (0: no deadline)
-	onCall     func(op, what string)      // called (without the lock) at the start of every op
-	cs         map[string]*fcont
-	extra      []agentops.ListedContainer // containers that exist but have no fcont (a pre-existing fixture)
-	n          int
-	pullN      atomic.Int32
-	pullAuths  []string // the auth value of each pull, in order ("" for none)
-	proxyCalls atomic.Int32
+	mu          sync.Mutex
+	calls       []string
+	ctxErrs     map[string][]error         // ctx.Err() seen by an op, by op name (a fresh context has none)
+	dls         map[string][]time.Duration // time left to each call's context deadline, by op name (0: no deadline)
+	onCall      func(op, what string)      // called (without the lock) at the start of every op
+	cs          map[string]*fcont
+	extra       []agentops.ListedContainer // containers that exist but have no fcont (a pre-existing fixture)
+	n           int
+	pullN       atomic.Int32
+	pullAuths   []string // the auth value of each pull, in order ("" for none)
+	pullPrivate []bool   // the allow_private of each pull, in order
+	proxyCalls  atomic.Int32
 
 	pullFn       func(ctx context.Context, ref string, on func(agentops.PullProgress)) (agentops.PullResult, error)
 	createFn     func(ctx context.Context, name string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) // handled
@@ -152,11 +153,12 @@ func (f *fakeOps) names() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeOps) ImagePullAuth(ctx context.Context, ref, auth string, _ time.Duration, on func(agentops.PullProgress)) (agentops.PullResult, error) {
+func (f *fakeOps) ImagePullAuth(ctx context.Context, ref, auth string, allowPrivate bool, _ time.Duration, on func(agentops.PullProgress)) (agentops.PullResult, error) {
 	f.rec(ctx, "pull", ref)
 	f.pullN.Add(1)
 	f.mu.Lock()
 	f.pullAuths = append(f.pullAuths, auth)
+	f.pullPrivate = append(f.pullPrivate, allowPrivate)
 	f.mu.Unlock()
 	if err := dead(ctx); err != nil {
 		return agentops.PullResult{}, err
