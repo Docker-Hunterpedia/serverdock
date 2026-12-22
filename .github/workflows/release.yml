@@ -157,13 +157,33 @@ jobs:
           fi
           # None of the end-to-end test hooks (internal/e2e, plan 0009 step 11) is in the binary: the test-keys
           # variable and file, the kill hook's file, and the test SQL function.
-          for needle in SERVERDOCK_RELEASE_TEST_KEYS serverdock-e2e /etc/serverdock-e2e/kill-after e2e_sleep; do
+          # The same goes for the integration-test hooks (plan 0036 D2): every one is named SERVERDOCK_TESTHOOK_*.
+          for needle in SERVERDOCK_RELEASE_TEST_KEYS serverdock-e2e /etc/serverdock-e2e/kill-after e2e_sleep SERVERDOCK_TESTHOOK; do
             if grep -a -q -F -e "$needle" "$bin"; then
               echo "the release binary contains the test hook '$needle'" >&2
               exit 1
             fi
           done
           echo "$bin: -tags=spa, no test hook"
+      - name: the slim agent binary was built with no tags and holds no test hook
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          bin="dist/serverdock-agent-linux-$ARCH"
+          # The slim agent is built without tags: go version -m records no -tags= line at all.
+          tags=$(go version -m "$bin" | awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }')
+          if [ -n "$tags" ]; then
+            echo "the slim agent was built with '$tags', want no -tags= line" >&2
+            exit 1
+          fi
+          for needle in SERVERDOCK_RELEASE_TEST_KEYS serverdock-e2e /etc/serverdock-e2e/kill-after e2e_sleep SERVERDOCK_TESTHOOK; do
+            if grep -a -q -F -e "$needle" "$bin"; then
+              echo "the slim agent contains the test hook '$needle'" >&2
+              exit 1
+            fi
+          done
+          echo "$bin: no -tags=, no test hook"
 
   sbom:
     needs: build

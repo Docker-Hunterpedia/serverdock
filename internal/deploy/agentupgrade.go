@@ -75,6 +75,13 @@ func (u *AgentUpgrader) Upgrade(ctx context.Context, name string) (servers.Upgra
 	res, err := ops.AgentUpgrade(callCtx, u.HubVersion)
 	if err != nil {
 		var oe *agent.OpError
+		if errors.Is(err, ErrServerRevoked) {
+			// Revoked before or while the request was going out (the frame may already have gone):
+			// the mark made before the op is cleared, and nothing else is done for a server that
+			// is no longer ours.
+			r.clearUpgrading(row.Name, until)
+			return servers.UpgradeOut{}, refuse("the server is revoked; ServerDock no longer manages it")
+		}
 		if errors.Is(err, ErrNotSent) {
 			// The session ended before the request went out: the agent was never asked.
 			r.clearUpgrading(row.Name, until)

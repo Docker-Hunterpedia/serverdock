@@ -320,3 +320,33 @@ func TestAgentDrainsOldSessionBeforeRedial(t *testing.T) {
 		t.Fatal("Serve did not return after the handler finished")
 	}
 }
+
+// TestEnrolledAgentRefusesLocalOnlyFrames (plan 0036 D8, Q8): an agent in ModeEnrolled, given a
+// handler for every op in the table, still refuses a frame for a local-only op as unknown and never
+// calls its handler. container_list is the positive control.
+func TestEnrolledAgentRefusesLocalOnlyFrames(t *testing.T) {
+	counts := map[string]*atomic.Int32{}
+	ops := map[string]Handler{}
+	for _, s := range Specs() {
+		c := &atomic.Int32{}
+		counts[s.Name] = c
+		ops[s.Name] = func(context.Context, json.RawMessage, *Out) (any, error) {
+			c.Add(1)
+			return map[string]int{"n": 1}, nil
+		}
+	}
+	ys := pipeAgent(t, Config{Mode: ModeEnrolled, Ops: ops})
+	for _, op := range []string{OpBackupRun, OpBackupVerify, OpBackupRestore, OpContainerPorts, OpEvents, OpDockerRemove} {
+		got := roundTrip(t, ys, []byte(`{"v":1,"op":"`+op+`"}`+"\n"))
+		if strings.Contains(got, `"ok":true`) || !strings.Contains(got, "unknown") {
+			t.Errorf("%s: want an unknown-op refusal, got %q", op, got)
+		}
+		if n := counts[op].Load(); n != 0 {
+			t.Errorf("%s: the handler ran %d times", op, n)
+		}
+	}
+	got := roundTrip(t, ys, []byte(`{"v":1,"op":"container_list"}`+"\n"))
+	if !strings.Contains(got, `"ok":true`) || counts[OpContainerList].Load() != 1 {
+		t.Errorf("container_list was not served: %q (count %d)", got, counts[OpContainerList].Load())
+	}
+}

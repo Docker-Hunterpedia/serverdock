@@ -141,7 +141,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 		return nil, err
 	}
 	if h.Remote {
-		if err := checkRemoteApply(a); err != nil {
+		if err := checkRemoteApply(a, h.acmeExtra); err != nil {
 			return nil, err
 		}
 	}
@@ -307,8 +307,12 @@ var acmeDirectories = map[string]string{
 }
 
 // checkACMEDirectory accepts an https URL with no user, port, query or fragment whose host is on
-// the allowlist and whose path is exactly that host's directory path.
-func checkACMEDirectory(dir string) error {
+// the allowlist and whose path is exactly that host's directory path. extra is the test hook's one
+// additional directory (plan 0036 D2): "" in every shipped build, otherwise accepted as that exact URL.
+func checkACMEDirectory(dir, extra string) error {
+	if extra != "" && dir == extra {
+		return nil
+	}
 	u, err := url.Parse(dir)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		u.Opaque != "" || u.RawPath != "" || acmeDirectories[u.Hostname()] == "" || u.Path != acmeDirectories[u.Hostname()] {
@@ -321,7 +325,7 @@ func checkACMEDirectory(dir string) error {
 // proxy serves app domains only. No public-port routes, no panel, no uploaded certificates,
 // and an ACME setting that names only a directory on the allowlist and an e-mail: no CA root
 // file and no other issuer.
-func checkRemoteApply(a ApplyArgs) error {
+func checkRemoteApply(a ApplyArgs, extraACME string) error {
 	switch {
 	case len(a.Routes) > 0:
 		return opErr(agent.CodePolicy, "a remote server takes no public-port routes")
@@ -335,7 +339,7 @@ func checkRemoteApply(a ApplyArgs) error {
 			return opErr(agent.CodePolicy, "a remote server takes only an ACME directory and an e-mail")
 		}
 		if a.ACME.Directory != "" {
-			return checkACMEDirectory(a.ACME.Directory)
+			return checkACMEDirectory(a.ACME.Directory, extraACME)
 		}
 	}
 	return nil

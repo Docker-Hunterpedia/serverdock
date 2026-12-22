@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -127,6 +128,9 @@ type ResolverConfig struct {
 	LocalWait time.Duration
 	// Now is the clock of the upgrade window (tests); zero is time.Now.
 	Now func() time.Time
+	// Log receives the warning of a registry read that failed while telling a revoke from a
+	// disconnect (server name only). Zero: discard.
+	Log *slog.Logger
 }
 
 // Resolver hands out ops per server. It keeps one small gate entry per server that has
@@ -164,6 +168,9 @@ func NewResolver(cfg ResolverConfig) *Resolver {
 	}
 	if cfg.LocalWait == 0 {
 		cfg.LocalWait = 500 * time.Millisecond
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Resolver{cfg: cfg, gates: map[string]*gate{}, upgrading: map[string]upgradeMark{}}
 }
@@ -550,9 +557,39 @@ func (b *boundCaller) gone() bool {
 	return b.r.cfg.Hub.Replaced(b.s)
 }
 
+// revokedReadTimeout bounds the registry read of revokedByRegistry, the same bound as the hub's
+// recheckTimeout (internal/hub/identity.go).
+var revokedReadTimeout = 2 * time.Second
+
+// revokedByRegistry reports whether the registry says this server is no longer enrolled. It is
+// true only when the row was read and its state is not enrolled; a read error of any kind
+// (including not-found and a timeout) is "no", so it never claims a revoke nobody read. The error
+// is logged with the server's name only; its text reaches no message, reason or audit row. A
+// replaced certificate (a renewal, an upgrade) leaves the row enrolled, so it is never a revoke.
+func (b *boundCaller) revokedByRegistry(ctx context.Context) bool {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokedReadTimeout)
+	defer cancel()
+	row, gerr := b.r.cfg.Servers.Get(rctx, b.name)
+	if gerr != nil {
+		b.r.cfg.Log.Warn("could not read the server's registry row to tell a revoke from a disconnect", "server", b.name)
+		return false
+	}
+	return row.State != servers.StateEnrolled
+}
+
+// goneErr is the error for a call or log read whose session has already ended before anything was
+// sent: revoked when the registry says so, else notSent (ErrNotSent for a call, or a plain
+// disconnect for logsOnce).
+func (b *boundCaller) goneErr(ctx context.Context, notSent error) error {
+	if b.revokedByRegistry(ctx) {
+		return serr(b.name, ErrServerRevoked)
+	}
+	return serr(b.name, notSent)
+}
+
 func (b *boundCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
 	if b.gone() {
-		return nil, serr(b.name, ErrNotSent)
+		return nil, b.goneErr(ctx, ErrNotSent)
 	}
 	raw, err := b.s.Call(ctx, op, args, onLine)
 	if err != nil {
@@ -563,7 +600,7 @@ func (b *boundCaller) Call(ctx context.Context, op string, args any, onLine func
 
 func (b *boundCaller) logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
 	if b.gone() {
-		return nil, serr(b.name, ErrNotSent)
+		return nil, b.goneErr(ctx, ErrNotSent)
 	}
 	rc, err := b.s.Logs(ctx, container, tail)
 	if err != nil {
@@ -574,7 +611,7 @@ func (b *boundCaller) logs(ctx context.Context, container string, tail int) (io.
 
 func (b *boundCaller) logsOnce(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
 	if b.gone() {
-		return nil, serr(b.name, ErrServerDisconnected)
+		return nil, b.goneErr(ctx, ErrServerDisconnected)
 	}
 	rc, err := b.s.LogsOnce(ctx, container, tail)
 	if err != nil {
@@ -583,22 +620,26 @@ func (b *boundCaller) logsOnce(ctx context.Context, container string, tail int) 
 	return rc, nil
 }
 
-// mapErr turns the hub's errors into the resolver's: ErrRevoked becomes "revoked" only when
-// the registry says so, and "disconnected" when the certificate was merely replaced; a closed
-// session is a disconnect whatever the transport said (an agent's own refusal stays itself).
+// mapErr turns the hub's errors into the resolver's: ErrRevoked and a closed session become
+// "revoked" only when the registry says so (revokedByRegistry), and "disconnected" otherwise
+// (a replaced certificate, a registry read error); a closed session is a disconnect whatever the
+// transport said (an agent's own refusal stays itself).
 func (b *boundCaller) mapErr(ctx context.Context, err error) error {
 	var oe *agent.OpError
 	if errors.As(err, &oe) || ctx.Err() != nil {
 		return err
 	}
 	if errors.Is(err, hub.ErrRevoked) {
-		row, gerr := b.r.cfg.Servers.Get(context.WithoutCancel(ctx), b.name)
-		if gerr == nil && row.State == servers.StateEnrolled {
-			return serr(b.name, ErrServerDisconnected)
+		if b.revokedByRegistry(ctx) {
+			return serr(b.name, ErrServerRevoked)
 		}
-		return serr(b.name, ErrServerRevoked)
+		// The hub refused before sending anything (hub.go): nothing went out.
+		return serr(b.name, ErrNotSent)
 	}
 	if b.gone() && !errors.Is(err, hub.ErrOpTimeout) && !errors.Is(err, hub.ErrAgentProtocol) {
+		if b.revokedByRegistry(ctx) {
+			return serr(b.name, ErrServerRevoked)
+		}
 		return serr(b.name, ErrServerDisconnected)
 	}
 	return err
