@@ -289,6 +289,9 @@
 		overflow-wrap: anywhere;
 	}
 	.edit {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 		font-size: 0.875rem;
 	}
 	.when {
