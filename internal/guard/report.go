@@ -74,7 +74,7 @@ func (s *State) Apps(now time.Time) []edgepolicy.AppGuard {
 // Bans is one page of the bans after the cursor, and the cursor of the next.
 func (s *State) Bans(after edgepolicy.BanKey, now time.Time) (page []edgepolicy.Ban, next string) {
 	all := s.bans.list(now.Unix())
-	i, found := slices.BinarySearchFunc(all, after, func(b edgepolicy.Ban, k edgepolicy.BanKey) int { return b.BanKey.Compare(k) })
+	i, found := slices.BinarySearchFunc(all, after, func(b edgepolicy.Ban, k edgepolicy.BanKey) int { return b.Compare(k) })
 	if found {
 		i++
 	}
@@ -82,7 +82,7 @@ func (s *State) Bans(after edgepolicy.BanKey, now time.Time) (page []edgepolicy.
 	for _, b := range all[i:] {
 		j, _ := json.Marshal(b)
 		if len(page) == pageBans || size+len(j) > pageBytes {
-			return page, page[len(page)-1].BanKey.Cursor()
+			return page, page[len(page)-1].Cursor()
 		}
 		page, size = append(page, b), size+len(j)+1
 	}
