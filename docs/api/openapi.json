@@ -12178,6 +12178,13 @@
             },
             "type": "array"
           },
+          "sources": {
+            "description": "output (the containers' output, the default) and/or requests (the request log; not for AI clients)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "tail": {
             "description": "how many of each container's most recent lines to search, 1 to 5000 (default 1000)",
             "type": "integer"
@@ -12199,6 +12206,10 @@
                   "type": "string"
                 },
                 "service": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "requests for a line of the request log; empty for the container's output",
                   "type": "string"
                 }
               },
@@ -12223,6 +12234,10 @@
                   "type": "integer"
                 },
                 "service": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "requests for the request log",
                   "type": "string"
                 }
               },

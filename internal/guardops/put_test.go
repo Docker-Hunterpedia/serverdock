@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
@@ -245,4 +247,27 @@ func TestOnlyASavedPolicyHasAHash(t *testing.T) {
 	if got := a.doRead(t).Policies; len(got) != 1 || got[0].Hash != "" {
 		t.Errorf("%+v", got)
 	}
+}
+
+// A start drops what is past the days of the saved policy, beside the start itself.
+func TestTheStartExpiresOldLogs(t *testing.T) {
+	data := t.TempDir()
+	dir := filepath.Join(data, reqlog.Dir, "3")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "1.log")
+	line := (&reqlog.Entry{Time: time.Now().AddDate(0, 0, -40).UnixMilli(), Status: 200}).AppendLine(nil)
+	if err := os.WriteFile(old, line, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(proxy.CloseRequestLogs)
+	start(t, data)
+	for range 500 {
+		if b, err := os.ReadFile(old); errors.Is(err, os.ErrNotExist) || err == nil && len(b) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the old log is still there")
 }
