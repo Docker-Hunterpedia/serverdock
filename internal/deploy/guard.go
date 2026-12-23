@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -575,36 +576,60 @@ func (g *GuardDeps) guardRead(ctx context.Context, server string, args edgepolic
 	return out, nil
 }
 
-type seenRead struct {
-	at   time.Time
-	apps map[int64]edgepolicy.AppGuard
-}
+// maxSeen bounds what is held of one server's answer.
+const maxSeen = 1000
 
-// seenFor is how long an answer words a state: a little more than the time between looks.
-const seenFor = 15 * time.Minute
-
+// remember keeps what a server said until it answers again: silence improves no state.
+// forgetSeen drops what is about a revoked server or a deleted app.
 func (g *GuardDeps) remember(server string, apps []edgepolicy.AppGuard) {
-	m := make(map[int64]edgepolicy.AppGuard, len(apps))
-	for _, a := range apps {
+	m := make(map[int64]edgepolicy.AppGuard, min(len(apps), maxSeen))
+	for _, a := range apps[:min(len(apps), maxSeen)] {
 		m[a.Service] = *cleanCounters(a)
 	}
 	g.seenMu.Lock()
 	defer g.seenMu.Unlock()
 	if g.seen == nil {
-		g.seen = map[string]seenRead{}
+		g.seen = map[string]map[int64]edgepolicy.AppGuard{}
 	}
-	g.seen[server] = seenRead{g.now(), m}
+	g.seen[server] = m
 }
 
 func (g *GuardDeps) lastSaid(server string, service int64) *edgepolicy.AppGuard {
 	g.seenMu.Lock()
 	defer g.seenMu.Unlock()
-	s := g.seen[server]
-	a, ok := s.apps[service]
-	if !ok || g.now().Sub(s.at) > seenFor {
+	a, ok := g.seen[server][service]
+	if !ok {
 		return nil
 	}
 	return &a
+}
+
+// forgetSeen keeps what is about an app of apps on a server that is not revoked.
+func (g *GuardDeps) forgetSeen(ctx context.Context, apps []guardTarget) {
+	servers := map[string]bool{"": true}
+	if err := queryEach(ctx, g.DB.R, `SELECT name FROM servers WHERE state <> 'revoked'`, nil, func(rows *sql.Rows) error {
+		var n string
+		err := rows.Scan(&n)
+		servers[n] = true
+		return err
+	}); err != nil {
+		return
+	}
+	keep := map[string]map[int64]bool{}
+	for _, a := range apps {
+		if keep[a.server] == nil {
+			keep[a.server] = map[int64]bool{}
+		}
+		keep[a.server][a.id] = true
+	}
+	g.seenMu.Lock()
+	defer g.seenMu.Unlock()
+	for server, m := range g.seen {
+		maps.DeleteFunc(m, func(id int64, _ edgepolicy.AppGuard) bool { return !servers[server] || !keep[server][id] })
+		if len(m) == 0 {
+			delete(g.seen, server)
+		}
+	}
 }
 
 // skew is the server's clock minus this one, as measured at its last sync.
