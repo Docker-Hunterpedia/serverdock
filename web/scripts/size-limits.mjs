@@ -151,7 +151,10 @@ export const JS_TRACKS = {
 	// projects of a channel, the git providers with status tokens, the config files card with its form, promoting a version, the
 	// clone page and restore tests. All in lazy route chunks; the first load stays at 43.7 KB. Measured 367.4 KB in all, 12.4 KB
 	// over the allowance, rounded up to 12,500 B. The maintainer set the ceiling (BUDGET) to 500 KB in writing on 2026-12-22 (ADR 0036).
-	operatorTools: 12_500
+	operatorTools: 12_500,
+	// Plan 0039 track D (environments and promotion in the panel): measured +12,821 B (367,421 -> 380,242 B), rounded up to
+	// 12,900 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
+	environments: 12_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

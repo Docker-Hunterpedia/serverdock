@@ -61,7 +61,11 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 		`${f.to} deploys the image that ${f.from} runs now: ${f.image} (deploy #${f.number}). Nothing is built or pulled again.`,
 		'It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.'
 	];
-	if (!(await f.dialog.ask({ title: `Promote to ${f.to}?`, lines, warnings, confirm: 'Promote' }))) return f.cancelled();
+	if (!(await f.dialog.ask({ title: `Promote to ${f.to}?`, lines, warnings, confirm: 'Promote' }))) {
+		// Back closes the dialog too: nothing is said on another page.
+		if (f.here()) f.cancelled();
+		return;
+	}
 	if (!f.here()) return;
 	const other = await send(f, false);
 	if (other === undefined || !f.here()) return;

@@ -22,6 +22,7 @@
 	const asEnv = $derived(page.url.searchParams.get('as') === 'environment');
 	/** The project's existing environments, to choose which one is copied. */
 	let sources: ProjectRef[] = $state([]);
+	let sourcesError = $state('');
 	let source = $state(PRODUCTION);
 	let envName = $state('');
 	let envError = $state('');
@@ -47,7 +48,9 @@
 			sources = r.projects.filter((p) => p.environment_of === from);
 		} catch (e) {
 			// Production is what is copied then; a session that ended is said on submit.
-			if (!(e instanceof ApiError) && !ctrl.signal.aborted) throw e;
+			if (ctrl.signal.aborted) return;
+			if (!(e instanceof ApiError)) throw e;
+			sourcesError = e.message;
 		}
 	});
 	onDestroy(() => {
@@ -162,6 +165,7 @@
 				{:else}
 					<p data-testid="resulting-name">The new project is called <strong>{derivedName || `${from}-…`}</strong>.</p>
 				{/if}
+				{#if sourcesError}<p class="hint">The environments of {from} could not be loaded ({sourcesError}): production is copied.</p>{/if}
 				{#if sources.length}
 					<div class="field">
 						<label for="f-source">Copy from</label>
@@ -203,6 +207,14 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
+	/* A name of 30 characters has no place to break: the heading and the form's text may break anywhere at 320 px. */
+	.head > div {
+		min-width: 0;
+	}
+	.head :global(h1),
+	.narrow {
+		overflow-wrap: anywhere;
+	}
 	h3 {
 		margin: 1.25rem 0 0.25rem;
 		font-size: 1rem;

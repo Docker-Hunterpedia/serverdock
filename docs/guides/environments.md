@@ -54,7 +54,9 @@ If ServerDock cannot show that the image is the same program as the target's, it
 
 ### Rolling back
 
-Rolling a service back to **its own** earlier build needs an administrator only if the service's repository has changed since. Rolling back to a version that was **promoted** to it follows the promote rule above, so a changed source or a pruned build record can make it a matter for an administrator.
+Someone who is not an administrator cannot roll back to a version that ran with other environment variables or config files than the service has now, or that listens on another container port while the service has a public port or a domain.
+
+The program has a rule too. Rolling back to the service's **own** earlier build is refused to them only if the service's repository has changed since. Rolling back to a version that was **promoted** to it follows the promote rule above, so a changed source or a pruned build record can make it a matter for an administrator.
 
 ## Delete an environment
 
@@ -77,4 +79,4 @@ serverdock app promote shop-staging/web
 serverdock app promote shop-staging/web --to shop/web
 ```
 
-The CLI cannot confirm that a program may be replaced; use the panel for that.
+`app promote` does not confirm that a program may be replaced. It prints the `app call` command an administrator can run to do that.

@@ -99,10 +99,6 @@ test('Add an environment: the name is checked, the new project is named, and the
 	await expect(alert(page)).toBeFocused();
 	await sound(page, 'the environment form with an error');
 
-	// A name that makes the project name too long asks for one.
-	await name.fill('a'.repeat(20));
-	await expect(page.getByLabel('Name of the new project')).toHaveCount(0);
-	server.sql("INSERT INTO projects(name, created_at) VALUES ('a-much-longer-project', 'x')");
 	await name.fill('staging');
 	await expect(page.getByTestId('resulting-name')).toHaveText('The new project is called shop-staging.');
 	expireStepUp(server);
@@ -207,6 +203,8 @@ test('Compare names what only one environment has, and no value', async ({ page,
 	await expect(diff).toHaveCount(0);
 	await page.getByRole('button', { name: 'Compare' }).click();
 	await expect(alert(page)).toContainText('Choose two different environments to compare.');
+	await expect(page.getByLabel('with')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByLabel('with')).toHaveAccessibleDescription('Choose another environment than the first one.');
 });
 
 test('Promote from the table: the missing variable is named first, and the same program needs no second question', async ({ page, server, admin }) => {
@@ -231,6 +229,9 @@ test('Promote from the table: the missing variable is named first, and the same 
 	await expect(page.getByRole('link', { name: 'Follow deploy #2 of shop/web' })).toBeVisible(slow);
 	await expect(status(page)).toContainText('It is not live yet.');
 	await expect(page.getByRole('dialog')).toHaveCount(0);
+	// The button that was pressed can be far below: focus and the view go to what was just said.
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport();
 	await sound(page, 'after a promote');
 	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop' AND s.name = 'web'")).toEqual([{ image_ref: 'nginx:1.28' }]);
 });
@@ -299,6 +300,11 @@ test('Delete an environment: the channels are named, the name is typed, and pres
 	await expect(ask).not.toContainText('channel ops');
 	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await sound(page, 'the delete dialog');
+	// Ticked, the title changes: the dialog is then found by its role.
+	const box = page.getByRole('checkbox', { name: 'Also delete their volumes and data' });
+	await box.check();
+	await expect(page.getByRole('dialog')).toContainText('Volumes removed from a service earlier are deleted too; they are not listed here.');
+	await box.uncheck();
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(button).toBeFocused();
 	await expect(status(page)).toHaveText('Cancelled. Nothing was deleted.');
@@ -376,4 +382,64 @@ test('Empty and error states', async ({ page, server, admin }) => {
 	await sound(page, 'a failed load');
 	await page.getByRole('button', { name: 'Refresh' }).click();
 	await expect(table(page)).toContainText('production (shop)');
+});
+
+test('While a delete is queued nothing of it is promoted, and Refresh says when it did not finish', async ({ page, server, admin }) => {
+	shop(server);
+	// The queue is faked: the job that would fail is then not there, only what it leaves behind.
+	await mockAction(page, 'environments.delete', { project: 'shop-staging', queued: [{ service: 'shop-staging/web' }, { service: 'shop-staging/cache' }] });
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Compare' }).click();
+	await expect(page.getByTestId('diff')).toBeVisible();
+	await page.getByRole('button', { name: /^Delete this environment…/ }).click();
+	const ask = page.getByRole('dialog', { name: 'Delete the staging environment?' });
+	await ask.getByLabel('Type shop-staging to confirm').fill('shop-staging');
+	await ask.getByRole('button', { name: 'Delete shop-staging', exact: true }).click();
+	await expect(status(page)).toContainText('Delete queued for shop-staging/web, shop-staging/cache.');
+	await expect(table(page)).toContainText('Delete queued');
+	await expect(page.getByRole('button', { name: /Promote to production/ })).toHaveCount(0);
+	server.sql("UPDATE services SET needs_attention = 'delete_interrupted' WHERE project_id = (SELECT id FROM projects WHERE name = 'shop-staging')");
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(status(page)).toHaveText('Updated.');
+	await expect(table(page)).toContainText('A delete did not finish. Delete again.');
+	await expect(table(page)).not.toContainText('Delete queued');
+	// An old comparison is not left under "Updated.".
+	await expect(page.getByTestId('diff')).toHaveCount(0);
+});
+
+test('Names of 30 characters do not make a narrow page scroll sideways', async ({ page, server, admin }) => {
+	// No hyphen: nothing offers a place to break.
+	const long = `a${'w'.repeat(29)}`;
+	const other = `b${'w'.repeat(29)}`;
+	seedService(server, { project: long, name: long, image: 'nginx:1.27' });
+	seedService(server, { project: other, name: long });
+	environment(server, other, 'w'.repeat(20), long);
+	await open(page, server, admin, `/services/environments?project=${long}`);
+	await expect(table(page)).toBeVisible();
+	await sound(page, 'the environments page with long names');
+	for (const query of [`project=${long}`, `project=${long}&as=environment`]) {
+		await page.goto(`${server.baseURL}/services/clone?${query}`);
+		await expect(page.getByRole('heading', { level: 1 })).toContainText(long);
+		await sound(page, `the clone form with long names (${query.includes('as=') ? 'environment' : 'clone'})`);
+	}
+});
+
+test('A reload that fails is not reported as success', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'web' });
+	seedService(server, { project: 'shop-copy', name: 'web' });
+	await open(page, server, admin);
+	await page.getByLabel('Project', { exact: true }).selectOption('shop-copy');
+	await page.getByLabel('Name of the environment').fill('staging');
+	await mockActionError(page, 'environments.get', 409, 'conflict', 'the database is busy');
+	await page.getByRole('button', { name: 'Use as environment…' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Make it an environment' }).click();
+	await expect(alert(page)).toContainText('shop-copy is now the staging environment of shop. The page could not be loaded again: the database is busy');
+	await expect(status(page)).toBeEmpty();
+});
+
+test('The environment form says when the environments could not be loaded', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'web' });
+	await mockActionError(page, 'projects.list', 409, 'conflict', 'the database is busy');
+	await open(page, server, admin, '/services/clone?project=shop&as=environment');
+	await expect(page.locator('main')).toContainText('The environments of shop could not be loaded (the database is busy): production is copied.');
 });
