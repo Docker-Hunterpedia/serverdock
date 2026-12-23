@@ -206,6 +206,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if err := checkRules(a.Rules); err != nil {
 		return nil, err
 	}
+	if h.Guard == nil && a.guarded() {
+		// Without this the app would be served open.
+		return nil, opErr(agent.CodeConflict, "this server cannot protect apps yet: update its agent")
+	}
 	routes, err := h.appRoutes(a)
 	if err != nil {
 		return nil, err
