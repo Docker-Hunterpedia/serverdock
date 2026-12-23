@@ -12,7 +12,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, runAction, unknownOutcome, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, giveUpAfter, runAction, unknownOutcome, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { copyText } from '../../../../lib/copy';
 	import { me } from '../../../../lib/me.svelte';
@@ -225,7 +225,7 @@
 		stepWhy = `to invite ${who}`;
 		stepVerb = 'Create link';
 		try {
-			const out = await withStepUp(() => runAction<Made>('members.invite', { username: who }));
+			const out = await withStepUp(() => runAction<Made>('members.invite', { username: who }, giveUpAfter(30_000)));
 			if (mine !== opening) return;
 			made = out;
 			dlgStatus = unrecorded ? WARNING : 'Invitation created. The link is shown once.';

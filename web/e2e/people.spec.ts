@@ -240,10 +240,16 @@ function seedApps(server: TestServer) {
 // What a member must never be offered.
 const ADMIN_BUTTONS = /^(New service|New database|Add domain|Add job|Edit source|Add file|Add login|Add redirect|Save variables|Import|Delete|Remove|Invite|Back up now|Restore|Adopt|Clone|Add environment)/;
 
-test('A member: every page they reach asks only what they may, and offers nothing an administrator has to do', async ({ page, server, admin }) => {
-	test.slow(); // about twenty pages, each audited
-	seedApps(server);
+// Every page a member reaches, each audited: in parts, so that a slow machine finishes each in its time.
+const MEMBER_PAGES: Record<string, string[]> = {
+	'the lists and databases': ['/', '/services', '/services/environments?project=shop', '/databases', '/databases/shop/db'],
+	'their own settings': ['/settings', '/settings/security', '/settings/security/tokens', '/settings/security/sessions', '/settings/security/passkeys'],
+	'a service': ['', '/deploys', '/deploys/2', '/logs', '/environment', '/builds', '/jobs', '/domains'].map((p) => `/services/shop/web${p}`),
 	// Projects may be called new or clone (the server allows it): their pages are not the pages of those names.
+	'a service beside a folder of the server, and odd project names': ['/services/shop/files', '/services/shop/files/deploys', '/services/shop/files/deploys/1', '/services/shop/files/builds', '/services/new/web', '/services/clone/web']
+};
+async function aMember(page: Page, server: TestServer, admin: Admin) {
+	seedApps(server);
 	seedService(server, { project: 'new', name: 'web', deploys: [{ number: 1, live: true }] });
 	seedService(server, { project: 'clone', name: 'web' });
 	await becomeMember(page, server, admin);
@@ -251,24 +257,26 @@ test('A member: every page they reach asks only what they may, and offers nothin
 	page.on('response', (r) => {
 		if (r.status() === 403 && r.url().includes('/api/')) refused.push(`${new URL(r.url()).pathname} from ${new URL(page.url()).pathname}`);
 	});
-	const paths = [
-		'/', '/services', '/services/environments?project=shop', '/databases', '/databases/shop/db',
-		'/settings', '/settings/security', '/settings/security/tokens', '/settings/security/sessions', '/settings/security/passkeys',
-		...['', '/deploys', '/deploys/2', '/logs', '/environment', '/builds', '/jobs', '/domains'].map((p) => `/services/shop/web${p}`),
-		'/services/shop/files', '/services/shop/files/deploys', '/services/shop/files/deploys/1', '/services/shop/files/builds',
-		'/services/new/web', '/services/clone/web'
-	];
-	for (const path of paths) {
-		await page.goto(`${server.baseURL}${path}`);
-		await expect(page.locator('main h1').first(), path).toBeVisible();
-		await page.waitForLoadState('networkidle');
-		expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(path);
-		await expect(page.locator('main').getByRole('button', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
-		await expect(page.locator('main').getByRole('link', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
-		await sound(page, `member ${path}`);
-	}
-	expect(refused).toEqual([]);
-
+	return refused;
+}
+for (const [what, paths] of Object.entries(MEMBER_PAGES)) {
+	test(`A member: ${what}: each page asks only what they may, and offers nothing an administrator has to do`, async ({ page, server, admin }) => {
+		test.slow();
+		const refused = await aMember(page, server, admin);
+		for (const path of paths) {
+			await page.goto(`${server.baseURL}${path}`);
+			await expect(page.locator('main h1').first(), path).toBeVisible();
+			await page.waitForLoadState('networkidle');
+			expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(path);
+			await expect(page.locator('main').getByRole('button', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
+			await expect(page.locator('main').getByRole('link', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
+			await sound(page, `member ${path}`);
+		}
+		expect(refused).toEqual([]);
+	});
+}
+test('A member: the pages of an administrator say so, and ask nothing they may not', async ({ page, server, admin }) => {
+	const refused = await aMember(page, server, admin);
 	for (const path of ['/settings/people', '/settings/panel', '/services/new', '/changes', '/docker', '/services/shop/web/settings', '/databases/new']) {
 		await page.goto(`${server.baseURL}${path}`);
 		await expect(h1(page, 'This page needs an administrator'), path).toBeVisible();
@@ -366,6 +374,24 @@ test('While the link is being made the dialog stays, and the name typed is the n
 	await code.getByRole('button', { name: 'Create link', exact: true }).click();
 	await expect(page.getByRole('dialog', { name: 'Invitation for carol' })).toBeVisible();
 	expect(names).toEqual(['carol', 'carol']);
+});
+
+test('An invitation the server never answers ends by itself, and the dialog can be closed', async ({ page, server, admin }) => {
+	await asAdmin(page, server, admin);
+	await expect(h1(page, 'People')).toBeVisible();
+	await page.route('**/api/v1/actions/members.invite', () => {}); // never answered
+	await page.clock.install();
+	await startInvite(page, 'dora');
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	await expect(dialog.getByRole('status')).toContainText('Creating the invitation');
+	await page.clock.runFor(29_000);
+	await page.keyboard.press('Escape');
+	await expect(dialog.getByRole('status')).toContainText('The link is being made. Wait for it');
+	await page.clock.runFor(2_000);
+	await expect(dialog.getByRole('alert')).toContainText(UNSURE);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole('button', { name: 'Invite someone…' })).toBeFocused();
 });
 
 test('A taken name marks the field; a cancelled removal stays on its button; the dialogs read plainly and fit', async ({ page, server, admin }) => {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
-	import { ApiError, login, NETWORK_MESSAGE, passkeyBegin, passkeyLogin } from '../../../lib/api';
+	import { ApiError, login, SIGN_IN_UNREACHABLE, passkeyBegin, passkeyLogin } from '../../../lib/api';
 	import { getPasskey, PasskeyCancelled, passkeySupported } from '../../../lib/passkey';
 	import { Countdown, humanDuration } from '../../../lib/countdown.svelte';
 	import { flash, flow } from '../../../lib/flow.svelte';
@@ -92,7 +92,7 @@
 				await tick();
 				document.getElementById('elsewhere-h')?.focus();
 			}
-			else if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			else if (err.code === 'network') await fail(SIGN_IN_UNREACHABLE);
 			else if (err.code === 'rate_limited') countdown.start(err.retryAfter ?? 60);
 			else if (err.code === 'busy' || err.code === 'audit_unavailable') await fail('The server is busy. Try again in a moment. Nothing was changed.');
 			else {
@@ -144,7 +144,7 @@
 				return;
 			}
 			if (!(err instanceof ApiError)) throw err;
-			if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			if (err.code === 'network') await fail(SIGN_IN_UNREACHABLE);
 			else if (err.code === 'rate_limited') countdown.start(err.retryAfter ?? 60);
 			else if (err.code === 'busy' || err.code === 'audit_unavailable') await fail('The server is busy. Try again in a moment. Nothing was changed.');
 			else await fail(err.message);

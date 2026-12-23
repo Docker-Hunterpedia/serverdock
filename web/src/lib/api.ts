@@ -28,6 +28,15 @@ export const UNREACHABLE = 'Could not reach the server.';
 /** A change whose answer did not arrive: it may have been made all the same. `check` says how to see. */
 export const unknownOutcome = (check: string) => `${UNREACHABLE} The request may or may not have gone through: ${check}.`;
 export const NETWORK_MESSAGE = unknownOutcome('check before trying again');
+/** Signing in: trying again is the check. */
+export const SIGN_IN_UNREACHABLE = `${UNREACHABLE} Try again.`;
+
+/** Ends a request the server never answers, for a dialog that stays open while it runs: it then counts as a lost answer. */
+export function giveUpAfter(ms: number): AbortSignal {
+	const c = new AbortController();
+	setTimeout(() => c.abort(new DOMException('no answer', 'TimeoutError')), ms);
+	return c.signal;
+}
 
 export class ApiError extends Error {
 	constructor(
