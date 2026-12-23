@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/cfranges"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 )
@@ -222,6 +223,36 @@ func hasDomain(service int64) bool {
 
 func refusePort(w http.ResponseWriter) {
 	writePage(w, http.StatusForbidden, []byte("This app is checking visitors. Use its domain over HTTPS.\n"), "")
+}
+
+// ---- plain HTTP behind a hop ----
+
+// httpsTried marks a visitor that was sent to HTTPS once.
+const httpsTried = "sd_https"
+
+// plainHTTP reports whether a hop that may say so (the tunnel, Cloudflare, the admin's own
+// proxy) says the visitor came over plain HTTP, where a browser keeps no Secure cookie.
+func plainHTTP(r *http.Request, v Visit) bool {
+	if v.Peer.IsValid() && v.Via != ViaProxy && !cfranges.Contains(v.Peer) {
+		return false
+	}
+	return r.Header.Get("X-Forwarded-Proto") == "http" || strings.Contains(r.Header.Get("Cf-Visitor"), `"scheme":"http"`)
+}
+
+// needHTTPS sends a visitor who opened a page to HTTPS, once. Where that does not help (the
+// hop says "http" again, or it was not a page) it says so, so nothing loops. An app with no
+// HTTPS at all gives the browser's own connection error after the redirect.
+func needHTTPS(w http.ResponseWriter, r *http.Request, host string) {
+	_, err := r.Cookie(httpsTried)
+	if err != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path != challengePath {
+		http.SetCookie(w, &http.Cookie{Name: httpsTried, Value: "1", Path: "/", MaxAge: 20, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		h := w.Header()
+		h.Set("Location", "https://"+host+returnTo(r))
+		h.Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
+	writePage(w, http.StatusServiceUnavailable, []byte("This site checks its visitors, which needs HTTPS. Open it with https:// in the address.\n"), "")
 }
 
 // ---- tokens ----
@@ -528,6 +559,10 @@ func (p *appPolicy) servePage(w http.ResponseWriter, r *http.Request, v Visit, s
 		misdirected(w)
 		return
 	}
+	if plainHTTP(r, v) {
+		needHTTPS(w, r, host)
+		return
+	}
 	body := make([]byte, headLen, headLen+len(to)+sha256.Size)
 	body[0] = tokenVersion
 	binary.BigEndian.PutUint32(body[1:], uint32(challengeNow().Unix()))
@@ -594,6 +629,10 @@ func (p *appPolicy) redeem(w http.ResponseWriter, r *http.Request, v Visit) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 	if err := r.ParseForm(); err != nil {
 		writePage(w, http.StatusBadRequest, []byte("bad request\n"), "")
+		return
+	}
+	if plainHTTP(r, v) { // the browser would drop the pass
+		needHTTPS(w, r, host)
 		return
 	}
 	n, label := r.PostForm.Get("n"), labelSeed
@@ -664,6 +703,7 @@ const (
 type quotaEntry struct {
 	key, app     uint64
 	start, count uint32 // count 0: free
+	claimed      bool
 }
 
 // quota counts per network in a window, in a table of a fixed size.
@@ -692,6 +732,10 @@ func (q *quota) take(service int64, host string, v Visit, now time.Time) time.Du
 		q.table, q.seed = new([quotaPlaces]quotaEntry), maphash.MakeSeed()
 	}
 	// The app is the service; an app that only has the rules of all apps is its name.
+	claimed := uint64(0)
+	if visitorClass(v) == classClaimed {
+		claimed = 1
+	}
 	name := strconv.FormatInt(service, 10)
 	if service == 0 {
 		name = host
@@ -739,7 +783,8 @@ func (q *quota) take(service int64, host string, v Visit, now time.Time) time.Du
 			return time.Duration(w.e.start+window-t) * time.Second
 		case w.e != nil:
 			continue
-		case free == nil || q.held(app, live)+i >= quotaPlaces/2: // one app, half of the places
+		case free == nil || q.held(app, live)+i >= quotaPlaces/2 || // one app, half of the places
+			claimed == 1 && !q.open && q.claimedHeld(live)+i >= quotaPlaces/2: // claims, half of them
 			if q.open {
 				return 0
 			}
@@ -749,7 +794,7 @@ func (q *quota) take(service int64, host string, v Visit, now time.Time) time.Du
 	}
 	for _, w := range wants {
 		if !live(w.e) || w.e.key != w.key {
-			*w.e = quotaEntry{key: w.key, app: app, start: t}
+			*w.e = quotaEntry{key: w.key, app: app, start: t, claimed: claimed == 1}
 		}
 		w.e.count++
 	}
@@ -759,6 +804,15 @@ func (q *quota) take(service int64, host string, v Visit, now time.Time) time.Du
 func (q *quota) held(app uint64, live func(*quotaEntry) bool) (n int) {
 	for i := range q.table {
 		if e := &q.table[i]; e.app == app && live(e) {
+			n++
+		}
+	}
+	return n
+}
+
+func (q *quota) claimedHeld(live func(*quotaEntry) bool) (n int) {
+	for i := range q.table {
+		if e := &q.table[i]; e.claimed && live(e) {
 			n++
 		}
 	}

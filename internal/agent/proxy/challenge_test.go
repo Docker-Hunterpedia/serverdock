@@ -910,3 +910,54 @@ func TestNoPageWithoutACheck(t *testing.T) {
 		t.Errorf("%d %q", w.Code, w.Header().Get("Location"))
 	}
 }
+
+// Behind a hop that says the visitor came over plain HTTP nobody could keep a pass: once to
+// HTTPS, then words, never a loop.
+func TestPlainHTTPBehindAHop(t *testing.T) {
+	checked(t, nil)
+	hop := func(header, value string) func(*http.Request) {
+		return func(r *http.Request) {
+			r.TLS, r.RemoteAddr = nil, "@"
+			r.Header.Set("CF-Connecting-IP", "93.184.216.34")
+			r.Header.Set(header, value)
+		}
+	}
+	for _, h := range []func(*http.Request){hop("X-Forwarded-Proto", "http"), hop("CF-Visitor", `{"scheme":"http"}`)} {
+		w, seen := send(t, "GET", "https://t.example.com/a?b=1", "", h)
+		if seen != nil || w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "https://t.example.com/a?b=1" {
+			t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
+		}
+		again, _ := send(t, "GET", "https://t.example.com/a", "", h, func(r *http.Request) { r.Header.Set("Cookie", httpsTried+"=1") })
+		if again.Code != http.StatusServiceUnavailable || !strings.Contains(again.Body.String(), "needs HTTPS") {
+			t.Errorf("a second time: %d %s", again.Code, again.Body)
+		}
+		if w := post(t, "t.example.com", "t=x", h); passOf(w) != "" || !strings.Contains(w.Body.String(), "needs HTTPS") {
+			t.Errorf("post: %d %s", w.Code, w.Body)
+		}
+	}
+	// Anybody's own header on a direct request changes nothing.
+	if w, _ := send(t, "GET", "https://a.example.com/", "", func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "http") }); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("direct: %d", w.Code)
+	}
+}
+
+// Claimed addresses, which anybody can make up, hold at most half of the form's places.
+func TestClaimsTakeHalfOfTheFormQuota(t *testing.T) {
+	q := quota{window: formQuota.window, net: formQuota.net, net48: formQuota.net48, noNet: formQuota.noNet}
+	now := time.Unix(1_800_000_000, 0)
+	for i := range 6000 {
+		q.take(int64(i%8+1), "h", Visit{Addr: netip.AddrFrom4([4]byte{93, byte(i >> 8), byte(i), 1}), Via: ViaCloudflare}, now)
+	}
+	if n := q.claimedHeld(func(e *quotaEntry) bool { return e.count > 0 }); n > quotaPlaces/2 {
+		t.Errorf("claims hold %d places", n)
+	}
+	got := 0
+	for i := range 100 {
+		if q.take(9, "h", Visit{Addr: netip.AddrFrom4([4]byte{94, 0, byte(i), 1}), Via: ViaDirect}, now) == 0 {
+			got++
+		}
+	}
+	if got < 50 {
+		t.Errorf("direct visitors got %d of 100", got)
+	}
+}
