@@ -26,6 +26,7 @@ func TestStateVersion(t *testing.T) {
 		"closed domain": {ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Guard: 1, Closed: true}}, Rules: login}, 3},
 		"closed port":   {ApplyArgs{Routes: []Route{{Port: 9000, Guard: 1, Closed: true}}}, 3},
 		"tunnel":        {ApplyArgs{Tunnel: true}, 3},
+		"block row":     {ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Block: true}}}, 3},
 		"wildcard":      {ApplyArgs{Domains: []DomainSpec{{Host: "*.example.com"}}}, 3},
 		"dns-01":        {ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Challenge: proxyspec.ChallengeDNS}}}, 3},
 	} {
