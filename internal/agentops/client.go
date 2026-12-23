@@ -511,8 +511,19 @@ func (c *Client) CertList(ctx context.Context) ([]CertListed, error) {
 
 // CertStatus reads the certificate state of hosts (at most MaxDomains).
 func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCertStatus, error) {
+	return c.certStatus(ctx, CertStatusArgs{Hosts: hostNames})
+}
+
+// CertStatusFailures is CertStatus with each name's last failure. Only for an agent with
+// agent.CapDNS01.
+func (c *Client) CertStatusFailures(ctx context.Context, hostNames []string) ([]HostCertStatus, error) {
+	return c.certStatus(ctx, CertStatusArgs{Hosts: hostNames, Failures: true})
+}
+
+func (c *Client) certStatus(ctx context.Context, args CertStatusArgs) ([]HostCertStatus, error) {
+	hostNames := args.Hosts
 	var r CertStatusResult
-	if err := c.call(ctx, agent.OpCertStatus, CertStatusArgs{Hosts: hostNames}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpCertStatus, args, &r, nil); err != nil {
 		return nil, err
 	}
 	asked := map[string]bool{}
@@ -528,6 +539,7 @@ func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCert
 			return nil, bad(agent.OpCertStatus, "host")
 		}
 		e.Issuer = agent.CleanText(e.Issuer, 128)
+		e.CoveredBy, e.FailCode, e.FailedAt = agent.CleanText(e.CoveredBy, 253), agent.CleanText(e.FailCode, 32), agent.CleanText(e.FailedAt, 40)
 	}
 	return r.Hosts, nil
 }
@@ -539,6 +551,69 @@ func isLowerHex(s string) bool {
 		}
 	}
 	return true
+}
+
+// DNS01Next asks an enrolled agent for the next DNS-01 record (plan 0041). Only the answer's
+// shape is checked here; whether the server may have that record is the hub's own check.
+func (c *Client) DNS01Next(ctx context.Context, args DNS01NextArgs) (proxyspec.DNS01Request, error) {
+	var r proxyspec.DNS01Request
+	if err := c.call(ctx, agent.OpDNS01Next, args, &r, nil); err != nil {
+		return proxyspec.DNS01Request{}, err
+	}
+	if r == (proxyspec.DNS01Request{}) {
+		return r, nil
+	}
+	if r.ID <= 0 || (r.Op != proxyspec.DNS01Present && r.Op != proxyspec.DNS01Cleanup) || len(r.Name) > 253 ||
+		!isDNS01Name(r.Name) || !isDNS01Value(r.Value) {
+		return proxyspec.DNS01Request{}, bad(agent.OpDNS01Next, "request")
+	}
+	return r, nil
+}
+
+// isDNS01Name reports whether s is a challenge record's name: _acme-challenge. and then the
+// characters of a lowercase host name.
+func isDNS01Name(s string) bool {
+	rest, ok := strings.CutPrefix(s, "_acme-challenge.")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if c := rest[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// isDNS01Value reports whether s is 43 base64url characters: a SHA-256, unpadded.
+func isDNS01Value(s string) bool {
+	if len(s) != 43 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// TunnelApply sends the wanted tunnel of an enrolled server (nil: none).
+func (c *Client) TunnelApply(ctx context.Context, wanted *TunnelWanted) error {
+	return c.call(ctx, agent.OpTunnelApply, TunnelApplyArgs{Wanted: wanted}, &Empty{}, nil)
+}
+
+// TunnelStatus asks an enrolled server how its tunnel is.
+func (c *Client) TunnelStatus(ctx context.Context) (TunnelStatusResult, error) {
+	var r TunnelStatusResult
+	if err := c.call(ctx, agent.OpTunnelStatus, Empty{}, &r, nil); err != nil {
+		return TunnelStatusResult{}, err
+	}
+	if r.State != TunnelConnected && r.State != TunnelStarting && r.State != TunnelNotConnected {
+		return TunnelStatusResult{}, bad(agent.OpTunnelStatus, "state")
+	}
+	r.Reason, r.Version = agent.CleanText(r.Reason, 200), agent.CleanText(r.Version, 32)
+	return r, nil
 }
 
 // ServerInfo asks an enrolled agent for its facts (plan 0031 D2): strictly decoded, every

@@ -231,7 +231,12 @@ func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyAr
 	if !l.HasCap(agent.CapRules) {
 		args = withoutRules(args)
 	}
-	return l.Ops.ProxyApplyArgs(ctx, args)
+	args = withoutNewNames(args, l.HasCap)
+	res, err := l.Ops.ProxyApplyArgs(ctx, args)
+	if agent.IsRequestTooLong(err) {
+		err = serr(a.srv.Name, errRequestTooLarge)
+	}
+	return res, err
 }
 
 func (a serverApplier) ProxyApply(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
@@ -352,6 +357,14 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	ss.setStatus(s.ID, st)
 	if err == nil && ss.cfg.OnSynced != nil {
 		ss.cfg.OnSynced(s.ID)
+	}
+	// Plan 0041. Never for a server that is too old or whose Docker identity changed (sync
+	// succeeds for both): nothing of ours, least of all a tunnel secret, goes to a machine we
+	// do not know. Neither may block: they hold this sync's slot and its lease, which is
+	// released on return, so work that outlasts the call takes its own.
+	if err == nil && !st.TooOld && !st.Changed {
+		ss.syncDNS01(s.ID, lease)
+		ss.ensureTunnel(ctx, s.ID, lease)
 	}
 	return err
 }

@@ -79,6 +79,10 @@ type Housekeeping struct {
 	// ServerCerts, if set, is the servers' certificate part of the daily run (plan 0033): it clears
 	// unused renewals, warns, and renews what is due, and returns one sentence for the summary.
 	ServerCerts func(ctx context.Context) string
+	// DNS is the DNS provider side (plan 0041) for the daily retries; nil does nothing.
+	DNS *DNS
+	// Guard reaches the request logs of every server (plan 0040) for their daily prune.
+	Guard *GuardDeps
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
 	// Tags lists a repository's tags for the services with an auto-update policy

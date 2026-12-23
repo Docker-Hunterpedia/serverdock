@@ -41,7 +41,7 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 		return p, false, opErr(agent.CodeInvalid, "at most %d domains", MaxDomains)
 	}
 	for _, d := range a.Domains {
-		if err := proxyspec.ValidName(d.Host); err != nil {
+		if err := proxyspec.ValidDomainName(d.Host); err != nil {
 			return p, false, opErr(agent.CodeInvalid, "domain: %v", err)
 		}
 		if (d.Upstream != "") && d.Page != "" {
@@ -51,15 +51,11 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 		if err != nil {
 			return p, false, err
 		}
-		dom := proxyspec.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused, Rules: rules, Redirect: d.Redirect}
-		switch d.Page {
-		case "":
-			dom.Upstream = d.Upstream // the shape is checked by TLSPart.Validate
-		case PageNotRunning:
-			dom.Static = proxyspec.NotRunning()
-		case PageMaintenance:
-			dom.Static = proxyspec.Maintenance()
-		default:
+		if err := h.checkNewFields(d); err != nil {
+			return p, false, err
+		}
+		dom, ok := DomainFromSpec(d, rules)
+		if !ok {
 			return p, false, opErr(agent.CodeInvalid, "domain %s: unknown page", d.Host)
 		}
 		p.Domains = append(p.Domains, dom)
@@ -89,10 +85,42 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 		}
 	}
 	p.Uploaded = a.Uploaded
+	if a.Tunnel && h.Tunnel == nil {
+		return p, false, opErr(agent.CodeInvalid, "this server cannot run a tunnel")
+	}
+	p.Tunnel = a.Tunnel
 	if err := p.Validate(); err != nil {
 		return p, false, opErr(agent.CodeInvalid, "%v", err)
 	}
 	return p, keepIP, nil
+}
+
+// checkNewFields refuses a value of plan 0041's fields that this agent cannot serve: a name
+// meant for the tunnel must never be served openly instead. On an enrolled server DNS-01
+// needs the hub's answers, so it needs the queue that asks for them.
+func (h *handlers) checkNewFields(d DomainSpec) error {
+	if err := h.checkGuard(d.Guard, d.Closed); err != nil {
+		return err
+	}
+	switch d.Challenge {
+	case "":
+	case proxyspec.ChallengeDNS:
+		if _, ok := h.Proxy.(DNS01Source); h.Remote && !ok {
+			return opErr(agent.CodeInvalid, "domain %s: this server cannot answer a DNS check", d.Host)
+		}
+	default:
+		return opErr(agent.CodeInvalid, "domain %s: unknown certificate check", d.Host)
+	}
+	switch d.Via {
+	case "":
+	case proxyspec.ViaTunnel, proxyspec.ViaMoving:
+		if h.Tunnel == nil {
+			return opErr(agent.CodeInvalid, "domain %s: this server cannot run a tunnel", d.Host)
+		}
+	default:
+		return opErr(agent.CodeInvalid, "domain %s: unknown way in", d.Host)
+	}
+	return nil
 }
 
 // appRoutes validates a proxy_apply request and converts it. The agent does not
@@ -116,6 +144,9 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 			return nil, opErr(agent.CodeInvalid, "route port %d appears twice", r.Port)
 		}
 		seen[r.Port] = true
+		if err := h.checkGuard(r.Guard, r.Closed); err != nil {
+			return nil, err
+		}
 		rules, err := rulesAt(a.Rules, r.Rules)
 		if err != nil {
 			return nil, err

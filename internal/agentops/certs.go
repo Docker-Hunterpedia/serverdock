@@ -113,6 +113,13 @@ func (h *handlers) certStatus(_ context.Context, raw json.RawMessage, _ *agent.O
 		if !s.NotBefore.IsZero() {
 			e.NotBefore, e.NotAfter = s.NotBefore.Format(time.RFC3339), s.NotAfter.Format(time.RFC3339)
 		}
+		// Both only when asked for: an older hub refuses a field it does not know.
+		if a.Failures {
+			e.CoveredBy = s.CoveredBy
+			if s.FailCode != "" {
+				e.FailCode, e.FailedAt = s.FailCode, s.FailedAt.UTC().Format(time.RFC3339)
+			}
+		}
 		res.Hosts = append(res.Hosts, e)
 	}
 	return res, nil

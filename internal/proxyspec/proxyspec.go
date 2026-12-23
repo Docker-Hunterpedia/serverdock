@@ -39,6 +39,9 @@ type AppRoute struct {
 	Static *Static
 	// Rules are the app's site rules (plan 0037); nil: none.
 	Rules *SiteRules
+	// Guard and Closed are as in Domain.
+	Guard  int64
+	Closed bool
 }
 
 // Static is a fixed response.
@@ -113,7 +116,35 @@ type HostStatus struct {
 	NotAfter  time.Time
 	Issuer    string // the issuer's common name, cleaned, at most 128 bytes
 	SHA256    string // of the leaf
+	// Plan 0041: the wildcard whose certificate serves the name meanwhile, and the last
+	// failed order.
+	CoveredBy string
+	FailCode  string
+	FailedAt  time.Time
 }
+
+// DNS01Request is one TXT record an enrolled server asks the hub to set or remove, and
+// DNS01Done the answer to the one before (plan 0041). Op is "present" or "cleanup"; all
+// empty means nothing to do.
+type DNS01Request struct {
+	ID    int64  `json:"id,omitempty"`
+	Op    string `json:"op,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+
+// DNS01Done answers the request with that ID. Code is ServerDock's own word for a failure.
+type DNS01Done struct {
+	ID   int64  `json:"id"`
+	OK   bool   `json:"ok"`
+	Code string `json:"code,omitempty"`
+}
+
+// The values of DNS01Request.Op.
+const (
+	DNS01Present = "present"
+	DNS01Cleanup = "cleanup"
+)
 
 // UploadedCert is one entry of ListCertificates.
 type UploadedCert struct {
@@ -145,7 +176,26 @@ type Domain struct {
 	// Table values: neither is in the config hash.
 	Rules    *SiteRules
 	Redirect *HostRedirect
+	// Plan 0041. Challenge is "" (HTTP-01) or ChallengeDNS; Via is "" (direct), ViaTunnel or
+	// ViaMoving. Both are config inputs. Proxied (the name is behind Cloudflare) is a table
+	// value. Block is a row that only stops a wildcard from answering for this name: a table
+	// value too, never automated.
+	Challenge string
+	Via       string
+	Proxied   bool
+	Block     bool
+	// Plan 0040. Guard is the service whose protection applies, 0: none. Closed: without that
+	// policy nobody is let in. Table values.
+	Guard  int64
+	Closed bool
 }
+
+// The values of Domain.Challenge and Domain.Via beside "".
+const (
+	ChallengeDNS = "dns"
+	ViaTunnel    = "tunnel"
+	ViaMoving    = "moving"
+)
 
 // ACME is the certificate-authority part of the config (D9). The zero value is
 // Let's Encrypt production with no contact e-mail.
@@ -181,11 +231,13 @@ type TLSPart struct {
 	// PanelFailedAt seeds the redirect's failure rule (D14); it is a table value, not
 	// a config input: it is in no hash and no Caddy JSON.
 	PanelFailedAt time.Time
+	// Tunnel: this server has a tunnel, so the proxy also listens on its socket (plan 0041).
+	Tunnel bool
 }
 
 // Empty reports whether the part adds nothing to the config.
 func (p TLSPart) Empty() bool {
-	return len(p.Domains) == 0 && p.PanelDomain == "" && len(p.Uploaded) == 0
+	return len(p.Domains) == 0 && p.PanelDomain == "" && len(p.Uploaded) == 0 && !p.Tunnel
 }
 
 // Hash is the config hash of the part (D3). It covers only inputs an admin
@@ -196,6 +248,8 @@ func (p TLSPart) Hash() string {
 		H string `json:"h"`
 		T bool   `json:"t,omitempty"`
 		P bool   `json:"p,omitempty"`
+		C string `json:"c,omitempty"`
+		V string `json:"v,omitempty"`
 	}
 	in := struct {
 		D  []d      `json:"d"`
@@ -203,9 +257,12 @@ func (p TLSPart) Hash() string {
 		PP bool     `json:"pp,omitempty"`
 		A  ACME     `json:"a"`
 		U  []string `json:"u"`
-	}{PD: p.PanelDomain, PP: p.PanelPaused, A: p.ACME}
+		T  bool     `json:"tun,omitempty"`
+	}{PD: p.PanelDomain, PP: p.PanelPaused, A: p.ACME, T: p.Tunnel}
 	for _, x := range p.Domains {
-		in.D = append(in.D, d{x.Host, x.Test, x.Paused})
+		if !x.Block {
+			in.D = append(in.D, d{x.Host, x.Test, x.Paused, x.Challenge, x.Via})
+		}
 	}
 	sort.Slice(in.D, func(i, j int) bool { return in.D[i].H < in.D[j].H })
 	in.U = append(in.U, p.Uploaded...)
@@ -232,11 +289,17 @@ func SetPublicCertCheck(f func(string) bool) { publicCert = f }
 // ValidName is the check every domain name sent to the proxy passes: braces are
 // refused first, the name must already be in its ASCII, lowercase form, and it
 // must qualify for a public certificate (E2, E3, D13).
-func ValidName(s string) error {
+func ValidName(s string) error { return validName(s, domains.ParseName) }
+
+// ValidDomainName is ValidName for an app domain of the edge proxy, which may be a wildcard
+// once domains.ParseDomainName takes one (plan 0041).
+func ValidDomainName(s string) error { return validName(s, domains.ParseDomainName) }
+
+func validName(s string, parse func(string) (domains.Name, error)) error {
 	if !noBraces(s) {
 		return fmt.Errorf("a name holds a brace")
 	}
-	n, err := domains.ParseName(s)
+	n, err := parse(s)
 	if err != nil || n.ASCII != s {
 		return fmt.Errorf("%q is not a domain name in its ASCII form", clip(s))
 	}
@@ -391,7 +454,7 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 			left = append(left, d.Host)
 			continue
 		}
-		if d.Paused || up[d.Host] || skip[d.Host] { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
+		if d.Block || d.Paused || up[d.Host] || skip[d.Host] { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
 			continue
 		}
 		if d.Test {

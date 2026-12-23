@@ -50,7 +50,8 @@ func newSiteRules(e *proxyspec.SiteRules) *siteRules {
 }
 
 // answer applies the rules and reports whether it wrote the response.
-func (e *siteRules) answer(w http.ResponseWriter, r *http.Request) bool {
+// The visitor is not used yet: plan 0041 step 41-D1 counts wrong passwords by it.
+func (e *siteRules) answer(w http.ResponseWriter, r *http.Request, _ Visit) bool {
 	if e == nil {
 		return false
 	}

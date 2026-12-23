@@ -103,6 +103,18 @@ func Transient(err error) bool {
 	return errors.Is(err, ErrServerSyncing) || errors.Is(err, ErrServerBusy) || errors.Is(err, ErrServerDisconnected)
 }
 
+// errRequestTooLarge is an agent too old to take a server's route list at its present size.
+var errRequestTooLarge error = requestTooLargeError{}
+
+// A type, not fmt.Errorf: this package does no work at load.
+type requestTooLargeError struct{}
+
+func (requestTooLargeError) Error() string {
+	return ErrAgentTooOld.Error() + ": it cannot take this many domain names; update the agent of this server"
+}
+
+func (requestTooLargeError) Unwrap() error { return ErrAgentTooOld }
+
 func serr(srv string, err error) error { return &ServerError{Err: err, Server: srv} }
 
 // SessionHub is what the resolver asks of the hub: *hub.Hub.
