@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -181,7 +182,8 @@ func readme(t time.Time, notes []string) string {
 	b.WriteString("Docker facts, a listing of DATA (names, sizes, modes, owners) and database facts.\n\n")
 	b.WriteString("What is never in it: " + strings.Join(Excluded, ", ") + ".\n\n")
 	b.WriteString("Every text was cleaned of the install's known secrets and of common secret shapes (a password in a URL,\n")
-	b.WriteString("Authorization and Bearer values, PEM blocks, ServerDock tokens, token=, password= and secret= values).\n")
+	b.WriteString("Authorization, Bearer and cookie values, PEM blocks, ServerDock tokens, common forms of AWS, GitHub,\n")
+	b.WriteString("GitLab, Slack and Stripe keys and of JSON Web Tokens, token=, pass=, password= and secret= values).\n")
 	b.WriteString("That is a safety net, not a promise: read it before you share it. Values that an app stored encrypted in\n")
 	b.WriteString("the database (secret environment variables, secret config files, registry passwords, stored certificate keys) are decrypted\n")
 	b.WriteString("in memory only to search for them and remove them; they are never written to the bundle. Not covered:\n")
@@ -240,14 +242,174 @@ func NewRedactor(secrets []string) *Redactor {
 const placeholder = "[redacted]"
 
 var (
-	rePEMFull  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----`)
-	rePEMOpen  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
+	// A whole PEM block, and one whose end is missing (cut output).
+	rePEMFull = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----`)
+	rePEMOpen = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
+	// "://user:password@host": everything before the @ goes.
 	reUserinfo = regexp.MustCompile(`(://)[^\s/@"'<>]+@`)
-	reAuth     = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s"',;]+`)
-	reBearer   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
-	reSDToken  = regexp.MustCompile(`\bsd_[A-Za-z0-9_-]{6,}`)
+	// The value of an Authorization header or key, with its scheme.
+	reAuth = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s"',;]+`)
+	// A Bearer or Basic value that stands without the header name.
+	reBearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	// ServerDock's own tokens.
+	reSDToken = regexp.MustCompile(`\bsd_[A-Za-z0-9_-]{6,}`)
+	// "key=value" and "key: value" where the key ends in a word that names a secret.
 	reKeyValue = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|password|passwd|secret|api[_-]?key))(["']?\s*[:=]\s*["']?)[^\s"',;&]+`)
 )
+
+// shape is a secret found by a fixed word in it. Its pattern is not run over the text: the
+// word is searched for (which costs next to nothing) and the pattern is tried only where
+// the word stands, so eight more forms do not make the redactor eight times slower.
+type shape struct {
+	words []string // every match starts with one of them; in lower case when fold is set
+	fold  bool     // the words are searched for without regard to case
+	// re is anchored at the word. Group 1 is kept; the rest of the match is replaced.
+	re *regexp.Regexp
+	// ok, when set, says whether the match m at s[i:] is a secret (it sees what re can't:
+	// the text before the word). A match it refuses is not searched again.
+	ok func(s string, i int, m []int) bool
+	// skipRun: after a failed try, the later words in the same run of letters, digits, "_"
+	// and "-" fail too, so they are not tried (a long run would else cost its square).
+	skipRun bool
+}
+
+var shapes = []shape{
+	// Cookie and Set-Cookie: every name=value pair of the header is a session or may be one.
+	// The value must hold a pair, so "cookie: true" stays. It also reads the JSON forms,
+	// a list of values and Go's "map[Cookie:[a=b]]".
+	{words: []string{"cookie"}, fold: true, re: regexp.MustCompile(
+		`^((?i:cookie)["']?[ \t]*[:=][ \t]*\[?[ \t]*["']?)` + cookiePair + `(?:;[ \t]*` + cookiePart + `|["'],[ \t]*["']` + cookiePair + `)*`)},
+	// A JSON Web Token: base64 of '{"', then two or more dot-separated parts. It runs
+	// before the GitHub form, whose newest installation tokens hold one.
+	{words: []string{"eyJ"}, skipRun: true, re: regexp.MustCompile(
+		`^()eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){0,2}`)},
+	// An AWS access key id: a fixed prefix and exactly 16 upper-case letters or digits.
+	{words: []string{"AKIA", "ASIA", "ABIA", "ACCA"}, ok: wordStart, re: regexp.MustCompile(
+		`^()(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b`)},
+	// GitHub: the classic and app prefixes (an installation token may hold dots) and
+	// fine-grained personal tokens.
+	{words: []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, ok: wordStart, re: regexp.MustCompile(
+		`^()(?:gh[pousr]_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,})`)},
+	// GitLab: personal, deploy, runner, trigger and the other prefixed tokens.
+	{words: []string{"glpat-", "gldt-", "glrt-", "glptt-", "glcbt-", "glsoat-", "gloas-", "glft-", "glimt-", "glagent-"}, ok: wordStart, re: regexp.MustCompile(
+		`^()gl(?:pat|dt|rt|ptt|cbt|soat|oas|ft|imt|agent)-[A-Za-z0-9_.-]{20,}`)},
+	// Slack: bot, user and app tokens.
+	{words: []string{"xox", "xapp-"}, ok: wordStart, re: regexp.MustCompile(
+		`^()(?:xox[abeoprs]|xapp)-[A-Za-z0-9-]{10,}`)},
+	// Slack: the secret path of an incoming webhook.
+	{words: []string{"hooks.slack.com/"}, re: regexp.MustCompile(
+		`^(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]+`)},
+	// Stripe: secret and restricted keys, and webhook signing secrets (pk_ keys are public).
+	{words: []string{"sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"}, ok: wordStart, re: regexp.MustCompile(
+		`^()(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{10,}`)},
+	// More keys that reKeyValue's words do not end: "passphrase", "SECRET_KEY",
+	// "AWS_SECRET_ACCESS_KEY", "private_key". Here, so that reKeyValue stays as fast.
+	{words: []string{"passphrase", "secret", "private"}, fold: true, re: regexp.MustCompile(
+		`^((?i:passphrase|secret[_-]?(?:access[_-]?)?key|private[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',;&]+`)},
+	// The keys "pass" and "pwd" (see passKey). A ":" counts only with a space or a quote
+	// beside it, so an image "high-pass:latest" stays. Group 1 is the key and separator.
+	{words: []string{"pass", "pwd"}, fold: true, ok: passKey, re: regexp.MustCompile(
+		`^((?i:pass|pwd)(?:["']?[ \t]*=[ \t]*["']?|["'][ \t]*:[ \t]*["']?|[ \t]*:(?:[ \t]+["']?|["'])))[^\s"',;&]+`)},
+}
+
+const (
+	// cookiePair is name=value; the value is quoted (also as \"x\" inside JSON) or has no
+	// space, ";" or quote. A name has no ":", as in RFC 6265.
+	cookiePair = `[^\s;,:="'\[\]\\{}()<>]+=` + cookieValue
+	// cookiePart is what may follow a ";": a pair, or a flag such as Secure.
+	cookiePart  = `[^\s;,:="'\[\]\\{}()<>]+(?:=` + cookieValue + `)?`
+	cookieValue = `(?:\\?"[^"\r\n]*"|[^;\s"'\]]*)`
+)
+
+// wordStart is \b before the word: no letter, digit or "_" stands before it.
+func wordStart(s string, i int, _ []int) bool {
+	return i == 0 || !(isAlnum(s[i-1]) || s[i-1] == '_')
+}
+
+// passKey says whether "pass" or "pwd" at s[i:] is a key that holds a secret. It is the
+// whole key or its end after "_", "-" or "." (so not "bypass" or "compass"), and the key is
+// no part of a path. Two things stay: "PASS: TestName" of a test run (the bare upper-case
+// word, then a colon), and the working directory, a bare "PWD" whose value is a path or a
+// shell expression.
+func passKey(s string, i int, m []int) bool {
+	start := i
+	for start > 0 && (isAlnum(s[start-1]) || strings.IndexByte("_.-", s[start-1]) >= 0) {
+		start--
+	}
+	if start > 0 && (s[start-1] == '/' || s[start-1] == '\\') {
+		return false
+	}
+	if start < i {
+		return strings.IndexByte("_.-", s[i-1]) >= 0
+	}
+	match, sep, val := s[i:i+m[1]], s[i:i+m[3]], s[i+m[3]]
+	if strings.HasPrefix(match, "PASS:") || strings.HasPrefix(match, "PASS :") {
+		return false
+	}
+	return !(strings.EqualFold(sep[:3], "pwd") && (val == '/' || val == '$'))
+}
+
+func isAlnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// asciiLower lowers A to Z only, so every byte keeps its place.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// apply replaces the secrets of this shape in s; low is asciiLower(s).
+func (p *shape) apply(s, low string) string {
+	hay := s
+	if p.fold {
+		hay = low
+	}
+	var at []int // where a word stands
+	for _, w := range p.words {
+		for from := 0; ; {
+			j := strings.Index(hay[from:], w)
+			if j < 0 {
+				break
+			}
+			at = append(at, from+j)
+			from += j + len(w)
+		}
+	}
+	slices.Sort(at)
+	var b strings.Builder
+	last, next := 0, 0 // copied up to last; words before next are not tried
+	for _, i := range at {
+		if i < next {
+			continue
+		}
+		m := p.re.FindStringSubmatchIndex(s[i:])
+		if m == nil {
+			if p.skipRun {
+				for next = i; next < len(s) && (isAlnum(s[next]) || s[next] == '_' || s[next] == '-'); next++ {
+				}
+			}
+			continue
+		}
+		next = i + m[1]
+		if p.ok != nil && !p.ok(s, i, m) {
+			continue
+		}
+		b.WriteString(s[last : i+m[3]])
+		b.WriteString(placeholder)
+		last = i + m[1]
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
 
 // Text removes the known secrets and the secret shapes from s.
 func (r *Redactor) Text(s string) string {
@@ -259,6 +421,12 @@ func (r *Redactor) Text(s string) string {
 	s = reBearer.ReplaceAllString(s, "${1} "+placeholder)
 	s = reSDToken.ReplaceAllString(s, placeholder)
 	s = reKeyValue.ReplaceAllString(s, "${1}${2}"+placeholder)
+	low := asciiLower(s)
+	for i := range shapes {
+		if out := shapes[i].apply(s, low); out != s {
+			s, low = out, asciiLower(out)
+		}
+	}
 	return s
 }
 
