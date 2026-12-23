@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -160,5 +161,39 @@ func TestPolicyBytesAreBounded(t *testing.T) {
 	_ = a.SetPolicy(1, nil)
 	if err := a.SetPolicy(int64(n+1), big); err != nil {
 		t.Errorf("after a removal: %v", err)
+	}
+}
+
+// A domain change that fails to load keeps the protection on every domain and port: swapHosts
+// copies the fields one by one.
+func TestAFailedDomainLoadKeepsTheGuard(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeLoad{}
+	ap := started(t, f, TLSPart{})
+	d := domainDesired("10.0.0.2:80", "a.example.com", "b.example.com")
+	for i := range d.TLS.Domains {
+		d.TLS.Domains[i].Guard, d.TLS.Domains[i].Closed = 3, true
+	}
+	d.Routes = []AppRoute{{Port: 9000, Upstream: "10.0.0.2:81", Guard: 3, Closed: true}}
+	if _, err := ap.ApplyDesired(ctx, d, false); err != nil {
+		t.Fatal(err)
+	}
+	f.failTLS = func(c Config) bool { return len(c.TLS.Domains) == 3 }
+	more := domainDesired("10.0.0.3:80", "a.example.com", "b.example.com", "c.example.com")
+	for i := range more.TLS.Domains {
+		more.TLS.Domains[i].Guard, more.TLS.Domains[i].Closed = 3, true
+	}
+	more.Routes = d.Routes
+	res, err := ap.ApplyDesired(ctx, more, false)
+	if err != nil || res.ConfigError == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, h := range []string{"a.example.com", "b.example.com"} {
+		if e := entry(t, h); e.guard != 3 || !e.closed || e.app == nil || e.upstream != "10.0.0.3:80" {
+			t.Errorf("%s: %+v", h, e.guardRef)
+		}
+	}
+	if e := (*table.Load())[9000]; e.app == nil || e.guard != 3 {
+		t.Errorf("port: %+v", e.guardRef)
 	}
 }

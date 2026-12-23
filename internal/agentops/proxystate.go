@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -28,13 +29,30 @@ const ProxyStateFile = "proxy-state.json"
 
 // ProxyStateVersion is the newest version this binary reads. A later version adds fields
 // behind a higher number, which an older binary refuses whole.
-const ProxyStateVersion = 2
+const ProxyStateVersion = 3
 
-// proxyStatePlain is written when no site asks for a login: a binary from before the site
-// rules reads it and serves every app. A state with a login is written as ProxyStateVersion,
-// which such a binary refuses whole, so after a downgrade a protected site is never served
-// open from the file.
-const proxyStatePlain = 1
+// The older versions. proxyStatePlain is written when a binary from before the site rules may
+// serve every app of the file, proxyStateLogins when a site asks for a login: such a binary
+// refuses it whole, so after a downgrade a protected site is never served open from the file.
+const (
+	proxyStatePlain  = 1
+	proxyStateLogins = 2
+)
+
+// stateVersion is the one rule of the version a state is written with (plan 0040): 3 when an
+// app is closed without its protection, or a name uses the tunnel, a wildcard or DNS-01
+// (plan 0041), since an older binary ignores those fields.
+func stateVersion(a ApplyArgs) int {
+	closed := slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Closed }) ||
+		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Closed })
+	switch {
+	case closed || a.needsNewNames():
+		return ProxyStateVersion
+	case a.protects():
+		return proxyStateLogins
+	}
+	return proxyStatePlain
+}
 
 // maxProxyStateBytes bounds the file, written and read.
 const maxProxyStateBytes = 1 << 20
@@ -110,11 +128,7 @@ func (s *ProxyStateStore) write(a ApplyArgs) error {
 	if err != nil {
 		return err
 	}
-	v := proxyStatePlain
-	if a.protects() {
-		v = ProxyStateVersion
-	}
-	b, err := json.Marshal(proxyStateFile{V: v, AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
+	b, err := json.Marshal(proxyStateFile{V: stateVersion(a), AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
 	if err != nil {
 		return err
 	}
@@ -180,8 +194,8 @@ func (s *ProxyStateStore) load() (a ApplyArgs, found bool, err error) {
 	if err := json.Unmarshal(b, &env); err != nil {
 		return a, true, errors.New("the saved routes do not parse")
 	}
-	if env.V != proxyStatePlain && env.V != ProxyStateVersion {
-		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads versions %d and %d", env.V, proxyStatePlain, ProxyStateVersion)
+	if env.V < proxyStatePlain || env.V > ProxyStateVersion {
+		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads versions %d to %d", env.V, proxyStatePlain, ProxyStateVersion)
 	}
 	if err := json.Unmarshal(env.Args, &a); err != nil {
 		return a, true, errors.New("the saved routes do not parse")

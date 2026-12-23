@@ -170,6 +170,7 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 		default:
 			return nil, opErr(agent.CodeInvalid, "route port %d: unknown page", r.Port)
 		}
+		out[len(out)-1].Guard, out[len(out)-1].Closed = r.Guard, r.Closed
 	}
 	return out, nil
 }

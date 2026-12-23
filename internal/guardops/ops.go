@@ -26,9 +26,14 @@ type server struct {
 	remove     func(path string) error // os.Remove; a test makes it fail
 }
 
-// New returns this server's guard. It is nil until step 40-A builds it, so no guard op is
-// served and guard/1 is not listed.
-func New(_ /*data*/ string, _ *proxy.Applier, _ *slog.Logger) agentops.Guard { return nil }
+// New returns this server's guard, nil without a proxy: then no guard op is served and guard/1
+// is not listed.
+func New(data string, applier *proxy.Applier, log *slog.Logger) agentops.Guard {
+	if applier == nil {
+		return nil
+	}
+	return newServer(data, applier, log)
+}
 
 var _ agentops.Guard = (*server)(nil)
 

@@ -218,6 +218,7 @@ func (a *Applier) swapHosts(d Desired) {
 		if dd, ok := want[cd.Host]; ok {
 			nd.Block = dd.Block
 			nd.Upstream, nd.Static, nd.Rules, nd.Redirect, nd.Proxied = dd.Upstream, dd.Static, dd.Rules, dd.Redirect, dd.Proxied
+			nd.Guard, nd.Closed = dd.Guard, dd.Closed
 		}
 		ds = append(ds, nd)
 		served[cd.Host] = true

@@ -57,7 +57,7 @@ func TestProtectedStateIsRefusedByAnOlderBinary(t *testing.T) {
 		_ = json.Unmarshal(b, &env)
 		return env["v"].(float64)
 	}
-	if v := version(protectedArgs(t)); v != ProxyStateVersion {
+	if v := version(protectedArgs(t)); v != proxyStateLogins {
 		t.Fatalf("a protected state has version %v", v)
 	}
 	r2 := newStateRig(t, r.dir)
