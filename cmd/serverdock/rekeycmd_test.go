@@ -56,7 +56,7 @@ func TestAdminRekeyMasterEndToEnd(t *testing.T) {
 	if bytes.Equal(oldKey, newKey) {
 		t.Fatal("the key did not change")
 	}
-	for _, s := range []string{"What this protects", "What it does not protect", "rotate the secrets themselves", "take a new state backup now"} {
+	for _, s := range []string{"What this protects", "What it does not protect", "rotate the secrets themselves", "take a new state backup now", "DATA/backups/pre-migrate-*.db"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("the output lacks %q:\n%s", s, out.String())
 		}
@@ -160,8 +160,11 @@ func TestUpdateRollbackPrintsResume(t *testing.T) {
 	if code := adminRekey([]string{"--data", data, "--yes", "--resume"}, strings.NewReader(""), false, os.Geteuid(), &out, &errb); code != 0 {
 		t.Fatalf("resume: %d %s %s", code, out.String(), errb.String())
 	}
+	if !strings.Contains(out.String(), "revoked or replaced") {
+		t.Errorf("--resume does not warn about certificates: %s", out.String())
+	}
 	out.Reset()
-	if code := adminRekey([]string{"--data", data, "--yes", "--resume"}, strings.NewReader(""), false, os.Geteuid(), &out, &errb); code != 0 || !strings.Contains(out.String(), "Nothing to resume") {
+	if code := adminRekey([]string{"--data", data, "--yes", "--resume"}, strings.NewReader(""), false, os.Geteuid(), &out, &errb); code != 0 || !strings.Contains(out.String(), "Nothing to resume") || !strings.Contains(out.String(), "revoked or replaced") {
 		t.Fatalf("second resume: %d %s", code, out.String())
 	}
 }

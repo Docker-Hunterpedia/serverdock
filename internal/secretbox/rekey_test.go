@@ -166,7 +166,7 @@ func (r *rk) assertOpensWith(open func(string, []byte) ([]byte, error)) {
 		r.t.Fatalf("%d sealed values, want %d", len(all), len(r.want))
 	}
 	for _, s := range all {
-		ct, err := s.bytes()
+		ct, err := s.value(context.Background(), r.st.W)
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -235,7 +235,7 @@ func TestRekeyResealsEveryColumn(t *testing.T) {
 	// Nothing opens with the old key any more.
 	all, _ := readSealed(context.Background(), r.st.W)
 	for _, s := range all {
-		ct, _ := s.bytes()
+		ct, _ := s.value(context.Background(), r.st.W)
 		if _, err := old.Open(s.aad, ct); err == nil {
 			t.Fatalf("%s.%s still opens with the old key", s.col.Table, s.col.Column)
 		}
@@ -263,8 +263,16 @@ func TestRekeyFreeSpaceIncludesWAL(t *testing.T) {
 	db := fileSize(filepath.Join(r.dir, "serverdock.db"))
 	// Room for the snapshot alone (database size plus 10 %) is not enough: the log is counted too.
 	cfg.FreeBytes = func(string) (uint64, error) { return uint64(db) * 11 / 10, nil }
+	// A copy an earlier run left takes space: the refusal names it.
+	left := filepath.Join(r.dir, "backups", "pre-rekey-20200101T000000Z.db")
+	if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := Rekey(context.Background(), cfg)
-	if err == nil || !strings.Contains(err.Error(), "not enough free space") || !strings.Contains(err.Error(), "write-ahead log") {
+	if err == nil || !strings.Contains(err.Error(), "not enough free space") || !strings.Contains(err.Error(), "write-ahead log") || !strings.Contains(err.Error(), left) {
 		t.Fatalf("%v", err)
 	}
 	if ids, _ := ListRetired(r.dir); len(ids) != 0 {
