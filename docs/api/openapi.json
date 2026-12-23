@@ -48034,14 +48034,14 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching.",
+        "summary": "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a fresh second factor.",
         "tags": [
           "netdata"
         ],
         "x-sd-removes-access": false,
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
-        "x-sd-sensitive": false,
+        "x-sd-sensitive": true,
         "x-sd-session-only": true
       }
     },

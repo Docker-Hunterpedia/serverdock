@@ -241,8 +241,9 @@ func (h *netdataHub) register(r *actions.Registry) {
 		},
 	})
 	actions.Register(r, actions.Def[NetdataKindIn, NetdataQueued]{
-		Name: "netdata.remove", Summary: "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Name: "netdata.remove", Summary: "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a fresh second factor.",
+		// It switches protection data off, and forgets the size a new list is held against.
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Sensitive: true,
 		Target: func(in NetdataKindIn) string { return in.Kind },
 		Execute: func(ctx context.Context, _ actions.Call, in NetdataKindIn) (NetdataQueued, error) {
 			return h.remove(ctx, in)

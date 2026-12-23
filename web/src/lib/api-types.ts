@@ -1985,7 +1985,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. */
+        /** Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a fresh second factor. */
         post: operations["netdata.remove"];
         delete?: never;
         options?: never;

@@ -698,3 +698,18 @@ func TestNetdataSourceSizesFitTheFile(t *testing.T) {
 		t.Error("together", sum)
 	}
 }
+
+// Removing data switches protection off and forgets what a new list is held against.
+func TestNetdataRemoveNeedsAFreshSecondFactor(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	g.src.tor = torText(20)
+	g.press("netdata.refresh", m{"kind": "tor"})
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
+	var denied *actions.DeniedError
+	if _, err := g.call(stale, "netdata.remove", m{"kind": "tor"}); !errors.As(err, &denied) || denied.Code != "mfa_required" {
+		t.Fatal(err)
+	}
+	if r := g.row(netdata.Tor); r.sha == "" {
+		t.Error("removed without it")
+	}
+}
