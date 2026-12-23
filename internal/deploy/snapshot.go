@@ -83,6 +83,10 @@ type Snapshot struct {
 	// the unknown field: it never runs the deploy without its files.
 	FileVersion   int   `json:"file_version,omitempty"`
 	FileVersionID int64 `json:"file_version_id,omitempty"`
+	// Switch is set only on the deploy that changes the service's data (a switch, an upgrade or
+	// an undo, plan 0042) and is absent in every other one. A ServerDock from before it refuses
+	// the unknown field.
+	Switch *DataSwitch `json:"switch,omitempty"`
 }
 
 func pinDigestShape(d string) bool {
@@ -111,7 +115,7 @@ func (s Snapshot) HasWritableMount() bool {
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
 		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
-		s.FileVersion != 0 || s.FileVersionID != 0
+		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil
 }
 
 // Settings are the values that decide the job's timeout.
@@ -214,6 +218,11 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) validateV2() error {
+	if s.Switch != nil {
+		if err := s.Switch.validate(); err != nil {
+			return fmt.Errorf("switch: %w", err)
+		}
+	}
 	if err := policy.ValidateCommand(s.Command); err != nil {
 		return err
 	}
