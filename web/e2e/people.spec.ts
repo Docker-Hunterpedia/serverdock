@@ -489,9 +489,8 @@ test('A token’s name cannot reorder the text of an activity line or of a chang
 	const name = 'ci\u202egnp';
 	await mockActivity(page, [{ at: new Date().toISOString(), kind: 'role_changed', subject: 'dave', by: 'api_token', by_name: name }]);
 	await mockAction(page, 'changes.list', {
-		requests: [{ id: 1, action: 'services.deploy', token: name, owner: 'bob', owner_role: 'member', status: 'pending', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Deploy shop/web', lines: [] } }, { id: 2, action: 'services.restart', token: `old ${name}`, owner: 'bob', owner_role: 'member', status: 'rejected', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Restart shop/web', lines: [] } }]
+		requests: [{ id: 1, action: 'services.deploy', token: name, owner: 'bob', owner_role: 'member', status: 'pending', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Deploy shop/web', lines: [] } }, { id: 2, action: 'services.restart', token: `old ${name}`, owner: 'bob', owner_role: 'member', target: 'shop/web', status: 'rejected', created_at: new Date().toISOString(), expires_at: new Date().toISOString() }]
 	});
-	const at = new Date().toISOString();
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'web' }), [deployFixture({ number: 1, triggered_by: 'token', by: name })]);
 	await asAdmin(page, server, admin, '/');
 	await expect(page.locator('main')).toContainText('by cignp');
@@ -499,7 +498,7 @@ test('A token’s name cannot reorder the text of an activity line or of a chang
 	await expect(page.locator('main [data-row="1"]:visible')).toContainText('by cignp');
 	expect(await page.locator('main').textContent()).not.toContain('\u202e');
 	await page.goto(`${server.baseURL}/changes`);
-	await expect(page.locator('main')).toContainText('old cignp');
+	await expect(page.locator('main [data-row]:visible')).toContainText('old cignp'); // the decided one: without a plan
 	expect(await page.locator('main').textContent()).not.toContain('\u202e');
 	await page.getByRole('button', { name: /Approve/ }).first().click();
 	await expect(dlg(page)).toContainText('Asked by API token “cignp” of bob, a member');
