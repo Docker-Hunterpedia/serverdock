@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,7 +60,16 @@ type LiveLogs struct {
 	// Servers reads a service on an enrolled server: that server's own state map, and its logs
 	// op over a lease bound to its session (*ServerSync). Nil: a remote service has no logs here.
 	Servers LogServers
+	// requests reads the request logs for logs.search (plan 0040); RegisterRequestActions
+	// sets it.
+	requests *GuardDeps
 }
+
+// The sources of logs.search.
+const (
+	sourceOutput   = "output"
+	sourceRequests = "requests"
+)
 
 // LogServers is *ServerSync's view of an enrolled server for reads.
 type LogServers interface {
@@ -217,6 +227,7 @@ type SearchIn struct {
 	Literal   bool     `json:"literal,omitempty" doc:"match the query as plain text, not a regular expression"`
 	Matchcase bool     `json:"match_case,omitempty" doc:"case-sensitive; the default ignores case"`
 	Tail      int      `json:"tail,omitempty" doc:"how many of each container's most recent lines to search, 1 to 5000 (default 1000)"`
+	Sources   []string `json:"sources,omitempty" doc:"output (the containers' output, the default) and/or requests (the request log; not for AI clients)"`
 }
 
 // Validate implements actions.Validator.
@@ -234,6 +245,9 @@ func (in SearchIn) Validate() error {
 	}
 	if in.Tail < 0 || in.Tail > SearchTailMax {
 		return fmt.Errorf("tail must be 1 to %d", SearchTailMax)
+	}
+	if len(in.Sources) > 2 || slices.ContainsFunc(in.Sources, func(s string) bool { return s != sourceOutput && s != sourceRequests }) {
+		return errors.New("sources are output and requests")
 	}
 	if _, err := in.pattern(); err != nil {
 		return err
@@ -260,6 +274,7 @@ func (in SearchIn) pattern() (*regexp.Regexp, error) {
 type SearchMatch struct {
 	Service string `json:"service"`
 	Line    string `json:"line"`
+	Source  string `json:"source,omitempty" doc:"requests for a line of the request log; empty for the container's output"`
 }
 
 // SearchServiceOut says what was searched in one service.
@@ -267,6 +282,7 @@ type SearchServiceOut struct {
 	Service  string `json:"service"`
 	Searched int    `json:"searched" doc:"lines read"`
 	Note     string `json:"note,omitempty" doc:"why it was not searched or was searched in part"`
+	Source   string `json:"source,omitempty" doc:"requests for the request log"`
 }
 
 // SearchOut is the output of logs.search.
@@ -309,13 +325,23 @@ func RegisterLogActions(r *actions.Registry, l *LiveLogs) {
 			}
 			return strings.Join(in.Services, ",")
 		},
-		Execute: func(ctx context.Context, _ actions.Call, in SearchIn) (SearchOut, error) { return l.search(ctx, in) },
+		Execute: func(ctx context.Context, c actions.Call, in SearchIn) (SearchOut, error) {
+			return l.search(ctx, c.Actor, in)
+		},
 	})
 }
 
-func (l *LiveLogs) search(ctx context.Context, in SearchIn) (SearchOut, error) {
+func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn) (SearchOut, error) {
 	if l == nil || l.Src == nil {
 		return SearchOut{}, actions.Unavailable("log search is not available on this server")
+	}
+	output := len(in.Sources) == 0 || slices.Contains(in.Sources, sourceOutput)
+	requests := slices.Contains(in.Sources, sourceRequests)
+	if requests && actor.Kind() == actions.KindMCP {
+		return SearchOut{}, actions.InvalidInput("the request log is not given to AI clients")
+	}
+	if requests && l.requests == nil {
+		return SearchOut{}, actions.Unavailable("request logs are not available on this server")
 	}
 	re, err := in.pattern()
 	if err != nil {
@@ -347,6 +373,14 @@ func (l *LiveLogs) search(ctx context.Context, in SearchIn) (SearchOut, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
+	if requests {
+		if err := l.searchRequestLogs(ctx, actor, refs, tail, re, &out); err != nil {
+			return SearchOut{}, err
+		}
+	}
+	if !output {
+		return out, nil
+	}
 	for _, ref := range refs {
 		so := SearchServiceOut{Service: ref}
 		tg, err := l.target(ctx, ref)
@@ -403,4 +437,35 @@ func (l *LiveLogs) search(ctx context.Context, in SearchIn) (SearchOut, error) {
 		}
 	}
 	return out, nil
+}
+
+// searchRequestLogs adds the matching lines of the apps' request logs, newest first.
+func (l *LiveLogs) searchRequestLogs(ctx context.Context, actor actions.Actor, refs []string, tail int, re *regexp.Regexp, out *SearchOut) error {
+	for _, ref := range refs {
+		so := SearchServiceOut{Service: ref, Source: sourceRequests}
+		matches, read, note, err := l.requests.searchLog(ctx, actor, ref, tail, re)
+		if err != nil {
+			var ue *actions.UserError
+			if !errors.As(err, &ue) {
+				return err
+			}
+			note = ue.Msg
+		}
+		so.Searched, so.Note = read, note
+		if ctx.Err() != nil {
+			so.Note = "searched in part: the search took longer than 20 seconds"
+		}
+		for _, line := range matches {
+			if len(out.Matches) >= SearchMaxMatches {
+				out.Truncated = true
+				break
+			}
+			out.Matches = append(out.Matches, SearchMatch{Service: ref, Line: line, Source: sourceRequests})
+		}
+		out.Services = append(out.Services, so)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil
 }

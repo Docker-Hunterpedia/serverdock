@@ -33,10 +33,9 @@ type savedPolicy struct {
 	Policy  *edgepolicy.Policy `json:"policy"`
 }
 
-// putOps serves guard_put, and guard_read with what this track knows: track 40-C's guardOps,
-// merged after it, replaces guard_read with the full one.
+// putOps serves guard_put.
 func (s *server) putOps() map[string]agent.Handler {
-	return map[string]agent.Handler{agent.OpGuardPut: s.put, agent.OpGuardRead: s.read}
+	return map[string]agent.Handler{agent.OpGuardPut: s.put}
 }
 
 func invalid(msg string) error { return &agent.OpError{Code: agent.CodeInvalid, Msg: msg} }
@@ -258,18 +257,4 @@ func (s *server) unreadableList() []edgepolicy.Unreadable {
 		out = append(out, edgepolicy.Unreadable{Service: id, Reason: s.unreadable[id]})
 	}
 	return out
-}
-
-func (s *server) read(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	var a edgepolicy.ReadArgs
-	if err := agent.DecodeArgs(raw, &a); err != nil {
-		return nil, invalid("bad arguments")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	held := s.proxy.Policies()
-	for i := range held {
-		held[i].Hash = s.hashes[held[i].Service]
-	}
-	return edgepolicy.ReadResult{Policies: held, Unreadable: s.unreadableList()}, nil
 }
