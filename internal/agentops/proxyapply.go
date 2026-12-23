@@ -199,11 +199,17 @@ func rulesAt(rules []proxyspec.SiteRules, i int) (*proxyspec.SiteRules, error) {
 	return &rules[i-1], nil
 }
 
-func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (reply any, refusal error) {
 	var a ApplyArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	// Deferred before applyMu is taken, so it runs after it is free again.
+	defer func() {
+		if res, ok := reply.(ApplyResult); refusal != nil || ok && res.ConfigError != "" {
+			h.blockRefused(ctx, a)
+		}
+	}()
 	if h.Remote {
 		if err := checkRemoteApply(a, h.acmeExtra); err != nil {
 			return nil, err

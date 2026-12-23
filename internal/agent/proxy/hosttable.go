@@ -115,6 +115,20 @@ func (e hostEntry) on(tunnel bool) bool {
 	return e.via != proxyspec.ViaTunnel
 }
 
+// BlockWanted keeps the names of a request that was refused before it reached ApplyDesired from
+// a wildcard's app (plan 0041): those the table has no row for are answered "not running".
+func (a *Applier) BlockWanted(names []string) {
+	var d Desired
+	for _, name := range names {
+		if n, err := domains.ParseDomainName(name); err == nil && n.ASCII == name {
+			d.TLS.Domains = append(d.TLS.Domains, Domain{Host: name})
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	blockUnserved(d)
+}
+
 // serveHost is the serverdock_app handler in host mode (route B on :443): a
 // known name gets its upstream or page, anything else gets 421 and never reaches
 // the control plane.
