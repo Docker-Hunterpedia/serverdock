@@ -1,11 +1,13 @@
 package reqlog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,10 +25,10 @@ func TestHidePath(t *testing.T) {
 		"/shop/item/42":                 "/shop/item/42",
 		"/reset/abc":                    "/reset/[hidden]",
 		"/reset":                        "/reset",
-		"/Reset/abc":                    "/reset/[hidden]",
-		"//reset//abc":                  "/reset/[hidden]",
+		"/Reset/abc":                    "/Reset/[hidden]",
+		"//reset//abc":                  "//reset/[hidden]",
 		"/reset;x=1/abc":                "/reset/[hidden]",
-		"/x/%2e%2e/reset/abc":           "/reset/[hidden]",
+		"/x/%2e%2e/reset/abc":           "/x/../reset/[hidden]",
 		"/reset/../x/abc":               "/reset/[hidden]",
 		`/reset%5Cabc`:                  "/reset/[hidden]",
 		"/%72eset/abc":                  "/reset/[hidden]",
@@ -36,13 +38,60 @@ func TestHidePath(t *testing.T) {
 		"/f/abcdefghij1234567890/x":     "/f/[hidden]/x",
 		"/f/abcdefghij123456789/x":      "/f/abcdefghij123456789/x",
 		"/f/abcdefghijklmnopqrstuvwxyz": "/f/abcdefghijklmnopqrstuvwxyz",
-		"/f/abcdefghij%2F1234567890":    "/f/[hidden]",
-		"/u/" + uuid4:                   "/u/[hidden]",
-		"/u/" + uuid7:                   "/u/[hidden]",
-		"/a%3Ftoken=1":                  "/a?[hidden]",
-		"/a%23frag":                     "/a#[hidden]",
-		"/a%0Ab%E2%80%AEc%00":           "/abc",
-		"/private-area/x":               "/private-area/[hidden]",
+		// The words count at any depth; what follows them is gone.
+		"/api/v1/reset/ab12cd34":        "/api/v1/reset/[hidden]",
+		"/users/verify/482913":          "/users/verify/[hidden]",
+		"/webhooks/s3cr3t":              "/webhooks/[hidden]",
+		"/api/WebHook/s3cr3t/x":         "/api/WebHook/[hidden]",
+		"/a/b/invite/q1":                "/a/b/invite/[hidden]",
+		"/en/confirm/q1":                "/en/confirm/[hidden]",
+		"/auth/magic/q1":                "/auth/magic/[hidden]",
+		"/api/token/q1":                 "/api/token/[hidden]",
+		"/d/share/q1":                   "/d/share/[hidden]",
+		"/l/unsubscribe/q1":             "/l/unsubscribe/[hidden]",
+		"/services/hooks/T1/B2":         "/services/hooks/[hidden]",
+		"/abcdefghij1234567890/reset/q": "/[hidden]/reset/[hidden]",
+		"/private-area/reset/q":         "/private-area/[hidden]",
+		"/users/password/reset":         "/users/password/reset",
+		"/api/tokens/list":              "/api/tokens/list",
+		// The words between "-" or "_" too; a slug that holds one hides what follows it, not
+		// itself.
+		"/reset-password/q1":                "/reset-password/[hidden]",
+		"/password-reset/q1":                "/password-reset/[hidden]",
+		"/verify-email/q1":                  "/verify-email/[hidden]",
+		"/accept_invite/q1":                 "/accept_invite/[hidden]",
+		"/magic-link/q1":                    "/magic-link/[hidden]",
+		"/invitations/q1":                   "/invitations/[hidden]",
+		"/invites/q1":                       "/invites/[hidden]",
+		"/activate/q1":                      "/activate/[hidden]",
+		"/confirmation/q1":                  "/confirmation/[hidden]",
+		"/blog/how-to-reset-your-router/":   "/blog/how-to-reset-your-router/",
+		"/blog/how-to-reset-your-router/p2": "/blog/how-to-reset-your-router/[hidden]",
+		"/blog/resetting-a-router/p2":       "/blog/resetting-a-router/p2",
+		// Hashes over 8 characters.
+		"/files/invoice-march-9f8e7d6c5b4a.pdf": "/files/[hidden]",
+		"/dl/kdjfhs-qpwoei-83kd92jfk1":          "/dl/[hidden]",
+		// Long runs of one kind.
+		"/d/12345678901234567890":              "/d/[hidden]",
+		"/d/1234567890123456789":               "/d/1234567890123456789",
+		"/k/QwErTyUiOpAsDfGhJkLz":              "/k/[hidden]",
+		"/k/internationalisationsettings":      "/k/internationalisationsettings",
+		"/k/abc-QwErTyUiOpAsDfGhJkLz-def":      "/k/[hidden]",
+		"/k/sk_live_4eC39HqLyjWZpT3BlbkFJ":     "/k/[hidden]",
+		"/k/eyJhbGciOiJ9.eyJzdWIiOiIxIn0.c2ln": "/k/[hidden]",
+		// Readable: slugs, dates, file names with a hash.
+		"/blog/2026-12-23-how-to-deploy-go-apps":  "/blog/2026-12-23-how-to-deploy-go-apps",
+		"/p/iPhone-15-pro-max-case":               "/p/iPhone-15-pro-max-case",
+		"/assets/vendor-react-dom-DkJ3xYz9.js":    "/assets/vendor-react-dom-DkJ3xYz9.js",
+		"/static/js/main.chunk.3f9a1c2b.js":       "/static/js/main.chunk.3f9a1c2b.js",
+		"/files/Annual_Report_Final_version2.pdf": "/files/Annual_Report_Final_version2.pdf",
+		"/f/abcdefghij%2F1234567890":              "/f/[hidden]",
+		"/u/" + uuid4:                             "/u/[hidden]",
+		"/u/" + uuid7:                             "/u/[hidden]",
+		"/a%3Ftoken=1":                            "/a?[hidden]",
+		"/a%23frag":                               "/a#[hidden]",
+		"/a%0Ab%E2%80%AEc%00":                     "/abc",
+		"/private-area/x":                         "/private-area/[hidden]",
 	} {
 		if got := HidePath(in, []string{"/Private-Area"}, false); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -111,8 +160,19 @@ func (r *rig) put(service int64, e Entry) {
 	if e.Time == 0 {
 		e.Time = r.at.UnixMilli()
 	}
-	if j := r.Append(service, e.AppendLine(nil)); j != nil {
-		j.Write()
+	r.Append(service, e.AppendLine(nil))
+	r.idle(service)
+}
+
+// idle waits until the write that is running, if any, has ended.
+func (r *rig) idle(service int64) {
+	for a := r.app(service); a != nil; time.Sleep(100 * time.Microsecond) {
+		a.mu.Lock()
+		busy := a.busy
+		a.mu.Unlock()
+		if !busy {
+			return
+		}
 	}
 }
 
@@ -271,49 +331,44 @@ func TestLimitsASecondAndSampling(t *testing.T) {
 	}
 }
 
-// A disk that hangs blocks one request; every other one goes on, and what did not fit is
-// counted. 1,000 requests are a second's worth.
+// A disk that hangs holds no request: one goroutine an app waits for it, at most MaxApps in
+// all, and what did not fit is counted.
 func TestAStalledDisk(t *testing.T) {
 	r := newRig(t)
-	entered, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	r.write = func(f *os.File, b []byte) (int, error) {
-		once.Do(func() { close(entered); <-release })
-		return f.Write(b)
-	}
-	e := Entry{Status: 200, ID: strings.Repeat("a", 32), Method: "GET", Domain: "shop.example.com", Path: "/products/1", Via: "direct", Address: "203.0.113.7", Agent: strings.Repeat("u", 100)}
-	stuck := make(chan struct{})
-	go func() {
-		defer close(stuck)
-		for range 40 {
-			r.put(1, e)
-			select {
-			case <-entered:
-				return
-			default:
-			}
-		}
-	}()
-	<-entered
+	release := make(chan struct{})
+	r.write = func(f *os.File, b []byte) (int, error) { <-release; return f.Write(b) }
+	line := (&Entry{Time: time.Now().UnixMilli(), Status: 200, ID: strings.Repeat("a", 32), Method: "GET", Path: "/products/1", Agent: strings.Repeat("u", 100)}).AppendLine(nil)
+	before := runtime.NumGoroutine()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for range 1000 {
-			r.put(1, e)
+		for round := range 3 {
+			for id := range int64(MaxApps) {
+				r.Admit(id+1, OK, 1, 7)
+				for range 1000 / (round + 1) {
+					r.Append(id+1, line)
+				}
+				if round > 0 { // switched off and on: a new state, the old write still stuck
+					r.Configure(id+1, false)
+					r.Configure(id+1, true)
+				}
+			}
 		}
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a request waited for the disk")
 	}
-	_, lost := r.Dropped(1) // of the 1000, and the one that took the stuck buffer's place
-	a := r.app(1)
-	a.mu.Lock()
-	held, buffers := a.lines, cap(a.buf)+cap(a.spare)
-	a.mu.Unlock()
-	if lost == 0 || int(lost)+held != 1001 || buffers > 2*bufSize {
-		t.Errorf("lost %d, held %d, %d bytes", lost, held, buffers)
+	if n := runtime.NumGoroutine() - before; n > MaxApps+1 {
+		t.Errorf("%d goroutines", n)
+	}
+	r.Admit(1, OK, 1, 7)
+	for range 100 {
+		r.Append(1, line)
+	}
+	if _, lost := r.Dropped(1); lost == 0 {
+		t.Error("nothing counted")
 	}
 	start := time.Now()
 	r.Close()
@@ -321,7 +376,109 @@ func TestAStalledDisk(t *testing.T) {
 		t.Errorf("close took %v", d)
 	}
 	close(release)
-	<-stuck
+	for r.writers.Load() > 0 {
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A normal stop loses nothing: it waits for the write that is running and writes the rest.
+func TestCloseLosesNothing(t *testing.T) {
+	r := newRig(t)
+	r.write = func(f *os.File, b []byte) (int, error) { time.Sleep(100 * time.Millisecond); return f.Write(b) }
+	line := (&Entry{Time: time.Now().UnixMilli(), Status: 200, Path: "/" + strings.Repeat("p", 900)}).AppendLine(nil)
+	const apps = 40
+	for id := range int64(apps) {
+		r.Admit(id+1, OK, 1, 7)
+		for range 7 { // one buffer on its way, the other half full
+			r.Append(id+1, line)
+		}
+	}
+	r.Close()
+	// The disk is looked at as it is: a read would write what Close left behind.
+	for id := range int64(apps) {
+		got := 0
+		for _, seq := range r.segments(id + 1) {
+			b, err := os.ReadFile(r.segmentPath(id+1, seq))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got += bytes.Count(b, []byte("\n"))
+		}
+		if got != 7 {
+			t.Fatalf("app %d: %d lines", id+1, got)
+		}
+	}
+}
+
+// A second reader waits its turn.
+func TestReadersWaitTheirTurn(t *testing.T) {
+	r := newRig(t)
+	r.reading <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := r.Read(ctx, ReadArgs{Service: 1}); err != ErrBusy {
+		t.Error(err)
+	}
+	got := make(chan error)
+	go func() {
+		_, err := r.Read(context.Background(), ReadArgs{Service: 1})
+		got <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	<-r.reading
+	if err := <-got; err != nil {
+		t.Error(err)
+	}
+}
+
+// The age is enforced at a start, without taking a place among the apps that log.
+func TestExpireAtStart(t *testing.T) {
+	r := newRig(t)
+	r.put(1, Entry{Status: 200, Time: time.Now().AddDate(0, 0, -20).UnixMilli(), Path: "/old"})
+	r.put(1, Entry{Status: 200, Path: "/new"})
+	r.Flush(1)
+	s := New(r.dir)
+	s.Expire(func(int64) int { return 7 })
+	if len(s.apps) != 0 {
+		t.Error("an app logs that had no request")
+	}
+	page, err := s.Read(context.Background(), ReadArgs{Service: 1})
+	if err != nil || len(page.Lines) != 1 || page.Lines[0].Path != "/new" {
+		t.Fatalf("%+v %v", page.Lines, err)
+	}
+}
+
+// What a crash left of a rewrite is removed, at a first write, by a prune and by the rewrite
+// itself.
+func TestLeftOverTmpFiles(t *testing.T) {
+	r := newRig(t)
+	r.put(1, Entry{Status: 200})
+	r.Flush(1)
+	tmp := r.segmentPath(1, 1) + ".tmp"
+	leave := func() {
+		if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(how string) {
+		if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+			t.Error("left after", how)
+		}
+	}
+	leave()
+	if err := compact(r.segmentPath(1, 1), 0); err != nil {
+		t.Fatal(err)
+	}
+	gone("the rewrite")
+	for name, do := range map[string]func(){
+		"a prune": func() { _, _ = r.Prune([]Keep{{Service: 1, Days: 7}}) },
+		"a start": func() { r.Expire(func(int64) int { return 7 }) },
+	} {
+		tmp = filepath.Join(r.appDir(1), "9.log.tmp") // of a segment that is gone
+		leave()
+		do()
+		gone(name)
+	}
 }
 
 func TestAFullDiskWritesNothingAndCounts(t *testing.T) {
@@ -460,15 +617,6 @@ func TestPrune(t *testing.T) {
 	}
 	if (PruneArgs{Keep: []Keep{{Service: 0, Days: 1}}}).Validate() == nil || (PruneArgs{Keep: []Keep{{Service: 1, Days: 31}}}).Validate() == nil {
 		t.Error("arguments")
-	}
-}
-
-func TestOneReadAtATime(t *testing.T) {
-	r := newRig(t)
-	r.reading.Lock()
-	defer r.reading.Unlock()
-	if _, err := r.Read(context.Background(), ReadArgs{Service: 1}); err != ErrBusy {
-		t.Error(err)
 	}
 }
 

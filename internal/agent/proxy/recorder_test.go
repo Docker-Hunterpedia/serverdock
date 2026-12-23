@@ -350,3 +350,49 @@ func benchRecorder(b *testing.B, p *edgepolicy.Policy) {
 		_ = serveHost(w, r, next, false)
 	}
 }
+
+// A visitor cannot keep our ID from the app by naming its header in Connection, and cannot
+// send it one, with IDs off too.
+func TestOurHeaderIsNeverTheVisitors(t *testing.T) {
+	for _, mode := range []string{edgepolicy.RequestIDSeparate, edgepolicy.RequestIDReplace} {
+		a := loggedApplier(t, &edgepolicy.Policy{Version: 1, RequestID: mode, Log: logAll()})
+		_ = a
+		key := idHeader(mode)
+		r := visit("GET", "https://a.example.com/x")
+		r.Header["Connection"] = []string{"keep-alive, " + strings.ToLower(key), key, "X-Other"}
+		var named []string
+		var id string
+		if _, err := do(r, func(w http.ResponseWriter, r *http.Request) error {
+			named, id = r.Header["Connection"], r.Header.Get(key)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !reqlog.IsID(id) || strings.Contains(strings.ToLower(strings.Join(named, ",")), strings.ToLower(key)) {
+			t.Errorf("%s: id %q, Connection %q", mode, id, named)
+		}
+		if strings.Join(named, "|") != "keep-alive|X-Other" {
+			t.Errorf("the other names: %q", named)
+		}
+		CloseRequestLogs()
+	}
+	for _, p := range []*edgepolicy.Policy{{Version: 1, Log: logAll()}, nil} {
+		a := testApplier(t, Domain{Host: "a.example.com", Guard: 3, Upstream: "100.64.0.2:80"})
+		if err := a.SetPolicy(3, p); err != nil {
+			t.Fatal(err)
+		}
+		r := visit("GET", "https://a.example.com/x")
+		r.Header.Set("X-ServerDock-Request-Id", "forged")
+		var got string
+		if _, err := do(r, func(w http.ResponseWriter, r *http.Request) error {
+			got = r.Header.Get(requestIDHeader)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got != "" {
+			t.Errorf("IDs off: the app got %q", got)
+		}
+		CloseRequestLogs()
+	}
+}

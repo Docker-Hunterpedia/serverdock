@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
@@ -48,4 +50,22 @@ func setRequestID(key string, r *http.Request, w http.ResponseWriter, value []st
 	}
 	r.Header[key] = value
 	w.Header()[key] = value
+	keepHeader(r.Header, key)
+}
+
+// keepHeader takes name out of Connection: the proxy removes what is named there, and a
+// visitor must not take our ID from the app that way.
+func keepHeader(h http.Header, name string) {
+	lines := h["Connection"]
+	named := func(token string) bool { return strings.EqualFold(strings.TrimSpace(token), name) }
+	if !slices.ContainsFunc(lines, func(l string) bool { return slices.ContainsFunc(strings.Split(l, ","), named) }) {
+		return
+	}
+	var kept []string
+	for _, l := range lines {
+		if rest := slices.DeleteFunc(strings.Split(l, ","), named); len(rest) > 0 {
+			kept = append(kept, strings.Join(rest, ","))
+		}
+	}
+	h["Connection"] = kept
 }

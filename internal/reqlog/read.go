@@ -213,10 +213,12 @@ func (s *Store) Read(ctx context.Context, args ReadArgs) (Page, error) {
 	if err := args.Validate(); err != nil {
 		return Page{}, err
 	}
-	if !s.reading.TryLock() {
+	select { // one read at a time: the next waits its turn
+	case s.reading <- struct{}{}:
+	case <-ctx.Done():
 		return Page{}, ErrBusy
 	}
-	defer s.reading.Unlock()
+	defer func() { <-s.reading }()
 	s.Flush(args.Service)
 	page := Page{Lines: []Entry{}}
 	page.Limited, page.Disk = s.Dropped(args.Service)
@@ -319,11 +321,7 @@ func (q *query) segment(ctx context.Context, f *os.File, end int64, buf []byte) 
 					return -1, true, nil
 				}
 				if q.match(&e) {
-					b, err := json.Marshal(e)
-					if err != nil {
-						continue
-					}
-					q.size += len(b) + 1
+					q.size += len(line) + 1 // our lines do not grow when encoded again
 					q.page.Lines = append(q.page.Lines, e)
 				}
 			}
@@ -342,51 +340,80 @@ func (s *Store) Prune(keep []Keep) (PruneResult, error) {
 	for _, k := range keep {
 		days[k.Service] = k.Days
 	}
+	s.pruning.Lock()
+	defer s.pruning.Unlock()
+	s.rescan()
+	ctx, cancel := context.WithTimeout(context.Background(), flushWait)
+	defer cancel()
 	for _, a := range s.all() {
-		s.flush(a)
+		s.flush(ctx, a)
 	}
 	var out PruneResult
 	var failed error
 	for _, id := range s.services() {
-		var lock func()
-		if a := s.app(id); a != nil {
-			a.io.Lock()
-			lock = a.io.Unlock
-		}
 		if d, ok := days[id]; ok {
-			cutoff := s.now().AddDate(0, 0, -d)
-			for _, seq := range s.segments(id) {
-				path := s.segmentPath(id, seq)
-				st, err := os.Lstat(path)
-				if err != nil {
-					continue
-				}
-				if st.ModTime().Before(cutoff) {
-					err = os.Remove(path)
-				} else {
-					err = compact(path, cutoff.UnixMilli())
-				}
-				if err != nil {
-					failed = err
-				}
+			if err := s.expire(id, d); err != nil {
+				failed = err
 			}
-		} else if err := os.RemoveAll(s.appDir(id)); err != nil {
+			continue
+		}
+		s.rewrite.Lock()
+		err := os.RemoveAll(s.appDir(id))
+		s.rewrite.Unlock()
+		if err != nil {
 			failed = err
 		} else {
 			out.Removed++
 		}
-		if lock != nil {
-			lock()
-		}
 	}
-	s.tmu.Lock()
-	s.disk, s.total, s.scanned = map[int64]*onDisk{}, 0, false
-	s.scan()
-	s.tmu.Unlock()
+	s.rescan()
 	if failed != nil {
 		return out, errors.New("reqlog: a part of the log could not be deleted")
 	}
 	return out, nil
+}
+
+// Expire drops what is past its days, at a start: days says how long a service keeps its
+// log.
+func (s *Store) Expire(days func(service int64) int) {
+	s.pruning.Lock()
+	defer s.pruning.Unlock()
+	s.rescan() // which also sweeps what a crash left
+	for _, id := range s.services() {
+		_ = s.expire(id, days(id))
+	}
+	s.rescan()
+}
+
+// expire drops the lines of one app that are older than days. The caller holds pruning.
+func (s *Store) expire(service int64, days int) (failed error) {
+	s.rewrite.Lock() // no line is written while a segment is rewritten
+	defer s.rewrite.Unlock()
+	cutoff := s.now().AddDate(0, 0, -days)
+	for _, seq := range s.segments(service) {
+		path := s.segmentPath(service, seq)
+		st, err := os.Lstat(path)
+		if err != nil {
+			continue
+		}
+		if st.ModTime().Before(cutoff) {
+			err = os.Remove(path)
+		} else {
+			err = compact(path, cutoff.UnixMilli())
+		}
+		if err != nil {
+			failed = err
+		}
+	}
+	return failed
+}
+
+// rescan learns again what is on disk.
+func (s *Store) rescan() {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	s.disk, s.total, s.scanned = map[int64]*onDisk{}, 0, false
+	s.scan()
 }
 
 // compact rewrites a segment without the lines older than cutoff, when its first line is one.
@@ -400,11 +427,11 @@ func compact(path string, cutoff int64) error {
 	if err != nil {
 		return err
 	}
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp) // of a rewrite that a crash ended
 	if t := firstTime(f); t == 0 || t >= cutoff {
 		return nil
 	}
-	tmp := path + ".tmp"
-	_ = os.Remove(tmp)
 	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return os.Remove(path) // no room to rewrite: age wins
