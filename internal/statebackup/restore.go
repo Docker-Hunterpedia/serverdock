@@ -4,10 +4,14 @@ import (
 	"archive/tar"
 	"bufio"
 	"context"
+	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -241,11 +246,12 @@ type Report struct {
 	Restorable   bool   `json:"restorable"` // the schema is one this binary knows
 	MigratedTo   int    `json:"migrated_to,omitempty"`
 	MigrateError string `json:"migrate_error,omitempty"`
+	PrepareError string `json:"prepare_error,omitempty"` // what a restore does to the database first
 }
 
 // OK reports whether the rehearsal found nothing wrong.
 func (r Report) OK() bool {
-	return r.Integrity == "ok" && r.AuditOK && r.HeadMatches && r.Restorable && r.MigrateError == ""
+	return r.Integrity == "ok" && r.AuditOK && r.HeadMatches && r.Restorable && r.PrepareError == "" && r.MigrateError == ""
 }
 
 // RehearseConfig is what Rehearse needs.
@@ -259,7 +265,8 @@ type RehearseConfig struct {
 
 // Rehearse extracts an archive into DATA/tmp (after a space check), opens the copy
 // read-only and immutable, runs PRAGMA integrity_check and the audit chain check,
-// compares the audit head with the archive's facts, migrates a scratch copy, and
+// compares the audit head with the archive's facts, prepares and migrates a scratch
+// copy, and
 // removes everything it wrote. The live data directory is never touched.
 func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	f, err := os.Open(cfg.Archive)
@@ -305,13 +312,17 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	rep.AuditOK, rep.AuditBroken, rep.AuditRows = vr.OK, vr.BrokenID, vr.Rows
 	head := audit.Head{Hash: vr.Head, Count: vr.Rows}
 	rep.HeadMatches = head.HashHex() == facts.AuditHead && vr.Rows == facts.AuditRows
-	// Migrate a scratch copy, as a restore followed by a start would.
+	// Prepare and migrate a scratch copy, as a restore followed by a start would.
 	scratch := filepath.Join(work, "scratch")
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		return rep, err
 	}
 	if err := copyFile(filepath.Join(copyDir, dbName), filepath.Join(scratch, dbName)); err != nil {
 		return rep, err
+	}
+	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), time.Now(), facts.Created); err != nil {
+		rep.PrepareError = err.Error()
+		return rep, nil
 	}
 	s, err := store.OpenWith(ctx, scratch, store.Options{FreeSpace: cfg.FreeSpace})
 	if err != nil {
@@ -353,6 +364,8 @@ type RestoreConfig struct {
 	KnownSchema int
 	Now         func() time.Time
 	FreeSpace   func(string) (uint64, error)
+	// beforeDatabase, set by a test, stops the restore before the database is put in place.
+	beforeDatabase func() error
 }
 
 // Restored is the result of Restore.
@@ -361,13 +374,44 @@ type Restored struct {
 	// Kept is where the replaced database, keys and certificates were moved
 	// (DATA/backups/pre-restore-<utc>), "" when there was nothing to keep.
 	Kept string
+	// Ended counts what the restore took away from the archive's database.
+	Ended Ended
+
+	// What RaiseNewIDs needs: the times of the first pass and the counters it set.
+	now, created time.Time
+	raised       map[string]int64
+}
+
+// Ended counts what a restore ended.
+type Ended struct {
+	Sessions    int64 `json:"sessions_ended"`
+	Invitations int64 `json:"invitations_deleted"`
+	Tokens      int64 `json:"tokens_revoked"`
+	Jobs        int64 `json:"jobs_cancelled"`
+	Enrolments  int64 `json:"enrolments_cleared"`
+}
+
+// RaiseNewIDs raises the counters of the tables that the migrations after the
+// restore made or rebuilt. The database is the restored one, migrated.
+func (r Restored) RaiseNewIDs(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := raiseIDs(ctx, tx, r.now, r.created, r.raised); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Restore puts an archive's database, keys and certificates in place. It extracts
-// and checks first (authentic, schema known, database readable), moves what it
-// replaces to DATA/backups/pre-restore-<utc>/, then renames the archive's keys/ and
-// pki/ into place and the database last, in the snapshot restore order. Nothing is
-// destroyed.
+// and checks first (authentic, schema known, database readable), makes the extracted
+// database safe to serve (prepareRestored), moves the keys and certificates it
+// replaces to DATA/backups/pre-restore-<utc>/ and renames the archive's into place,
+// and puts the database in place last, in the snapshot restore order. The old
+// database stays where it is until that rename, so a killed restore never leaves a
+// directory that looks like a fresh install. Nothing is destroyed.
 func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -408,24 +452,38 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if qerr != nil || qc != "ok" {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: the archived database failed its integrity check (%s %v)", qc, qerr)
 	}
+	// On the extracted copy, so a stop or a failure never leaves an unprepared
+	// database in service.
+	now := cfg.Now()
+	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, facts.Created)
+	if err != nil {
+		return Restored{Facts: facts}, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
+	}
 	// Keep what is replaced.
-	kept := filepath.Join(cfg.Data, "backups", "pre-restore-"+cfg.Now().UTC().Format(nameTime))
+	kept := filepath.Join(cfg.Data, "backups", "pre-restore-"+now.UTC().Format(nameTime))
 	moved := false
-	for _, n := range []string{store.FileName, store.FileName + "-wal", store.FileName + "-shm", "keys", "pki"} {
+	// keep puts a current file or directory into kept with put (a rename or a link).
+	keep := func(n string, put func(from, to string) error) error {
 		p := filepath.Join(cfg.Data, n)
 		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
-			continue
+			return nil
 		} else if err != nil {
-			return Restored{Facts: facts}, err
+			return err
 		}
 		if !moved {
 			if err := os.MkdirAll(kept, 0o700); err != nil {
-				return Restored{Facts: facts}, err
+				return err
 			}
 			moved = true
 		}
-		if err := os.Rename(p, filepath.Join(kept, n)); err != nil {
-			return Restored{Facts: facts}, fmt.Errorf("statebackup: moving the current %s aside: %w", n, err)
+		if err := put(p, filepath.Join(kept, n)); err != nil {
+			return fmt.Errorf("statebackup: moving the current %s aside: %w", n, err)
+		}
+		return nil
+	}
+	for _, n := range []string{"keys", "pki"} {
+		if err := keep(n, os.Rename); err != nil {
+			return Restored{Facts: facts}, err
 		}
 	}
 	for _, n := range []string{"keys", "pki"} {
@@ -437,13 +495,188 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 			return Restored{Facts: facts}, fmt.Errorf("statebackup: putting the archive's %s in place: %w", n, err)
 		}
 	}
+	// A second name for the old database, which RestoreSnapshot then renames over. A
+	// file system without hard links gets the rename.
+	linkOrRename := func(from, to string) error {
+		if os.Link(from, to) == nil {
+			return nil
+		}
+		return os.Rename(from, to)
+	}
+	for _, n := range []string{store.FileName, store.FileName + "-wal", store.FileName + "-shm"} {
+		if err := keep(n, linkOrRename); err != nil {
+			return Restored{Facts: facts}, err
+		}
+	}
+	if cfg.beforeDatabase != nil {
+		if err := cfg.beforeDatabase(); err != nil {
+			return Restored{Facts: facts}, err
+		}
+	}
 	if err := store.RestoreSnapshot(cfg.Data, filepath.Join(src, dbName)); err != nil {
 		return Restored{Facts: facts}, err
 	}
-	out := Restored{Facts: facts}
+	out := Restored{Facts: facts, Ended: ended, now: now, created: facts.Created, raised: raised}
 	if moved {
 		out.Kept = kept
 		_ = store.SyncDir(filepath.Dir(kept))
 	}
 	return out, nil
+}
+
+// restoreCancelReason is what a job cancelled by a restore says about itself.
+const restoreCancelReason = "cancelled by a state restore"
+
+// prepareRestored changes the database file at path, a private copy, before it goes
+// into service (plan 0039 F). The archive's schema may be older than this binary's,
+// so what it does not have is skipped. The copy is closed with no -wal left, because
+// store.RestoreSnapshot moves only the main file.
+func prepareRestored(ctx context.Context, path string, now, created time.Time) (ended Ended, raised map[string]int64, err error) {
+	// journal_mode(DELETE): everything ends up in the one file. secure_delete as the
+	// store does: the deleted session and token rows must not stay readable.
+	q := url.Values{"_pragma": {"journal_mode(DELETE)", "synchronous(FULL)", "foreign_keys(1)", "secure_delete(ON)"}}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
+	if err != nil {
+		return ended, nil, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return ended, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if raised, err = raiseIDs(ctx, tx, now, created, nil); err != nil {
+		return ended, nil, fmt.Errorf("raising the id counters: %w", err)
+	}
+	if ended, err = endOldAccess(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("ending old sessions, tokens and jobs: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return ended, nil, err
+	}
+	if err := db.Close(); err != nil {
+		return ended, nil, err
+	}
+	if _, err := os.Lstat(path + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		return ended, nil, fmt.Errorf("a write-ahead log was left beside the copy (%v)", err)
+	}
+	return ended, raised, nil
+}
+
+// raiseIDs raises every AUTOINCREMENT counter and returns what it set. Docker names
+// and labels carry these ids, and the archive brings its old counters back: without
+// this a new app could get the id of one made after the archive, and start on its
+// volume. The time in seconds is above what any install has counted to, and needs
+// nothing from the database being replaced, which may be lost. A table named in done
+// gets that value again (a later migration may have dropped its counter).
+func raiseIDs(ctx context.Context, tx *sql.Tx, now, created time.Time, done map[string]int64) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND instr(upper(sql), 'AUTOINCREMENT') > 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var tables []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		tables = append(tables, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	raised := map[string]int64{}
+	for _, n := range tables {
+		to, ok := done[n]
+		if !ok {
+			// A table that never had a row has no counter yet.
+			var seq int64
+			if err := tx.QueryRowContext(ctx, `SELECT ifnull((SELECT seq FROM sqlite_sequence WHERE name = ?), 0)`, n).Scan(&seq); err != nil {
+				return nil, err
+			}
+			if to, err = nextID(seq, now.Unix(), created.Unix()); err != nil {
+				return nil, err
+			}
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?`, to, n)
+		if err != nil {
+			return nil, err
+		}
+		if set, err := res.RowsAffected(); err != nil {
+			return nil, err
+		} else if set == 0 {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)`, n, to); err != nil {
+				return nil, err
+			}
+		}
+		raised[n] = to
+	}
+	return raised, nil
+}
+
+// idGap bounds the random step of nextID. Ids stay far below the 18 digits the
+// names and labels allow, after any number of restores.
+const idGap = 1 << 31
+
+// nextID is where a counter goes on. Normally that is the time. A counter or an
+// archive that is ahead of the clock (a fast clock made it) would give the same value
+// on every restore, so it goes on from there by a random step.
+func nextID(seq, now, created int64) (int64, error) {
+	high := max(seq, created)
+	if high < now {
+		return now, nil
+	}
+	gap, err := rand.Int(rand.Reader, big.NewInt(idGap))
+	if err != nil {
+		return 0, err
+	}
+	return high + 1 + gap.Int64(), nil
+}
+
+// endOldAccess takes away what the archive would bring back to life: it can hold
+// somebody who was removed, or a token that was revoked, after it was made. Queued
+// jobs would run in such a person's name, or repeat work that is long done; their
+// deploys and builds end with them, as a cancel in the queue does. An unused server
+// enrolment token would work again.
+func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, err error) {
+	ts := jobs.FormatTime(now)
+	const queued = ` AND job_id IN (SELECT id FROM jobs WHERE state = 'queued')`
+	// In this order: deploys and builds are found through their still queued jobs.
+	for _, s := range []struct {
+		table, query string
+		args         []any
+		count        *int64
+	}{
+		{"sessions", `DELETE FROM sessions`, nil, &ended.Sessions},
+		{"auth_pending", `DELETE FROM auth_pending`, nil, nil},
+		{"member_invites", `DELETE FROM member_invites`, nil, &ended.Invitations},
+		{"api_tokens", `UPDATE api_tokens SET revoked_at = ? WHERE revoked_at IS NULL`, []any{now.Unix()}, &ended.Tokens},
+		{"servers", `UPDATE servers SET enroll_hash = NULL, enroll_expires_at = NULL WHERE enroll_hash IS NOT NULL`, nil, &ended.Enrolments},
+		{"deploys", `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE status IN ('queued', 'running')` + queued, []any{restoreCancelReason, ts}, nil},
+		{"builds", `UPDATE builds SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE status IN ('queued', 'running')` + queued, []any{restoreCancelReason, ts}, nil},
+		{"jobs", `UPDATE jobs SET state = 'cancelled', cancel_requested = 1, cancel_reason = ?, finished_at = ?, error = ?
+			WHERE state = 'queued'`, []any{restoreCancelReason, ts, restoreCancelReason}, &ended.Jobs},
+	} {
+		var there bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, s.table).Scan(&there); err != nil {
+			return ended, err
+		}
+		if !there {
+			continue
+		}
+		res, err := tx.ExecContext(ctx, s.query, s.args...)
+		if err != nil {
+			return ended, fmt.Errorf("%s: %w", s.table, err)
+		}
+		if s.count != nil {
+			if *s.count, err = res.RowsAffected(); err != nil {
+				return ended, err
+			}
+		}
+	}
+	return ended, nil
 }
