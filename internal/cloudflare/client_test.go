@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -238,5 +240,49 @@ func TestAFailureAfterTheChangeLosesOnlyTheAnswer(t *testing.T) {
 	_, err := c.CreateRecord(context.Background(), "z1", cloudflare.RecordSpec{Type: "A", Name: "a.example.com", Content: "192.0.2.1"})
 	if !errors.Is(err, cloudflare.ErrUnreachable) || len(f.Records("z1")) != 1 {
 		t.Fatal(err, f.Records("z1"))
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type counted struct {
+	left, read int
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	if c.left == 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), c.left)
+	for i := range p[:n] {
+		p[i] = ' '
+	}
+	c.left -= n
+	c.read += n
+	return n, nil
+}
+
+func TestNoMoreThanMaxAnswerIsReadAndEveryCallHasADeadline(t *testing.T) {
+	body := &counted{left: 4 * cloudflare.MaxAnswer}
+	var deadline time.Time
+	var has bool
+	api := &cloudflare.API{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		deadline, has = r.Context().Deadline()
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(body), Request: r}, nil
+	})}
+	c, err := api.Client("0123456789012345678901234567890123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.GraphQL(context.Background(), "{}", nil); !errors.Is(err, cloudflare.ErrBadAnswer) || !errors.Is(err, cloudflare.ErrTooLarge) {
+		t.Fatal(err)
+	}
+	if body.read > cloudflare.MaxAnswer+1 {
+		t.Errorf("%d bytes read", body.read)
+	}
+	if !has || time.Until(deadline) > cloudflare.CallTimeout {
+		t.Errorf("deadline %v %v", has, deadline)
 	}
 }
