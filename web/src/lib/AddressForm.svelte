@@ -28,6 +28,8 @@
 	let error = $state('');
 	let busy = $state(false);
 	let change: AddressChange | undefined = $state();
+	/** The server's note for the records it did not get to speaks to an API caller: here the button below goes on. */
+	const note = (n: string) => (n.startsWith('Not tried:') ? 'Not tried: Cloudflare did not answer or asked to wait. Use the button below to go on.' : n);
 	const waiting = $derived((change?.records ?? []).filter((r) => !r.updated));
 
 	function open() {
@@ -88,7 +90,7 @@
 		<p>ServerDock's records that held another address:</p>
 		<ul>
 			{#each change.records as r (r.type + r.name + r.content)}
-				<li>{recordText(r)}: {r.updated ? 'changed' : 'not changed'}{r.note ? `. ${r.note}` : ''}</li>
+				<li>{recordText(r)}: {r.updated ? 'changed' : 'not changed'}{r.note ? `. ${note(r.note)}` : ''}</li>
 			{/each}
 		</ul>
 		{#if waiting.length}

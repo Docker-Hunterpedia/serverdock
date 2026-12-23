@@ -159,7 +159,7 @@ test("This server's address: records holding another one are listed and changed 
 	await page.route('**/api/v1/actions/dns.address_set', (r) => {
 		const body = r.request().postDataJSON();
 		sent.push(body);
-		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { ipv4: '93.184.216.50', records: [{ ...RECORD, name: 'shop.example.com', updated: !!body.update_records }] } }) });
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { ipv4: '93.184.216.50', records: [{ ...RECORD, name: 'shop.example.com', updated: !!body.update_records, ...(body.update_records ? {} : { note: 'Not tried: Cloudflare did not answer or asked to wait. Save the address again with update_records to go on.' }) }] } }) });
 	});
 	await page.getByRole('button', { name: 'Change address of this server' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Address of this server' });
@@ -167,6 +167,8 @@ test("This server's address: records holding another one are listed and changed 
 	await dialog.getByRole('button', { name: 'Save address' }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByTestId('stale-records')).toContainText('shop.example.com to 93.184.216.34: not changed');
+	await expect(page.getByTestId('stale-records')).toContainText('Use the button below to go on');
+	await expect(page.locator('main')).not.toContainText('update_records');
 	await expect(status(page)).toContainText('1 record still holds another address');
 	await sound(page, 'stale records');
 	await page.getByRole('button', { name: 'Change this record at Cloudflare' }).click();
