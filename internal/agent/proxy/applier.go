@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -210,6 +211,7 @@ func (a *Applier) swapHosts(d Desired) {
 		}
 		nd := Domain{Host: cd.Host, Test: cd.Test, Via: cd.Via}
 		if dd, ok := want[cd.Host]; ok {
+			nd.Block = dd.Block
 			nd.Upstream, nd.Static, nd.Rules, nd.Redirect, nd.Proxied = dd.Upstream, dd.Static, dd.Rules, dd.Redirect, dd.Proxied
 		}
 		ds = append(ds, nd)
@@ -224,6 +226,11 @@ func (a *Applier) swapHosts(d Desired) {
 		if (x.Block || wildcard) && !served[x.Host] {
 			ds = append(ds, Domain{Host: x.Host, Block: true})
 		}
+	}
+	// A wanted panel domain that is not the committed one is not answered as the panel yet:
+	// without a row, a wildcard over it would hand its visitors to an app.
+	if p := d.TLS.PanelDomain; wildcard && p != "" && p != c.PanelDomain && !served[p] {
+		ds = append(ds, Domain{Host: p, Block: true})
 	}
 	t := newHostTable(ds, c.PanelDomain, d.KeepIP)
 	t.failedAt = d.PanelFailedAt
@@ -556,6 +563,34 @@ func (a *Applier) Apply(ctx context.Context, routes []AppRoute, retryFailed bool
 	return res.Failed, nil
 }
 
+// blockUnserved adds, to a table with a wildcard, a block row for every name d wants that the
+// table has no row for. It is for the ways out of ApplyDesired that leave the tables as they
+// are: a wanted name must not reach a wildcard's app meanwhile (plan 0041).
+func blockUnserved(d Desired) {
+	old := hosts.Load()
+	if old == nil || old.wild == nil {
+		return
+	}
+	t := *old
+	t.apps, t.wild = maps.Clone(old.apps), maps.Clone(old.wild)
+	names := []string{d.TLS.PanelDomain}
+	for _, x := range d.TLS.Domains {
+		names = append(names, x.Host)
+	}
+	for _, name := range names {
+		base, wildcard := strings.CutPrefix(name, "*.")
+		_, have := t.apps[name]
+		if wildcard {
+			_, have = t.wild[base]
+		}
+		if !have && name != "" && name != t.panelDomain {
+			s := NotRunning()
+			t.put(name, hostEntry{block: true, status: s.Status, body: []byte(s.Body)})
+		}
+	}
+	hosts.Store(&t)
+}
+
 // ApplyDesired makes d the proxy's state (plan 0006 D3). It always swaps the tables
 // (ports and hosts) and loads Caddy only when the config differs from the one that
 // is running: a changed port set, a changed domain part, or the retry path. A deploy
@@ -580,6 +615,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 		return Result{}, ErrNotStarted
 	}
 	if err := a.validatePart(d.TLS); err != nil {
+		blockUnserved(d)
 		return Result{}, errors.Join(ErrBadDesired, err)
 	}
 	a.loads = 0
@@ -628,6 +664,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 				a.attemptedHash, a.tlsFailed, a.cfgErr = h, true, cfgFail
 			}
 			a.restoreIfDue(ctx)
+			blockUnserved(d)
 			return Result{Loads: a.loads}, err
 		}
 		// Every load failed. The tables still follow the running config, and the same

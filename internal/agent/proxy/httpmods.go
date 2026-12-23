@@ -307,10 +307,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyh
 func (h *HTTPHandler) answerApp(w http.ResponseWriter, r *http.Request, key string, t *hostTable) {
 	e, found := hostEntry{}, false
 	if t != nil {
-		e, found = t.apps[key]
+		e, found = t.lookup(key)
 	}
 	switch {
-	case !found:
+	case !found || !e.on(false): // :80 is a direct listener
 		misdirected(w)
 	case e.test:
 		writePage(w, http.StatusServiceUnavailable, []byte("This address uses test certificates that browsers don't trust; open https://"+key+" directly to test it.\n"), "")

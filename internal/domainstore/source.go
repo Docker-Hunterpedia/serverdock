@@ -226,10 +226,11 @@ func (s *Store) Uploads(ctx context.Context) (map[string]UploadSummary, error) {
 	return out, rows.Err()
 }
 
-// Primary is the name of the service's oldest app domain (D20), or "".
+// Primary is the name of the service's oldest app domain (D20), or "". Never a wildcard: it
+// becomes SD_FQDN, which must be a real address.
 func (s *Store) Primary(ctx context.Context, serviceID int64) (string, error) {
 	var n string
-	err := s.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' ORDER BY id LIMIT 1`, serviceID).Scan(&n)
+	err := s.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' AND name NOT LIKE '*.%' ORDER BY id LIMIT 1`, serviceID).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

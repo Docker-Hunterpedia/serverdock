@@ -320,7 +320,7 @@ func TestCheckValidatesTheNameBeforeAnyLookup(t *testing.T) {
 	d := &dialLog{to: "127.0.0.1:1"}
 	c := checker(r, d)
 	long := strings.Repeat("a", 64) + ".example.com"
-	for _, bad := range []string{"", " ", "localhost", "a.localhost", "10.0.0.1", "a b.example.com", "*.example.com", "exa{mple}.com", "x", "a.internal", long, strings.Repeat("a.", 600) + "com", "app.example.com/../x", "app.example.com:80", "ａ.example.com\x00"} {
+	for _, bad := range []string{"", " ", "localhost", "a.localhost", "10.0.0.1", "a b.example.com", "a.*.example.com", "*.com", "exa{mple}.com", "x", "a.internal", long, strings.Repeat("a.", 600) + "com", "app.example.com/../x", "app.example.com:80", "ａ.example.com\x00"} {
 		_, err := c.Check(context.Background(), Input{Name: bad})
 		var ne *domains.NameError
 		if !errors.As(err, &ne) {
