@@ -39,6 +39,7 @@ type appEntry struct {
 	retryAfter string // "" = no header
 	upstream   string // "ip:port"
 	rules      *siteRules
+	guardRef   // plan 0040
 }
 
 // appTable maps a public port to its entry. A table is never modified after it
@@ -61,13 +62,13 @@ func newTable(routes []AppRoute) *appTable {
 	t := make(appTable, len(routes))
 	for _, r := range routes {
 		if r.Static != nil {
-			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body), rules: newSiteRules(r.Rules)}
+			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body), rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
 			if r.Static.RetryAfter > 0 {
 				e.retryAfter = strconv.Itoa(r.Static.RetryAfter)
 			}
 			t[r.Port] = e
 		} else {
-			t[r.Port] = appEntry{upstream: r.Upstream, rules: newSiteRules(r.Rules)}
+			t[r.Port] = appEntry{upstream: r.Upstream, rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
 		}
 	}
 	return &t
@@ -104,6 +105,33 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhtt
 	}
 	e := lookup(table.Load(), localPort(r)) // the table is loaded once per request
 	visit := Visitor(r, ClientEdge{})       // once per request; a public port is never marked
+	noteCountry(e.seen, &visit)
+	if e.app != nil {
+		return serveGuardedPort(w, r, next, e, visit)
+	}
+	return answerPort(w, r, next, e, visit)
+}
+
+// serveGuardedPort is answerPort behind the app's protection (plan 0040), as serveGuardedHost.
+func serveGuardedPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e appEntry, visit Visit) (err error) {
+	w2, done := e.app.before(w, r, visit)
+	if w2 == nil {
+		if done {
+			return nil
+		}
+		return answerPort(w, r, next, e, visit)
+	}
+	finished := false
+	defer func() { w2.after(err, finished) }()
+	if !done {
+		err = answerPort(w2, r, next, e, visit)
+	}
+	finished = true
+	return err
+}
+
+// answerPort is what the public port answers with: its site rules, its page or its app.
+func answerPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e appEntry, visit Visit) error {
 	if e.rules.answer(w, r, visit) {
 		return nil
 	}

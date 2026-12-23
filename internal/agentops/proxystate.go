@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -19,7 +20,9 @@ import (
 // DATA/proxy-state.json (plan 0031 D7): the last route list an edge proxy applied, so a
 // remote server that reboots while the hub is down serves its apps again. The result is
 // the truth: it is written after each successful proxy_apply, and a failed write does not
-// fail the apply (the result says saved:false and why). It holds no key, because uploaded
+// fail the apply (the result says saved:false and why). When the state that could not be
+// saved protects an app, the older file is removed too (plan 0040): a restart must not serve
+// it, so that server's apps wait for the hub. It holds no key, because uploaded
 // certificates are refused on a remote server; the salted hashes of site logins (plan 0037)
 // are in it, and only the agent's own user can read it.
 
@@ -28,13 +31,30 @@ const ProxyStateFile = "proxy-state.json"
 
 // ProxyStateVersion is the newest version this binary reads. A later version adds fields
 // behind a higher number, which an older binary refuses whole.
-const ProxyStateVersion = 2
+const ProxyStateVersion = 3
 
-// proxyStatePlain is written when no site asks for a login: a binary from before the site
-// rules reads it and serves every app. A state with a login is written as ProxyStateVersion,
-// which such a binary refuses whole, so after a downgrade a protected site is never served
-// open from the file.
-const proxyStatePlain = 1
+// The older versions. proxyStatePlain is written when a binary from before the site rules may
+// serve every app of the file, proxyStateLogins when a site asks for a login: such a binary
+// refuses it whole, so after a downgrade a protected site is never served open from the file.
+const (
+	proxyStatePlain  = 1
+	proxyStateLogins = 2
+)
+
+// stateVersion is the one rule of the version a state is written with (plan 0040): 3 when an
+// app is closed without its protection, or a name uses the tunnel, a wildcard or DNS-01
+// (plan 0041), since an older binary ignores those fields.
+func stateVersion(a ApplyArgs) int {
+	closed := slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Closed }) ||
+		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Closed })
+	switch {
+	case closed || a.needsNewNames():
+		return ProxyStateVersion
+	case a.protects():
+		return proxyStateLogins
+	}
+	return proxyStatePlain
+}
 
 // maxProxyStateBytes bounds the file, written and read.
 const maxProxyStateBytes = 1 << 20
@@ -52,6 +72,8 @@ type ProxyStateStore struct {
 	now  func() time.Time
 	euid int // the user the agent runs as: the file must be owned by it
 
+	remove func(string) error // os.Remove; a test makes it fail
+
 	mu     sync.Mutex
 	saved  bool
 	reason string
@@ -59,7 +81,7 @@ type ProxyStateStore struct {
 
 // NewProxyStateStore returns a store for DATA/proxy-state.json under dataDir.
 func NewProxyStateStore(dataDir string) *ProxyStateStore {
-	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, euid: os.Geteuid(), saved: true}
+	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, euid: os.Geteuid(), saved: true, remove: os.Remove}
 }
 
 // Status is "saved" and the reason when not: what server_info reports.
@@ -77,18 +99,52 @@ func (s *ProxyStateStore) Save(a ApplyArgs) (saved bool, reason string) {
 	defer s.mu.Unlock()
 	s.saved, s.reason = err == nil, ""
 	if err != nil {
-		s.reason = "the saved routes could not be written: " + errText(err)
+		s.reason = "the saved routes could not be written: " + errText(err) + s.dropOlder(a)
 	}
 	return s.saved, s.reason
 }
 
 // MarkStale records that an apply landed its routes but not its configuration, so the saved file
-// is not what runs now. It writes nothing.
-func (s *ProxyStateStore) MarkStale() (saved bool, reason string) {
+// is not what runs now. It writes no state.
+func (s *ProxyStateStore) MarkStale(a ApplyArgs) (saved bool, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.saved, s.reason = false, "the last apply did not load its domain settings; the saved routes are from an earlier apply"
+	if more := s.dropOlder(a); more != "" {
+		s.reason = "the last apply did not load its domain settings" + more
+	}
 	return s.saved, s.reason
+}
+
+// shields says whether a protects or hides an app: a login, a guard, a closed app or the
+// tunnel. A wildcard or a block row alone does not: block keeps the older file safe for those.
+func (a ApplyArgs) shields() bool {
+	return a.protects() || a.Tunnel ||
+		slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Guard != 0 || r.Closed }) ||
+		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Guard != 0 || d.Closed || d.Via != "" })
+}
+
+// dropOlder removes the saved file, or empties it, when a, which did not take its place,
+// shields an app: served after a restart, the older file could open it. It returns what to
+// add to the reason, "" when the older file may stay.
+func (s *ProxyStateStore) dropOlder(a ApplyArgs) string {
+	if !a.shields() {
+		return ""
+	}
+	err := s.remove(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		var f *os.File
+		if f, err = os.OpenFile(s.path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0); err == nil {
+			err = f.Close()
+		}
+	}
+	if err != nil {
+		return "; the older ones could not be removed (" + errText(err) + "): a restart would serve them, maybe without the protection"
+	}
+	return "; the older ones were removed: after a restart the apps here wait for the hub"
 }
 
 // errText is a short, path-free text of a file error.
@@ -110,11 +166,7 @@ func (s *ProxyStateStore) write(a ApplyArgs) error {
 	if err != nil {
 		return err
 	}
-	v := proxyStatePlain
-	if a.protects() {
-		v = ProxyStateVersion
-	}
-	b, err := json.Marshal(proxyStateFile{V: v, AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
+	b, err := json.Marshal(proxyStateFile{V: stateVersion(a), AppliedAt: s.now().UTC().Format(time.RFC3339), Args: args})
 	if err != nil {
 		return err
 	}
@@ -180,8 +232,8 @@ func (s *ProxyStateStore) load() (a ApplyArgs, found bool, err error) {
 	if err := json.Unmarshal(b, &env); err != nil {
 		return a, true, errors.New("the saved routes do not parse")
 	}
-	if env.V != proxyStatePlain && env.V != ProxyStateVersion {
-		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads versions %d and %d", env.V, proxyStatePlain, ProxyStateVersion)
+	if env.V < proxyStatePlain || env.V > ProxyStateVersion {
+		return a, true, fmt.Errorf("the saved routes are version %d, this binary reads versions %d to %d", env.V, proxyStatePlain, ProxyStateVersion)
 	}
 	if err := json.Unmarshal(env.Args, &a); err != nil {
 		return a, true, errors.New("the saved routes do not parse")

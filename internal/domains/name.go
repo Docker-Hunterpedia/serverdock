@@ -7,6 +7,8 @@
 package domains
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"strings"
@@ -100,19 +102,55 @@ func ParseName(raw string) (Name, error) {
 	return Name{ASCII: ascii, Unicode: uni}, nil
 }
 
-// ParseDomainName reads a name an app domain may be stored or served under. It is ParseName
-// until plan 0041 step 41-C1 lets it take one star as the first label.
-func ParseDomainName(raw string) (Name, error) { return ParseName(raw) }
+// ParseDomainName reads a name an app domain may be stored or served under: a name ParseName
+// takes, or a wildcard, one star as the whole first label before such a name (plan 0041). It
+// does not guard the panel domain, a redirect target or a Host header: those use ParseName and
+// NormaliseHost.
+func ParseDomainName(raw string) (Name, error) {
+	base, ok := strings.CutPrefix(strings.TrimSpace(raw), "*.")
+	if !ok || base != strings.TrimSpace(base) {
+		return ParseName(raw)
+	}
+	n, err := ParseName(base)
+	if err != nil {
+		return Name{}, err
+	}
+	if len(n.ASCII)+2 > MaxNameLen {
+		return Name{}, nameErr("That domain name is too long or too short (at most 253 characters).")
+	}
+	return Name{ASCII: "*." + n.ASCII, Unicode: "*." + n.Unicode}, nil
+}
 
-// LookupName is the name to look up in DNS for a stored name: the name itself until step
-// 41-C1 gives a wildcard a label to ask for.
-func LookupName(name string) string { return name }
+// IsWildcard reports whether a stored name is a wildcard.
+func IsWildcard(name string) bool { return strings.HasPrefix(name, "*.") }
+
+// LookupName is the name to look up in DNS for a stored name: the name itself, and for a
+// wildcard a random label under the star, which only the wildcard record can answer.
+func LookupName(name string) string {
+	base, ok := strings.CutPrefix(name, "*.")
+	if !ok {
+		return name
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	return "sd-" + hex.EncodeToString(b[:]) + "." + base
+}
 
 // CheckAppDomain is ParseName plus the rule that an app domain is never one of the
 // current --panel-host names (D16, D4). Panel hosts are compared after
 // NormaliseHost, so a differently written panel host still matches.
 func CheckAppDomain(raw string, panelHosts []string) (Name, error) {
-	n, err := ParseName(raw)
+	return checkAppName(raw, panelHosts, ParseName)
+}
+
+// CheckAppDomainName is CheckAppDomain for a name that may be a wildcard (ParseDomainName). A
+// wildcard is never equal to a panel host, and the proxy answers a panel host before any app.
+func CheckAppDomainName(raw string, panelHosts []string) (Name, error) {
+	return checkAppName(raw, panelHosts, ParseDomainName)
+}
+
+func checkAppName(raw string, panelHosts []string, parse func(string) (Name, error)) (Name, error) {
+	n, err := parse(raw)
 	if err != nil {
 		return Name{}, err
 	}

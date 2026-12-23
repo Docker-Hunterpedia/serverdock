@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // Uploaded certificates (plan 0006 D11, D12). The private key reaches the agent
@@ -112,7 +113,7 @@ func clearStale(name string) {
 // the leaf. Dates, names and usage are not looked at: an expired upload still
 // loads. The key never appears in an error.
 func PutCertificate(host string, chainPEM, keyPEM []byte) (string, error) {
-	if err := ValidName(host); err != nil {
+	if err := proxyspec.ValidDomainName(host); err != nil {
 		return "", fmt.Errorf("%w: the name is not valid", ErrCertRefused)
 	}
 	st, err := domains.CheckStructure(chainPEM, keyPEM)

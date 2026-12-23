@@ -238,7 +238,7 @@ func FuzzGeneratedConfigHasNoBraces(f *testing.F) {
 // Names Caddy treats as local made the pki app try to install its root with sudo
 // (E3): the generator leaves them out whatever the caller sent.
 func TestGeneratorNeverEmitsANameCaddyTreatsAsLocal(t *testing.T) {
-	for _, bad := range []string{"10.0.0.1", "[2001:db8::1]", "has space.example.com", "*.example.com", "", "localhost", "foo.local", "foo.internal", "nodot"} {
+	for _, bad := range []string{"10.0.0.1", "[2001:db8::1]", "has space.example.com", "a.*.example.com", "*.com", "", "localhost", "foo.local", "foo.internal", "nodot"} {
 		c := serverCfg(TLSPart{Domains: []Domain{{Host: bad}, {Host: "good.example.com"}}, PanelDomain: bad})
 		b, err := BuildConfig(c)
 		if err != nil {

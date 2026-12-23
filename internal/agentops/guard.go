@@ -20,6 +20,9 @@ type Guard interface {
 	Close()
 }
 
+// GuardDir holds the saved policies below the data directory.
+const GuardDir = "guard"
+
 // guardOps are the only names taken from Guard.Handlers.
 var guardOps = []string{agent.OpGuardPut, agent.OpGuardRead, agent.OpGuardUnban, agent.OpRequestsRead, agent.OpRequestsPrune, agent.OpNetdataPut}
 

@@ -96,7 +96,7 @@ func TestProxyApplyRefusesBraces(t *testing.T) {
 	}
 	// A host Caddy would treat as local (an IP literal, a wildcard, no dot, a space,
 	// a reserved suffix) fails SubjectQualifiesForPublicCert and the name rules.
-	for _, host := range []string{"10.0.0.1", "[2001:db8::1]", "*.example.com", "nodot", "a b.example.com", "foo.local", "localhost", "", "UPPER.example.com", "a.example.com."} {
+	for _, host := range []string{"10.0.0.1", "[2001:db8::1]", "a.*.example.com", "*.com", "nodot", "a b.example.com", "foo.local", "localhost", "", "UPPER.example.com", "a.example.com."} {
 		if _, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Domains: []DomainSpec{{Host: host, Page: PageNotRunning}}}); !IsCode(err, agent.CodeInvalid) {
 			t.Errorf("host %q: %v", host, err)
 		}

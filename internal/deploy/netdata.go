@@ -1017,25 +1017,25 @@ func (h *netdataHub) needs(ctx context.Context, k netdata.Kind) ([]string, error
 	return out, rows.Err()
 }
 
-var errNoGuard = errors.New("the server cannot take network data")
+var errNoNetdata = errors.New("the server cannot take network data")
 
 // lease gives the ops of a server whose agent has guard/1.
 func (h *netdataHub) lease(ctx context.Context, server string) (*Lease, error) {
 	if server == "" {
 		if h.g.Ops == nil {
-			return nil, errNoGuard
+			return nil, errNoNetdata
 		}
 		info, _, err := h.g.Ops.ServerInfo(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if !info.HasCap(agent.CapGuard) {
-			return nil, errNoGuard
+			return nil, errNoNetdata
 		}
 		return &Lease{Ops: h.g.Ops, release: func() {}}, nil
 	}
 	if h.g.Servers == nil {
-		return nil, errNoGuard
+		return nil, errNoNetdata
 	}
 	return h.g.Servers.cfg.Resolver.For(ctx, RemoteServer(server), agent.CapGuard)
 }
@@ -1166,7 +1166,7 @@ func (h *netdataHub) onServer(ctx context.Context, server string, r netdataRow) 
 	defer cancel()
 	lease, err := h.lease(ctx, server)
 	switch {
-	case errors.Is(err, errNoGuard) || errors.Is(err, ErrAgentTooOld):
+	case errors.Is(err, errNoNetdata) || errors.Is(err, ErrAgentTooOld):
 		out.State = "agent_old"
 		return out
 	case errors.Is(err, ErrServerOffline) || errors.Is(err, ErrServerPending):
@@ -1256,6 +1256,14 @@ func (g *GuardDeps) QueueNetdata(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// AfterSync is SyncConfig.QueueNetdata: a server that was just synced may need a file. The
+// job looks at every server itself.
+func (g *GuardDeps) AfterSync(ctx context.Context, server string) {
+	if err := g.QueueNetdata(ctx); err != nil {
+		g.Log.Warn("the network data job was not queued", "server", server, "err", agent.CleanText(err.Error(), 200))
+	}
 }
 
 // NetdataOnServer says whether a server has the current data of a kind ("tor", "country" or

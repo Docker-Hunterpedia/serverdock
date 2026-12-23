@@ -102,7 +102,7 @@ func TestCheckIsAdminAndRateLimitedPerCredentialAndInstall(t *testing.T) {
 func TestCheckValidatesTheNameBeforeAnyLookupAndLimit(t *testing.T) {
 	g := newDomRig(t)
 	calls := g.countingCheck()
-	for _, bad := range []string{"", "localhost", "10.0.0.1", "a b.example.com", "*.example.com", "exa{mple}.com", strings.Repeat("a", 300) + ".com"} {
+	for _, bad := range []string{"", "localhost", "10.0.0.1", "a b.example.com", "a.*.example.com", "*.com", "exa{mple}.com", strings.Repeat("a", 300) + ".com"} {
 		if _, err := g.invoke(domAdmin, "domains.check", DomainCheckIn{Name: bad}); !errors.Is(err, actions.ErrInvalidInput) {
 			t.Errorf("%q: %v", bad, err)
 		}

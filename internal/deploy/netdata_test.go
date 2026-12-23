@@ -943,3 +943,29 @@ func TestNetdataHungServer(t *testing.T) {
 		t.Error("web1 is still kept out")
 	}
 }
+
+// A sync of a server that needs a file queues the job, once.
+func TestASyncQueuesTheNetdataJobOnce(t *testing.T) {
+	sr := newSyncRig(t)
+	g := newNetRig(t, sr.DB, sr.ss)
+	g.src.country[g.now.UTC().Format("2006-01")] = countryCSV(100, "DE")
+	svc := sr.service(t, "web1", "shop", "web")
+	mustExec(t, sr.DB, `INSERT INTO app_guard(service_id, log_country, created_at, updated_at) VALUES (?, 1, 1, 1)`, svc)
+	g.press("netdata.refresh", m{"kind": "country"})
+	if g.row(netdata.Country).sha == "" || !g.queued().IsZero() {
+		t.Fatal("no file, or a job before any server is there")
+	}
+	sr.ss.cfg.QueueNetdata = g.h.g.AfterSync
+	sr.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapGuard}
+	sr.start(t, "web1")
+	if g.queued().IsZero() {
+		t.Fatal("not queued by the sync")
+	}
+	if _, err := sr.ss.CheckNow(context.Background(), "web1"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := sr.DB.R.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind = ?`, jobs.KindNetdataRefresh).Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}

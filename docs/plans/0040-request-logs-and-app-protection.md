@@ -80,6 +80,21 @@ The lines are ticked when A to G are in. The lookup half of the Cloudflare line 
 - **The hub drops any answer about a service that is not assigned to that server.**
 - The handlers are in a new package `internal/guardops`, linked by the server and the edge agent only. `TestSlimAgentDeps` (`cmd/serverdock-agent/deps_test.go`) forbids it, `internal/guard`, `internal/reqlog` and `internal/netdata` in the slim worker.
 
+**Added by the security review of the ops** (each with a test):
+
+1. A failed save or removal of a policy leaves no older file that a restart would take: the file is removed, else emptied, else the answer says that a restart brings it back.
+2. `closed` with a policy that does not restrict answers 503. When a restriction is lifted, the hub sends the route first, then the policy.
+3. One agent holds at most 512 policies and 8 MiB of them as JSON. 48 KiB is measured on the encoded form, which fits `guard_put`'s request line.
+4. A saved policy is read only from a directory of mode 0700 and a regular file of the agent's own user without group or other write, its size checked first and the number inside equal to its name; temporary files are swept at a start.
+5. Files that are not in force are listed by `guard_read` (`unreadable`).
+6. Enrolling with another hub removes `DATA/guard`: service numbers collide.
+7. No error and no log line quotes a policy.
+8. `guard_unban` takes the ban's own address form (IPv4 unmapped /32, IPv6 /64), is scoped to service and domain, and succeeds when there is nothing to remove (`edgepolicy.BanKey`).
+9. Pages of bans continue after a key, not a position; text a visitor chose is cleaned (`edgepolicy.VisitorText`).
+10. A rollback to an older agent: see "Upgrade and rollback".
+
+Until track 40-C enforces "Only these" and "Only through Cloudflare" (`restrictionsEnforced` in `internal/agent/proxy/policy.go`), an app whose policy restricts stays closed.
+
 ## The visitor's address (the contract of plan 0041, track 41-D)
 
 The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the `Visit` on: `before(w, r, visit)`. This plan reads no address header and no `CF-` header itself. Country and Ray ID are `visit.Facts`.
@@ -180,6 +195,8 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 | **Only these** | everyone else gets 403 | addresses only |
 | **Limit** | its own rate | a rate |
 | **Browser check** | see D | a path, a country or a network kind |
+
+An end time on the only "Only these" rule of an app would open it to everyone when it ends. Until the rule is saved without one, the app is closed and says why.
 
 - Conditions: addresses and CIDRs, countries (in or not in), network kind (Tor, hosting), path prefix, method, text in the user agent. All must match; values inside one are alternatives. An optional end time. 32 rules per app and 32 for all apps; 1,500 CIDRs per policy and **5,000 per server**.
 - Each rule is on, off or in **watch**, which only counts and marks the log line. That is the roadmap's "log" rule.
@@ -529,6 +546,8 @@ Every file has one owner. A file of another plan is changed only in the step nam
 - **The manual way back is the dangerous one:** `state restore` of an older copy, or `upgrade --downgrade-to`. The older hub knows no policies and would open restricted apps to everyone, also on enrolled servers. So both commands **list the apps that are "Only these" or "Only through Cloudflare", say that they will be open to everyone, and ask to type `open`.** `--yes` does not skip this. The list comes from `DATA/restricted-apps.json` (0600), which the hub rewrites whenever the set changes, because the restored database does not know it. A missing file means none; an unreadable one counts as "could not be checked" and asks too.
 - The page of "Only these" says the same in one sentence, and `docs/install.md` is corrected.
 - **An agent rolled back** refuses a version 3 state file, so all its apps wait until the hub connects, not only the restricted ones. Site logins work that way today (`internal/agentops/proxystate.go:33-37`). The downgrade text says it.
+- **A state that cannot be saved takes the older one with it.** When the new state is version 2 or 3 and `proxy-state.json` cannot be written (a full disk, or a configuration that did not load), the older file is removed or emptied, and the result says so. The cost: after a restart of that agent its apps are not served until the hub has sent them again. If the file cannot be removed or emptied either, the reason says that a restart would serve it. A version 1 state (no closed app, no login, no new kind of name) keeps the older file, also when it names guards. The boot part of this server needs no such rule: it serves every name as not running.
+- **`guard` without `closed` does not raise the state version.** An agent rolled back to before this plan reads such a file, ignores the field and serves the app without its rules, limits, bans and headers until the agent is updated. An older **hub** sends a newer agent no guard, so each app's own policy stops applying from the first sync; the rules for all apps that the agent has saved **stay active** there, and nothing in the older hub can change or remove them (delete `guard/0.json` in the agent's data directory and restart the agent). Only apps that are `closed` are protected against this. The confirmation of 40-G's rollback commands says so, next to the list of restricted apps: "Other protection (blocks, limits, bans, headers) stops applying too."
 - Policy, log and data files stay on disk, unused. The guide names them.
 
 ## Security notes

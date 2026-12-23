@@ -106,7 +106,7 @@ func TestGeneratorRejectedDomainCostsNoLoad(t *testing.T) {
 	f := &fakeLoad{}
 	ap := started(t, f, TLSPart{})
 	n := f.count()
-	for _, bad := range []string{"10.0.0.1", "{env.X}.example.com", "a b.example.com", "*.example.com", "localhost", ""} {
+	for _, bad := range []string{"10.0.0.1", "{env.X}.example.com", "a b.example.com", "a.*.example.com", "*.com", "localhost", ""} {
 		d := domainDesired("10.0.0.2:80", "ok.example.com", bad)
 		if _, err := ap.ApplyDesired(ctx, d, false); !errors.Is(err, ErrBadDesired) {
 			t.Errorf("%q: %v", bad, err)

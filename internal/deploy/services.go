@@ -1445,6 +1445,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		return ServiceChangeOut{}, err
 	}
 	applied, notice := d.outcome(routeInvolved, row.publicPort, routeErr)
+	if in.Domain != "" {
+		if n, err := domains.ParseDomainName(in.Domain); err == nil {
+			notice = strings.TrimSpace(notice + " " + d.applyWildcardServers(ctx, "", []string{n.ASCII}, nil))
+		}
+	}
 	so, oerr := d.out(ctx, row)
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
