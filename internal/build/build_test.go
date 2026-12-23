@@ -3,12 +3,14 @@ package build
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +106,35 @@ func req(t *testing.T) Request {
 		t.Fatal(err)
 	}
 	return Request{Repo: r, Ref: "main", Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}
+}
+
+// BuildKit looks for the credential under the URL's host with its port, as spelled there. Under any other
+// name it sends no credential, and a private repository on such a server never builds.
+func TestCredentialIsNamedAfterTheHostWithItsPort(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://git.example.com:3000/acme/app": "git.example.com:3000",
+		"https://git.example.com:443/acme/app":  "git.example.com:443",
+		"https://Git.Example.com/acme/app.git":  "Git.Example.com",
+		"https://github.com/acme/app.git":       "github.com",
+	} {
+		repo, err := ParseRepoURL(raw)
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		r := req(t)
+		r.Repo, r.Username, r.Token = repo, "u", "tok-SECRETSECRET"
+		argv, err := r.Argv()
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		fetched, err := url.Parse(repo.FetchURL())
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		if got := argv[len(argv)-1]; got != "id=GIT_AUTH_HEADER."+want+",env="+authEnv || fetched.Host != want {
+			t.Errorf("%s: %q, and BuildKit asks for %q", raw, got, fetched.Host)
+		}
+	}
 }
 
 // No input ever becomes an option: every user value sits on the right of a fixed
@@ -399,9 +430,9 @@ func imageTar(tag string, extra ...string) string {
 		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
 		_, _ = tw.Write([]byte(body))
 	}
-	add("blobs/sha256/aa", strings.Repeat("L", 100000))
+	add("blobs/sha256/"+strings.Repeat("a", 64), strings.Repeat("L", 100000))
 	tags, _ := json.Marshal(append([]string{tag}, extra...))
-	add("manifest.json", `[{"Config":"blobs/sha256/aa","RepoTags":`+string(tags)+`,"Layers":[]}]`)
+	add("manifest.json", `[{"Config":"blobs/sha256/`+strings.Repeat("a", 64)+`","RepoTags":`+string(tags)+`,"Layers":[]}]`)
 	add("index.json", `{"manifests":[{"annotations":{"io.containerd.image.name":"`+tag+`","org.opencontainers.image.ref.name":"b3"}}]}`)
 	_ = tw.Close()
 	return b.String()
@@ -769,6 +800,97 @@ func TestForeignImageNameIsRefused(t *testing.T) {
 	if loadedNamesOK([]string{"serverdock.invalid/s7:b3", "sha256:abc"}, "serverdock.invalid/s7:b3") != true ||
 		loadedNamesOK([]string{"nginx:latest"}, "serverdock.invalid/s7:b3") {
 		t.Fatal("loadedNamesOK")
+	}
+}
+
+// Docker resolves the whole path of an archive's entry and follows its links, so an entry
+// that only becomes manifest.json there is refused, and so is a second or unnamed image.
+func TestRelayImageTakesOnlyTheLayoutBuildKitWrites(t *testing.T) {
+	const tag = "serverdock.invalid/s7:b3"
+	type entry struct {
+		name, body, link string
+		typ              byte
+	}
+	blob := entry{name: "blobs/sha256/" + strings.Repeat("a", 64), body: "layer"}
+	man := entry{name: "manifest.json", body: `[{"Config":"c","RepoTags":["` + tag + `"],"Layers":null}]`}
+	idx := entry{name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"` + tag + `","org.opencontainers.image.ref.name":"b3"}}]}`}
+	// What BuildKit v0.34.2 writes with --output type=docker, in its order.
+	good := []entry{{name: "blobs/", typ: tar.TypeDir}, {name: "blobs/sha256/", typ: tar.TypeDir}, blob, idx, man, {name: "oci-layout", body: "{}"}}
+	evil := `[{"Config":"c","RepoTags":["postgres:16"],"Layers":null}]`
+	pack := func(es []entry) *bytes.Buffer {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for _, e := range es {
+			if e.typ == 0 {
+				e.typ = tar.TypeReg
+			}
+			h := &tar.Header{Name: e.name, Linkname: e.link, Mode: 0o644, Size: int64(len(e.body)), Typeflag: e.typ}
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &b
+	}
+	var out bytes.Buffer
+	if err := relayImage(&out, pack(good), tag); err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(&out)
+	for _, e := range good {
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, _ := io.ReadAll(tr); h.Name != e.name || string(body) != e.body {
+			t.Fatalf("%s: relayed as %s %q", e.name, h.Name, body)
+		}
+	}
+	with := func(es ...entry) []entry { return append(append([]entry{}, good...), es...) }
+	for name, es := range map[string][]entry{
+		"dot dot":            with(entry{name: "x/../manifest.json", body: evil}),
+		"absolute":           with(entry{name: "/manifest.json", body: evil}),
+		"dot slash slash":    with(entry{name: ".//manifest.json", body: evil}),
+		"dot slash":          with(entry{name: "./manifest.json", body: evil}),
+		"second manifest":    with(man),
+		"folder link":        with(entry{name: "d", link: ".", typ: tar.TypeSymlink}, entry{name: "d/manifest.json", body: evil}),
+		"blob link":          with(entry{name: "blobs/sha256/" + strings.Repeat("b", 64), link: "manifest.json", typ: tar.TypeLink}),
+		"repositories":       with(entry{name: "repositories", body: `{"postgres":{"16":"x"}}`}),
+		"no index":           {blob, man},
+		"no manifest":        {blob, idx},
+		"an untagged image":  {blob, idx, {name: "manifest.json", body: `[{"Config":"c","RepoTags":["` + tag + `"]},{"Config":"d"}]`}},
+		"only untagged":      {blob, idx, {name: "manifest.json", body: `[{"Config":"c"}]`}},
+		"two in the index":   {blob, man, {name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"` + tag + `"}},{}]}`}},
+		"short name as name": {blob, man, {name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"b3"}}]}`}},
+	} {
+		if err := relayImage(io.Discard, pack(es), tag); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// GNU tar's pax form of a 50 MB file of zeros, in 10 KiB of archive: Go's reader unpacks it
+// in full, and the target's disk would take it.
+func TestRelayImageRefusesASparseFile(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(
+		"H4sIAAAAAAACA+3UzWqEMBQF4KzzFD6B3vyY6MJt21UplD5AbAO16FgSC9KnbzoMRWcxs5gyMHg+hEhuIOGaY9uPbSziu5OlKZ7c/ODdmw+xaC" +
+			"/EFigxWu/H5HgkTZaJUglpDRmZ1kmjjWTZzK7gK04upKOwbZIyu398yeOnC9Hng/sYQyP40Wy3S7PEa7uc3bnBN+3y+lx6Z7habRu862P37ZtS" +
+			"allVJLiibJi6tK2wdUXK1lTlolZGKaGr36o7WX09rkoShyrbqtUHTM1/3vf+rut9rsgY8x8/gjP5F+lZ5z+9Cssyumb+wzhOp9adq99q/vkhXc" +
+			"QF/wsabTcQGzOjBQAAAAAAAAAAAAAAAAAAADfvB02qb00AKAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := relayImage(io.Discard, zr, "serverdock.invalid/s7:b3"); !errors.Is(err, errArchive) {
+		t.Fatalf("%v", err)
 	}
 }
 

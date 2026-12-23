@@ -518,7 +518,7 @@ Every file has one owner. A file of another plan is changed only in the step nam
 6. **40-A.** From here on only 40-A edits the six files. Its one edit in `hosttable.go` and `domainroutes.go` (the guard's id on a domain) **lands before 41-C2 starts**. 40-B, C, D and E run beside it, against the skeleton;
 7. 41-C2 to 41-C5 and 41-E0 to 41-E5, beside the rest of this plan. **40-F's client starts after 41-A1.** 40-G follows the types, and C4 comes last, after the load test.
 
-`openapi.json`, `api-types.ts` and `size-limits.mjs` are regenerated once, at the merge. The other tracks of plan 0042 run beside all of it.
+`openapi.json`, `api-types.ts` and `size-limits.mjs` are regenerated once, at the merge. Plan 0042: its step 0a lands after 40-S; steps 0b and 0c wait for 0039's tracks B and C and for 41-A and 41-B; its other tracks follow those.
 
 ## Upgrade and rollback
 

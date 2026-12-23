@@ -29,8 +29,9 @@ const (
 	// CapEnvironments is the capability of running a container whose SD_ENV is not
 	// "production" (plan 0039).
 	CapEnvironments = "environments/1"
-	// MaxCaps and MaxCapLen bound the capability list.
-	MaxCaps   = 16
+	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
+	// agent that lists more, so the limit has to be raised a release before it is needed.
+	MaxCaps   = 32
 	MaxCapLen = 32
 	// FreeUnknown is docker_root_free_bytes when the agent could not read it.
 	FreeUnknown = -1

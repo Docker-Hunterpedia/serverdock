@@ -47,6 +47,16 @@ func (r Repo) FetchURL() string {
 	return u
 }
 
+// authority is the host of FetchURL exactly as BuildKit reads it, with its port and its
+// spelling. BuildKit looks for the credential under this name and sends none when it differs.
+func (r Repo) authority() string {
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		return r.Host
+	}
+	return u.Host
+}
+
 // HostKey is the host with its port as git credentials are keyed ("gitlab.example.com:8443").
 func (r Repo) HostKey() string {
 	if r.Port == "" || r.Port == "443" {
