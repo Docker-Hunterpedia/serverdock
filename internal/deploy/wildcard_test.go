@@ -114,28 +114,18 @@ func TestNamesTheHubSkipsAreBlockRowsBesideAWildcard(t *testing.T) {
 	}
 }
 
-// What the hub sends, through a real proxy: the block rows of a name it skips and of a tunnel
-// name the agent cannot serve keep their visitors, cookies included, from the wildcard's app.
-func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
+// realProxy runs the hub's list through an embedded Caddy, its wildcard proxying to an app that
+// records what it gets. get is a visitor's request with a cookie; seen is what reached the app.
+func realProxy(t *testing.T, args agentops.ApplyArgs) (get func(string) int, seen func() []string) {
+	t.Helper()
 	var mu sync.Mutex
-	var seen []string
+	var got []string
 	app := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		seen = append(seen, r.Host+" "+r.Header.Get("Cookie"))
+		got = append(got, r.Host+" "+r.Header.Get("Cookie"))
 		mu.Unlock()
 	}))
 	t.Cleanup(app.Close)
-
-	g := newDomRig(t)
-	g.add("hidden.example.com")
-	g.add("noport.example.com", func(in *DomainAddIn) { in.Service = "p/api" })
-	mustExec(t, g.st, `UPDATE services SET container_port = NULL WHERE id = ?`, g.svc2)
-	g.routes.dom.hide = map[string]bool{"hidden.example.com": true}
-	wildcardRow(t, g, "*.example.com")
-	_, p := built(t, g)
-	args := agentops.ApplyArgs{Domains: append(p.specs, agentops.DomainSpec{Host: "tun.example.com", Via: "tunnel", Page: agentops.PageNotRunning})}
-	args = withoutNewNames(args, func(c string) bool { return c == agent.CapDNS01 }) // no tunnel/1
-
 	part := proxy.TLSPart{ACME: proxy.ACME{Issuer: proxy.IssuerInternal}}
 	for _, spec := range args.Domains {
 		d, ok := agentops.DomainFromSpec(spec, nil)
@@ -184,7 +174,7 @@ func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
 	if res, err := ap.ApplyDesired(context.Background(), proxy.Desired{TLS: part}, false); err != nil || res.ConfigError != "" {
 		t.Fatalf("%v %+v", err, res)
 	}
-	get := func(host string) int {
+	get = func(host string) int {
 		t.Helper()
 		tr := &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -209,6 +199,27 @@ func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
 		t.Fatalf("%s: %v", host, last)
 		return 0
 	}
+	return get, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// What the hub sends, through a real proxy: the block rows of a name it skips and of a tunnel
+// name the agent cannot serve keep their visitors, cookies included, from the wildcard's app.
+func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
+	g := newDomRig(t)
+	g.add("hidden.example.com")
+	g.add("noport.example.com", func(in *DomainAddIn) { in.Service = "p/api" })
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL WHERE id = ?`, g.svc2)
+	g.routes.dom.hide = map[string]bool{"hidden.example.com": true}
+	wildcardRow(t, g, "*.example.com")
+	_, p := built(t, g)
+	args := agentops.ApplyArgs{Domains: append(p.specs, agentops.DomainSpec{Host: "tun.example.com", Via: "tunnel", Page: agentops.PageNotRunning})}
+	args = withoutNewNames(args, func(c string) bool { return c == agent.CapDNS01 }) // no tunnel/1
+
+	get, seen := realProxy(t, args)
 	for _, host := range []string{"hidden.example.com", "noport.example.com", "tun.example.com"} {
 		if code := get(host); code != 503 {
 			t.Errorf("%s: %d", host, code)
@@ -217,10 +228,8 @@ func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
 	if code := get("foo.example.com"); code != 200 {
 		t.Errorf("the wildcard itself: %d", code)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !slices.Equal(seen, []string{"foo.example.com session=secret"}) {
-		t.Errorf("the wildcard's app saw %v", seen)
+	if got := seen(); !slices.Equal(got, []string{"foo.example.com session=secret"}) {
+		t.Errorf("the wildcard's app saw %v", got)
 	}
 }
 

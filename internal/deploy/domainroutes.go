@@ -315,13 +315,18 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			wild[base] = true
 		}
 	}
+	full := false // a block row found no room
 	block := func(name string) {
 		// A name the proxy would refuse cannot be sent: it would refuse the whole list. ParseName
 		// stores no such name. On this server a panel host is answered before any app.
-		if len(wild) == 0 || len(p.specs) >= domains.MaxTotal || proxyspec.ValidDomainName(name) != nil {
+		if len(wild) == 0 || proxyspec.ValidDomainName(name) != nil {
 			return
 		}
 		if _, err := domains.CheckAppDomainName(name, panelHosts); err != nil && r.server == "" {
+			return
+		}
+		if len(p.specs) >= domains.MaxTotal {
+			full = true
 			return
 		}
 		p.specs = append(p.specs, agentops.DomainSpec{Host: name, Block: true})
@@ -380,25 +385,38 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		// The panel domain is always this server's: an enrolled server's route list never has it,
 		// nor an uploaded certificate (an upload is refused for its domains).
 		p.uploaded = nil
-		// The panel's own names too: the panel is not on this server, so nothing there answers
-		// them before a wildcard that covers them.
-		if len(wild) > 0 {
-			own := panelHosts
-			if prow, ok, err := d.cfg.Store.GetPanel(ctx); err != nil {
+	}
+	if len(wild) > 0 {
+		// Names a wildcard here covers and that are not this server's to answer: the apps' of the
+		// other servers, and on an enrolled server the panel's, which nothing there answers first.
+		others, err := r.otherServersNames(ctx, r.server)
+		if err != nil {
+			return domainPart{}, fmt.Errorf("reading the domains of the other servers: %w", err)
+		}
+		if r.server != "" {
+			prow, ok, err := d.cfg.Store.GetPanel(ctx)
+			if err != nil {
 				return domainPart{}, err
-			} else if ok {
-				own = append(slices.Clone(own), prow.Name)
 			}
-			for _, h := range own {
-				k, ok := domains.NormaliseHost(h)
-				if !ok {
-					continue
-				}
-				if _, base, _ := strings.Cut(k, "."); wild[base] && !slices.ContainsFunc(p.specs, func(s agentops.DomainSpec) bool { return s.Host == k }) {
-					block(k)
-				}
+			if ok {
+				others = append(others, prow.Name)
+			}
+			others = append(others, panelHosts...)
+		}
+		for _, h := range others {
+			k, ok := domains.NormaliseHost(h) // not a wildcard: "*" is no Host
+			if !ok {
+				continue
+			}
+			if _, base, _ := strings.Cut(k, "."); wild[base] && !slices.ContainsFunc(p.specs, func(s agentops.DomainSpec) bool { return s.Host == k }) {
+				block(k)
 			}
 		}
+		if full {
+			return domainPart{}, errTooManyNames
+		}
+	}
+	if r.server != "" {
 		return p, nil
 	}
 	prow, hasPanel, err := d.cfg.Store.GetPanel(ctx)

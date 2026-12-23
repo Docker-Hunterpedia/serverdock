@@ -536,6 +536,8 @@ func mapDomainErr(err error) error {
 		return actions.NotFound("no such service")
 	case errors.Is(err, domainstore.ErrTooManyForService), errors.Is(err, domainstore.ErrTooMany):
 		return actions.Conflict("%s", strings.TrimPrefix(err.Error(), "domainstore: "))
+	case errors.Is(err, domainstore.ErrNameNeedsGate):
+		return actions.Conflict("another server's DNS check covers this name: adding it needs a fresh two-factor confirmation, which ServerDock can't ask for yet")
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
 		return actions.Conflict("this domain doesn't use an uploaded certificate")
 	}
@@ -552,7 +554,7 @@ func (d *svcDeps) applyDomainChange(ctx context.Context, mutate func() error, st
 // applyDomainChangeSend is applyDomainChange that also says whether the apply itself
 // failed (an error from the proxy after the change was saved).
 func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error, staged string) (applied bool, notice string, sendErr error, err error) {
-	routes := d.Routes
+	routes, ctx0 := d.Routes, ctx // ctx0: without the lease of the changed server
 	if server := domainServerOf(ctx); server != "" {
 		// A domain of a service on another server goes into THAT server's route list, applied
 		// through its own proxy_apply under a lease bound to its session (plan 0031 D9).
@@ -581,9 +583,18 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	if errors.As(routeErr, &me) {
 		return false, "", nil, mapDomainErr(me.Err)
 	}
+	// The change is saved: the wildcards of other servers must keep from its names too.
+	behind := d.applyWildcardServers(ctx0, domainServerOf(ctx0))
+	defer func() {
+		if behind != "" {
+			notice = strings.TrimSpace(notice + " " + behind)
+		}
+	}()
 	switch {
 	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !routes.Ready()):
 		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil
+	case errors.Is(routeErr, errTooManyNames):
+		return false, "Saved, but not applied: " + errTooManyNames.Error() + ".", routeErr, nil
 	case errors.Is(routeErr, errRequestTooLarge):
 		return false, oldAgentNotice(routeErr), routeErr, nil
 	case routeErr != nil:
