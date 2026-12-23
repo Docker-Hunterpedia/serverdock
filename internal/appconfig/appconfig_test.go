@@ -2,6 +2,7 @@ package appconfig
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"reflect"
 	"runtime"
@@ -248,7 +249,9 @@ func hostile() map[string]string {
 		"build args":                   "version=1\n[build.args]\n" + keys(maxKeys-1, "A%d=\"\"\n"),
 		"long quoted key":              "version=1\n[env]\n\"" + strings.Repeat("q", 50000) + "\"=\"\"\n" + keys(900, "A%d=\"\"\n"),
 		"long quoted table":            "version=1\n[\"" + strings.Repeat("q", 50000) + "\"]\n" + keys(900, "A%d=1\n"),
-		"long quoted inline table":     "version=1\n\"" + strings.Repeat("q", 50000) + "\"={" + strings.TrimSuffix(keys(900, "A%d=1,"), ",") + "}",
+		// The first line, so that what is put before it stands right before the header.
+		"long quoted first table":  "[\"" + strings.Repeat("q", 55000) + "\"]\n" + keys(maxKeys-1, "A%d=1\n"),
+		"long quoted inline table": "version=1\n\"" + strings.Repeat("q", 50000) + "\"={" + strings.TrimSuffix(keys(900, "A%d=1,"), ",") + "}",
 	}
 	// Depth times keys at the product's bound, in every form.
 	for _, depth := range []int{2, 8, 16, 32, 64, 120, 128, 250, 256} {
@@ -375,7 +378,13 @@ func TestWhatTheCheckSees(t *testing.T) {
 
 // No file within the size limit, however written, makes the reader hold much or take long.
 func FuzzReadIsBounded(f *testing.F) {
-	for _, in := range hostile() {
+	fuzzing := flag.Lookup("test.fuzz").Value.String() != ""
+	for name, in := range hostile() {
+		// What comes first can only hide what the check before the parser refuses. An ordinary
+		// run tries that; TestReadStaysSmall has every shape. Fuzzing starts from all of them.
+		if !fuzzing && !strings.HasPrefix(name, "long quoted") && !strings.HasPrefix(name, "header and keys") {
+			continue
+		}
 		for _, before := range []string{"", "\ufeff", "\r\n \t", "a=\"\"\"\n\"\"\"\"\n", "#'''\n"} {
 			f.Add(before + in)
 		}
