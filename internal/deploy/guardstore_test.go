@@ -530,3 +530,17 @@ func TestAnOnlyRuleThatEndsKeepsTheAppClosed(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 }
+
+// A damaged file of an app that is gone is removed.
+func TestADamagedFileOfAGoneAppIsRemoved(t *testing.T) {
+	g := newGuardRig(t)
+	read := g.px.ops[agent.OpGuardRead]
+	g.px.ops[agent.OpGuardRead] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		res, err := read(ctx, raw, out)
+		r := res.(edgepolicy.ReadResult)
+		r.Unreadable = []edgepolicy.Unreadable{{Service: -1, Reason: "x"}, {Service: 999, Reason: "x"}}
+		return r, err
+	}
+	g.routes.ForgetApplied(context.Background())
+	want(t, g.send(), "read", "put 0 v1", "apply", "remove 999 v0")
+}

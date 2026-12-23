@@ -525,6 +525,11 @@ func (p *guardPush) read(ctx context.Context) {
 		}
 	}
 	for _, u := range out.Unreadable {
+		// A damaged file of an app that is not protected here any more goes with the policies
+		// nobody wants.
+		if _, held := p.r.sent[u.Service]; !held && u.Service > 0 && u.Service <= edgepolicy.MaxService {
+			p.r.sent[u.Service] = sentPolicy{}
+		}
 		reason := agent.CleanText(u.Reason, 200)
 		p.r.log.Warn("a server's saved protection rules are not in force", "server", p.r.server, "service", u.Service, "reason", reason)
 		if _, ours := p.r.guards.apps[u.Service]; ours || u.Service == 0 {
