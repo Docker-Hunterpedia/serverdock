@@ -447,7 +447,7 @@ The first row that fits wins:
 
 The socket server's own `reverse_proxy` sets the constant `X-Forwarded-Proto: https`.
 
-**Cloudflare's own headers towards the app** are `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` and `Cf-Ray`, also when spelled with underscores, which some app servers read as the same name. **An upgrade must not break an app that reads them today:**
+**Cloudflare's own headers towards the app** are `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` and `Cf-Ray`. Spellings with `_` or `.`, which some app servers read as the same name, reach no app on any way in: Caddy drops them before our handler (we never set `expected_underscore_headers` or `expected_dot_headers`; a test through `Load` fails if someone does). The table is about the dashed names. **An upgrade must not break an app that reads them today:**
 
 | Request | Headers |
 |---|---|
@@ -462,6 +462,10 @@ The socket server's own `reverse_proxy` sets the constant `X-Forwarded-Proto: ht
 - **A `Local` peer can still forge them towards an app:** another container on this server, a machine on the private network, and every visitor of an own proxy that passes such headers through. This is as today. The answer is plan 0040's trusted proxy setting, whose address the app then gets in `X-Forwarded-For`.
 - **Another Cloudflare customer can send an address of their choice** to any name and any public port, marked or not (rule 1). So behind Cloudflare the `X-Forwarded-For` that the app gets is a claim too.
 - So an app must not grant rights because of these headers. ServerDock itself never does.
+
+- **`Forwarded` and `X-Real-IP` are left as sent, on every way in.** Caddy replaces the `X-Forwarded-For` of an own proxy, so on another public machine these two are the only way it still tells the app the visitor, and removing them would break that common nginx setup. A direct visitor can forge them, as today.
+- **6to4 and Teredo peers are not `Local`:** they can be anybody on the internet.
+- **Cloud 1:1 NAT:** where the public address is not on an interface, a proxy on the same machine that connects to that address is not seen as `Local`, if the cloud shows it with the public address. It then loses the five headers; pointing it at loopback or the private address keeps them.
 
 All this needs no new placeholder and no change of the configuration, unlike header operations.
 

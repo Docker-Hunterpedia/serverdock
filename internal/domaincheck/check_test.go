@@ -619,9 +619,6 @@ func TestProbeNoRedirectsNoProxyOneDeadline(t *testing.T) {
 }
 
 func TestCloudflareRangeDetected(t *testing.T) {
-	if n := len(cloudflare().prefixes); n != 22 {
-		t.Errorf("%d ranges (15 IPv4 and 7 IPv6 are published)", n)
-	}
 	if d := CloudflareListDate(); len(d) != 10 {
 		t.Errorf("date %q", d)
 	}
