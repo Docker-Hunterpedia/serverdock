@@ -63,7 +63,7 @@ func stampUntil(u int64, now time.Time) string {
 
 func (g *GuardDeps) get(ctx context.Context, actor actions.Actor, in GuardGetIn) (GuardGetOut, error) {
 	// The rules for all apps are the administrators': their names may hold addresses.
-	if in.Service == "" && (actor.Kind() != actions.KindUser || actor.Role() != actions.RoleAdmin) {
+	if in.Service == "" && (actor.Kind() != actions.KindUser || !actor.Admin()) {
 		return GuardGetOut{}, &actions.DeniedError{Reason: "the rules for all apps are for administrators"}
 	}
 	t, err := g.target(ctx, in.Service)
