@@ -48,7 +48,7 @@ const (
 	// The job holds the slot of builds and backups, so one run sends for at most this long.
 	sendBudget  = 10 * time.Minute
 	maxRetryGap = 24 * time.Hour
-	probeTime      = 5 * time.Second
+	probeTime   = 5 * time.Second
 	// askedFor in netdata.tried_at: a person pressed "Download now".
 	askedFor = 0
 )
