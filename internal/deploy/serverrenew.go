@@ -175,8 +175,8 @@ func (ss *ServerSync) RenewIfDue(ctx context.Context, s *hub.Session, m RenewMod
 	if t, perr := time.Parse(time.RFC3339, row.NextIssuedAt); perr == nil && now.Sub(t) < servers.RenewalGap {
 		return false, refusef("a renewal was issued at %s; it completes when %s reconnects", t.UTC().Format("2006-01-02 15:04 UTC"), name)
 	}
-	if age := now.Sub(s.Since); age < RenewStable {
-		return false, refusef("%s connected %d minutes ago: wait until it has been connected for %d minutes", name, int(age/time.Minute), int(RenewStable/time.Minute))
+	if age, stable := now.Sub(s.Since), renewStable(); age < stable {
+		return false, refusef("%s connected %d minutes ago: wait until it has been connected for %d minutes", name, int(age/time.Minute), int(stable/time.Minute))
 	}
 	rctx, cancel := context.WithTimeout(ctx, ss.renewBound())
 	defer cancel()
@@ -269,6 +269,7 @@ func (ss *ServerSync) exchange(ctx context.Context, s *hub.Session, ops *agentop
 		ss.cfg.Renew.FinishRenew(ctx, name, m.ActorKind, m.ActorID, iss.Intent, ierr)
 		return ierr
 	}
+	renewPause("renew:installed") // the agent has the certificate; its session is still open
 	ss.cfg.Renew.FinishRenew(ctx, name, m.ActorKind, m.ActorID, iss.Intent, nil)
 	ss.cfg.Log.Info("a server's certificate was renewed; its session was closed so that it connects with the new one", "server", name, "serial", iss.Cert.Serial)
 	return nil
