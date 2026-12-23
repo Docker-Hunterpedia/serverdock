@@ -151,3 +151,21 @@ func Way(ctx context.Context, q querier, name string) (w DomainWay, ok bool, err
 	}
 	return w, ok, err
 }
+
+// ProxiedNames are the names marked as behind Cloudflare's proxy.
+func ProxiedNames(ctx context.Context, q querier) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name FROM domains WHERE proxied = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out[name] = true
+	}
+	return out, rows.Err()
+}

@@ -764,6 +764,9 @@ func TestDomainsAddProxied(t *testing.T) {
 	dns01On(t)
 	x := newRecordRig(t)
 	out := x.addWith(name1, DNSAddIn{Create: true, Proxied: true})
+	if !slices.ContainsFunc(out.Warnings, func(w string) bool { return strings.Contains(w, "error 526") }) {
+		t.Error("the proxied warnings were dropped:", out.Warnings)
+	}
 	if !out.RecordResult.Done || x.way(name1) != "true dns" || !x.marked(name1) {
 		t.Fatalf("%+v %s", out.RecordResult, x.way(name1))
 	}

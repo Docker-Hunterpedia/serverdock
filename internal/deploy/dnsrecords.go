@@ -1115,12 +1115,12 @@ func (s *DNS) FillDomains(ctx context.Context, outs []DomainOut) error {
 	if err != nil {
 		return err
 	}
+	proxied, err := domainstore.ProxiedNames(ctx, s.DB.R)
+	if err != nil {
+		return err
+	}
 	for i := range outs {
-		way, _, err := domainstore.Way(ctx, s.DB.R, outs[i].Name)
-		if err != nil {
-			return err
-		}
-		outs[i].Proxied = way.Proxied
+		outs[i].Proxied = proxied[outs[i].Name]
 		// The longest stored zone that holds the name.
 		for _, z := range zones {
 			if (outs[i].Name == z.Name || strings.HasSuffix(outs[i].Name, "."+z.Name)) && len(z.Name) > len(outs[i].Zone) {
@@ -1260,64 +1260,65 @@ func (d *svcDeps) answersCloudflare(ctx context.Context, name string) error {
 	return nil
 }
 
-// checkDNSAdd refuses a domains.add whose DNS part cannot be done, before anything is written.
-func (d *svcDeps) checkDNSAdd(ctx context.Context, c actions.Call, in DomainAddIn) error {
+// checkDNSAdd refuses a domains.add whose DNS part cannot be done, before anything is written,
+// and gives the warnings of a proxied name.
+func (d *svcDeps) checkDNSAdd(ctx context.Context, c actions.Call, in DomainAddIn) (warnings []string, err error) {
 	ask := in.dns()
 	if !ask.Create && !ask.Proxied {
-		return nil
+		return nil, nil
 	}
 	if ask.Proxied {
 		if err := d.proxiedGate(c); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	s, err := d.dnsSide()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	name, err := recordName(in.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	server := domainServerOf(ctx)
 	if ask.Proxied {
 		if err := d.serverCanProxy(ctx, server); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	z, ok, err := s.ZoneFor(ctx, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if ask.Create {
 		if !ok {
-			return actions.Conflict("no stored Cloudflare zone holds %s: add the zone in Settings > DNS first, or create the record at your DNS provider", name)
+			return nil, actions.Conflict("no stored Cloudflare zone holds %s: add the zone in Settings > DNS first, or create the record at your DNS provider", name)
 		}
 		if err := s.RefuseUnderHold(ctx); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := s.Client(z); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := serverAddressFor(ctx, s.DB.R, server); err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.clearOthers(ctx, name, server); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if !ask.Proxied {
-		return nil
+		return nil, nil
 	}
 	if ok {
-		if _, err := d.checkProxied(ctx, z, name, ask.AcceptDeepName); err != nil {
-			return err
+		if warnings, err = d.checkProxied(ctx, z, name, ask.AcceptDeepName); err != nil {
+			return nil, err
 		}
 	}
 	if !ask.Create {
-		return d.answersCloudflare(ctx, name)
+		return warnings, d.answersCloudflare(ctx, name)
 	}
-	return nil
+	return warnings, nil
 }
 
 // otherServers narrows to the rows of a name that wait to be deleted and were made for another
