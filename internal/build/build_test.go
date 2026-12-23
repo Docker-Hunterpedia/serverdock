@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -105,6 +106,35 @@ func req(t *testing.T) Request {
 		t.Fatal(err)
 	}
 	return Request{Repo: r, Ref: "main", Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}
+}
+
+// BuildKit looks for the credential under the URL's host with its port, as spelled there. Under any other
+// name it sends no credential, and a private repository on such a server never builds.
+func TestCredentialIsNamedAfterTheHostWithItsPort(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://git.example.com:3000/acme/app": "git.example.com:3000",
+		"https://git.example.com:443/acme/app":  "git.example.com:443",
+		"https://Git.Example.com/acme/app.git":  "Git.Example.com",
+		"https://github.com/acme/app.git":       "github.com",
+	} {
+		repo, err := ParseRepoURL(raw)
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		r := req(t)
+		r.Repo, r.Username, r.Token = repo, "u", "tok-SECRETSECRET"
+		argv, err := r.Argv()
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		fetched, err := url.Parse(repo.FetchURL())
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		if got := argv[len(argv)-1]; got != "id=GIT_AUTH_HEADER."+want+",env="+authEnv || fetched.Host != want {
+			t.Errorf("%s: %q, and BuildKit asks for %q", raw, got, fetched.Host)
+		}
+	}
 }
 
 // No input ever becomes an option: every user value sits on the right of a fixed

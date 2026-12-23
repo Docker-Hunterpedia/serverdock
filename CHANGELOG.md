@@ -9,6 +9,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
 
 ### Fixed
+- **Private repositories on a Git server with its own port** (such as `git.example.com:3000`) now build. ServerDock gave the builder the access token under the host name without the port, so it was never sent. The same happened when the host was typed with capital letters.
 - **Disk cleanup with more than one server** could remove an unused image on the main server that ServerDock never pulled, when an app on another server used the same image, and it listed the other server's versions as removed. Deleting kept versions of an app on another server had the same fault. Each server's images are now recorded on their own; after the update, some unused images may stay on the main server until you remove them on the Docker page.
 - **`serverdock state restore`:** after a restore, a new app could get the id of an app made after the backup, and start on that app's old volume.
 - **An interrupted restore** no longer leaves the data directory without a database.

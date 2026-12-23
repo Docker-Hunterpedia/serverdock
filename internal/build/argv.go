@@ -100,7 +100,7 @@ func (r Request) Argv() ([]string, error) {
 		"--output", "type=docker,name=" + r.Tag,
 	}
 	if r.Token != "" {
-		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.Host+",env="+authEnv)
+		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.authority()+",env="+authEnv)
 	}
 	return argv, nil
 }
