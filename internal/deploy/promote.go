@@ -22,7 +22,7 @@ const CodeOtherImage = "other_image"
 type PromoteIn struct {
 	From          string `json:"from" doc:"<project>/<service> whose live version is copied"`
 	To            string `json:"to" doc:"<project>/<service> that gets it"`
-	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the same source"`
+	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now"`
 }
 
 // Validate implements actions.Validator.
@@ -98,14 +98,14 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	// The same rule as for changing the image (services.set_source): another program needs an admin who
 	// says so. sameProgram says what the same program is.
 	rules := func(q queryer, targetImage string) (other bool, err error) {
-		same, err := d.sameProgram(ctx, q, to.id, targetImage, live.ImageRef, live.ImageID)
+		same, cause, err := d.sameProgram(ctx, q, to.id, targetImage, live.ImageRef, live.ImageID)
 		if err != nil || same {
 			return false, err
 		}
 		why := "the live version of " + in.From + " is from another image repository than " + in.To
 		again := ""
-		if builtHere(live.ImageRef) {
-			why = "ServerDock cannot show that the live version of " + in.From + " is the same program as " + in.To + " (" + notShown + ")"
+		if cause != "" {
+			why = "ServerDock cannot show that the live version of " + in.From + " is the same program as " + in.To + " (" + cause + ")"
 			again = ": build it again"
 		}
 		if !isAdmin(c.Actor) {
@@ -182,7 +182,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 
 func registerPromoteActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[PromoteIn, PromoteOut]{
-		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image. An image built here is the same program only when the same app built it, in an environment of the same project, from the source both have now.",
+		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image. An image built here is the same program only when the same app built it, in an environment of the same project, from the repository, Dockerfile and folder the target has now.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in PromoteIn) string { return in.To },
 		Execute: func(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
 			return d.promote(ctx, c, in)

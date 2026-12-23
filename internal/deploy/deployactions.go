@@ -462,15 +462,12 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if isAdmin(c.Actor) {
 			return nil
 		}
-		same, err := d.sameProgram(ctx, q, r.id, imageRef, snap.ImageRef, snap.ImageID)
+		refusal, err := d.rollbackRefusal(ctx, q, r.id, imageRef, snap.ImageRef, snap.ImageID)
 		if err != nil {
 			return err
 		}
-		if !same && builtHere(snap.ImageRef) {
-			return &actions.DeniedError{Reason: "ServerDock cannot show that that version is the same program as the service's current one (" + notShown + "): rolling back to it needs an administrator"}
-		}
-		if !same {
-			return &actions.DeniedError{Reason: "that version is from another image repository than the service's current one: rolling back to it needs an administrator"}
+		if refusal != "" {
+			return &actions.DeniedError{Reason: refusal + ": rolling back to it needs an administrator"}
 		}
 		if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
 			// A domain's route follows the container port of the live version, as a public port does.

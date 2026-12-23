@@ -147,7 +147,7 @@ func TestEnvironmentsInRealDocker(t *testing.T) {
 	for _, svc := range []int64{x.svc, stagingWeb} {
 		mustExec(t, x.st, `INSERT INTO git_sources(service_id, kind, repo_url, branch, created_at, updated_at) VALUES (?, 'git', 'https://example.com/a/b', 'main', 'x', '2026-01-01T10:00:00.000Z')`, svc)
 	}
-	mustExec(t, x.st, `INSERT INTO builds(service_id, number, status, trigger, ref, image_tag, image_id, actor_kind, actor_id, created_at, started_at) VALUES (?, 1, 'succeeded', 'user', 'main', ?, ?, 'user', '1', 'x', '2026-01-01T11:00:00.000Z')`, stagingWeb, tag, image.ID)
+	mustExec(t, x.st, `INSERT INTO builds(service_id, number, status, trigger, ref, image_tag, image_id, actor_kind, actor_id, created_at, started_at, source_repo, source_dockerfile, source_dir) VALUES (?, 1, 'succeeded', 'user', 'main', ?, ?, 'user', '1', 'x', '2026-01-01T11:00:00.000Z', 'https://example.com/a/b', 'Dockerfile', '')`, stagingWeb, tag, image.ID)
 	snap := itPeerSnapshot(tag, "/cgi-bin/id", 30)
 	snap.ImageID = image.ID
 	if _, err := x.deployService(t, stagingWeb, snap); err != nil {

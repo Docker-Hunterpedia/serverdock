@@ -10,50 +10,85 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
-// notShown is why an image built here is not taken to be the service's program.
-const notShown = "it was built here, and the git source differs or was saved since the build, or the build record is gone"
+// Why an image built here is not taken to be the target's program.
+const (
+	notShown    = "it was built here, and the source it was built from is not the target's present one, or the build record is gone"
+	notRecorded = "it was built before ServerDock recorded the source"
+)
 
 // sameProgram reports whether image may run on the service target without an administrator's
-// word, for a promote and for a rollback (plan 0039, "The same program"): a pulled image of the
-// repository of targetImage, or an image built here by the same app in one of the target's
-// environments from the source they have now. Anything else, and anything that can no longer be
-// proved, is another program. An image built here gets no pass for its repository name: the
-// service's own old build may be of a source an administrator has retired, and would run with
-// today's variables. Callers ask again inside their transaction.
-func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targetImage, image, imageID string) (bool, error) {
+// word (plan 0039, "The same program"): it is a pulled image of the repository of targetImage,
+// or an image built here by the same app in one of the target's environments, from the
+// repository, Dockerfile and folder the target has now. Anything else, and anything that can no
+// longer be proved, is another program, and why says so for an image built here. Callers ask
+// again inside their transaction.
+func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targetImage, image, imageID string) (same bool, why string, err error) {
 	if !builtHere(image) {
-		return policy.SameRepository(targetImage, image), nil
+		return policy.SameRepository(targetImage, image), "", nil
 	}
 	// The build is found by its tag, not by builds.deploy_id: that holds one deploy, and a
-	// redeploy makes another. It must have started after the last save of its source, since a
-	// build reads the source after it starts and stores no repository.
-	var built, buildFile, buildDir, ours, ourFile, ourDir string
-	err := q.QueryRowContext(ctx, `SELECT bg.repo_url, bg.dockerfile, bg.context_dir, tg.repo_url, tg.dockerfile, tg.context_dir
+	// redeploy makes another.
+	var built, buildFile, buildDir sql.NullString
+	var ours, ourFile, ourDir string
+	err = q.QueryRowContext(ctx, `SELECT b.source_repo, b.source_dockerfile, b.source_dir, tg.repo_url, tg.dockerfile, tg.context_dir
 		FROM builds b
 		JOIN services bs ON bs.id = b.service_id
 		JOIN projects bp ON bp.id = bs.project_id
-		JOIN git_sources bg ON bg.service_id = bs.id
 		JOIN services ts ON ts.id = ?1
 		JOIN projects tp ON tp.id = ts.project_id
 		JOIN git_sources tg ON tg.service_id = ts.id
-		WHERE b.image_tag = ?2 AND b.image_id = ?3 AND b.status = 'succeeded' AND b.started_at > bg.updated_at AND bs.name = ts.name
+		WHERE b.image_tag = ?2 AND b.image_id = ?3 AND b.status = 'succeeded' AND bs.name = ts.name
 			AND ifnull(bp.environment_of, bp.name) = ifnull(tp.environment_of, tp.name)`, target, image, imageID).
 		Scan(&built, &buildFile, &buildDir, &ours, &ourFile, &ourDir)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, notShown, nil
+	case err != nil:
+		return false, "", err
+	case !built.Valid:
+		return false, notRecorded, nil
+	case !sameRepoURL(built.String, ours) || buildFile.String != ourFile || buildDir.String != ourDir:
+		return false, notShown, nil
 	}
-	if err != nil {
-		return false, err
+	return true, "", nil
+}
+
+// rollbackRefusal is why an administrator has to roll the service back to image, or "".
+// current is the image reference of the service now.
+func (d *svcDeps) rollbackRefusal(ctx context.Context, q queryer, service int64, current, image, imageID string) (string, error) {
+	const another = "that version is from another image repository than the service's current one"
+	// The service's own earlier build stays within reach, for an emergency: only a repository
+	// that is no longer its source counts, not the Dockerfile or folder, and a build with no
+	// record of its source is judged by the image repository, as before there was one.
+	if policy.SameRepository(image, build.ImageTag(service, 1)) {
+		var built, ours sql.NullString
+		err := q.QueryRowContext(ctx, `SELECT b.source_repo, g.repo_url FROM builds b LEFT JOIN git_sources g ON g.service_id = b.service_id
+			WHERE b.service_id = ? AND b.image_tag = ?`, service, image).Scan(&built, &ours)
+		switch {
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return "", err
+		case built.Valid && !sameRepoURL(built.String, ours.String):
+			return "that version was built from a repository that is no longer the service's source", nil
+		case built.Valid, policy.SameRepository(current, image):
+			return "", nil
+		}
+		return another, nil
 	}
-	a, err := build.ParseRepoURL(built)
-	if err != nil {
-		return false, nil
+	same, why, err := d.sameProgram(ctx, q, service, current, image, imageID)
+	switch {
+	case err != nil || same:
+		return "", err
+	case why != "":
+		return "ServerDock cannot show that that version is the same program as the service's current one (" + why + ")", nil
 	}
-	b, err := build.ParseRepoURL(ours)
-	if err != nil {
-		return false, nil
-	}
-	return sameRepo(a, b) && buildFile == ourFile && buildDir == ourDir, nil
+	return another, nil
+}
+
+// sameRepoURL is sameRepo of two saved repository URLs; one that cannot be read matches none.
+func sameRepoURL(a, b string) bool {
+	x, errA := build.ParseRepoURL(a)
+	y, errB := build.ParseRepoURL(b)
+	return errA == nil && errB == nil && sameRepo(x, y)
 }
 
 // isAdmin reports an administrator who may decide what runs: a signed-in one, or an admin's

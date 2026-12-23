@@ -2529,7 +2529,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image. An image built here is the same program only when the same app built it, in an environment of the same project, from the source both have now. */
+        /** Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image. An image built here is the same program only when the same app built it, in an environment of the same project, from the repository, Dockerfile and folder the target has now. */
         post: operations["services.promote"];
         delete?: never;
         options?: never;
@@ -8414,7 +8414,7 @@ export interface components {
             }[];
         };
         ServicesPromoteInput: {
-            /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the same source */
+            /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now */
             ack_other_image?: boolean;
             /** @description <project>/<service> whose live version is copied */
             from: string;

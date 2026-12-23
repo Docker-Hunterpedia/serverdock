@@ -151,3 +151,19 @@ func TestMigration0023ImagesPerServer(t *testing.T) {
 		}
 	}
 }
+
+// What a build was built from: three columns a build from before has no value for.
+func TestMigration0023BuildSource(t *testing.T) {
+	s, err := openWithT(t, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got string
+	if err := s.R.QueryRow(`SELECT group_concat(name || '/' || type || '/' || "notnull", ',') FROM pragma_table_info('builds') WHERE name LIKE 'source\_%' ESCAPE '\'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "source_repo/TEXT/0,source_dockerfile/TEXT/0,source_dir/TEXT/0"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

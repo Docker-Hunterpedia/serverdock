@@ -44,6 +44,7 @@ type progRig struct {
 const (
 	savedAt = "2026-01-01T10:00:00.000Z"
 	builtAt = "2026-01-01T11:00:00.000Z"
+	later   = "2026-01-01T12:00:00.000Z"
 )
 
 func newProgRig(t *testing.T) *progRig {
@@ -75,13 +76,15 @@ func (r *progRig) source(service int64, repo, dockerfile, dir, saved string) {
 		service, repo, dockerfile, dir, saved)
 }
 
-// build records a succeeded build of the service of project and returns its image tag.
+// build records a succeeded build of the service of project, from the source it has now, and
+// returns its image tag.
 func (r *progRig) build(project string) string {
 	r.bld[project]++
 	id, n := r.web[project], r.bld[project]
 	tag := build.ImageTag(id, n)
-	mustExec(r.t, r.st, `INSERT INTO builds(service_id, number, status, trigger, ref, image_tag, image_id, actor_kind, actor_id, created_at, started_at) VALUES (?, ?, 'succeeded', 'user', 'main', ?, ?, 'user', '1', ?, ?)`,
-		id, n, tag, testImageID, builtAt, builtAt)
+	mustExec(r.t, r.st, `INSERT INTO builds(service_id, number, status, trigger, ref, image_tag, image_id, actor_kind, actor_id, created_at, started_at, source_repo, source_dockerfile, source_dir)
+		SELECT ?1, ?2, 'succeeded', 'user', 'main', ?3, ?4, 'user', '1', ?5, ?5, repo_url, dockerfile, context_dir FROM git_sources WHERE service_id = ?1`,
+		id, n, tag, testImageID, builtAt)
 	return tag
 }
 
@@ -199,11 +202,8 @@ func TestTheSameProgramMayBePromotedAndRolledBack(t *testing.T) {
 // and its transaction.
 func TestAnotherProgramNeedsAnAdministrator(t *testing.T) {
 	changes := map[string]func(r *progRig){
-		"the source was saved after the build": func(r *progRig) {
-			r.source(r.web["p-staging"], "https://example.com/acme/app.git", "Dockerfile", "", "2026-01-01T12:00:00.000Z")
-		},
-		"the source was saved as the build started": func(r *progRig) {
-			r.source(r.web["p-staging"], "https://example.com/acme/app.git", "Dockerfile", "", builtAt)
+		"built before the source was recorded": func(r *progRig) {
+			mustExec(r.t, r.st, `UPDATE builds SET source_repo = NULL, source_dockerfile = NULL, source_dir = NULL`)
 		},
 		"another repository": func(r *progRig) { r.source(r.web["p"], "https://example.com/other/app.git", "Dockerfile", "", savedAt) },
 		"another Dockerfile": func(r *progRig) {
@@ -264,7 +264,11 @@ func TestAnotherProgramNeedsAnAdministrator(t *testing.T) {
 						}
 						needsAdmin(t, "refusal", err)
 						// The reason does not claim another repository: it is the same app, and may be built again.
-						if err != nil && (!strings.Contains(err.Error(), "cannot show") || strings.Contains(err.Error(), "another image repository") || request == "promote" && !strings.Contains(err.Error(), "build it again")) {
+						want := "cannot show"
+						if name == "built before the source was recorded" {
+							want = "before ServerDock recorded the source"
+						}
+						if err != nil && (!strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "another image repository") || request == "promote" && !strings.Contains(err.Error(), "build it again")) {
 							t.Errorf("the reason: %v", err)
 						}
 					})
@@ -380,6 +384,9 @@ func TestABuildOfARetiredSourceNeedsAnAdministrator(t *testing.T) {
 			needsAdmin(t, "promoting it back", err)
 			_, err = r.back(a, "p", old)
 			needsAdmin(t, "rolling back to it", err)
+			if err != nil && !strings.Contains(err.Error(), "no longer the service's source") {
+				t.Errorf("the reason: %v", err)
+			}
 			var ue *actions.UserError
 			if _, err := r.promoteWeb(adminTok, "p-staging", "p"); !errors.As(err, &ue) || ue.Code != CodeOtherImage {
 				t.Errorf("an administrator still has to say so: %v", err)
@@ -388,5 +395,91 @@ func TestABuildOfARetiredSourceNeedsAnAdministrator(t *testing.T) {
 				t.Errorf("an administrator rolling back: %v", err)
 			}
 		})
+	}
+}
+
+// Only the repository, the Dockerfile and the folder count: saving the source again, another
+// branch say, changes none of them.
+func TestASaveOfTheSourceDoesNotMakeAnotherProgram(t *testing.T) {
+	for who, a := range notAdmins() {
+		t.Run(who, func(t *testing.T) {
+			r := newProgRig(t)
+			r.run("p", "nginx:1")
+			r.run("p-staging", r.build("p-staging"))
+			save := func() {
+				for _, p := range []string{"p", "p-staging"} {
+					mustExec(t, r.st, `UPDATE git_sources SET branch = 'release', auto_deploy = 0, updated_at = ? WHERE service_id = ?`, later, r.web[p])
+				}
+			}
+			save()
+			out, err := r.promoteWeb(a, "p-staging", "p")
+			if err != nil {
+				t.Fatalf("promote after a save: %v", err)
+			}
+			r.took("p", out.Deploy)
+			own := r.run("p", r.build("p"))
+			r.run("p", r.build("p"))
+			save()
+			if _, err := r.back(a, "p", out.Deploy); err != nil {
+				t.Errorf("rollback to the promoted build after a save: %v", err)
+			}
+			if _, err := r.back(a, "p", own); err != nil {
+				t.Errorf("rollback to its own build after a save: %v", err)
+			}
+		})
+	}
+}
+
+// The repository decides, so changing it back gives the old builds their standing again.
+func TestARepositoryChangedBackIsTheSameProgramAgain(t *testing.T) {
+	for who, a := range notAdmins() {
+		t.Run(who, func(t *testing.T) {
+			r := newProgRig(t)
+			r.run("p", "nginx:1")
+			r.run("p-staging", r.build("p-staging"))
+			old := r.run("p", r.build("p"))
+			r.run("p", r.build("p"))
+			r.source(r.web["p"], "https://example.com/acme/new.git", "Dockerfile", "", later)
+			_, err := r.promoteWeb(a, "p-staging", "p")
+			needsAdmin(t, "promote", err)
+			_, err = r.back(a, "p", old)
+			needsAdmin(t, "rollback", err)
+			r.source(r.web["p"], "https://example.com/acme/app.git", "Dockerfile", "", later)
+			if _, err := r.back(a, "p", old); err != nil {
+				t.Errorf("rollback after changing back: %v", err)
+			}
+			if _, err := r.promoteWeb(a, "p-staging", "p"); err != nil {
+				t.Errorf("promote after changing back: %v", err)
+			}
+		})
+	}
+}
+
+// A service's own earlier build stays within reach for an emergency: after another Dockerfile or
+// folder, and when nothing records what it was built from.
+func TestRollbackToTheServicesOwnBuild(t *testing.T) {
+	for name, change := range map[string]func(r *progRig){
+		"another Dockerfile": func(r *progRig) {
+			r.source(r.web["p"], "https://example.com/acme/app.git", "Dockerfile.new", "", later)
+		},
+		"another folder": func(r *progRig) { r.source(r.web["p"], "https://example.com/acme/app.git", "Dockerfile", "api", later) },
+		"no recorded source": func(r *progRig) {
+			mustExec(r.t, r.st, `UPDATE builds SET source_repo = NULL, source_dockerfile = NULL, source_dir = NULL`)
+		},
+		"a pruned build": func(r *progRig) { mustExec(r.t, r.st, `DELETE FROM builds`) },
+	} {
+		for who, a := range notAdmins() {
+			t.Run(name+", "+who, func(t *testing.T) {
+				r := newProgRig(t)
+				old := r.run("p", r.build("p"))
+				now := r.build("p")
+				r.run("p", now)
+				mustExec(t, r.st, `UPDATE services SET image_ref = ? WHERE id = ?`, now, r.web["p"])
+				change(r)
+				if _, err := r.back(a, "p", old); err != nil {
+					t.Error(err)
+				}
+			})
+		}
 	}
 }

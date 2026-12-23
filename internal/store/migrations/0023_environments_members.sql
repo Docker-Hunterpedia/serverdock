@@ -1,4 +1,4 @@
--- 0023: environments and members (docs/plans/0039), and images per server (end of file). Never edited once merged: later
+-- 0023: environments and members (docs/plans/0039), images per server and the source of a build (end of file). Never edited once merged: later
 -- changes are 0024 and up (the runner checks this file's checksum).
 --
 -- An environment is a project row. environment_of holds the production project's NAME, not
@@ -57,3 +57,10 @@ DELETE FROM managed_images WHERE EXISTS (SELECT 1 FROM servers)
 	AND image_id NOT IN (SELECT image_id FROM deploys WHERE server_name IS NULL AND image_id IS NOT NULL);
 -- Cleanup never removed anything there.
 UPDATE deploys SET image_removed_at = NULL WHERE server_name IS NOT NULL AND image_removed_at IS NOT NULL;
+
+-- The git source a build was built from, written when the build reads it. NULL: a build from
+-- before this migration. An image built here may run on another environment without an
+-- administrator only when these match that service's source (internal/deploy/sameprogram.go).
+ALTER TABLE builds ADD COLUMN source_repo TEXT;
+ALTER TABLE builds ADD COLUMN source_dockerfile TEXT;
+ALTER TABLE builds ADD COLUMN source_dir TEXT;
