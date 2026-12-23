@@ -293,6 +293,7 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 	if len(unseen) > 0 {
 		return out, actions.Conflict("%s also has %s, which you did not see: nothing was deleted. Look again, then delete", in.Project, strings.Join(unseen, ", "))
 	}
+	isProduction := false
 	stillEnvironment := func(ctx context.Context, tx *sql.Tx, service int64) error {
 		var production bool
 		err := tx.QueryRowContext(ctx, `SELECT p.environment_of IS NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&production)
@@ -300,6 +301,7 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 			return actions.NotFound("the service no longer exists")
 		}
 		if err == nil && production {
+			isProduction = true
 			return actions.Conflict("%s is production now, so nothing more of it is deleted", in.Project)
 		}
 		return err
@@ -312,9 +314,9 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 			out.Queued = append(out.Queued, q)
 		case errors.Is(err, jobs.ErrServiceDeleting), errors.Is(err, actions.ErrNotFound):
 		case errors.Is(err, ErrServerRevoked) || isRevokedConflict(err):
-			return out, actions.Conflict("%s is on a revoked server: remove each of its services with forget (services.delete with forget)", in.Project)
+			return out, stoppedAfter(actions.Conflict("%s is on a revoked server: remove each of its services with forget (services.delete with forget)", in.Project), out.Queued, false)
 		default:
-			return out, stoppedAfter(err, out.Queued)
+			return out, stoppedAfter(err, out.Queued, !isProduction)
 		}
 	}
 	return out, nil
@@ -322,7 +324,7 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 
 // stoppedAfter adds to an error which deletes were queued before it, so the answer says what
 // happens anyway.
-func stoppedAfter(err error, queued []DeleteOut) error {
+func stoppedAfter(err error, queued []DeleteOut, again bool) error {
 	if len(queued) == 0 {
 		return err
 	}
@@ -330,7 +332,11 @@ func stoppedAfter(err error, queued []DeleteOut) error {
 	for i, q := range queued {
 		refs[i] = q.Service
 	}
-	said := "queued for delete: " + strings.Join(refs, ", ") + ". Delete again for the rest; it stopped because: "
+	said := "queued for delete: " + strings.Join(refs, ", ") + ". "
+	if again {
+		said += "Delete again for the rest; "
+	}
+	said += "it stopped because: "
 	var ue *actions.UserError
 	var de *actions.DeniedError
 	switch {

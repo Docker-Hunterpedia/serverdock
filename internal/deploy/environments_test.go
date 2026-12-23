@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -156,8 +157,9 @@ func TestEnvironmentSetAdoptsAndDetaches(t *testing.T) {
 	if out.Environment != "staging" || out.EnvironmentOf != "shop" || !slices.Equal(out.Services, []string{"shop-old/web"}) || !strings.Contains(out.Notice, "next run") || !strings.Contains(out.Notice, "redeploy") {
 		t.Errorf("%+v", out)
 	}
-	if _, err := g.setEnvironment("shop-old", "shop", "staging"); err != nil {
-		t.Errorf("the same again: %v", err)
+	// A client that lost the answer and asks again is told again: the apps still run with the old SD_ENV.
+	if again, err := g.setEnvironment("shop-old", "shop", "staging"); err != nil || !strings.Contains(again.Notice, "redeploy") {
+		t.Errorf("the same again: %+v %v", again, err)
 	}
 	for what, c := range map[string]struct{ project, of, name, want string }{
 		"of an environment":  {"third", "shop-old", "qa", "is itself an environment"},
@@ -231,6 +233,8 @@ func TestANewEnvironmentAlertsProductionsChannels(t *testing.T) {
 	channel("shop-team", string(raw))
 	channel("others", `[999]`)
 	channel("all", nil)
+	channel("off", string(raw))
+	mustExec(t, g.st, `UPDATE notify_channels SET enabled = 0 WHERE name = 'off'`)
 	out, err := g.newEnvironment(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +252,30 @@ func TestANewEnvironmentAlertsProductionsChannels(t *testing.T) {
 	}
 	if notes, _ := json.Marshal(out.Notes); !strings.Contains(string(notes), "shop-team") || strings.Contains(string(notes), "others") {
 		t.Errorf("the answer does not name the channel: %s", notes)
+	}
+	// A channel that is switched off lists the environment, and is not said to alert.
+	if notes, _ := json.Marshal(out.Notes); list("off") != string(want) || !strings.Contains(string(notes), "alert channel off is switched off") || strings.Contains(string(notes), "off also gets") {
+		t.Errorf("%s: %s", list("off"), notes)
+	}
+	// notify.set tells a concurrent change by this.
+	var updated int64
+	g.st.R.QueryRow(`SELECT updated_at FROM notify_channels WHERE name = 'shop-team'`).Scan(&updated)
+	if updated <= 1 {
+		t.Errorf("updated_at %d", updated)
+	}
+}
+
+func TestANewEnvironmentWithOnlyASwitchedOffChannelSaysNoChannelCoversIt(t *testing.T) {
+	g := newShopRig(t)
+	var shop int64
+	g.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'shop'`).Scan(&shop)
+	mustExec(t, g.st, `INSERT INTO notify_channels(name, kind, enabled, config_json, projects_json, created_at, updated_at) VALUES ('off', 'webhook', 0, '{}', ?, 1, 1), ('others', 'webhook', 1, '{}', '[999]', 1, 1)`, fmt.Sprintf("[%d]", shop))
+	out, err := g.newEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes, _ := json.Marshal(out.Notes); !strings.Contains(string(notes), "no alert channel covers") {
+		t.Errorf("%s", notes)
 	}
 }
 
@@ -421,6 +449,9 @@ func TestEnvironmentDeleteStopsWhenItBecomesProduction(t *testing.T) {
 	_, err := g.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "shop-staging"})
 	refusedWith(t, "it became production", err, "production")
 	refusedWith(t, "what was queued is said", err, "shop-staging/web")
+	if err != nil && strings.Contains(err.Error(), "Delete again") {
+		t.Errorf("there is nothing more to delete of production: %v", err)
+	}
 	var queued int
 	g.st.R.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind = 'service_delete'`).Scan(&queued)
 	if queued != 1 {
@@ -439,4 +470,32 @@ func TestEnvironmentDeleteOnARevokedServer(t *testing.T) {
 	raw := []byte(`{"project":"far","services":["web"]}`)
 	_, err := g2.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "far"})
 	refusedWith(t, "revoked", err, "forget")
+}
+
+// revokedSecond refuses the second delete as a revoked server does.
+type revokedSecond struct {
+	DeployQueue
+	n *int
+}
+
+func (q revokedSecond) EnqueueDelete(ctx context.Context, n jobs.NewDelete) (jobs.Deleted, error) {
+	if *q.n++; *q.n == 2 {
+		return jobs.Deleted{}, ErrServerRevoked
+	}
+	return q.DeployQueue.EnqueueDelete(ctx, n)
+}
+
+func TestEnvironmentDeleteSaysWhatWasQueuedBeforeTheServerWasRevoked(t *testing.T) {
+	n := 0
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Box, d.Jobs = testBox(t, 7), revokedSecond{d.Jobs, &n} })
+	open(t, g.r)
+	g.create("shop", "web", nil)
+	g.create("shop", "worker", nil)
+	if _, err := g.newEnvironment(nil); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"project":"shop-staging","services":["web","worker"]}`)
+	_, err := g.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "shop-staging"})
+	refusedWith(t, "revoked", err, "forget")
+	refusedWith(t, "what was queued is said", err, "shop-staging/web")
 }

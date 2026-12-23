@@ -111,12 +111,15 @@ func (d *svcDeps) createEnvironment(ctx context.Context, tx *sql.Tx, c actions.C
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT id FROM projects WHERE name = ?), (SELECT id FROM projects WHERE name = ?)`, o.Of, o.Project).Scan(&production, &added); err != nil {
 		return out, err
 	}
-	covered, full, err := notify.AlsoCover(ctx, tx, production, added)
+	covered, off, full, err := notify.AlsoCover(ctx, tx, production, added)
 	if err != nil {
 		return out, err
 	}
 	for _, name := range covered {
 		out.Notes = append(out.Notes, CloneNote{Service: o.Project, Text: "alert channel " + name + " also gets this environment's alerts"})
+	}
+	for _, name := range off {
+		out.Notes = append(out.Notes, CloneNote{Service: o.Project, Text: "alert channel " + name + " is switched off: it lists this environment, but sends nothing"})
 	}
 	for _, name := range full {
 		out.Notes = append(out.Notes, CloneNote{Service: o.Project, Text: "alert channel " + name + " is full and does not get this environment's alerts"})
@@ -128,12 +131,12 @@ func (d *svcDeps) createEnvironment(ctx context.Context, tx *sql.Tx, c actions.C
 }
 
 // environmentProject is the project that is environment name of production project of.
-func environmentProject(ctx context.Context, tx *sql.Tx, of, name string) (string, error) {
+func environmentProject(ctx context.Context, q rowQuerier, of, name string) (string, error) {
 	if name == "" || name == policy.EnvProduction {
 		return of, nil
 	}
 	var project string
-	err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE environment_of = ? AND environment = ?`, of, name).Scan(&project)
+	err := q.QueryRowContext(ctx, `SELECT name FROM projects WHERE environment_of = ? AND environment = ?`, of, name).Scan(&project)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", actions.NotFound("%s has no %s environment", of, name)
 	}
@@ -233,31 +236,19 @@ func serverOfProject(ctx context.Context, q rowQuerier, name string) (string, er
 	return server.String, err
 }
 
-// gatedServer refuses, in the transaction, a project that moved since its agent was checked
-// (deleted and made again on another server).
-func gatedServer(ctx context.Context, tx *sql.Tx, project, gated string) error {
-	server, err := serverOfProject(ctx, tx, project)
-	if err != nil {
-		return err
-	}
-	if server != gated {
-		return actions.Conflict("%s was changed while this request was being checked; try again", project)
-	}
-	return nil
-}
-
 func (d *svcDeps) environmentCreate(ctx context.Context, c actions.Call, in EnvironmentCreateIn) (EnvironmentCreateOut, error) {
 	if d.Box == nil {
 		return EnvironmentCreateOut{}, errEnvUnreadable()
 	}
 	o := in.opts()
-	// The server of the copy is the server of what is copied.
-	source := o.Of
-	if o.From != "" && o.From != policy.EnvProduction {
-		err := d.DB.R.QueryRowContext(ctx, `SELECT name FROM projects WHERE environment_of = ? AND environment = ?`, o.Of, o.From).Scan(&source)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return EnvironmentCreateOut{}, err
-		}
+	// The server of the copy is the server of what is copied. A missing one is for the
+	// transaction to say.
+	source, err := environmentProject(ctx, d.DB.R, o.Of, o.From)
+	if errors.Is(err, actions.ErrNotFound) {
+		err = nil
+	}
+	if err != nil {
+		return EnvironmentCreateOut{}, err
 	}
 	server, err := serverOfProject(ctx, d.DB.R, source)
 	if err != nil {
@@ -268,10 +259,8 @@ func (d *svcDeps) environmentCreate(ctx context.Context, c actions.Call, in Envi
 	}
 	var out CloneOut
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		if out, err = d.createEnvironment(ctx, tx, c, o); err != nil {
-			return err
-		}
-		return gatedServer(ctx, tx, o.Project, server)
+		out, err = d.createEnvironment(ctx, tx, c, o)
+		return err
 	})
 	if err != nil {
 		return EnvironmentCreateOut{}, err
@@ -331,8 +320,7 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 	}
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var id int64
-		var was string
-		err := tx.QueryRowContext(ctx, `SELECT id, environment FROM projects WHERE name = ?`, in.Project).Scan(&id, &was)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, in.Project).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.NotFound("no project %s", in.Project)
 		}
@@ -340,9 +328,6 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 			return err
 		}
 		if in.Of != "" {
-			if err := gatedServer(ctx, tx, in.Project, server); err != nil {
-				return err
-			}
 			if err := checkParent(ctx, tx, in.Of, in.Name, in.Project); err != nil {
 				return err
 			}
@@ -363,7 +348,9 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 			}
 			out.Services = append(out.Services, ref)
 		}
-		if was != out.Environment {
+		// Also when nothing changed: a client that lost the first answer asks again, and the apps
+		// may still run with the old value.
+		if len(out.Services) > 0 {
 			out.Notice = "SD_ENV is now " + out.Environment + ". A scheduled job or one-off command sees it at its next run, an app at its next deploy: redeploy the apps so both agree."
 		}
 		return rows.Err()

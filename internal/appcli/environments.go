@@ -68,6 +68,12 @@ func (c *cli) promote(ctx context.Context, args []string) error {
 	c.note("Promoting %s to %s", from, to)
 	var d deploy.PromoteOut
 	if err := cl.call(ctx, "services.promote", m{"from": from, "to": to}, &d); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Code == deploy.CodeOtherImage {
+			said := *ae // the message is what is printed
+			said.Message += fmt.Sprintf(". This command does not acknowledge that; an administrator can with: app call services.promote '{\"from\":%q,\"to\":%q,\"ack_other_image\":true}'", from, to)
+			return &said
+		}
 		return unsure(err)
 	}
 	if d.Notice != "" {

@@ -271,60 +271,57 @@ func (d *svcDeps) clone(ctx context.Context, c actions.Call, in CloneIn) (CloneO
 // cloneProject makes project in.To as a copy of in.From, in the caller's transaction.
 func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, in CloneIn) (CloneOut, error) {
 	out := CloneOut{Project: in.To, Services: []string{}, Notes: []CloneNote{}}
-	err := func() error {
-		var pid int64
-		var project string
-		var server sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT id, name, server_name FROM projects WHERE name = ?`, in.From).Scan(&pid, &project, &server)
-		if errors.Is(err, sql.ErrNoRows) {
-			return actions.NotFound("no project %s", in.From)
+	var pid int64
+	var project string
+	var server sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT id, name, server_name FROM projects WHERE name = ?`, in.From).Scan(&pid, &project, &server)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, actions.NotFound("no project %s", in.From)
+	}
+	if err != nil {
+		return out, err
+	}
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE name = ?)`, in.To).Scan(&taken); err != nil {
+		return out, err
+	}
+	if taken {
+		return out, actions.Conflict("a project named %s already exists", in.To)
+	}
+	sources, swaps, err := d.cloneSources(ctx, tx, pid, project)
+	if err != nil {
+		return out, err
+	}
+	if len(sources) == 0 {
+		return out, actions.Conflict("project %s has no services", project)
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM services`).Scan(&n); err != nil {
+		return out, err
+	}
+	if err := policy.CheckServiceCount(n + len(sources) - 1); err != nil { // it asks whether one more fits
+		return out, actions.Conflict("%v", err)
+	}
+	now := d.stamp()
+	res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.To, now, server)
+	if err != nil {
+		return out, err
+	}
+	npid, err := res.LastInsertId()
+	if err != nil {
+		return out, err
+	}
+	for _, s := range sources {
+		ref := in.To + "/" + s.name
+		note := func(format string, args ...any) {
+			out.Notes = append(out.Notes, CloneNote{Service: ref, Text: fmt.Sprintf(format, args...)})
 		}
-		if err != nil {
-			return err
+		if err := d.cloneService(ctx, tx, c, in, npid, s, swaps, now, note); err != nil {
+			return out, err
 		}
-		var taken bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE name = ?)`, in.To).Scan(&taken); err != nil {
-			return err
-		}
-		if taken {
-			return actions.Conflict("a project named %s already exists", in.To)
-		}
-		sources, swaps, err := d.cloneSources(ctx, tx, pid, project)
-		if err != nil {
-			return err
-		}
-		if len(sources) == 0 {
-			return actions.Conflict("project %s has no services", project)
-		}
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM services`).Scan(&n); err != nil {
-			return err
-		}
-		if err := policy.CheckServiceCount(n + len(sources) - 1); err != nil { // it asks whether one more fits
-			return actions.Conflict("%v", err)
-		}
-		now := d.stamp()
-		res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.To, now, server)
-		if err != nil {
-			return err
-		}
-		npid, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		for _, s := range sources {
-			ref := in.To + "/" + s.name
-			note := func(format string, args ...any) {
-				out.Notes = append(out.Notes, CloneNote{Service: ref, Text: fmt.Sprintf(format, args...)})
-			}
-			if err := d.cloneService(ctx, tx, c, in, npid, s, swaps, now, note); err != nil {
-				return err
-			}
-			out.Services = append(out.Services, ref)
-		}
-		return nil
-	}()
-	return out, err
+		out.Services = append(out.Services, ref)
+	}
+	return out, nil
 }
 
 // noteNoAlerts says so when every alert channel is for chosen projects, so none hears of this one.

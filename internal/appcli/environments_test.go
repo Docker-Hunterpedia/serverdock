@@ -55,3 +55,10 @@ func TestPromoteGoesToProductionByDefault(t *testing.T) {
 		t.Errorf("a refused command line promoted: %d calls", got-n)
 	}
 }
+
+// The command has no flag to acknowledge another program: it says which command does.
+func TestPromoteOfAnotherProgramPointsToCall(t *testing.T) {
+	p := newPanel(t).on("services.promote", refuse{409, "other_image", "promoting it replaces the program. Send ack_other_image to go on"})
+	r := signedIn(t, p)
+	r.does(t, exitFailed, "", `call services.promote '{"from":"lab/web","to":"shop/web","ack_other_image":true}'`, "promote", "lab/web", "--to", "shop/web")
+}

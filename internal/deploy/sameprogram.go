@@ -10,17 +10,19 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
+// notShown is why an image built here is not taken to be the service's program.
+const notShown = "it was built here, and the git source differs or was saved since the build, or the build record is gone"
+
 // sameProgram reports whether image may run on the service target without an administrator's
-// word, for a promote and for a rollback (plan 0039, "The same program"): it is of the repository
-// of targetImage, or it was built here by the same app in one of the target's environments from
-// the same source. Anything else, and anything that can no longer be proved, is another program.
-// Callers ask again inside their transaction.
-func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targetImage, image string) (bool, error) {
-	if policy.SameRepository(targetImage, image) {
-		return true, nil
-	}
+// word, for a promote and for a rollback (plan 0039, "The same program"): a pulled image of the
+// repository of targetImage, or an image built here by the same app in one of the target's
+// environments from the source they have now. Anything else, and anything that can no longer be
+// proved, is another program. An image built here gets no pass for its repository name: the
+// service's own old build may be of a source an administrator has retired, and would run with
+// today's variables. Callers ask again inside their transaction.
+func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targetImage, image, imageID string) (bool, error) {
 	if !builtHere(image) {
-		return false, nil
+		return policy.SameRepository(targetImage, image), nil
 	}
 	// The build is found by its tag, not by builds.deploy_id: that holds one deploy, and a
 	// redeploy makes another. It must have started after the last save of its source, since a
@@ -34,8 +36,8 @@ func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targ
 		JOIN services ts ON ts.id = ?1
 		JOIN projects tp ON tp.id = ts.project_id
 		JOIN git_sources tg ON tg.service_id = ts.id
-		WHERE b.image_tag = ?2 AND b.status = 'succeeded' AND b.started_at > bg.updated_at AND bs.name = ts.name
-			AND ifnull(bp.environment_of, bp.name) = ifnull(tp.environment_of, tp.name)`, target, image).
+		WHERE b.image_tag = ?2 AND b.image_id = ?3 AND b.status = 'succeeded' AND b.started_at > bg.updated_at AND bs.name = ts.name
+			AND ifnull(bp.environment_of, bp.name) = ifnull(tp.environment_of, tp.name)`, target, image, imageID).
 		Scan(&built, &buildFile, &buildDir, &ours, &ourFile, &ourDir)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

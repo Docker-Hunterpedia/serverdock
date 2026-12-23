@@ -80,8 +80,8 @@ func (r *progRig) build(project string) string {
 	r.bld[project]++
 	id, n := r.web[project], r.bld[project]
 	tag := build.ImageTag(id, n)
-	mustExec(r.t, r.st, `INSERT INTO builds(service_id, number, status, trigger, ref, image_tag, actor_kind, actor_id, created_at, started_at) VALUES (?, ?, 'succeeded', 'user', 'main', ?, 'user', '1', ?, ?)`,
-		id, n, tag, builtAt, builtAt)
+	mustExec(r.t, r.st, `INSERT INTO builds(service_id, number, status, trigger, ref, image_tag, image_id, actor_kind, actor_id, created_at, started_at) VALUES (?, ?, 'succeeded', 'user', 'main', ?, ?, 'user', '1', ?, ?)`,
+		id, n, tag, testImageID, builtAt, builtAt)
 	return tag
 }
 
@@ -218,6 +218,9 @@ func TestAnotherProgramNeedsAnAdministrator(t *testing.T) {
 		"a service of another name": func(r *progRig) {
 			mustExec(r.t, r.st, `UPDATE services SET name = 'api' WHERE id = ?`, r.web["p-staging"])
 		},
+		"a build of another image": func(r *progRig) {
+			mustExec(r.t, r.st, `UPDATE builds SET image_id = ?`, "sha256:"+strings.Repeat("e", 64))
+		},
 		"a failed build": func(r *progRig) { mustExec(r.t, r.st, `UPDATE builds SET status = 'failed'`) },
 		"a pruned build": func(r *progRig) { mustExec(r.t, r.st, `DELETE FROM builds`) },
 		"a detached staging": func(r *progRig) {
@@ -260,6 +263,10 @@ func TestAnotherProgramNeedsAnAdministrator(t *testing.T) {
 							_, err = r.back(a, "p", v1)
 						}
 						needsAdmin(t, "refusal", err)
+						// The reason does not claim another repository: it is the same app, and may be built again.
+						if err != nil && (!strings.Contains(err.Error(), "cannot show") || strings.Contains(err.Error(), "another image repository") || request == "promote" && !strings.Contains(err.Error(), "build it again")) {
+							t.Errorf("the reason: %v", err)
+						}
 					})
 				}
 			}
@@ -351,5 +358,35 @@ func TestRollbackAsksTheBindRuleAgainInItsTransaction(t *testing.T) {
 	var de *actions.DeniedError
 	if _, err := r.back(adminTok, "p", first); !errors.As(err, &de) || !strings.Contains(de.Reason, BindGateMessage) {
 		t.Errorf("%v", err)
+	}
+}
+
+// A build of a repository an administrator has since retired is not the service's program any
+// more, also on the service that built it: it would run with the variables of today.
+func TestABuildOfARetiredSourceNeedsAnAdministrator(t *testing.T) {
+	for who, a := range notAdmins() {
+		t.Run(who, func(t *testing.T) {
+			r := newProgRig(t)
+			b1 := r.build("p")
+			old := r.run("p", b1)
+			r.run("p-staging", b1)
+			// Production gets another repository, and builds from it.
+			r.source(r.web["p"], "https://example.com/acme/new.git", "Dockerfile", "", "2026-01-01T12:00:00.000Z")
+			b2 := r.build("p")
+			mustExec(t, r.st, `UPDATE builds SET started_at = '2026-01-01T13:00:00.000Z' WHERE image_tag = ?`, b2)
+			r.run("p", b2)
+			mustExec(t, r.st, `UPDATE services SET image_ref = ? WHERE id = ?`, b2, r.web["p"])
+			_, err := r.promoteWeb(a, "p-staging", "p")
+			needsAdmin(t, "promoting it back", err)
+			_, err = r.back(a, "p", old)
+			needsAdmin(t, "rolling back to it", err)
+			var ue *actions.UserError
+			if _, err := r.promoteWeb(adminTok, "p-staging", "p"); !errors.As(err, &ue) || ue.Code != CodeOtherImage {
+				t.Errorf("an administrator still has to say so: %v", err)
+			}
+			if _, err := r.back(adminTok, "p", old); err != nil {
+				t.Errorf("an administrator rolling back: %v", err)
+			}
+		})
 	}
 }
