@@ -244,11 +244,20 @@ type AddressOut struct {
 	IPv6 string `json:"ipv6,omitempty"`
 }
 
+// ServerAddressOut is the entered public address of an enrolled server.
+type ServerAddressOut struct {
+	Server string `json:"server"`
+	AddressOut
+}
+
 // ZonesOut is the answer of dns.zones_list.
 type ZonesOut struct {
 	Zones   []ZoneOut  `json:"zones"`
 	Address AddressOut `json:"address" doc:"this server's public address as entered"`
 	Hold    *HoldOut   `json:"hold,omitempty" doc:"set after a restore: ServerDock changes nothing at Cloudflare"`
+	// ServerAddresses and PendingDeletions are what the pages show beside the zones.
+	ServerAddresses  []ServerAddressOut `json:"server_addresses" doc:"the entered public addresses of enrolled servers"`
+	PendingDeletions []RecordOut        `json:"pending_deletions" doc:"records that are still at Cloudflare and wait to be deleted (domains.dns_fix on the name deletes them now)"`
 }
 
 func (d *svcDeps) zoneOut(ctx context.Context, z domainstore.Zone) (ZoneOut, error) {
@@ -286,7 +295,27 @@ func dns01Domains(ctx context.Context, q interface {
 }
 
 func (d *svcDeps) zonesList(ctx context.Context) (ZonesOut, error) {
-	out := ZonesOut{Zones: []ZoneOut{}}
+	out := ZonesOut{Zones: []ZoneOut{}, ServerAddresses: []ServerAddressOut{}}
+	waiting, err := domainstore.ZoneRecords(ctx, d.DB.R, `r.state = 'delete_pending' AND r.kind <> 'challenge'`)
+	if err != nil {
+		return out, err
+	}
+	out.PendingDeletions = recordOuts(waiting)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT server_name, coalesce(ipv4, ''), coalesce(ipv6, '') FROM server_addresses WHERE server_name IS NOT NULL ORDER BY server_name`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a ServerAddressOut
+		if err := rows.Scan(&a.Server, &a.IPv4, &a.IPv6); err != nil {
+			return out, err
+		}
+		out.ServerAddresses = append(out.ServerAddresses, a)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
 	zones, err := domainstore.Zones(ctx, d.DB.R, "")
 	if err != nil {
 		return out, err
