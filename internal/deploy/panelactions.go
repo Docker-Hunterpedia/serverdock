@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
@@ -154,6 +155,18 @@ func (d *svcDeps) panelStatus(ctx context.Context) (PanelStatusOut, error) {
 	return out, nil
 }
 
+// endSessionsTx signs people out when the panel stops using a name. A browser keeps the cookie
+// for that name, and whatever gets the name next (an app under a wildcard, or one given exactly
+// that name) receives it (plan 0041). The cookies are the session and the pending second step;
+// API tokens are never sent by a browser on its own. The session keep stays ("": none does).
+func endSessionsTx(ctx context.Context, tx *sql.Tx, keep string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE public_id <> ?`, keep); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM auth_pending`)
+	return err
+}
+
 func (d *svcDeps) setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 	if value == "" {
 		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
@@ -178,15 +191,20 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 		Name: "panel.set_domain", Summary: "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in PanelDomainIn) string { return "panel" },
-		Execute: func(ctx context.Context, _ actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
 			if err := d.needDomains(); err != nil {
 				return PanelDomainOut{}, err
 			}
 			hosts := d.Routes.dom.cfg.PanelHosts()
-			changed := false
+			changed, signedOut, keep := false, false, ""
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-					var err error
+					var old string
+					err := tx.QueryRowContext(ctx, `SELECT name FROM domains WHERE kind = 'panel'`).Scan(&old)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
+					err = nil
 					if in.Domain == "" {
 						changed, err = d.DomainStore.ClearPanelTx(ctx, tx)
 					} else if err = checkPanelName(ctx, tx, in.Domain); err == nil {
@@ -194,6 +212,17 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 					}
 					if err != nil {
 						return err
+					}
+					signedOut, keep = changed && old != "", ""
+					if signedOut {
+						// The caller stays signed in only if the request is known not to have come
+						// through the old name.
+						if h := c.Actor.Host(); h != "" && h != old {
+							keep = c.Actor.SessionID()
+						}
+						if err := endSessionsTx(ctx, tx, keep); err != nil {
+							return err
+						}
 					}
 					if changed {
 						return resetChecklistTx(ctx, tx)
@@ -213,6 +242,13 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 					}
 					out.Notice += panelSetNotice
 				}
+			}
+			if signedOut {
+				why := "Everyone else was signed out, because the old name may be given to an app later."
+				if keep == "" {
+					why = "Everyone was signed out, you too, because the old name may be given to an app later. Sign in again."
+				}
+				out.Notice = strings.TrimSpace(out.Notice + " " + why)
 			}
 			return out, nil
 		},
