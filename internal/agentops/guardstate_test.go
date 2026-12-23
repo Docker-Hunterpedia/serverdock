@@ -80,3 +80,14 @@ func TestAPortKeepsItsGuard(t *testing.T) {
 		}
 	}
 }
+
+// A binary refuses a state of a later version whole, as an older one refuses version 3.
+func TestALaterStateVersionIsRefused(t *testing.T) {
+	store := NewProxyStateStore(t.TempDir())
+	if err := os.WriteFile(store.path, []byte(`{"v":4,"args":{"routes":[]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.load(); !found || err == nil {
+		t.Errorf("%v %v", found, err)
+	}
+}

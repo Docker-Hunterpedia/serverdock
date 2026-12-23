@@ -197,3 +197,20 @@ func TestAFailedDomainLoadKeepsTheGuard(t *testing.T) {
 		t.Errorf("port: %+v", e.guardRef)
 	}
 }
+
+// A start reads the policies before the saved routes: the tables are built with them. A hub
+// from before this plan names no guard, so nothing of a saved policy reaches its apps.
+func TestPoliciesBeforeRoutesAndAnOlderHub(t *testing.T) {
+	a := testApplier(t)
+	if err := a.SetPolicy(3, &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate}); err != nil {
+		t.Fatal(err)
+	}
+	a.storeHosts(newHostTable([]Domain{{Host: "a.example.com", Guard: 3}, {Host: "b.example.com", Guard: 4, Closed: true}}, "", false))
+	if entry(t, "a.example.com").app == nil || !entry(t, "b.example.com").app.refuse {
+		t.Error("the policy is not in the new table, or a closed app without one is open")
+	}
+	a.storeHosts(newHostTable([]Domain{{Host: "a.example.com"}, {Host: "b.example.com"}}, "", false))
+	if entry(t, "a.example.com").app != nil || entry(t, "b.example.com").app != nil {
+		t.Error("an app the hub does not name has a guard")
+	}
+}

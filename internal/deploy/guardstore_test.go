@@ -215,6 +215,9 @@ func TestGuardFailureAndLeftovers(t *testing.T) {
 	if s, _ := g.routes.GuardState(g.svc2); s.Confirmed != 1 {
 		t.Errorf("%+v", s)
 	}
+	if _, ok := g.routes.GuardState(999); ok {
+		t.Error("a state about an app that is not this server's")
+	}
 	delete(g.px.fail, g.svc)
 	want(t, g.send(), fmt.Sprintf("put %d v1", g.svc))
 	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || s.Reason != "" {
