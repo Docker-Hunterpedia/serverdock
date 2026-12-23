@@ -106,6 +106,9 @@ func (t *hostTable) lookup(key string) (hostEntry, bool) {
 	return e, ok
 }
 
+// named reports whether key has an entry of its own, not only a wildcard's.
+func (t *hostTable) named(key string) bool { _, ok := t.apps[key]; return ok }
+
 // on reports whether the entry is served on the direct listeners or (tunnel) on the tunnel
 // socket. It is compared after the lookup, so a name asked for on the wrong one never falls
 // through to a wildcard. A block row serves no app and answers on both.

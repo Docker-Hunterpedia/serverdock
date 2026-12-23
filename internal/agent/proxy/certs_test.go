@@ -82,7 +82,14 @@ func resetSink(t *testing.T) {
 // uploadedSite is a site with one uploaded domain and whatever else is asked for.
 func uploadedSite(t *testing.T, listed ...string) *site {
 	t.Helper()
-	s := newSite(t, TLSPart{}, nil)
+	// The site has the upload policy from its first config: one without it can stay open past
+	// the next load on a loaded machine, and it answers with the panel leaf (see
+	// TestUploadedCertNeverGetsThePanelLeafWhenTheOldConfigHasThePolicy).
+	first := TLSPart{Uploaded: listed}
+	for _, n := range listed {
+		first.Domains = append(first.Domains, Domain{Host: n})
+	}
+	s := newSite(t, first, nil)
 	tl := TLSPart{Uploaded: listed}
 	for _, n := range listed {
 		tl.Domains = append(tl.Domains, Domain{Host: n, Upstream: hostPort(s.app)})
@@ -162,14 +169,21 @@ func TestReplaceSwapsForNewHandshakesOnly(t *testing.T) {
 	u1, u2 := newUpload(t, time.Hour, "up.example.com"), newUpload(t, time.Hour, "up.example.com")
 	mustPut(t, "up.example.com", u1)
 	s := uploadedSite(t, "up.example.com")
-	// The first handshake right after a load can still meet the retiring server (Revision 9,
-	// accepted): wait until the upload is what is served before the connection that matters
-	// is opened.
-	waitUntil(t, 10*time.Second, "the first upload to be served", func() bool { return serialServed(s, "up.example.com") == u1.serial })
-	open, err := tls.Dial("tcp", s.tlsAddr, &tls.Config{ServerName: "up.example.com", InsecureSkipVerify: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A connection right after a load can still meet the retiring server, which then closes it
+	// (Revision 9, accepted): the one that matters is the first that is served the upload.
+	var open *tls.Conn
+	waitUntil(t, 10*time.Second, "the first upload to be served", func() bool {
+		c, err := tls.Dial("tcp", s.tlsAddr, &tls.Config{ServerName: "up.example.com", InsecureSkipVerify: true})
+		if err != nil {
+			return false
+		}
+		if c.ConnectionState().PeerCertificates[0].SerialNumber.Int64() != u1.serial {
+			c.Close()
+			return false
+		}
+		open = c
+		return true
+	})
 	defer open.Close()
 	mustPut(t, "up.example.com", u2)
 	if got := open.ConnectionState().PeerCertificates[0].SerialNumber.Int64(); got != u1.serial {

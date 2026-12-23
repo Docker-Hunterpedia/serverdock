@@ -689,7 +689,7 @@ func TestProxiedRefusals(t *testing.T) {
 		t.Error("changed:", x.writes(0), x.way(name1))
 	}
 	out := x.must(x.user(true), "domains.dns_set", DNSSetIn{Name: "a.b.example.com", Proxied: true, AcceptDeepName: true}).(DomainChangeOut)
-	if len(out.Warnings) != 2 || x.way("a.b.example.com") != "true http" { // DNS-01 waits for 41-C3
+	if len(out.Warnings) != 2 || x.way("a.b.example.com") != "true dns" {
 		t.Errorf("%v %s", out.Warnings, x.way("a.b.example.com"))
 	}
 }

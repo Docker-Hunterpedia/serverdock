@@ -55,6 +55,7 @@ func registerDomainModules() {
 		caddy.RegisterModule(PanelHandler{})
 		caddy.RegisterModule(Deny{})
 		caddy.RegisterModule(Manager{})
+		caddy.RegisterModule(DNSProvider{})
 	})
 }
 
@@ -314,7 +315,7 @@ func (h *HTTPHandler) answerApp(w http.ResponseWriter, r *http.Request, key stri
 		misdirected(w)
 	case e.test:
 		writePage(w, http.StatusServiceUnavailable, []byte("This address uses test certificates that browsers don't trust; open https://"+key+" directly to test it.\n"), "")
-	case present(key):
+	case present(key) || !t.named(key) && present(wildcardOf(key)):
 		redirect(w, r, key, h.HTTPSPort)
 	default:
 		writePage(w, http.StatusServiceUnavailable, []byte(pageNotReady), "60")

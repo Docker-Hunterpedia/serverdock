@@ -441,6 +441,10 @@ func checkStatic(s *Static) error {
 	return nil
 }
 
+// NeedsCertificate reports whether a name reached by via has a certificate here: one that is
+// only reached through the tunnel has none (plan 0041). Cloudflare ends its TLS.
+func NeedsCertificate(via string) bool { return via != ViaTunnel }
+
 // Automated returns the names of p that may reach the tls app: not paused, valid
 // for a public certificate. A name Caddy would treat as local is left out here
 // whatever the caller did (E3, invariant (c)); the second result lists them.
@@ -454,7 +458,7 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 			left = append(left, d.Host)
 			continue
 		}
-		if d.Block || d.Paused || up[d.Host] || skip[d.Host] { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
+		if d.Block || d.Paused || up[d.Host] || skip[d.Host] || !NeedsCertificate(d.Via) { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
 			continue
 		}
 		if d.Test {

@@ -26,7 +26,7 @@ func TestPebbleSuiteIsListedInCI(t *testing.T) {
 	}
 	for _, name := range []string{
 		"TestPebbleImageIssuesOneCertificate", "TestBackToBackLoadsWithTwoFailingNamesStayWithinBudget", "TestNoEmailWithExistingDefaultAccount",
-		"TestRestartHealsContactDefault", "TestContactDefaultFromPebbleIsClassified", "TestEmptyUsersDefaultFolderIsRemovedAtStart", "TestFailingPanelDomainStaysWithinTheBudgetAcrossRestarts", "TestPebbleIssuesOverHTTP01", "TestPebbleIssuesOverTLSALPN01", "TestIssuanceFailureLeavesAppsAndPanelServing",
+		"TestRestartHealsContactDefault", "TestContactDefaultFromPebbleIsClassified", "TestEmptyUsersDefaultFolderIsRemovedAtStart", "TestFailingPanelDomainStaysWithinTheBudgetAcrossRestarts", "TestPebbleIssuesOverHTTP01", "TestPebbleIssuesOverTLSALPN01", "TestPebbleIssuesAWildcardOverDNS01", "TestIssuanceFailureLeavesAppsAndPanelServing",
 		"TestDeployDuringIssuanceCausesNoLoad", "TestDeployWhilePauseRecordedCausesNoLoad", "TestAddDomainUnderLoadIsOneLoad",
 		"TestFailingNameAuthorizationsStayUnderTheLimitAcrossReloadsAndBoot", "TestCertificateSurvivesRestartWithoutReissue",
 		"TestRemovedAndReaddedDomainReusesTheStoredCert", "TestTestToProductionServesTheProductionCert", "TestBootWithAFailingDomainServesTheRest",

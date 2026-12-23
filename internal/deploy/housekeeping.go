@@ -1195,7 +1195,7 @@ type UploadLister interface {
 // (cert_status, one call; test certificates are left out). A name whose state the agent
 // does not report has a zero NotAfter (no alert, never "expired").
 func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister) ([]CertExpiry, error) {
-	rows, err := db.R.QueryContext(ctx, `SELECT name, COALESCE(service_id, 0), cert_source, test_certs FROM domains ORDER BY name`)
+	rows, err := db.R.QueryContext(ctx, `SELECT name, COALESCE(service_id, 0), cert_source, test_certs FROM domains WHERE via <> 'tunnel' ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
