@@ -309,6 +309,14 @@ func (r *Routes) GuardState(service int64) (GuardState, bool) {
 	r.statusMu.Lock()
 	defer r.statusMu.Unlock()
 	s, ok := r.guardState[service]
+	// The agent may hold the policy and still serve the app by a route that does not name it.
+	// A policy is not sent twice, so what is stored comes back with the next good apply.
+	if ok && r.routeRefused && !s.Unsupported {
+		s.Confirmed, s.At = 0, time.Time{}
+		if s.Reason == "" {
+			s.Reason = "the last change of the routes was not applied"
+		}
+	}
 	return s, ok
 }
 

@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -374,4 +375,42 @@ func TestGuardOnAnEnrolledServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A policy the agent took is not "confirmed" while the route that names it was refused.
+func TestNothingIsConfirmedWhileTheRouteIsRefused(t *testing.T) {
+	g := newGuardRig(t)
+	ctx := context.Background()
+	confirmed := func(v int64) {
+		t.Helper()
+		if s, _ := g.routes.GuardState(g.svc); s.Confirmed != v || (s.Reason == "") != (v != 0) {
+			t.Errorf("want %d: %+v", v, s)
+		}
+	}
+	mustExec(t, g.st, protect, g.svc)
+	g.px.failWith = errors.New("refused")
+	if err := g.routes.Refresh(ctx); err == nil {
+		t.Fatal("applied")
+	}
+	confirmed(0)
+	g.px.failWith = nil
+	g.px.take()
+	got := g.send()
+	for _, c := range got {
+		if strings.HasPrefix(c, fmt.Sprintf("put %d ", g.svc)) {
+			t.Errorf("sent again: %q", got)
+		}
+	}
+	confirmed(1)
+	// The list landed but its configuration did not: the same until a load works.
+	g.px.configErr = func(agentops.ApplyArgs) string { return "no certificate" }
+	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 1, version = 2 WHERE service_id = ?`, g.svc)
+	g.send()
+	confirmed(0)
+	g.send() // nothing to send: still so
+	confirmed(0)
+	g.px.configErr = nil
+	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 0, version = 3 WHERE service_id = ?`, g.svc)
+	g.send()
+	confirmed(3)
 }
