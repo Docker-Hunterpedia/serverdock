@@ -125,11 +125,16 @@ type OpSpec struct {
 	// never to a shared-token session. The agent serves it only in ModeEnrolled or
 	// ModeLocal, so both ends enforce the scope. A new EnrolledOK op needs a
 	// security review (TestEnrolledAllowlistPinned).
-	EnrolledOK       bool
+	EnrolledOK bool
+	// MaxRequest bounds the request line when the op needs more than MaxRequestLine (0: not).
+	MaxRequest       int
 	MaxResult        int
 	MaxProgressLines int
 	Timeout          time.Duration
 }
+
+// maxRequest is the longest request line of the op.
+func (s OpSpec) maxRequest() int { return max(s.MaxRequest, MaxRequestLine) }
 
 // opSpecs is the table of every op the agent protocol knows. `hello` and
 // `logs` are the only ops with RemoteOK. A new op must stay local-only unless
@@ -182,7 +187,7 @@ var opSpecs = []OpSpec{
 	{Name: OpHealthCheck, EnrolledOK: true, Timeout: shortOpTimeout},
 	// The agent owns Caddy (ADR 0004). 20 s covers provisioning, start and the
 	// bind-failure retries (a reload does not wait for the old servers' grace).
-	{Name: OpProxyApply, EnrolledOK: true, Timeout: ProxyApplyTimeout},
+	{Name: OpProxyApply, MaxRequest: MaxProxyApplyRequest, EnrolledOK: true, Timeout: ProxyApplyTimeout},
 	// Plan 0005 step 3. Local-only like every state-changing op.
 	{Name: OpVolumeEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout},         // inspect + create + inspect
 	{Name: OpVolumeRemove, EnrolledOK: true, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)

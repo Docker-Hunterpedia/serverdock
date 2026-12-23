@@ -79,7 +79,7 @@ type DomainCheckIn struct {
 // Validate implements actions.Validator: D16, before any lookup and before the rate
 // limit is spent.
 func (in DomainCheckIn) Validate() error {
-	if _, err := domains.ParseName(in.Name); err != nil {
+	if _, err := domains.ParseDomainName(in.Name); err != nil {
 		return errors.New("the domain name isn't valid")
 	}
 	return nil
@@ -108,7 +108,7 @@ func registerDomainCheck(r *actions.Registry, d *svcDeps) {
 				return DomainCheckOut{}, err
 			}
 			defer release()
-			key, err := domains.ParseName(in.Name)
+			key, err := domains.ParseDomainName(in.Name)
 			if err != nil {
 				return DomainCheckOut{}, actions.InvalidInput("the domain name isn't valid")
 			}

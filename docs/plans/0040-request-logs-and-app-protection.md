@@ -58,7 +58,7 @@ The lines are ticked when A to G are in. The lookup half of the Cloudflare line 
 - **The agent takes a lower version as well,** because a restored database has one. The route lock keeps the order, not the number.
 - **One failed `guard_put` is recorded and shown.** It never ends the sync and never skips the routes.
 
-**What fits in one request.** `proxy_apply` has one line of at most 64 KiB (`internal/agent/v1.go:23`), and the reviewers calculated 47 to 49 KB for it at today's limits. One test encodes the largest allowed request with the fields of this plan **and** of 0041. Saving is refused when it would not fit, as `rulesTooLarge` does today (`internal/deploy/siteactions.go:198`, `:253`). `applyRoutesOnly` (`routes.go:614`) must take the full form as soon as a route names a guard, and a changed `guard` or `closed` changes the route hash.
+**What fits in one request.** `proxy_apply` has its own request line limit of 256 KiB (`MaxProxyApplyRequest`, `internal/agent/v1.go`; every other op has 64 KiB). The largest request the other limits allow (200 names of 253 characters with every mark, 100 ports, the rules at their limit, and the fields of this plan and of 0041) is about 224 KiB, and one test builds it. It did not fit 64 KiB, so nothing has to be refused when it is saved. `applyRoutesOnly` (`routes.go:614`) must take the full form as soon as a route names a guard, and a changed `guard` or `closed` changes the route hash.
 
 **"Enforcing" means confirmed.** The page says it only when the version the agent reported equals the saved one. Otherwise: "Not enforced on web1: last confirmed at 14:02", or "not confirmed since ServerDock started".
 

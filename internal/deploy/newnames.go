@@ -16,7 +16,7 @@ import (
 // newNameGate is the one place that refuses what plan 0041 has not built yet: a wildcard
 // (step 41-C2 opens it) and a DNS-01 certificate (step 41-C3).
 func newNameGate(name string, dns01 bool) error {
-	if strings.HasPrefix(strings.TrimSpace(name), "*.") {
+	if strings.Contains(name, "*") { // anywhere: nothing with a star is a plain name
 		return actions.InvalidInput("wildcard domains are not available yet")
 	}
 	if dns01 {
@@ -50,7 +50,9 @@ func checkEdgeTx(ctx context.Context, tx *sql.Tx, name string, service int64) er
 
 // withoutNewNames is a for an agent that lacks a capability of plan 0041 (nil has: none).
 // Without dns01/1 it gets no DNS-01 name, wildcard or block row and no proxied mark; without
-// tunnel/1 no tunnel name, and a name still moving is served directly.
+// tunnel/1 no tunnel name, and a name still moving is served directly. Where wildcards are
+// possible (dns01/1), a tunnel name it cannot serve is sent as a block row instead: left out,
+// its requests would reach the wildcard's app.
 func withoutNewNames(a agentops.ApplyArgs, has func(string) bool) agentops.ApplyArgs {
 	dns01, tunnel := has(agent.CapDNS01), has(agent.CapTunnel)
 	if dns01 && tunnel {
@@ -70,6 +72,9 @@ func withoutNewNames(a agentops.ApplyArgs, has func(string) bool) agentops.Apply
 		if !tunnel {
 			switch d.Via {
 			case proxyspec.ViaTunnel:
+				if dns01 {
+					out = append(out, agentops.DomainSpec{Host: d.Host, Block: true})
+				}
 				continue
 			case proxyspec.ViaMoving:
 				d.Via = ""

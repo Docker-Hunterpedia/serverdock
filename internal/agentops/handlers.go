@@ -263,7 +263,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		table[agent.OpDNS01Next] = h.dns01Next
 	}
 	if d.Tunnel != nil { // this server's own agent serves them too
-		table[agent.OpTunnelApply] = h.tunnelApply
+		// Redacted here too: its error may quote the secret, and only a remote agent's ops
+		// are all redacted below.
+		table[agent.OpTunnelApply] = h.redacting(agent.OpTunnelApply, h.tunnelApply)
 		table[agent.OpTunnelStatus] = h.tunnelStatus
 	}
 	if d.Guard != nil && d.Proxy != nil { // plan 0040: only beside the proxy

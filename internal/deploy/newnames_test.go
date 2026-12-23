@@ -20,7 +20,7 @@ func TestNewNameGate(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		dns01 bool
-	}{{"*.example.com", false}, {" *.example.com", false}, {"a.example.com", true}} {
+	}{{"*.example.com", false}, {" *.example.com", false}, {"*\u3002example.com", false}, {"a.*.example.com", false}, {"a.example.com", true}} {
 		if newNameGate(c.name, c.dns01) == nil {
 			t.Errorf("accepted %+v", c)
 		}
@@ -51,6 +51,9 @@ func TestWithoutNewNames(t *testing.T) {
 			if d.Proxied {
 				s += "+proxied"
 			}
+			if d.Block {
+				s += "+block"
+			}
 			out = append(out, s)
 		}
 		return strings.Join(out, " ")
@@ -64,7 +67,7 @@ func TestWithoutNewNames(t *testing.T) {
 		want   string
 	}{
 		{has(), false, "plain.example.com moving.example.com"},
-		{has(agent.CapDNS01), false, "plain.example.com+proxied dns.example.com *.example.com block.example.com moving.example.com"},
+		{has(agent.CapDNS01), false, "plain.example.com+proxied dns.example.com *.example.com block.example.com+block tunnel.example.com+block moving.example.com"},
 		{has(agent.CapTunnel), true, "plain.example.com tunnel.example.com+tunnel moving.example.com+moving"},
 		{has(agent.CapDNS01, agent.CapTunnel), true, names(full)},
 	} {
