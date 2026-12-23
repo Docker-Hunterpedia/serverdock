@@ -7,6 +7,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
 
@@ -29,10 +30,14 @@ func startEdgeProxy(cfg agentcmd.Config, log *slog.Logger) (*agentcmd.Edge, func
 	if err := applier.Start(); err != nil {
 		return nil, nil, err
 	}
+	guard := guardops.New(cfg.Data, applier, log) // plan 0040
 	stop := func() {
+		if guard != nil {
+			guard.Close()
+		}
 		if err := applier.Stop(); err != nil {
 			log.Error("proxy stop", "err", err)
 		}
 	}
-	return &agentcmd.Edge{Applier: applier, HTTP: cfg.HTTPListen, HTTPS: cfg.HTTPSListen, Store: agentops.NewProxyStateStore(cfg.Data), NewTunnel: tunnel.New}, stop, nil
+	return &agentcmd.Edge{Applier: applier, HTTP: cfg.HTTPListen, HTTPS: cfg.HTTPSListen, Store: agentops.NewProxyStateStore(cfg.Data), NewTunnel: tunnel.New, Guard: guard}, stop, nil
 }

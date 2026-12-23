@@ -147,6 +147,18 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 			return 1
 		}
 	}
+	// Plan 0040: the older database may not know which apps are restricted. --yes does not
+	// answer this one.
+	ask := func(question string) (string, bool) {
+		fmt.Fprint(stdout, question)
+		line, err := in.ReadString('\n')
+		return strings.TrimSpace(line), err == nil || line != ""
+	}
+	if !confirmRestricted(*data, ask, stdout) {
+		unlock()
+		fmt.Fprintln(stderr, "serverdock state restore: not confirmed; nothing was changed")
+		return 1
+	}
 	res, err := statebackup.Restore(ctx, statebackup.RestoreConfig{Data: *data, Archive: archive, Passphrase: pass, KnownSchema: store.KnownSchema()})
 	unlock()
 	if err != nil {

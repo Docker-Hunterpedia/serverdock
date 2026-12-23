@@ -301,6 +301,11 @@ type Route struct {
 	Page     string `json:"page,omitempty"`
 	// Rules is the 1-based place of the app's site rules in ApplyArgs.Rules; 0: none.
 	Rules int `json:"rules,omitempty"`
+	// Guard is the service whose protection applies (plan 0040); 0: none. Closed: that policy
+	// restricts who may visit, so without it the app answers 503. Only for an agent with
+	// agent.CapGuard.
+	Guard  int64 `json:"guard,omitempty"`
+	Closed bool  `json:"closed,omitempty"`
 }
 
 // ApplyArgs is the proxy_apply request: the complete route list.
@@ -355,6 +360,9 @@ type DomainSpec struct {
 	Via       string `json:"via,omitempty"`
 	Proxied   bool   `json:"proxied,omitempty"`
 	Block     bool   `json:"block,omitempty"`
+	// Plan 0040, as in Route.
+	Guard  int64 `json:"guard,omitempty"`
+	Closed bool  `json:"closed,omitempty"`
 }
 
 // PanelSpec is the panel's own domain and the break-glass switch.

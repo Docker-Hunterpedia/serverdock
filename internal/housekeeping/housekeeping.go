@@ -42,6 +42,8 @@ const (
 	TaskDNSRecords = "dns_records"
 	TaskSiteCerts  = "site_certificates"
 	TaskTunnels    = "tunnels"
+	// TaskRequestLogs (plan 0040) tells each server which request logs to keep.
+	TaskRequestLogs = "request_logs"
 	// TaskShieldDigest (plan 0018 N-2): sweeps an expired allowlist trial and quiet
 	// ShieldDock episodes, then sends the one daily digest of handled alerts. Its
 	// switch is housekeeping.set_task; turning it off weakens alert delivery.

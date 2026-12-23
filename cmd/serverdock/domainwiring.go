@@ -144,6 +144,8 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 		name = "domains.resume_acme"
 	case jobs.KindAutoUpdate:
 		name = "autoupdate.run"
+	case jobs.KindNetdataRefresh:
+		name = "netdata.run_refresh" // plan 0040
 	default:
 		return errors.New("not a system job")
 	}

@@ -26,7 +26,8 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		OpContainerCreate, OpContainerStart, OpContainerStop, OpContainerRestart, OpContainerRemove, OpContainerInspect, OpContainerList,
 		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade, OpIdentityCSR, OpIdentityInstall,
 		OpTaskStart, OpTaskWait, OpTaskEnd, OpTaskList, OpFilesPut, OpTaskCreate, OpTaskBegin,
-		OpDNS01Next, OpTunnelApply, OpTunnelStatus} {
+		OpDNS01Next, OpTunnelApply, OpTunnelStatus,
+		OpGuardPut, OpGuardRead, OpGuardUnban, OpRequestsRead, OpRequestsPrune, OpNetdataPut} {
 		want[n] = true
 	}
 	got := map[string]bool{}
@@ -69,6 +70,13 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	for _, op := range []string{OpTunnelApply, OpTunnelStatus} {
 		if s, _ := SpecFor(op); s.MaxResult != 1<<10 || s.Timeout > 10*time.Minute || !s.EnrolledOK || s.RemoteOK {
+			t.Errorf("%s spec: %+v", op, s)
+		}
+	}
+	// Plan 0040: the guard's ops, each with its own answer bound.
+	for op, max := range map[string]int{OpGuardPut: 1 << 10, OpGuardRead: 256 << 10, OpGuardUnban: 1 << 10,
+		OpRequestsRead: 256 << 10, OpRequestsPrune: 1 << 10, OpNetdataPut: 1 << 10} {
+		if s, _ := SpecFor(op); s.MaxResult != max || s.Timeout != 45*time.Second || !s.EnrolledOK || s.RemoteOK {
 			t.Errorf("%s spec: %+v", op, s)
 		}
 	}

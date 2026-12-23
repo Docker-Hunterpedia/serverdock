@@ -144,7 +144,9 @@ func (m *maintenance) tasks() []housekeeping.Task {
 			// Plan 0041: each is skipped while nothing uses it.
 			housekeeping.Task{Name: housekeeping.TaskDNSRecords, Run: m.daily.DNSRecordsTask},
 			housekeeping.Task{Name: housekeeping.TaskSiteCerts, Run: m.daily.SiteCertsTask},
-			housekeeping.Task{Name: housekeeping.TaskTunnels, Run: m.daily.TunnelsTask})
+			housekeeping.Task{Name: housekeeping.TaskTunnels, Run: m.daily.TunnelsTask},
+			// Plan 0040: skipped while no app is logged.
+			housekeeping.Task{Name: housekeeping.TaskRequestLogs, Run: m.daily.RequestLogsTask})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})

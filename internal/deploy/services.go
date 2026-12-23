@@ -1390,6 +1390,9 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
+			if err := newAppGuard(ctx, tx, id, d.Now()); err != nil {
+				return err
+			}
 			if in.Git != nil {
 				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
 					return err

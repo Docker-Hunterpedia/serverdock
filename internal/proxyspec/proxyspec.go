@@ -39,6 +39,9 @@ type AppRoute struct {
 	Static *Static
 	// Rules are the app's site rules (plan 0037); nil: none.
 	Rules *SiteRules
+	// Guard and Closed are as in Domain.
+	Guard  int64
+	Closed bool
 }
 
 // Static is a fixed response.
@@ -181,6 +184,10 @@ type Domain struct {
 	Via       string
 	Proxied   bool
 	Block     bool
+	// Plan 0040. Guard is the service whose protection applies, 0: none. Closed: without that
+	// policy nobody is let in. Table values.
+	Guard  int64
+	Closed bool
 }
 
 // The values of Domain.Challenge and Domain.Via beside "".

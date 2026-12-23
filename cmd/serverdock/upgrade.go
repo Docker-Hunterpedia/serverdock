@@ -380,6 +380,9 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		case c < 0 && o.DowngradeTo != m.Version:
 			e.say("ServerDock %s is installed and %s is older. If you mean to go back, say so: --downgrade-to %s. Nothing was changed.", st.Installed.Version, m.Version, m.Version)
 			return 1
+		case c < 0 && !confirmRestricted(e.p(instData), e.Ask, e.Out):
+			e.say("serverdock upgrade: not confirmed. Nothing was changed.")
+			return 1
 		case c > 0 && hasCapability(st.Installed.Capabilities, "self-update"):
 			e.say("This ServerDock can update itself, so the update is not done here. Use: sudo serverdock update. Nothing was changed.")
 			return 1

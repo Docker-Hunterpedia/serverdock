@@ -163,6 +163,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		for _, t := range rep.Tunnels {
 			fmt.Fprintf(stdout, "  secret of the tunnel %s (create the tunnel again; the old one stays listed at Cloudflare)\n", t)
 		}
+		for _, z := range rep.Lookups {
+			fmt.Fprintf(stdout, "  Cloudflare analytics token of the zone %s (add it again)\n", z)
+		}
 		if envs {
 			fmt.Fprintln(stdout, "Each of those services will be flagged \"environment lost\" and cannot be deployed until its variables are saved again. Running containers keep running.")
 		}
@@ -245,6 +248,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	if len(out.TunnelsLost) > 0 {
 		fmt.Fprintf(stdout, ", %d tunnel secret(s) cleared (delete these at Cloudflare: %s)", len(out.TunnelsLost), strings.Join(out.TunnelsLost, ", "))
+	}
+	if out.LookupTokensCleared > 0 {
+		fmt.Fprintf(stdout, ", %d Cloudflare analytics token(s) cleared", out.LookupTokensCleared)
 	}
 	if out.KeyCreated {
 		fmt.Fprint(stdout, ", a new master key created")

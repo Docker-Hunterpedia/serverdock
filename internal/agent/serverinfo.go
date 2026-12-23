@@ -33,6 +33,9 @@ const (
 	// cert_status; CapTunnel that of the tunnel ops and tunnel names. Both need proxy/1.
 	CapDNS01  = "dns01/1"
 	CapTunnel = "tunnel/1"
+	// CapGuard (plan 0040) is the capability of the guard ops and of guard and closed in
+	// proxy_apply. It needs proxy/1.
+	CapGuard = "guard/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32

@@ -11,7 +11,8 @@ import (
 // a page this build does not know.
 func DomainFromSpec(d DomainSpec, rules *proxyspec.SiteRules) (proxyspec.Domain, bool) {
 	out := proxyspec.Domain{Host: d.Host, Test: d.Test, Paused: d.Paused, Rules: rules, Redirect: d.Redirect,
-		Challenge: d.Challenge, Via: d.Via, Proxied: d.Proxied, Block: d.Block}
+		Challenge: d.Challenge, Via: d.Via, Proxied: d.Proxied, Block: d.Block,
+		Guard: d.Guard, Closed: d.Closed}
 	switch d.Page {
 	case "":
 		out.Upstream = d.Upstream // the shape is checked by TLSPart.Validate

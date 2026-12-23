@@ -1,0 +1,41 @@
+// Package guardops are the guard's handlers on a server (plan 0040): this server's own and an
+// enrolled edge agent link it, the worker agent never does. Track 40-A owns ops.go and put.go;
+// the other files each add their ops.
+package guardops
+
+import (
+	"context"
+	"log/slog"
+	"maps"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+)
+
+type server struct {
+	data  string // policies, request logs and network data live below it
+	proxy *proxy.Applier
+	log   *slog.Logger
+}
+
+// New returns this server's guard. It is nil until step 40-A builds it, so no guard op is
+// served and guard/1 is not listed.
+func New(_ /*data*/ string, _ *proxy.Applier, _ *slog.Logger) agentops.Guard { return nil }
+
+var _ agentops.Guard = (*server)(nil)
+
+// Load implements agentops.Guard.
+func (s *server) Load(context.Context) {}
+
+// Handlers implements agentops.Guard.
+func (s *server) Handlers() map[string]agent.Handler {
+	out := map[string]agent.Handler{}
+	for _, m := range []map[string]agent.Handler{s.putOps(), s.guardOps(), s.requestOps(), s.netdataOps()} {
+		maps.Copy(out, m)
+	}
+	return out
+}
+
+// Close implements agentops.Guard.
+func (s *server) Close() {}

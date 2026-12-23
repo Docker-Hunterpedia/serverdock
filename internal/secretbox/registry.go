@@ -108,6 +108,8 @@ func AppColumns() []Column {
 		// Plan 0041: a Cloudflare zone's token and a tunnel's own secret.
 		{Table: "dns_zones", Column: "token", Class: "dns_zones", Key: []string{"id"}, AAD: joinAAD("dns_zones/", "/token"), Match: shape("dns_zones", "/token")},
 		{Table: "tunnels", Column: "secret", Class: "tunnels", Key: []string{"id"}, AAD: joinAAD("tunnels/", "/secret"), Match: shape("tunnels", "/secret")},
+		// Plan 0040: the read-only analytics token of a Cloudflare zone, apart from 0041's.
+		{Table: "cf_analytics", Column: "token", Class: "cf_analytics", Key: []string{"id"}, AAD: joinAAD("cf_analytics/", "/token"), Match: shape("cf_analytics", "/token")},
 	}
 }
 

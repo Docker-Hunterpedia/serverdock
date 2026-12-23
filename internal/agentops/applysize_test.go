@@ -11,7 +11,7 @@ import (
 )
 
 // The size of the largest proxy_apply with the fields of plan 0041 and of plan 0040 (guard and
-// closed, added here as text until that plan adds them), at 40 characters a name.
+// closed, on every route and domain), at 40 characters a name.
 //
 // The plans expected the largest allowed request to fit one line. It does not once every name
 // carries every mark and the rules are at their limit, so a change that would not fit has to be
@@ -20,14 +20,14 @@ import (
 func TestLargestProxyApplyAgainstTheRequestLine(t *testing.T) {
 	name := func(i int) string { return fmt.Sprintf("d%03d.%s.example.com", i, strings.Repeat("a", 23)) }
 	const upstream = "100.127.255.254:65535"
-	const guard = len(`,"guard":9007199254740991,"closed":true`)
+	const guard = 1 << 53 // the largest service id a policy may name
 
 	a := ApplyArgs{RetryFailed: true, ACME: &ACMESpec{Email: strings.Repeat("e", 60) + "@example.com"}}
 	for i := range MaxRoutes {
-		a.Routes = append(a.Routes, Route{Port: 65000 + i%500, Upstream: upstream, Rules: MaxRoutes})
+		a.Routes = append(a.Routes, Route{Port: 65000 + i%500, Upstream: upstream, Rules: MaxRoutes, Guard: guard, Closed: true})
 	}
 	for i := range MaxDomains {
-		a.Domains = append(a.Domains, DomainSpec{Host: name(i), Upstream: upstream, Rules: MaxRoutes})
+		a.Domains = append(a.Domains, DomainSpec{Host: name(i), Upstream: upstream, Rules: MaxRoutes, Guard: guard, Closed: true})
 	}
 	a.Rules = []proxyspec.SiteRules{{Maintenance: true}}
 	raw, err := json.Marshal(a.Rules)
@@ -41,7 +41,7 @@ func TestLargestProxyApplyAgainstTheRequestLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(line) + guard*(len(a.Routes)+len(a.Domains))
+		return len(line)
 	}
 	plain := size()
 	t.Logf("every name plain: %d bytes of %d", plain, agent.MaxRequestLine)

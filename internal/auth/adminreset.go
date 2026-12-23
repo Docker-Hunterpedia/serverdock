@@ -57,6 +57,8 @@ type AppSecretsReport struct {
 	// key (plan 0041).
 	DNSZones []string
 	Tunnels  []string
+	// Lookups are the zones with a token for Cloudflare lookups (plan 0040).
+	Lookups []string
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -146,6 +148,10 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		return rep, err
 	}
 	rep.Tunnels, err = textColumn(ctx, s.st.R, `SELECT name FROM tunnels WHERE secret IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return rep, err
+	}
+	rep.Lookups, err = textColumn(ctx, s.st.R, `SELECT label FROM cf_analytics WHERE token IS NOT NULL ORDER BY label`)
 	return rep, err
 }
 
@@ -235,6 +241,8 @@ type ResetResult struct {
 	// name, so the operator can delete them at Cloudflare.
 	DNSTokensCleared int64    `json:"dns_tokens_cleared,omitempty"`
 	TunnelsLost      []string `json:"tunnels_lost,omitempty"`
+	// LookupTokensCleared counts the lookup tokens cleared (plan 0040).
+	LookupTokensCleared int64 `json:"lookup_tokens_cleared,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -418,6 +426,11 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 			if _, err = tx.ExecContext(ctx, `UPDATE tunnels SET secret = NULL, state = 'lost', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE secret IS NOT NULL`); err != nil {
 				return err
 			}
+			// Plan 0040: this table keeps times in unix seconds.
+			if r, err = tx.ExecContext(ctx, `UPDATE cf_analytics SET token = NULL, updated_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE token IS NOT NULL`); err != nil {
+				return err
+			}
+			res.LookupTokensCleared, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

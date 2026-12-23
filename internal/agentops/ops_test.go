@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -66,6 +67,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			}
 		case sp.Name == agent.OpDNS01Next || sp.Name == agent.OpTunnelApply || sp.Name == agent.OpTunnelStatus:
 			// Only with the DNS-01 queue or the tunnel runner that answers them (plan 0041).
+			if has {
+				t.Errorf("%s is served with nothing to answer it", sp.Name)
+			}
+		case slices.Contains(guardOps, sp.Name):
+			// Only with a guard (guard_test.go, plan 0040).
 			if has {
 				t.Errorf("%s is served with nothing to answer it", sp.Name)
 			}

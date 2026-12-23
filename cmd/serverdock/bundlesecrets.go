@@ -119,7 +119,7 @@ func appSecretValues(data string) ([]string, error) {
 		})
 	}
 	// Plan 0041.
-	for _, q := range []struct{ table, column string }{{"dns_zones", "token"}, {"tunnels", "secret"}} {
+	for _, q := range []struct{ table, column string }{{"dns_zones", "token"}, {"tunnels", "secret"}, {"cf_analytics", "token"}} { // the last: plan 0040
 		if err != nil {
 			break
 		}

@@ -102,6 +102,9 @@ func (r *rk) fill() {
 			if name == "state" && c.Table == "tunnels" {
 				v = "on"
 			}
+			if name == "zone_id" && c.Table == "cf_analytics" { // CHECK: 32 characters (plan 0040)
+				v = fmt.Sprintf("%032d", i)
+			}
 			if name == "id" { // github_app: CHECK (id = 1)
 				v = 1
 			}
