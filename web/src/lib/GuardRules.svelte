@@ -1,0 +1,324 @@
+<script lang="ts">
+	// The rules of one app, or (service '') of all apps (plan 0040, C). The list is saved whole, with
+	// the version it was read at. A rule that would refuse the person saving it wants a tick; a
+	// change made meanwhile by somebody else is shown and the typed rule is kept.
+	import { tick } from 'svelte';
+	import { ApiError, Cancelled, unknownOutcome } from './api';
+	import Alerts from './Alerts.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import Dialog from './Dialog.svelte';
+	import ResponsiveTable from './ResponsiveTable.svelte';
+	import { DBIP_URL, getGuard, guardChange, lost, type Guard, type Rule } from './guard';
+	import { ruleSummary, ruleDifferences, privateAddresses, EU_EEA, PATH_PRESETS } from './guardrules';
+	import { absolute } from './time';
+
+	type Props = {
+		service: string;
+		guard: Guard;
+		canEdit: boolean;
+		/** false: only the form, opened from elsewhere (Block from a row of the request log). */
+		listed?: boolean;
+		/** Loads the protection again; the page shows what the server says. */
+		reload: () => Promise<void>;
+		onsaved: (message: string) => void | Promise<void>;
+		onfail: (message: string) => void;
+	};
+	let { service, guard, canEdit, listed = true, reload, onsaved, onfail }: Props = $props();
+
+	const blank = () => ({ id: 0, name: '', action: 'block', state: 'on', cidrs: '', countries: '', countries_not: false, tor: false, hosting: false, paths: '', methods: '', agents: '', per_min: '', until: '' });
+	let f = $state(blank());
+	let version = 0;
+	let base: Rule[] = [];
+	let keptUntil = '';
+	let error = $state('');
+	let changes: string[] = $state([]);
+	let needsAck = $state(false);
+	let ack = $state(false);
+	let busy = $state(false);
+	let title = $state('Add a rule');
+	let dialog: Dialog | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let dlgAlerts: Alerts | undefined = $state();
+
+	const pad = (n: number) => String(n).padStart(2, '0');
+	/** A time as a datetime-local field takes it, in the browser's zone. */
+	const local = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+	const lines = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+
+	export function openNew(prefill: Partial<ReturnType<typeof blank>> = {}, endsInHours = 0) {
+		f = { ...blank(), ...prefill };
+		if (endsInHours) f.until = local(new Date(Date.now() + endsInHours * 3_600_000));
+		begin('Add a rule');
+	}
+	function edit(r: Rule) {
+		const m = r.match;
+		f = {
+			id: r.id ?? 0,
+			name: r.name,
+			action: r.action,
+			state: r.state || 'on',
+			cidrs: (m.cidrs ?? []).join('\n'),
+			countries: (m.countries ?? []).join(', '),
+			countries_not: !!m.countries_not,
+			tor: !!m.networks?.includes('tor'),
+			hosting: !!m.networks?.includes('hosting'),
+			paths: (m.paths ?? []).join('\n'),
+			methods: (m.methods ?? []).join(', '),
+			agents: (m.user_agent ?? []).join('\n'),
+			per_min: r.per_min ? String(r.per_min) : '',
+			until: r.until ? local(new Date(r.until)) : ''
+		};
+		begin(`Edit rule ${r.name}`);
+	}
+	function begin(t: string) {
+		title = t;
+		keptUntil = f.until;
+		error = '';
+		changes = [];
+		needsAck = false;
+		ack = false;
+		busy = false;
+		version = guard.version;
+		base = guard.rules;
+		dialog?.open();
+	}
+
+	function toRule(): Rule | string {
+		if (!f.name.trim()) return 'Give the rule a name.';
+		const networks = [...(f.tor ? ['tor'] : []), ...(f.hosting ? ['hosting'] : [])];
+		const countries = lines(f.countries).map((c) => c.toUpperCase());
+		if (countries.some((c) => !/^[A-Z]{2}$/.test(c))) return 'A country is two letters, such as DE.';
+		if (f.action === 'limit' && !/^[1-9]\d*$/.test(f.per_min.trim())) return 'Give the rate: requests a minute.';
+		let until: string | undefined;
+		if (f.until) {
+			const d = new Date(f.until);
+			if (Number.isNaN(d.getTime())) return 'The end time is not a date and time.';
+			// an end that was not touched is sent as it was stored, seconds included
+			const old = base.find((r) => r.id === f.id)?.until;
+			until = f.until === keptUntil && old ? old : d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+		}
+		const only = f.action === 'only';
+		return {
+			...(f.id ? { id: f.id } : {}),
+			name: f.name.trim(),
+			action: f.action,
+			state: f.state,
+			until,
+			...(f.action === 'limit' ? { per_min: Number(f.per_min) } : {}),
+			match: {
+				...(lines(f.cidrs).length ? { cidrs: lines(f.cidrs) } : {}),
+				...(!only && countries.length ? { countries, countries_not: f.countries_not } : {}),
+				...(!only && networks.length ? { networks } : {}),
+				...(!only && lines(f.paths).length ? { paths: lines(f.paths) } : {}),
+				...(!only && lines(f.methods).length ? { methods: lines(f.methods).map((x) => x.toUpperCase()) } : {}),
+				...(!only && lines(f.agents).length ? { user_agent: f.agents.split('\n').map((x) => x.trim()).filter(Boolean) } : {})
+			}
+		};
+	}
+
+	async function refuse(message: string) {
+		error = message;
+		await tick();
+		dlgAlerts?.focus();
+	}
+	const save = (rules: Rule[], v: number, ackLockout: boolean) => guardChange('guard.rules_set', { ...(service ? { service } : {}), version: v, rules, ack_lockout: ackLockout }, service ? `to change the protection of ${service}` : 'to change the rules for all apps', 'Save the rules');
+
+	async function submit(e: Event) {
+		e.preventDefault();
+		if (busy) return;
+		const rule = toRule();
+		if (typeof rule === 'string') return refuse(rule);
+		if (needsAck && !ack) return refuse('Tick "Save anyway" first.');
+		busy = true;
+		error = '';
+		const list = f.id ? base.map((r) => (r.id === f.id ? rule : r)) : [...base, rule];
+		try {
+			await save(list, version, needsAck && ack);
+			dialog?.close();
+			await reload();
+			await onsaved(`Saved the rule ${rule.name}. The state above is what the server confirmed.`);
+		} catch (err) {
+			if (err instanceof Cancelled) await refuse('Cancelled. Nothing was changed.');
+			else if (!(err instanceof ApiError)) throw err;
+			else if (err.code === 'needs_ack') {
+				needsAck = true;
+				ack = false;
+				await refuse('These rules would refuse the address you are using. Nothing was saved.');
+			} else if (err.code === 'guard_changed') await rebase();
+			else if (lost(err)) await refuse(unknownOutcome('close this and look at the list before saving again'));
+			else await refuse(err.message);
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** Somebody else saved: take their list, keep what was typed, and say the difference. */
+	async function rebase() {
+		let now: Guard;
+		try {
+			now = await getGuard(service);
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			return refuse('The rules were changed meanwhile and could not be loaded again. Nothing was saved: close this and use Refresh.');
+		}
+		changes = ruleDifferences(base, now.rules);
+		if (f.id && !now.rules.some((r) => r.id === f.id)) {
+			changes = [...changes, 'The rule you are editing was removed. Saving adds it again.'];
+			f.id = 0;
+		}
+		base = now.rules;
+		version = now.version;
+		await reload();
+		await refuse('The protection was changed meanwhile. Nothing was saved. Your input is kept: check the changes below and save again.');
+	}
+
+	async function remove(r: Rule) {
+		const v = guard.version;
+		const rules = guard.rules.filter((x) => x.id !== r.id);
+		const ok = await confirmDialog?.ask({ title: `Remove the rule ${r.name}?`, lines: [ruleSummary(r), 'It stops applying to new requests once the server has the change.'], confirm: 'Remove rule', danger: true });
+		if (!ok) return;
+		try {
+			await save(rules, v, false);
+			await reload();
+			await onsaved(`Removed the rule ${r.name}.`);
+		} catch (err) {
+			if (err instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
+			else if (!(err instanceof ApiError)) throw err;
+			else {
+				await reload();
+				onfail(lost(err) ? unknownOutcome('look at the list before trying again') : err.code === 'guard_changed' ? 'The rules were changed meanwhile. Nothing was removed: the list now shows what is saved.' : err.message);
+			}
+		}
+	}
+
+	function preset(i: number) {
+		const p = PATH_PRESETS[i];
+		f = { ...f, action: 'limit', paths: p.paths, per_min: String(p.per_min), name: f.name || p.name };
+	}
+
+	const byAddress = $derived((f.action === 'only' || f.action === 'allow') && privateAddresses(lines(f.cidrs)));
+	const columns = $derived([
+		{ key: 'name', label: 'Rule' },
+		{ key: 'what', label: 'What it does' },
+		{ key: 'state', label: 'State' },
+		{ key: 'ends', label: 'Ends' },
+		...(canEdit ? [{ key: 'do', label: 'Actions' }] : [])
+	]);
+</script>
+
+<ConfirmDialog bind:this={confirmDialog} />
+
+{#if listed}
+	{#if guard.addresses_hidden}<p class="small">The addresses of the rules are not shown to you.</p>{/if}
+	<ResponsiveTable caption={service ? `Rules of ${service}` : 'Rules for all apps'} hideCaption {columns} rows={guard.rules} rowKey={(r: Rule) => r.id ?? r.name} rowLabel={(r: Rule) => r.name} empty="No rules.">
+		{#snippet cell(r: Rule, key: string)}
+			{#if key === 'name'}<span class="long">{r.name}</span>
+			{:else if key === 'what'}<span class="long">{ruleSummary(r, guard.addresses_hidden)}</span>
+			{:else if key === 'state'}{r.state === 'off' ? 'Off' : r.state === 'watch' ? 'Watch (only counts)' : 'On'}
+			{:else if key === 'ends'}{r.until ? absolute(r.until) : 'No end'}
+			{:else}<span class="acts"><button type="button" onclick={() => edit(r)}>Edit<span class="sr"> rule {r.name}</span></button><button type="button" onclick={() => remove(r)}>Remove<span class="sr"> rule {r.name}</span></button></span>{/if}
+		{/snippet}
+	</ResponsiveTable>
+	{#if guard.rules.some((r) => r.match.countries?.length)}<p class="small">Country data by <a href={DBIP_URL} target="_blank" rel="noopener noreferrer">DB-IP.com</a> (opens db-ip.com).</p>{/if}
+	{#if canEdit}<p class="actions"><button type="button" onclick={() => openNew()}>Add a rule</button></p>{/if}
+	<p class="small">A new rule does not end a WebSocket or a download that is already running.</p>
+{/if}
+
+<Dialog bind:this={dialog} {title}>
+	<form onsubmit={submit} novalidate>
+		<Alerts bind:this={dlgAlerts} {error} />
+		{#if changes.length}
+			<div class="unknown-note" data-testid="rule-changes">
+				<p>Changed by somebody else:</p>
+				<ul>{#each changes as c, i (i)}<li class="long">{c}</li>{/each}</ul>
+			</div>
+		{/if}
+		<div class="field"><label for="rule-name">Name</label><input id="rule-name" bind:value={f.name} maxlength="64" autocomplete="off" /></div>
+		<div class="field">
+			<label for="rule-action">Action</label>
+			<select id="rule-action" bind:value={f.action}>
+				<option value="allow">Always allow</option>
+				<option value="block">Block</option>
+				{#if service}<option value="only">Only these addresses</option>{/if}
+				<option value="limit">Limit a rate</option>
+				<option value="check">Browser check</option>
+			</select>
+		</div>
+		{#if f.action === 'limit'}
+			<p class="acts">{#each PATH_PRESETS as p, i (p.name)}<button type="button" onclick={() => preset(i)}>Preset: {p.name}</button>{/each}</p>
+			<div class="field"><label for="rule-rate">Requests a minute</label><input id="rule-rate" bind:value={f.per_min} inputmode="numeric" autocomplete="off" /></div>
+		{/if}
+		{#if f.action !== 'check'}
+			<div class="field">
+				<label for="rule-cidrs">Addresses or ranges</label>
+				<textarea id="rule-cidrs" rows="3" bind:value={f.cidrs} autocapitalize="none" spellcheck="false" aria-describedby="rule-cidrs-hint"></textarea>
+				<p id="rule-cidrs-hint" class="hint">One per line, for example 203.0.113.0/24.</p>
+			</div>
+		{/if}
+		{#if byAddress}<p class="unknown-note">Everyone who comes through a proxy on this machine or network gets in with these addresses.</p>{/if}
+		{#if f.action === 'block' && f.cidrs.trim() && guard.claimed_domain}<p class="unknown-note">{guard.claimed_domain} is behind Cloudflare: somebody who calls this server directly can claim another address and get around this block.</p>{/if}
+		{#if f.action !== 'only'}
+			<div class="field">
+				<label for="rule-paths">Path prefixes</label>
+				<textarea id="rule-paths" rows="2" bind:value={f.paths} autocapitalize="none" spellcheck="false"></textarea>
+			</div>
+			<div class="field">
+				<label for="rule-countries">Countries (two letters)</label>
+				<input id="rule-countries" bind:value={f.countries} autocomplete="off" aria-describedby="rule-countries-hint" />
+				<p id="rule-countries-hint" class="hint">For example DE, AT. Country data by <a href={DBIP_URL} target="_blank" rel="noopener noreferrer">DB-IP.com</a> (opens db-ip.com).</p>
+			</div>
+			<p class="acts"><button type="button" onclick={() => (f.countries = EU_EEA)}>Fill in the EU and EEA</button></p>
+			<label class="chk"><input type="checkbox" bind:checked={f.countries_not} /> Every country except these</label>
+			{#if f.action === 'block' && f.countries_not && f.countries.trim()}<p class="unknown-note">"Only these countries" is a filter, not a lock: a VPN or another Cloudflare customer gets around it.</p>{/if}
+			<fieldset>
+				<legend>Kind of network</legend>
+				<label class="chk"><input type="checkbox" bind:checked={f.tor} /> Tor exits</label>
+				<label class="chk"><input type="checkbox" bind:checked={f.hosting} /> Hosting networks</label>
+			</fieldset>
+			<div class="field"><label for="rule-methods">Methods</label><input id="rule-methods" bind:value={f.methods} autocomplete="off" aria-describedby="rule-methods-hint" /><p id="rule-methods-hint" class="hint">For example POST, PUT. Empty: any.</p></div>
+			<div class="field"><label for="rule-agents">Text in the user agent</label><textarea id="rule-agents" rows="2" bind:value={f.agents} spellcheck="false"></textarea></div>
+		{/if}
+		<div class="field">
+			<label for="rule-state">State</label>
+			<select id="rule-state" bind:value={f.state}>
+				<option value="on">On</option>
+				<option value="watch">Watch (only counts)</option>
+				<option value="off">Off</option>
+			</select>
+		</div>
+		<div class="field">
+			<label for="rule-until">Ends (your local time)</label>
+			<input id="rule-until" type="datetime-local" bind:value={f.until} aria-describedby="rule-until-hint" />
+			<p id="rule-until-hint" class="hint">Empty: no end.{#if f.action === 'only'} "Only these" with an end time closes the app when the end is reached, or at once without a lasting entry beside it.{/if}</p>
+		</div>
+		{#if needsAck}
+			<label class="chk"><input type="checkbox" bind:checked={ack} /> Save anyway, although these rules would refuse the address I am using</label>
+		{/if}
+		<p class="small">A new rule does not end a WebSocket or a download that is already running.</p>
+		<div class="actions">
+			<button type="button" onclick={() => dialog?.close()}>Cancel</button>
+			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save rule</button>
+		</div>
+	</form>
+</Dialog>
+
+<style>
+	.chk {
+		display: flex;
+	}
+	.long {
+		overflow-wrap: anywhere;
+		white-space: pre-line;
+	}
+	textarea {
+		display: block;
+		width: 100%;
+		padding: 0.5rem 0.75rem;
+		font: inherit;
+		font-family: var(--mono);
+		color: var(--text);
+		background: var(--surface);
+		border: 1px solid var(--field);
+		border-radius: 0.5rem;
+	}
+</style>

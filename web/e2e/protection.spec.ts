@@ -1,0 +1,159 @@
+import type { Page } from '@playwright/test';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { mockAction, mockActionError, seedService } from './seed';
+import type { Admin, TestServer } from './server';
+
+// Plan 0040, G2: a service's Protection tab.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+async function sound(page: Page, what: string) {
+	await expectNoAxeViolations(page, what);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(0);
+	const small = await page.locator('main button:visible, main input:not([type=radio]):not([type=checkbox]):visible, main select:visible, dialog[open] button:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5 && !e.classList.contains('link')).map((e) => e.textContent?.trim()), target(page));
+	expect(small, `small targets on ${what}`).toEqual([]);
+}
+
+const status = (page: Page) => page.locator('main .alerts [role="status"]').first();
+const alert = (page: Page) => page.locator('main .alerts [role="alert"]').first();
+const state = (page: Page) => page.getByTestId('guard-state');
+
+async function open(page: Page, server: TestServer, admin: Admin, tab = 'protection') {
+	seedService(server, { project: 'shop', name: 'api', deploys: [{ number: 1, live: true }] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/${tab}`);
+}
+
+const SETTINGS = {
+	request_id: 'off',
+	log: { mode: 'off', sample: 1, days: 7, address: 'full' },
+	probes: 'off',
+	bans: 'off',
+	sensitive: {},
+	excluded: ['/api/'],
+	headers: {}
+};
+const GUARD = { service: 'shop/api', version: 3, status: { state: 'off' }, settings: SETTINGS, rules: [] as object[], domains: 1 };
+
+test('a saved limit is never called enforcing before the server confirmed it', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await expect(state(page)).toHaveAttribute('data-state', 'off');
+	await sound(page, 'the protection tab, off');
+	await page.getByLabel('Requests a minute per visitor').fill('0');
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(alert(page)).toContainText('a whole number from 1');
+	await expect(page.getByLabel('Requests a minute per visitor')).toHaveAttribute('aria-invalid', 'true');
+	await page.getByLabel('Requests a minute per visitor').fill('600');
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(status(page)).toContainText('Saved.');
+	await expect(state(page)).not.toHaveAttribute('data-state', 'off');
+	const got = await callAction<{ status: { state: string }; settings: { visitor_per_min: number; visitor_burst: number } }>(page, server, 'guard.get', { service: 'shop/api' });
+	expect(got.settings.visitor_per_min).toBe(600);
+	expect(got.settings.visitor_burst).toBe(100);
+	// The words are the server's, whatever it says.
+	await expect(state(page)).toHaveAttribute('data-state', got.status.state);
+});
+
+test('a rule that would refuse the person saving wants a tick, and removing it wants a code', async ({ page, server, admin }) => {
+	// The browser here is on loopback, which no rule refuses: the server's question is faked once.
+	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'these rules would refuse the address you are using', 1);
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Add a rule' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Add a rule' });
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('Give the rule a name.');
+	await dialog.getByLabel('Name').fill('office');
+	await dialog.getByLabel('Addresses or ranges').fill('127.0.0.1');
+	await sound(page, 'the rule form');
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('refuse the address you are using');
+	expect((await callAction<{ rules: unknown[] }>(page, server, 'guard.get', { service: 'shop/api' })).rules).toHaveLength(0);
+	await dialog.getByLabel(/Save anyway/).check();
+	const again = page.waitForRequest('**/api/v1/actions/guard.rules_set');
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	expect((await again).postDataJSON()).toMatchObject({ ack_lockout: true });
+	await expect(dialog).toBeHidden();
+	await expect(status(page)).toContainText('Saved the rule office.');
+	await expect(page.getByRole('region', { name: 'Rules' })).toContainText('127.0.0.1/32');
+	await sound(page, 'the protection tab with a rule');
+
+	expireStepUp(server);
+	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
+	await page.getByRole('dialog', { name: /Confirm/ }).getByRole('button', { name: 'Cancel' }).click();
+	await expect(status(page)).toContainText('Cancelled. Nothing was changed.');
+	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
+	const code = page.getByRole('dialog', { name: /Confirm/ });
+	await code.getByRole('textbox').fill(nextCode(admin));
+	await code.getByRole('button', { name: 'Save the rules' }).click();
+	await expect(status(page)).toContainText('Removed the rule office.');
+});
+
+test('somebody else saved meanwhile: the input stays and the difference is shown', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await page.getByLabel('Requests a minute per visitor').fill('200');
+	await page.getByRole('button', { name: 'Add the usual sign-in pages' }).click();
+	await callAction(page, server, 'guard.set', { service: 'shop/api', version: 0, settings: { ...SETTINGS, visitor_per_min: 100, visitor_burst: 100, app_per_min: 5000 } });
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(alert(page)).toContainText('changed meanwhile. Nothing was saved.');
+	await expect(page.getByTestId('settings-changes')).toContainText('Requests a minute per visitor: they set 100; your form keeps 200.');
+	await expect(page.getByTestId('settings-changes')).toContainText('Requests a minute for the whole app: they set 5000; your form now has this.');
+	await expect(page.getByLabel('Requests a minute per visitor')).toHaveValue('200');
+	await expect(page.getByRole('textbox', { name: 'Sensitive paths' })).toHaveValue(/\/login/);
+	await sound(page, 'the protection tab after a change by somebody else');
+});
+
+test('a lost answer claims neither saved nor not saved', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await page.getByLabel('Requests a minute per visitor').fill('200');
+	await page.route('**/api/v1/actions/guard.set', (r) => r.abort());
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(alert(page)).toContainText('may or may not have gone through');
+	await expect(alert(page)).not.toContainText('Nothing was saved');
+	await expect(page.getByLabel('Requests a minute per visitor')).toHaveValue('200');
+	await page.getByRole('button', { name: 'Switch on Under attack' }).click();
+	await expect(state(page)).toHaveAttribute('data-state', 'off');
+});
+
+test('every state is said with its reason, and counters and warnings are shown', async ({ page, server, admin }) => {
+	await mockAction(page, 'guard.get', {
+		...GUARD,
+		status: { state: 'partly_enforced', reason: 'visitors whose address cannot be proved were seen', confirmed_at: '2026-12-23T14:02:00Z', closed: true, unsupported: true },
+		counters: { service: 1, refused: { cf_only: 4, probe: 2 }, watched: { ban: 1 }, bans_full: true, missing: ['country'] },
+		attack_until: '2027-01-01T00:00:00Z',
+		bans_watch_until: '2027-01-02T00:00:00Z',
+		claimed_domain: 'shop.example.test',
+		settings: { ...SETTINGS, cloudflare_only: true, proxy: { header: 'X-Real-IP', cidrs: ['10.1.0.0/16'] }, headers: { hsts_days: 365 }, browser_check: true }
+	});
+	await open(page, server, admin);
+	await expect(state(page)).toContainText('Partly enforced: visitors whose address cannot be proved were seen');
+	await expect(state(page)).toContainText('closed to visitors');
+	await expect(page.getByTestId('refused')).toContainText('Not through Cloudflare 4');
+	await expect(page.getByTestId('attack-state')).toContainText('until 2027-01-01 00:00 UTC');
+	await expect(page.locator('main')).toContainText('anyone who rents an address there can forge visitors');
+	await expect(page.locator('main')).toContainText('you cannot take it back');
+	await expect(page.locator('main')).toContainText('a browser-driven bot passes');
+	await sound(page, 'the protection tab, partly enforced');
+});
+
+test('a load that fails says unknown', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await mockActionError(page, 'guard.get', 503, 'unavailable', 'not now');
+	await open(page, server, admin);
+	await expect(alert(page)).toContainText('Could not load the protection.');
+	await expect(page.locator('main')).toContainText('Status unknown');
+});
+
+test('a member reads the protection and changes nothing', async ({ page, server, admin }) => {
+	await page.route('**/api/v1/auth/session', async (route) => {
+		const res = await route.fetch();
+		await route.fulfill({ response: res, json: { ...(await res.json()), role: 'member', may: ['guard.get', 'requests.search', 'requests.trace', 'services.get', 'deploys.list', 'services.runtime', 'system.info'] } });
+	});
+	await mockAction(page, 'guard.get', { ...GUARD, addresses_hidden: true, rules: [{ id: 1, name: 'bad', action: 'block', state: 'on', match: {} }] });
+	await open(page, server, admin);
+	await expect(page.getByRole('link', { name: 'Protection', exact: true })).toBeVisible();
+	await expect(page.locator('main')).toContainText('Only an administrator can change these.');
+	await expect(page.locator('main')).toContainText('addresses not shown');
+	await expect(page.getByRole('button', { name: /Save protection|Add a rule|Under attack|Remove|Edit/ })).toHaveCount(0);
+	await sound(page, 'the protection tab of a member');
+});
