@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -362,6 +363,8 @@ func (ss *ServerSync) DailyServerCerts(ctx context.Context) string {
 		ss.cfg.Log.Warn("the servers could not be listed for the certificate check", "err", agent.CleanText(err.Error(), 120))
 		return ""
 	}
+	// Soonest expiry first: if the run's time ends, what is left out has the most time.
+	slices.SortStableFunc(rows, func(a, b servers.Server) int { return strings.Compare(a.CertNotAfter, b.CertNotAfter) })
 	for _, row := range rows {
 		if row.State != servers.StateEnrolled {
 			ss.resolve("server_cert_expiring:" + strings.ToLower(row.Name))
