@@ -1,0 +1,6 @@
+services:
+  web:
+    image: nginx:1.27
+    networks:
+      default:
+        ipv6_address: "fd00::2"

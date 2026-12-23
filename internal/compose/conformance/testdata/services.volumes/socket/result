@@ -1,0 +1,2 @@
+refused
+services.web.volumes[0]: the Docker socket cannot be mounted: it gives full control of the host

@@ -1,0 +1,2 @@
+refused
+services.web.volumes[0].bind: bind mounts are not allowed in a stack: a host path or the Docker socket can take over the host
