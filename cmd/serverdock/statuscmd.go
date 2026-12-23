@@ -89,7 +89,7 @@ func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
 		}
 		return nil
 	}
-	if err := one(`SELECT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, &out.AdminSetUp); err != nil {
+	if err := one(`SELECT EXISTS (SELECT 1 FROM users WHERE scope = 'admin' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, &out.AdminSetUp); err != nil {
 		return checks.StatusDB{}, err
 	}
 	var setupRow bool

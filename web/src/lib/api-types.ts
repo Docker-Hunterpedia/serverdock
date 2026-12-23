@@ -3275,7 +3275,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user, the CSRF token and the sign-in notice. */
+        /** The signed-in user, the CSRF token, the sign-in notice, the role (role: admin or member) and, for a member only, the names of the actions he may run (may). */
         get: operations["auth.session"];
         put?: never;
         post?: never;
@@ -4330,6 +4330,10 @@ export interface components {
                 /** @description the exact input that would run, as JSON text */
                 input: string;
                 job?: number;
+                /** @description the person whose token asked; absent once the token is gone */
+                owner?: string;
+                /** @description admin or member */
+                owner_role?: string;
                 plan?: {
                     lines: {
                         label: string;
@@ -4349,7 +4353,7 @@ export interface components {
                 /** @description pending, running, done, failed, rejected or expired */
                 state: string;
                 target: string;
-                /** @description the name of the API token that asked */
+                /** @description the name of the API token that asked, chosen by its owner */
                 token: string;
             }[];
         };

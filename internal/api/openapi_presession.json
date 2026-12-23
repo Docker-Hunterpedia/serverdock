@@ -704,7 +704,7 @@
      "cookieAuth": []
     }
    ],
-   "summary": "The signed-in user, the CSRF token and the sign-in notice.",
+   "summary": "The signed-in user, the CSRF token, the sign-in notice, the role (role: admin or member) and, for a member only, the names of the actions he may run (may).",
    "tags": [
     "auth"
    ]

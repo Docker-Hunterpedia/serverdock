@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -413,7 +415,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	real := exists && u.Admin // a reset user signs in like one that does not exist
+	real := exists && u.CanSignIn // a reset user signs in like one that does not exist
 	known := false
 	if real {
 		known, _ = a.Auth.KnownIP(ctx, u.ID, limits.ClientIP(r))
@@ -589,11 +591,23 @@ func (a *authAPI) sessionInfo(w http.ResponseWriter, r *http.Request) {
 	s := p.Session
 	name, _ := a.Auth.Username(r.Context(), s.UserID)
 	left, _ := a.Auth.RecoveryCodesLeft(r.Context(), s.UserID)
-	WriteJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"user": map[string]any{"id": s.UserID, "username": name}, "public_id": s.PublicID, "csrf": CSRFToken(p.SessionSecret),
 		"mfa_fresh_until": s.MFAFreshUntil.Format(time.RFC3339), "idle_expires_at": s.IdleExpiresAt.Format(time.RFC3339),
 		"abs_expires_at": s.AbsExpiresAt.Format(time.RFC3339), "notice": s.Notice, "recovery_codes_left": left,
-	})
+		"role": "admin",
+	}
+	// What the panel shows; the server decides in every case. An administrator gets no list.
+	if s.Role != actions.RoleAdmin {
+		apps, own := actions.MemberActions()
+		may := []string{}
+		if s.Role == actions.RoleMember {
+			may = append(apps, own...)
+			slices.Sort(may)
+		}
+		out["role"], out["may"] = "member", may
+	}
+	WriteJSON(w, http.StatusOK, out)
 }
 
 func (a *authAPI) reauth(w http.ResponseWriter, r *http.Request) {

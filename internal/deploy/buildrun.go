@@ -491,6 +491,9 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		return DeployOut{}, 0, err
 	}
 	inTx := func(ctx context.Context, tx *sql.Tx) error {
+		if err := bindBuild(ctx, tx, c, r.id); err != nil {
+			return err
+		}
 		if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
 			return err
 		}

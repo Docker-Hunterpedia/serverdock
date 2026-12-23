@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
 
 // API tokens (docs/plans/0003, "API tokens"): `sd_` + 43 base64url characters (256
@@ -53,7 +55,8 @@ type APIToken struct {
 type TokenCheck struct {
 	ID     int64
 	UserID int64
-	Scope  string
+	Scope  string       // never more than write for a member's token
+	Role   actions.Role // the owner's, as it is now
 }
 
 func validTokenScope(s string) bool { return s == "read" || s == "write" || s == "admin" }
@@ -121,7 +124,7 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope strin
 }
 
 // VerifyToken checks a bearer token: well-formed, known, not revoked, not expired,
-// and its user is still an admin. last_used_at is written at most once a minute,
+// and its user can still sign in. The owner's role comes with it. last_used_at is written at most once a minute,
 // best-effort and bounded (a busy writer never stalls a request).
 func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, error) {
 	var c TokenCheck
@@ -132,10 +135,12 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 	var (
 		expires           int64
 		lastUsed, revoked sql.NullInt64
+		userScope         string
 	)
-	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at FROM api_tokens t
+	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at,
+		(SELECT scope FROM users WHERE id = t.user_id) FROM api_tokens t
 		WHERE t.hash = ? AND t.user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, h).
-		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked)
+		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked, &userScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TokenCheck{}, ErrBadAPIToken
 	}
@@ -145,6 +150,8 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 	if revoked.Valid {
 		return TokenCheck{}, ErrBadAPIToken
 	}
+	c.Role = RoleOf(userScope)
+	c.Scope = tokenScope(c.Scope, c.Role)
 	now := s.now()
 	if now.Unix() >= expires {
 		return TokenCheck{}, ErrAPITokenExpired

@@ -125,8 +125,9 @@ func (s *Store) warnOncePerMinute(msg string, args ...any) {
 	}
 }
 
-// AdminExists is the definition used everywhere: a user with a password and a
-// confirmed TOTP. A reset user (password and TOTP cleared) is not an admin.
+// AdminExists is the definition used everywhere: an administrator with a password and
+// a confirmed TOTP. A reset user (password and TOTP cleared) is not one, and a member
+// never counts, so he neither closes setup nor stands in for it.
 func (s *Store) AdminExists(ctx context.Context) (bool, error) { return adminExists(ctx, s.st.R) }
 
 type queryer interface {
@@ -135,7 +136,7 @@ type queryer interface {
 
 func adminExists(ctx context.Context, q queryer) (bool, error) {
 	var ok bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`).Scan(&ok)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE scope = 'admin' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`).Scan(&ok)
 	return ok, err
 }
 
@@ -550,9 +551,9 @@ type UserRecord struct {
 	ID           int64
 	Username     string // as stored
 	PasswordHash string // PHC; empty when the user has none (reset)
-	// Admin: a password and a confirmed TOTP. A reset user is not one, and signs
-	// in like a user that does not exist.
-	Admin bool
+	// CanSignIn: a password and a confirmed TOTP. A reset or removed user cannot,
+	// and signs in like a user that does not exist.
+	CanSignIn bool
 }
 
 // UserByName looks a user up case-insensitively. ok is false for no such user.
@@ -567,7 +568,7 @@ func (s *Store) UserByName(ctx context.Context, name string) (u UserRecord, ok b
 		return UserRecord{}, false, err
 	}
 	u.PasswordHash = ph.String
-	u.Admin = ph.Valid && confirmed.Valid
+	u.CanSignIn = ph.Valid && confirmed.Valid
 	return u, true, nil
 }
 

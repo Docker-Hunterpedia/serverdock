@@ -309,8 +309,11 @@ func TestLimitsAndExpiry(t *testing.T) {
 	}
 	_, err := r.propose(asker, "services.restart", m{"service": "shop/web"})
 	r.refused(err, "too many")
+	// The limit counts per owner (plan 0039), so the other token is another person's.
+	r.exec(`INSERT INTO users(id, username, scope, created_at, password_hash, totp_confirmed_at) VALUES (3, 'bo', 'admin', 1, 'x', 1)`)
+	r.exec(`UPDATE api_tokens SET user_id = 3 WHERE id = 44`)
 	if _, err := r.propose(44, "services.restart", m{"service": "shop/web"}); err != nil {
-		t.Errorf("another token is not held up: %v", err)
+		t.Errorf("another person's token is not held up: %v", err)
 	}
 	id := int64(1)
 	digest := r.shown(id).Digest
@@ -461,7 +464,7 @@ func (r *rig) post(token string, method string, params any) m {
 	if token == "reader" {
 		id = reader
 	}
-	r.mcp.ServeHTTP(rec, req, id)
+	r.mcp.ServeHTTP(rec, req, id, actions.RoleAdmin)
 	var out m
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		r.t.Fatalf("%d %s", rec.Code, rec.Body)

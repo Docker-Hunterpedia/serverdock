@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -511,6 +512,24 @@ func expectedStatus(info actions.Info, cred string) int {
 	panic(cred)
 }
 
+// memberStatus: a name outside member.go is refused; inside it the admin's rules apply, a write
+// token's for the token. For an own-account action the list replaces a session's scope check.
+func memberStatus(info actions.Info, cred string, ownAccount bool) int {
+	if info.ConsoleOnly || info.JobOnly {
+		return 404
+	}
+	if !actions.MemberMay(info.Name) {
+		return 403
+	}
+	if cred == "member token" {
+		return expectedStatus(info, "token write")
+	}
+	if !ownAccount && info.Scope > actions.ScopeWrite {
+		return 403
+	}
+	return expectedStatus(info, "session "+strings.TrimPrefix(cred, "member "))
+}
+
 func TestRESTActionPolicyMatrix(t *testing.T) {
 	f := newFixture(t, true)
 	f.rec.reset()
@@ -518,11 +537,16 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 	if len(list) < 20 {
 		t.Fatalf("%d actions registered", len(list))
 	}
+	// Plan 0039: a member's session, with and without a fresh code, and his write token.
+	mem := f.addMember("mo")
+	memberToken := f.memberToken(mem, "member write", "write")
+	_, ownList := actions.MemberActions()
 	for _, info := range list {
 		creds := map[string]restCred{
 			"none": {}, "token read": {token: f.tokens["token read"]}, "token write": {token: f.tokens["token write"]}, "token admin": {token: f.tokens["token admin"]},
+			"member token": {token: memberToken},
 		}
-		for _, cred := range []string{"none", "token read", "token write", "token admin", "session stale", "session fresh"} {
+		for _, cred := range []string{"none", "token read", "token write", "token admin", "session stale", "session fresh", "member stale", "member fresh", "member token"} {
 			t.Run(info.Name+"/"+cred, func(t *testing.T) {
 				c := creds[cred]
 				switch cred {
@@ -530,8 +554,18 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 					c = restCred{session: f.staleSession()}
 				case "session fresh":
 					c = restCred{session: f.freshSession()}
+				case "member stale":
+					c = restCred{session: f.loginMember(mem)}
+					f.st.W.Exec(`UPDATE sessions SET mfa_fresh_until = ? WHERE id_hash = ?`, f.clk.Now().Unix()-60, sha(c.session))
+				case "member fresh":
+					c = restCred{session: f.loginMember(mem)}
 				}
-				want := expectedStatus(info, cred)
+				var want int
+				if strings.HasPrefix(cred, "member ") {
+					want = memberStatus(info, cred, slices.Contains(ownList, info.Name))
+				} else {
+					want = expectedStatus(info, cred)
+				}
 				if want == 200 { // the cells that fail on purpose, to check the error mapping
 					switch info.Name {
 					case "t.leaky":

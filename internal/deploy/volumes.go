@@ -443,12 +443,12 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 }
 
 // BindGateMessage is why an image change of a service with a bind mount is refused.
-const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, its command, or a rollback to another repository) needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, its command, a build, or a rollback to another repository) needs an administrator's signed-in session with fresh two-factor confirmation; API tokens cannot do it"
 
 // bindGate is QM3b-11 (plan 0005, accepted by the maintainer): for a service that has a
 // bind mount, an action that changes WHAT runs there (services.set_source,
-// services.set_command, an image change through services.update, and a services.rollback to a deploy of another
-// repository) needs a signed-in user with fresh two-factor confirmation and denies
+// services.set_command, builds.start, an image change through services.update, and a services.rollback to a deploy of another
+// repository) needs a signed-in administrator with fresh two-factor confirmation and denies
 // every token and MCP client, because swapping the image is the easiest way to read the
 // host files the bind exposes. It is a check inside the action (the action's own flag
 // is fixed per action, and the same actions need none for a service without a bind).
@@ -480,11 +480,25 @@ func (d *svcDeps) commandGate(ctx context.Context, q queryer, c actions.Call, se
 }
 
 func (d *svcDeps) bindPerson(c actions.Call) error {
-	if c.Actor.Kind() != actions.KindUser {
+	if c.Actor.Kind() != actions.KindUser || !c.Actor.Admin() {
 		return &actions.DeniedError{Reason: BindGateMessage}
 	}
 	if !c.Actor.MFAFreshUntil().After(d.Now()) {
 		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + BindGateMessage, Code: "mfa_required"}
 	}
 	return nil
+}
+
+// bindBuild is bindGate for the deploy a build queues, inside that transaction: who, not when.
+// An administrator's session (the job kept the fresh window it was queued with, and a build can
+// outlast it) or a webhook; no member and no token.
+func bindBuild(ctx context.Context, q queryer, c actions.Call, service int64) error {
+	var n int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_volumes WHERE service_id = ? AND kind = 'bind' AND detached_at IS NULL`, service).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 || c.Actor.Kind() == actions.KindWebhook || (c.Actor.Kind() == actions.KindUser && c.Actor.Admin()) {
+		return nil
+	}
+	return &actions.DeniedError{Reason: BindGateMessage}
 }

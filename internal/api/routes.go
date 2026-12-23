@@ -270,5 +270,5 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "no such route")
 		return
 	}
-	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID)
+	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID, p.Token.Role)
 }

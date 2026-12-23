@@ -552,14 +552,28 @@ func (e *BuildEngine) setGitSource(ctx context.Context, d *svcDeps, in SetGitSou
 	return ServiceChangeOut{Service: so, Applied: true, Notice: "saved: the next build uses this source"}, nil
 }
 
+// MemberCommitMessage is why a member cannot name the commit to build.
+const MemberCommitMessage = "needs an administrator to name a commit; a member builds the branch's newest one"
+
 // start queues a build of a service as c.Actor.
 func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in BuildStartIn, trigger string) (BuildStartOut, error) {
 	if e.Jobs == nil || e.Builder == nil {
 		return BuildStartOut{}, actions.Unavailable("builds are not available on this server")
 	}
+	// A commit id is not checked against the branch and can be a fork's, whose code would get
+	// the app's secrets: a member builds the branch's newest commit.
+	if in.Commit != "" && c.Actor.Role() == actions.RoleMember {
+		return BuildStartOut{}, &actions.DeniedError{Reason: MemberCommitMessage}
+	}
 	r, err := d.load(ctx, d.DB.R, in.Service)
 	if err != nil {
 		return BuildStartOut{}, err
+	}
+	// The build's deploy changes what runs beside a bind mount. A webhook builds as before.
+	if c.Actor.Kind() != actions.KindWebhook {
+		if err := d.bindGate(ctx, d.DB.R, c, r.id); err != nil {
+			return BuildStartOut{}, err
+		}
 	}
 	g, ok, err := loadGit(ctx, d.DB.R, r.id)
 	if err != nil {

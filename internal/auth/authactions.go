@@ -28,7 +28,8 @@ type ActionDeps struct {
 	// transaction that deletes the session (explicit auth.sessions_revoke only;
 	// signing out or expiry leaves them). The jobs scheduler implements it.
 	Jobs JobCanceller
-	// OnReenrolled, if set, is called after auth.totp_reenroll_confirm succeeded, with
+	// OnReenrolled, if set, is called after an administrator's auth.totp_reenroll_confirm
+	// succeeded (never a member's: it feeds the panel domain's checklist), with
 	// the normalised Host of the request ("" when unknown). The panel domain's re-secure
 	// checklist uses it (plan 0006 D14). It never fails the action.
 	OnReenrolled func(ctx context.Context, host string)
@@ -358,7 +359,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			}
 			name, _ := s.Username(ctx, uid)
 			res, err := s.ReenrollBegin(ctx, uid, name)
-			if err == nil && d.OnReenrollBegun != nil {
+			if err == nil && d.OnReenrollBegun != nil && c.Actor.Admin() {
 				d.OnReenrollBegun(ctx, c.Actor.Host())
 			}
 			return ReenrollBeginOut{EnrollmentID: res.EnrollmentID, Secret: res.Secret, OtpauthURI: res.URI}, err
@@ -382,7 +383,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 				return ChangedOut{}, err
 			}
 			sess, toks, err := s.ReenrollConfirm(ctx, uid, in.EnrollmentID, in.Code, c.Actor.HostKind(), in.KeepTokens)
-			if err == nil && d.OnReenrolled != nil {
+			if err == nil && d.OnReenrolled != nil && c.Actor.Admin() {
 				d.OnReenrolled(ctx, c.Actor.Host())
 			}
 			return ChangedOut{SessionsRevoked: sess, TokensRevoked: toks}, err
@@ -469,6 +470,9 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			uid, err := userID(c)
 			if err != nil {
 				return TokenCreateOut{}, err
+			}
+			if in.Scope == "admin" && !c.Actor.Admin() {
+				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: a member's token has read or write scope"}
 			}
 			secret, t, err := s.CreateToken(ctx, uid, in.Name, in.Scope, in.ExpiresInDays, in.CanPropose)
 			return TokenCreateOut{ID: t.ID, Token: secret, Prefix: t.Prefix, Scope: t.Scope, ExpiresAt: t.ExpiresAt}, err

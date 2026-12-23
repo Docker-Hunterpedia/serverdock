@@ -2993,6 +2993,14 @@
                 "job": {
                   "type": "integer"
                 },
+                "owner": {
+                  "description": "the person whose token asked; absent once the token is gone",
+                  "type": "string"
+                },
+                "owner_role": {
+                  "description": "admin or member",
+                  "type": "string"
+                },
                 "plan": {
                   "additionalProperties": false,
                   "properties": {
@@ -3056,7 +3064,7 @@
                   "type": "string"
                 },
                 "token": {
-                  "description": "the name of the API token that asked",
+                  "description": "the name of the API token that asked, chosen by its owner",
                   "type": "string"
                 }
               },
@@ -60172,7 +60180,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "The signed-in user, the CSRF token and the sign-in notice.",
+        "summary": "The signed-in user, the CSRF token, the sign-in notice, the role (role: admin or member) and, for a member only, the names of the actions he may run (may).",
         "tags": [
           "auth"
         ]
