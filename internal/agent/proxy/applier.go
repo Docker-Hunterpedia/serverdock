@@ -75,9 +75,8 @@ type Applier struct {
 	// name the budget paused in a failing attempt is not put back (D3, D10a).
 	pausedNow map[string]bool
 
-	// The protection policies in force and their sizes (plan 0040), under tableMu.
+	// The protection policies in force and their size (plan 0040), under tableMu.
 	policies    policySet
-	policyBytes map[int64]int
 	policyInUse int
 }
 
