@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -129,8 +130,8 @@ func TestDNS01NextAndTunnelOps(t *testing.T) {
 		t.Errorf("%+v %v", st, err)
 	}
 	// The secret reaches the runner and no error text.
-	const secret = "tunnel-secret-sentinel"
-	err = rg.cl.TunnelApply(ctx5(t), &TunnelWanted{TunnelID: "t", Account: "a", Secret: secret})
+	secret := base64.StdEncoding.EncodeToString([]byte("tunnel-secret-sentinel-0123456789"))
+	err = rg.cl.TunnelApply(ctx5(t), &TunnelWanted{TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef", Account: "0123456789abcdef0123456789abcdef", Secret: secret})
 	if err == nil || strings.Contains(err.Error(), secret) || len(tun.wanted) != 1 || tun.wanted[0].Secret != secret {
 		t.Errorf("%v %d", err, len(tun.wanted))
 	}
@@ -172,8 +173,8 @@ func TestTunnelSecretIsRedactedOnThisServer(t *testing.T) {
 	var log syncBuffer
 	tun := &fakeTunnel{}
 	rg := newRig(t, func(d *Deps) { d.Tunnel, d.Log = tun, slog.New(slog.NewTextHandler(&log, nil)) })
-	const secret = "tunnel-secret-sentinel"
-	err := rg.cl.TunnelApply(ctx5(t), &TunnelWanted{TunnelID: "t", Account: "a", Secret: secret})
+	secret := base64.StdEncoding.EncodeToString([]byte("tunnel-secret-sentinel-0123456789"))
+	err := rg.cl.TunnelApply(ctx5(t), &TunnelWanted{TunnelID: "6ff42ae2-765d-4adf-8112-31c55c1551ef", Account: "0123456789abcdef0123456789abcdef", Secret: secret})
 	if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(log.String(), secret) || !strings.Contains(log.String(), "failed with") {
 		t.Errorf("%v; log: %s", err, log.String())
 	}

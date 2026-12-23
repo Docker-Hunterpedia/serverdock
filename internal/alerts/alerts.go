@@ -156,6 +156,33 @@ func ServerCertsUnchecked(server string, days int) Alert {
 		Detail: server + " could not be asked about its certificates for " + strconv.Itoa(days) + " days. Connect it, or a renewal that fails there will go unnoticed."}
 }
 
+// TunnelDownKey is the alert of one server's tunnel ("": this server).
+func TunnelDownKey(server string) string { return KindTunnelDown + ":" + strings.ToLower(server) }
+
+// TunnelDown says that the daily run found a tunnel without a connection (plan 0041).
+func TunnelDown(server, reason string) Alert {
+	on := "this server"
+	if server != "" {
+		on = server
+	}
+	return Alert{Key: TunnelDownKey(server), Kind: KindTunnelDown,
+		Title:  "The Cloudflare tunnel of " + on + " is not connected",
+		Detail: "Sites that go through it may not answer. " + reason + ". This is checked once a day; an outside uptime check notices sooner."}
+}
+
+// TunnelRevokedKey is the alert of a revoked server whose tunnel nobody has ended.
+func TunnelRevokedKey(server string) string {
+	return KindTunnelDown + ":revoked:" + strings.ToLower(server)
+}
+
+// TunnelRevoked says that a revoked server's tunnel is still there: revoking ends the server's
+// link to the panel, not its cloudflared.
+func TunnelRevoked(server, detail string) Alert {
+	return Alert{Key: TunnelRevokedKey(server), Kind: KindTunnelDown,
+		Title:  "The revoked server " + server + " may still run its Cloudflare tunnel",
+		Detail: detail}
+}
+
 // DNSRestoreHoldKey is the alert of the hold after a restore.
 const DNSRestoreHoldKey = KindDNSRestoreHold
 

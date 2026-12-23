@@ -150,6 +150,7 @@ type domainPart struct {
 	acme     *agentops.ACMESpec
 	uploaded []string
 	source   map[string]string // name -> cert source
+	tunnel   bool              // this server has a tunnel (plan 0041)
 }
 
 func (p domainPart) tlsKey() string {
@@ -168,6 +169,9 @@ func (p domainPart) tlsKey() string {
 	sort.Strings(ds)
 	b.WriteString(strings.Join(ds, "\n"))
 	b.WriteString("\n#")
+	if p.tunnel {
+		b.WriteString("tunnel#")
+	}
 	if p.panel != nil {
 		b.WriteString(p.panel.Domain)
 		if p.panel.Paused {
@@ -454,6 +458,9 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			_ = d.cfg.Store.SetRouteError(ctx, x.name, "")
 		}
 	}
+	if err := d.viaPart(ctx, r, &p); err != nil {
+		return domainPart{}, err
+	}
 	if r.server != "" {
 		return p, nil
 	}
@@ -529,7 +536,7 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	r.dom.lastTLS = p.tlsKey()
 	r.dom.lastPorts = ""
 	r.dom.bootPart = p
-	out := proxy.TLSPart{PanelDomain: "", Uploaded: p.uploaded}
+	out := proxy.TLSPart{PanelDomain: "", Uploaded: p.uploaded, Tunnel: p.tunnel}
 	for _, s := range p.specs {
 		// The one conversion, so the start loads what the first apply would (no second load).
 		dom, ok := agentops.DomainFromSpec(s, nil)
@@ -1002,7 +1009,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	// RetryFailed asks the agent to try again what failed: a port it could not bind, or a
 	// domain part it could not load (D3's retry path).
 	args := agentops.ApplyArgs{Routes: routes, RetryFailed: retry && troubled, Domains: part.specs,
-		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded, Rules: r.rules.list}
+		Panel: part.panel, ACME: part.acme, Uploaded: part.uploaded, Rules: r.rules.list, Tunnel: part.tunnel}
 	res, err := d.px.ProxyApplyArgs(ctx, args)
 	if err != nil {
 		r.lastHash = ""

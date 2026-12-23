@@ -157,6 +157,7 @@ func registerHoldActions(r *actions.Registry, d *svcDeps) {
 				return ConfirmMachineOut{}, err
 			}
 			s.resolve(alerts.DNSRestoreHoldKey)
+			s.EnsureAllTunnels(context.WithoutCancel(ctx))
 			return out, nil
 		},
 	})

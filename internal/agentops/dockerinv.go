@@ -88,7 +88,7 @@ func isHex(s string, n int) bool {
 }
 
 // sdLabelKeys are the only serverdock.* labels the control plane reads.
-var sdLabelKeys = []string{LabelManaged, LabelInstance, LabelProject, LabelService, "serverdock.builder", "serverdock.builder.config"}
+var sdLabelKeys = []string{LabelManaged, LabelInstance, LabelProject, LabelService, "serverdock.builder", "serverdock.builder.config", "serverdock.tunnel"}
 
 func cleanSD(f *dockerapi.SDFacts) {
 	if len(f.Labels) == 0 {

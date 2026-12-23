@@ -47,6 +47,7 @@ type SyncRegistry interface {
 
 // SyncConfig builds a ServerSync.
 type SyncConfig struct {
+	DNS      *DNS // the tunnel of a server is checked after its sync (plan 0041); nil: none
 	DB       *store.Store
 	Servers  SyncRegistry
 	Resolver *Resolver

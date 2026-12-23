@@ -441,6 +441,9 @@ func (e *notLoadedError) Unwrap() error { return e.err }
 func Load(c Config) error {
 	loadAttempts.Add(1)
 	b, err := BuildConfig(c)
+	if err == nil {
+		err = c.prepareTunnel()
+	}
 	if err != nil {
 		return &notLoadedError{err}
 	}

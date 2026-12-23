@@ -915,27 +915,35 @@ func TestPlainHTTPBehindAHop(t *testing.T) {
 	checked(t, nil)
 	hop := func(header, value string) func(*http.Request) {
 		return func(r *http.Request) {
-			r.TLS, r.RemoteAddr = nil, "@"
+			r.RemoteAddr = "104.16.0.1:443" // Cloudflare's edge
 			r.Header.Set("CF-Connecting-IP", "93.184.216.34")
 			r.Header.Set(header, value)
 		}
 	}
 	for _, h := range []func(*http.Request){hop("X-Forwarded-Proto", "http"), hop("CF-Visitor", `{"scheme":"http"}`)} {
-		w, seen := send(t, "GET", "https://t.example.com/a?b=1", "", h)
-		if seen != nil || w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "https://t.example.com/a?b=1" {
+		w, seen := send(t, "GET", "https://p.example.com/a?b=1", "", h)
+		if seen != nil || w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "https://p.example.com/a?b=1" {
 			t.Fatalf("%d %q", w.Code, w.Header().Get("Location"))
 		}
-		again, _ := send(t, "GET", "https://t.example.com/a", "", h, func(r *http.Request) { r.Header.Set("Cookie", httpsTried+"=1") })
+		again, _ := send(t, "GET", "https://p.example.com/a", "", h, func(r *http.Request) { r.Header.Set("Cookie", httpsTried+"=1") })
 		if again.Code != http.StatusServiceUnavailable || !strings.Contains(again.Body.String(), "needs HTTPS") {
 			t.Errorf("a second time: %d %s", again.Code, again.Body)
 		}
-		if w := post(t, "t.example.com", "t=x", h); passOf(w) != "" || !strings.Contains(w.Body.String(), "needs HTTPS") {
+		if w := post(t, "p.example.com", "t=x", h); passOf(w) != "" || !strings.Contains(w.Body.String(), "needs HTTPS") {
 			t.Errorf("post: %d %s", w.Code, w.Body)
 		}
 	}
 	// Anybody's own header on a direct request changes nothing.
 	if w, _ := send(t, "GET", "https://a.example.com/", "", func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "http") }); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("direct: %d", w.Code)
+	}
+	// Through the server's own tunnel the socket redirects before the check is asked (plan 0041).
+	w, seen := send(t, "GET", "https://t.example.com/a?b=1", "", func(r *http.Request) {
+		r.TLS, r.RemoteAddr = nil, "@"
+		r.Header.Set("X-Forwarded-Proto", "http")
+	})
+	if seen != nil || w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != "https://t.example.com/a?b=1" {
+		t.Errorf("tunnel: %d %q", w.Code, w.Header().Get("Location"))
 	}
 }
 
