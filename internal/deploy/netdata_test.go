@@ -713,3 +713,40 @@ func TestNetdataRemoveNeedsAFreshSecondFactor(t *testing.T) {
 		t.Error("removed without it")
 	}
 }
+
+// A hub that stops during "Download now" leaves a visible error; while it runs there is none.
+func TestNetdataStopDuringADownload(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	g.src.tor = torText(20)
+	if _, err := g.call(adminActor(), "netdata.refresh", m{"kind": "tor"}); err != nil {
+		t.Fatal(err)
+	}
+	item := func() NetdataItem {
+		out, err := g.call(adminActor(), "netdata.status", m{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(NetdataStatus).Items[1]
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	client := g.h.client
+	g.h.client = func(c context.Context, d time.Duration) *http.Client {
+		if it := item(); it.Error != "" || !it.Pending {
+			t.Errorf("while it runs: %+v", it)
+		}
+		stop()
+		return client(c, d)
+	}
+	if err := g.h.download(ctx); err == nil {
+		t.Fatal("the stopped download ended well")
+	}
+	if it := item(); it.Error != "the download did not finish" || it.Pending {
+		t.Fatalf("%+v", it)
+	}
+	g.h.client = client
+	g.press("netdata.refresh", m{"kind": "tor"})
+	if it := item(); it.Error != "" || !it.Present {
+		t.Fatalf("%+v", it)
+	}
+}

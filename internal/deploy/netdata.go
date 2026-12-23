@@ -494,6 +494,9 @@ func (e netdataError) Error() string { return string(e) }
 // errNotPublished: the source has no list of that name (yet).
 const errNotPublished = netdataError("the source has no list of this name")
 
+// unfinished is stored while a download runs; every end of it replaces the words.
+const unfinished = "the download did not finish"
+
 // fetch gets one address: status 200 only, no redirect, at most max bytes are handed out.
 func (h *netdataHub) fetch(ctx context.Context, url string, timeout time.Duration, max int64, use func(io.Reader) error) error {
 	c := h.client(ctx, timeout)
@@ -853,8 +856,10 @@ func (h *netdataHub) download(ctx context.Context) error {
 		if !r.requested() && !(r.auto && !h.dueAt(r).After(h.now())) {
 			continue
 		}
+		// Until the download ends, the row says that it did not: a process that stops here leaves
+		// that behind, instead of a button that was pressed and nothing to see.
 		tried := sql.NullInt64{Int64: h.now().Unix(), Valid: true}
-		if err := h.change(ctx, k, func(r *netdataRow) { r.tried = tried }); err != nil {
+		if err := h.change(ctx, k, func(r *netdataRow) { r.tried, r.lastError = tried, unfinished }); err != nil {
 			return err
 		}
 		switch k {
@@ -1093,6 +1098,14 @@ func (h *netdataHub) status(ctx context.Context) (NetdataStatus, error) {
 		}
 		it := NetdataItem{Kind: k.Name(), Auto: r.auto, Present: h.master(r) > 0, Pending: r.requested(), ListDate: r.listDate,
 			Entries: r.entries, FetchedAt: r.fetchedAt, TriedAt: r.tried.Int64, Error: r.lastError, Source: netdataSource(k), Servers: []NetdataServer{}}
+		// While this process downloads, the words are not yet true.
+		if it.Error == unfinished {
+			if h.mu.TryLock() {
+				h.mu.Unlock()
+			} else {
+				it.Error, it.Pending = "", true
+			}
+		}
 		if k == netdata.Hosting {
 			it.NotIncluded = hostingNotIncluded
 			for _, src := range h.hosting {
