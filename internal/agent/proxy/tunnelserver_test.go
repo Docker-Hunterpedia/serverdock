@@ -110,7 +110,7 @@ func TestTunnelSocketServesOnlyTunnelNames(t *testing.T) {
 
 	// A block row under a wildcard is "not running", and an app whose protection is closed
 	// stays closed through the tunnel. Neither reaches the app.
-	for host, want := range map[string]string{"off.wild.example.com": "not running", "shut.example.com": "closed until its protection rules"} {
+	for host, want := range map[string]string{"off.wild.example.com": "not running", "shut.example.com": "temporarily unavailable"} {
 		resp, body, err := s.socketDo(t, host, "/", map[string]string{"CF-Connecting-IP": "93.184.216.34"})
 		if err != nil {
 			t.Fatal(err)

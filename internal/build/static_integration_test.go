@@ -112,6 +112,14 @@ func c1Repo(t *testing.T, root string) string {
 	git("add", "-A")
 	git("commit", "-q", "-m", "c1")
 	commit := git("rev-parse", "HEAD")
+	// The branch moves on: a pinned commit must not see it (plan 0044, step A1).
+	for name, body := range map[string]string{"serverdock.toml": "NEWER", "later.toml": "LATER"} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "c2")
 	git("clone", "-q", "--bare", ".", filepath.Join(root, "repo.git"))
 	return commit
 }
@@ -410,6 +418,20 @@ func TestRealStaticSourceProof(t *testing.T) {
 		if !ok {
 			t.Errorf("file %q: code %d, %v, want %s\n%s", c.path, code, files, c.want, log)
 		}
+	}
+
+	// Plan 0044 A1: the pinned commit above had the older file and no "later.toml"; the
+	// branch has both as they are now.
+	pinned := r.url
+	r.url = "http://" + r.authority + "/repo.git#main"
+	for path, want := range map[string]string{"serverdock.toml": "NEWER", "later.toml": "LATER"} {
+		if files, log, code := r.build("", "--opt", "build-arg:CONFIG_GLOB="+c1Glob(path)); code != 0 || files["out/"+path] != want {
+			t.Errorf("branch, %s: code %d, %v\n%s", path, code, files, log)
+		}
+	}
+	r.url = pinned
+	if files, log, code := r.build("", "--opt", "build-arg:CONFIG_GLOB="+c1Glob("later.toml")); code != 0 || len(files) != 0 {
+		t.Errorf("a file of a later commit: code %d, %v\n%s", code, files, log)
 	}
 
 	// The image 0043-C publishes: provenance asked for in full, to be sure it has no token.

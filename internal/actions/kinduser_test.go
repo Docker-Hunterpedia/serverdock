@@ -36,6 +36,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/actions/policy.go":           4, // Admin, session-only, the own-account list, the fresh window
 		"internal/auth/authactions.go":         1, // own-account actions act on the person's own rows
 		"internal/deploy/autoupdate_record.go": 1, // the approver; it asks for scope 'admin' in SQL
+		"internal/deploy/dnsrecords.go":        1, // proxiedGate: domains.add is not in the member list
 		"internal/deploy/domainactions.go":     1, // uploadGate: its actions are not in the member list
 		"internal/deploy/deployreads.go":       2, // names only for a signed-in session, a member\'s too
 		"internal/deploy/requests.go":          1, // visitor addresses: asks for the admin role too

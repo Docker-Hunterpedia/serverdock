@@ -669,7 +669,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[DomainAddIn, DomainChangeOut]{
 		Name: "domains.add", Summary: "Add a domain to a service. One proxy configuration load; the certificate is requested automatically unless the source is upload.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainAddIn) string { return in.Name },
-		Execute: func(ctx context.Context, _ actions.Call, in DomainAddIn) (DomainChangeOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in DomainAddIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
@@ -704,7 +704,8 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 				ctx = withDomainServer(ctx, server)
 			}
-			if err := d.DNS.CheckAdd(ctx, in); err != nil {
+			warnings, err := d.checkDNSAdd(ctx, c, in)
+			if err != nil {
 				return DomainChangeOut{}, err
 			}
 			var row domainstore.Domain
@@ -727,6 +728,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, err
 			}
 			res := DomainChangeOut{Domain: out, Applied: applied, Notice: notice}
+			res.Warnings = append(res.Warnings, warnings...)
 			d.DNS.AfterAdd(ctx, row.Name, &res)
 			return res, nil
 		},

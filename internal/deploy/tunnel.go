@@ -95,11 +95,11 @@ func (s *DNS) life() context.Context {
 // machine may still run the same tunnel. When a server took down a tunnel that was being removed,
 // its row goes.
 func (s *DNS) EnsureTunnel(ctx context.Context, server string) error {
-	return s.ensure(ctx, server, true)
+	return s.applyTunnel(ctx, server, true)
 }
 
-// ensure is EnsureTunnel; finish false leaves the rows of a removal to tunnel.remove.
-func (s *DNS) ensure(ctx context.Context, server string, finish bool) error {
+// applyTunnel is EnsureTunnel; finish false leaves the rows of a removal to tunnel.remove.
+func (s *DNS) applyTunnel(ctx context.Context, server string, finish bool) error {
 	if s == nil || s.DB == nil || s.Box == nil || s.Servers == nil {
 		return nil
 	}
@@ -163,7 +163,7 @@ func (s *DNS) ensureInBackground(server string, finish bool) <-chan error {
 	go func() {
 		ctx, cancel := context.WithTimeout(s.life(), ensureTimeout)
 		defer cancel()
-		err := s.ensure(ctx, server, finish)
+		err := s.applyTunnel(ctx, server, finish)
 		if err != nil && s.Log != nil {
 			s.Log.Warn("a Cloudflare tunnel is not as wanted", "server", server, "err", agent.CleanText(err.Error(), 300))
 		}

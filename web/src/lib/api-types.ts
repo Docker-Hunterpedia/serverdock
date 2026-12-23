@@ -1126,6 +1126,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/dns.address_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["dns.address_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/dns.confirm_machine": {
         parameters: {
             query?: never;
@@ -1290,6 +1307,40 @@ export interface paths {
         put?: never;
         /** Check a domain's DNS records and whether they reach this server: A and AAAA lookups, a test request to at most two IPv4 and two IPv6 public addresses, CAA records, Cloudflare, and the certificate this server serves for an uploaded one. Admin only, 6 in a burst per sign-in or token, then one every 10 seconds (20 a minute for the whole server). It never sends a request to a private or special address. */
         post: operations["domains.check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/domains.dns_fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted. */
+        post: operations["domains.dns_fix"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/domains.dns_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["domains.dns_set"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2197,6 +2248,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/panel.dns_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["panel.dns_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/panel.set_domain": {
         parameters: {
             query?: never;
@@ -2427,7 +2495,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. */
+        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation. */
         post: operations["servers.revoke"];
         delete?: never;
         options?: never;
@@ -4633,6 +4701,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -4651,6 +4733,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 };
             }[];
         };
@@ -5459,6 +5543,32 @@ export interface components {
             text?: string;
             truncated?: boolean;
         };
+        DnsAddressSetInput: {
+            ipv4?: string;
+            /** @description both empty forgets the address */
+            ipv6?: string;
+            /** @description an enrolled server; absent: this one */
+            server?: string;
+            /** @description also change ServerDock's records that hold another address */
+            update_records?: boolean;
+        };
+        DnsAddressSetOutput: {
+            ipv4?: string;
+            ipv6?: string;
+            /** @description ServerDock's records that held another address */
+            records: {
+                content: string;
+                name: string;
+                note?: string;
+                /** @description the server the record points at; absent: this one */
+                server?: string;
+                type: string;
+                /** @description changed at Cloudflare (or deleted: the server has no address of that kind now) */
+                updated: boolean;
+                zone: string;
+            }[];
+            server?: string;
+        };
         DnsConfirmMachineInput: {
             /** @description this server's public IPv4 address; empty with ipv6 empty: it has none */
             ipv4?: string;
@@ -5799,6 +5909,14 @@ export interface components {
             }[];
         };
         DomainsAddInput: {
+            dns?: {
+                /** @description proxied: accept that Cloudflare's free certificate does not cover a name this deep */
+                accept_deep_name?: boolean;
+                /** @description make the DNS record in the stored Cloudflare zone, with the address entered for the server */
+                create?: boolean;
+                /** @description the name is behind Cloudflare's proxy (needs a signed-in session with fresh two-factor confirmation) */
+                proxied?: boolean;
+            } | null;
             /** @description the domain name; Unicode names are converted */
             name: string;
             /** @description <project>/<service> */
@@ -5850,6 +5968,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -5868,8 +6000,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsCheckInput: {
@@ -5921,6 +6091,218 @@ export interface components {
             /** @description the result was saved on the domain and domains.list shows it */
             stored: boolean;
         };
+        DomainsDnsFixInput: {
+            name: string;
+        };
+        DomainsDnsFixOutput: {
+            /** @description what DNS answers now */
+            check?: {
+                addrs?: {
+                    addr: string;
+                    /** @description ipv4 or ipv6 */
+                    family: string;
+                    /** @description this_server, private_here, reaches, elsewhere, cloudflare, not_tested or unknown */
+                    verdict: string;
+                }[];
+                caa?: {
+                    blocked: boolean;
+                    cas?: string[];
+                    zone?: string;
+                } | null;
+                checked_at: string;
+                cloudflare_list?: string;
+                code: string;
+                findings: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                }[];
+                message: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                };
+                name: string;
+                provider?: {
+                    /** @description the provider's help page for adding a DNS record (a fixed address) */
+                    help_url: string;
+                    /** @description the DNS provider, from the domain's name servers */
+                    name: string;
+                } | null;
+                served?: {
+                    covers: boolean;
+                    sans?: string[];
+                } | null;
+                server_addrs?: string[];
+                /** @description the result was saved on the domain and domains.list shows it */
+                stored: boolean;
+            } | null;
+            name: string;
+            record_result: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            };
+        };
+        DomainsDnsSetInput: {
+            /** @description accept that Cloudflare's free certificate does not cover a name this deep */
+            accept_deep_name?: boolean;
+            /** @description on another server: get the certificate by a DNS check there too */
+            dns01?: boolean;
+            name: string;
+            /** @description the name is behind Cloudflare's proxy */
+            proxied: boolean;
+        };
+        DomainsDnsSetOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
         DomainsListInput: {
             /** @description <project>/<service>; omit for every domain */
             service?: string;
@@ -5969,6 +6351,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -5987,6 +6383,8 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             }[];
             ignored_events?: number;
             /** @description this server has no system CA certificates, so trust cannot be confirmed */
@@ -6039,6 +6437,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6057,11 +6469,51 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsRemoveInput: {
+            /** @description keep ServerDock's DNS records at Cloudflare; they stop being ServerDock's (default false: they are deleted) */
+            keep_dns?: boolean;
             name: string;
         };
         DomainsRemoveOutput: {
@@ -6106,6 +6558,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6124,8 +6590,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsRetryInput: {
@@ -6173,6 +6677,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6191,8 +6709,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsSetRedirectInput: {
@@ -6245,6 +6801,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6263,8 +6833,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsSetTestCertsInput: {
@@ -6313,6 +6921,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6331,8 +6953,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsUseAutomaticInput: {
@@ -6380,6 +7040,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6398,8 +7072,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         DomainsUseCertificateInput: {
@@ -6449,6 +7161,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -6467,8 +7193,46 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             };
             notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             warnings?: string[];
         };
         EnvironmentsCreateInput: {
@@ -7311,6 +8075,91 @@ export interface components {
                 id: string;
             }[];
         };
+        PanelDnsSetInput: Record<string, never>;
+        PanelDnsSetOutput: {
+            /** @description what DNS answers now */
+            check?: {
+                addrs?: {
+                    addr: string;
+                    /** @description ipv4 or ipv6 */
+                    family: string;
+                    /** @description this_server, private_here, reaches, elsewhere, cloudflare, not_tested or unknown */
+                    verdict: string;
+                }[];
+                caa?: {
+                    blocked: boolean;
+                    cas?: string[];
+                    zone?: string;
+                } | null;
+                checked_at: string;
+                cloudflare_list?: string;
+                code: string;
+                findings: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                }[];
+                message: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                };
+                name: string;
+                provider?: {
+                    /** @description the provider's help page for adding a DNS record (a fixed address) */
+                    help_url: string;
+                    /** @description the DNS provider, from the domain's name servers */
+                    name: string;
+                } | null;
+                served?: {
+                    covers: boolean;
+                    sans?: string[];
+                } | null;
+                server_addrs?: string[];
+                /** @description the result was saved on the domain and domains.list shows it */
+                stored: boolean;
+            } | null;
+            name: string;
+            record_result: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            };
+        };
         PanelSetDomainInput: {
             /** @description the panel's own DNS name; omit or leave empty to clear it */
             domain?: string;
@@ -7321,6 +8170,42 @@ export interface components {
             changed: boolean;
             domain?: string;
             notice?: string;
+            /** @description what happened to the DNS records of the domain that was changed or cleared */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
         };
         PanelSetKeepIpInput: {
             on: boolean;
@@ -7369,6 +8254,18 @@ export interface components {
             no_roots?: boolean;
             /** @description when the panel domain's certificate ends (RFC 3339); left out when the proxy does not know the date or no panel domain is set */
             not_after?: string;
+            /** @description ServerDock's DNS records of the panel domain, deleted when the domain is changed or cleared */
+            records?: {
+                /** @description when the state was last read or written */
+                checked_at?: string;
+                content: string;
+                detail?: string;
+                name: string;
+                proxied?: boolean;
+                /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                state: string;
+                type: string;
+            }[];
             /** @description the certificate state of the panel domain */
             state?: string;
             /** @description the certificate is trusted by this server's system roots */
@@ -7640,11 +8537,17 @@ export interface components {
             name: string;
         };
         ServersRevokeInput: {
+            /** @description also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation */
+            delete_dns?: boolean;
             name: string;
         };
         ServersRevokeOutput: {
             /** @description a live session was closed */
             disconnected: boolean;
+            /** @description what happened to them */
+            dns_notice?: string;
+            /** @description ServerDock's DNS records that pointed at the server: type, name and address */
+            dns_records?: string[];
             name: string;
             /** @description the server had a Cloudflare tunnel, which revoking does not end: what still runs and how to end it */
             tunnel_warning?: string;
@@ -8183,6 +9086,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -8201,6 +9118,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -8331,6 +9250,8 @@ export interface components {
             delete_volumes?: boolean;
             /** @description for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay) */
             forget?: boolean;
+            /** @description keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted) */
+            keep_dns?: boolean;
             /** @description <project>/<service> */
             service: string;
         };
@@ -8621,6 +9542,20 @@ export interface components {
                 paused_until?: string;
                 /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                 primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
                 redirect_permanent?: boolean;
                 /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                 redirect_to?: string;
@@ -8639,6 +9574,8 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
             }[];
             drain_s: number;
             /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -8892,6 +9829,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -8910,6 +9861,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -9289,6 +10242,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -9307,6 +10274,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -9672,6 +10641,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -9690,6 +10673,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -9983,6 +10968,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -10001,6 +11000,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -10300,6 +11301,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -10318,6 +11333,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -10675,6 +11692,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -10693,6 +11724,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -11019,6 +12052,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -11037,6 +12084,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -11318,6 +12367,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -11336,6 +12399,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -11627,6 +12692,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -11645,6 +12724,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -11969,6 +13050,20 @@ export interface components {
                     paused_until?: string;
                     /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
                     primary?: boolean;
+                    /** @description marked as behind Cloudflare's proxy */
+                    proxied?: boolean;
+                    /** @description ServerDock's DNS records of this name, as last seen */
+                    records?: {
+                        /** @description when the state was last read or written */
+                        checked_at?: string;
+                        content: string;
+                        detail?: string;
+                        name: string;
+                        proxied?: boolean;
+                        /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                        state: string;
+                        type: string;
+                    }[];
                     redirect_permanent?: boolean;
                     /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
                     redirect_to?: string;
@@ -11987,6 +13082,8 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description the stored Cloudflare zone this name is in */
+                    zone?: string;
                 }[];
                 drain_s: number;
                 /** @description blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first) */
@@ -20447,6 +21544,123 @@ export interface operations {
             };
         };
     };
+    "dns.address_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DnsAddressSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DnsAddressSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "dns.confirm_machine": {
         parameters: {
             query?: never;
@@ -21528,6 +22742,240 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DomainsCheckOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "domains.dns_fix": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsDnsFixInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsDnsFixOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "domains.dns_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsDnsSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsDnsSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -27737,6 +29185,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["OverviewSetupOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "panel.dns_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelDnsSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PanelDnsSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

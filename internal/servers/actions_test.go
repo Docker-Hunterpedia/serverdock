@@ -332,3 +332,36 @@ func TestRevokeSaysWhatItsTunnelStillDoes(t *testing.T) {
 		t.Errorf("%v %q %+v", err, asked, out)
 	}
 }
+
+// Plan 0041: a revoke lists the DNS records that point at the server, deletes them when asked,
+// and is a revoke whatever happens to them.
+func TestServersRevokeAndItsDNSRecords(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	e.fixture.reg.Add(ctx, "web-1", 0, false)
+	var asked []bool
+	var fail error
+	al, err := audit.New(e.st, nil, audit.WithClock(e.clk.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := actions.New(al, nil, actions.WithClock(e.clk.Now))
+	Register(r, Deps{Registry: e.fixture.reg, Now: e.clk.Now, CAFingerprint: "x", Records: func(_ context.Context, name string, del bool) ([]string, string, error) {
+		asked = append(asked, del)
+		return []string{"A shop.example.com 93.184.216.34"}, "The records were deleted.", fail
+	}})
+	res, err := r.Invoke(ctx, e.fresh(), "servers.revoke", []byte(`{"name":"web-1","delete_dns":true}`), actions.Options{})
+	if o, _ := res.Out.(RevokeOut); err != nil || len(o.DNSRecords) != 1 || o.DNSNotice == "" || len(asked) != 1 || !asked[0] {
+		t.Fatalf("%+v %v %v", res.Out, asked, err)
+	}
+	stale := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeAdmin, e.clk.Now().Add(-time.Minute))
+	_, err = r.Invoke(ctx, stale, "servers.revoke", []byte(`{"name":"web-1","delete_dns":true}`), actions.Options{})
+	var de *actions.DeniedError
+	if !errors.As(err, &de) || de.Code != "mfa_required" || len(asked) != 1 {
+		t.Fatal("delete_dns without a fresh second factor:", err, asked)
+	}
+	fail = errors.New("the database is busy")
+	res, err = r.Invoke(ctx, e.fresh(), "servers.revoke", []byte(`{"name":"web-1"}`), actions.Options{})
+	if o, _ := res.Out.(RevokeOut); err != nil || !strings.Contains(o.DNSNotice, "could not be handled") || asked[1] {
+		t.Fatalf("%+v %v %v", res.Out, asked, err)
+	}
+}
