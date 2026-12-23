@@ -30,6 +30,19 @@ func (s *server) putAndTellLog(ctx context.Context, raw json.RawMessage, out *ag
 	return res, err
 }
 
+// expireLogs enforces the age of the logs at a start, once the policies are loaded. It runs
+// beside the start, which does not wait for it, and ends by itself. An app whose saved
+// policy keeps no log is held to the longest time an app may keep one.
+func (s *server) expireLogs() {
+	logs := proxy.RequestLogs(s.data)
+	go logs.Expire(func(service int64) int {
+		if p, err := s.readFile(service); err == nil && p.Log != nil {
+			return p.Log.Days
+		}
+		return reqlog.MaxDays
+	})
+}
+
 func (s *server) requestsRead(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a reqlog.ReadArgs
 	if err := agent.DecodeArgs(raw, &a); err != nil {

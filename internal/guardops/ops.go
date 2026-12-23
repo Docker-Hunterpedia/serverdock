@@ -43,6 +43,7 @@ func (s *server) Load(context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
+	s.expireLogs()
 }
 
 func newServer(data string, applier *proxy.Applier, log *slog.Logger) *server {

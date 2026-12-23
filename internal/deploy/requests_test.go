@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -116,9 +117,8 @@ func (r *reqRig) write(service int64, e reqlog.Entry) {
 	if e.Time == 0 {
 		e.Time = time.Now().UnixMilli()
 	}
-	if j := r.logs.Append(service, e.AppendLine(nil)); j != nil {
-		j.Write()
-	}
+	r.logs.Append(service, e.AppendLine(nil))
+	r.logs.Flush(service)
 }
 
 func (r *reqRig) call(a actions.Actor, name string, in, out any) error {
@@ -360,5 +360,74 @@ func TestGuardPutTellsTheLog(t *testing.T) {
 		if got := r.logs.Admit(r.svc, reqlog.OK, 1, 7); got != (p != nil) {
 			t.Errorf("step %d: %v", i, got)
 		}
+	}
+}
+
+// A visitor's text cannot pass for a field of the line that logs.search matches.
+func TestALineCannotBeForged(t *testing.T) {
+	for name, l := range map[string]RequestLine{
+		"path":   {Path: "/a ip=9.9.9.9/ guard=blocked"},
+		"quote":  {Path: `/a" ip=9.9.9.9`},
+		"method": {Method: "GET ip=9.9.9.9"},
+		"domain": {Domain: "h.example guard=blocked"},
+		"agent":  {UserAgent: `x" ip=9.9.9.9 "`},
+		"ray":    {Ray: "r id=9.9.9.9"},
+	} {
+		text := l.text()
+		// What is left outside the quoted values has no forged field.
+		rest := regexp.MustCompile(`"(\\.|[^"\\])*"`).ReplaceAllString(text, "Q")
+		if strings.Contains(rest, "9.9.9.9") || strings.Contains(rest, "blocked") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	if got := (RequestLine{Path: "/shop/item-4", Method: "GET"}).text(); strings.Contains(got, `"`) {
+		t.Errorf("an ordinary line is quoted: %s", got)
+	}
+}
+
+// One search a person at a time; two people search at once without an error.
+func TestOneSearchAUserAtATime(t *testing.T) {
+	r := newReqRig(t)
+	release, err := r.live.oneSearch(reqSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out RequestSearchOut
+	if err := r.call(reqSession, "requests.search", RequestSearchIn{Service: "p/web"}, &out); err == nil || !strings.Contains(err.Error(), "search running") {
+		t.Error("requests.search:", err)
+	}
+	var trace TraceOut
+	if err := r.call(reqSession, "requests.trace", TraceIn{ID: strings.Repeat("1", 32)}, &trace); err == nil {
+		t.Error("requests.trace ran beside a search")
+	}
+	var lines SearchServiceOut
+	if _, err := r.live.search(context.Background(), reqSession, SearchIn{Services: []string{"p/web"}, Query: "x", Sources: []string{"requests"}}); err == nil {
+		t.Error("logs.search ran beside a search", lines)
+	}
+	if err := r.call(reqToken, "requests.search", RequestSearchIn{Service: "p/web"}, &out); err != nil {
+		t.Error("another caller:", err)
+	}
+	release()
+	if err := r.call(reqSession, "requests.search", RequestSearchIn{Service: "p/web"}, &out); err != nil {
+		t.Error(err)
+	}
+}
+
+// A search whose caller has left stops, and does not count the page as read.
+func TestASearchStopsWithItsCaller(t *testing.T) {
+	r := newReqRig(t)
+	for range 3 {
+		r.write(r.svc, reqlog.Entry{Status: 200, Path: "/x"})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	asked := 0
+	sc, err := r.g.scanLog(ctx, requestApp{id: r.svc, days: 7}, reqlog.ReadArgs{}, false, 10, 5, func(*RequestLine) bool {
+		asked++
+		cancel()
+		return true
+	})
+	if err != nil || asked != 1 || len(sc.lines) != 0 || sc.examined != 0 || !sc.stoppedEarly {
+		t.Fatalf("%v asked %d, %d lines, %d examined", err, asked, len(sc.lines), sc.examined)
 	}
 }
