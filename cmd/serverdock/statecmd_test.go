@@ -149,3 +149,50 @@ func TestStatusShowsTheUpdateState(t *testing.T) {
 		t.Fatalf("%q", b.String())
 	}
 }
+
+// The result says what the restore ended and names who can sign in, with their role, and nobody who was removed.
+func TestStateRestoreNamesThePeople(t *testing.T) {
+	src := newData(t)
+	st, err := store.Open(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// removed_at is migration 0023's; add it where this binary has none.
+	var has bool
+	if err := st.R.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('users') WHERE name = 'removed_at')`).Scan(&has); err != nil {
+		t.Fatal(err)
+	}
+	if !has {
+		for _, q := range []string{`ALTER TABLE users ADD COLUMN removed_at INTEGER`, `ALTER TABLE users ADD COLUMN removed_name TEXT`} {
+			if _, err := st.W.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// dave was removed; he keeps a password here so that only removed_at hides him.
+	// erin never finished setting up.
+	if _, err := st.W.Exec(`INSERT INTO users(username, password_hash, totp_confirmed_at, scope, removed_at, removed_name, created_at) VALUES
+		('bob', 'x', 1, 'write', NULL, NULL, 1), ('alice', 'x', 1, 'admin', NULL, NULL, 1),
+		('dave', 'x', 1, 'admin', 5, 'dave', 1), ('erin', NULL, NULL, 'admin', NULL, NULL, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	k, mac, err := statebackup.NewKey(testPass, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := statebackup.Create(context.Background(), statebackup.CreateConfig{Data: src, Pub: k, MACKey: mac, Version: "0.2.0", Snapshot: st.Snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch := filepath.Join(src, statebackup.StateDir, c.Name)
+
+	code, got, errs := runState(t, testPass+"\n", "restore", "--data", newData(t), "--yes", arch)
+	if code != 0 {
+		t.Fatalf("restore: %d %s %s", code, got, errs)
+	}
+	want := "People who can sign in:\n  alice (administrator)\n  bob (member)\nRemove anyone who should not be here in Settings › People.\n"
+	if !strings.Contains(got, want) || !strings.Contains(got, "Every API token was revoked") {
+		t.Errorf("output %q", got)
+	}
+}

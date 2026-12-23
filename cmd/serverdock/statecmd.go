@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -125,6 +126,7 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	if !*yes {
 		fmt.Fprintf(stdout, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", *data, strings.TrimSuffix(*data, "/"))
 		fmt.Fprintln(stdout, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
+		fmt.Fprintln(stdout, "It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token: tokens have to be made again, and scripts that use one stop working until then.")
 		fmt.Fprint(stdout, "Type restore to continue: ")
 		line, _ := in.ReadString('\n')
 		if strings.TrimSpace(line) != "restore" {
@@ -180,6 +182,11 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	}
 	fmt.Fprintf(stdout, "Restored the state archive from %s (ServerDock %s, schema %d, %d audit rows). Audit row %d.\n",
 		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.Facts.Version, res.Facts.Schema, res.Facts.AuditRows, out.AuditIntentID)
+	// Said here, before anything below can return early.
+	fmt.Fprintln(stdout, "Everyone was signed out, queued jobs were cancelled and open invitations deleted. Every API token was revoked: make new ones.")
+	if err := printPeople(ctx, stor.R, stdout); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of people could not be read:", err)
+	}
 	if res.Kept != "" {
 		fmt.Fprintf(stdout, "What was replaced is in %s. It holds the old master key: delete it once you are sure.\n", res.Kept)
 	}
@@ -206,6 +213,48 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	fmt.Fprintln(stdout, "Servers whose certificates were renewed after this archive was made must be enrolled again (their new certificates are not in it); see docs/install.md#master-key-recovery.")
 	fmt.Fprintln(stdout, "Start the server: sudo systemctl start serverdock")
 	return 0
+}
+
+// printPeople names everyone who can sign in to the restored database, with their
+// role: the archive may hold somebody who was removed after it was made, and only
+// the operator knows that.
+func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
+	// A removed person has no password either; removed_at is checked as well where the
+	// schema has it (migration 0023).
+	var hasRemoved bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('users') WHERE name = 'removed_at')`).Scan(&hasRemoved); err != nil {
+		return err
+	}
+	q := `SELECT username, scope FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL`
+	if hasRemoved {
+		q += ` AND removed_at IS NULL`
+	}
+	rows, err := db.QueryContext(ctx, q+` ORDER BY scope <> 'admin', username`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var people []string
+	for rows.Next() {
+		var name, scope string
+		if err := rows.Scan(&name, &scope); err != nil {
+			return err
+		}
+		role := "member"
+		if scope == "admin" {
+			role = "administrator"
+		}
+		people = append(people, fmt.Sprintf("  %s (%s)", name, role))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(people) == 0 {
+		fmt.Fprintln(w, "Nobody in the restored database can sign in.")
+		return nil
+	}
+	fmt.Fprintf(w, "People who can sign in:\n%s\nRemove anyone who should not be here in Settings › People.\n", strings.Join(people, "\n"))
+	return nil
 }
 
 // readPassphrase reads one line. On a terminal it prompts and reads with echo off
