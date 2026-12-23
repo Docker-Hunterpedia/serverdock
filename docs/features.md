@@ -35,7 +35,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | PR preview deployments, **including Compose** | P2 | Coolify, Dokploy #2028 |
 | Compose change review: diff before apply | P2 | Openship |
 | Environment variables & secrets, encrypted at rest, reveal is explicit and audited; shared variables | P1 | ours |
-| Environments (prod / staging) per project | P2 | Dokploy |
+| Environments (prod / staging) per project (**built, plan 0039**; [guide](guides/environments.md)) | P2 | Dokploy |
 | Scheduled jobs / cron per app — **built, plan 0037** | P2 | all |
 | Move or copy an app to another server | P2 | Dokploy #812 (top request), Openship |
 | Registry-less push: send only missing layers to the target server | P5 | Uncloud |
@@ -208,7 +208,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Docker API version negotiation, published supported Docker range, warning when the host Docker version changes; Docker RC in CI | P1 | Docker 29 broke Portainer (#12925, 327) |
 | Telemetry: none by default (ADR 0007) | P1 | trust |
 | **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first. **Built for registry-image services in [plan 0021](plans/0021-auto-update-policies.md) ([ADR 0024](decisions/0024-unattended-app-updates.md)):** an admin turns it on per service with a fresh code; patch or minor only, never a major version; a 24-hour settle period, pull by digest, backup first, the health gate and rollback; a failure pauses it. Templates and floating tags (`follow`) are later | P2 | Komodo #314, #979; Cloudron |
-| Minimal multi-user (admin + member) before full RBAC | P2 | Dokploy #707 (58) |
+| Minimal multi-user (admin + member) before full RBAC (**built, plan 0039**; [guide](guides/people.md)) | P2 | Dokploy #707 (58) |
 | Per-repo config as code (`serverdock.toml`) | P2 | Dokploy #4008 |
 | **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**) | P2 | Portainer #1857, Komodo #377 |
 | Config files edited in the panel and written into the container before it starts (**built, plan 0038**); Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |

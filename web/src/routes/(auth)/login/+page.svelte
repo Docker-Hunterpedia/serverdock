@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onDestroy, tick } from 'svelte';
-	import { ApiError, login, NETWORK_MESSAGE, passkeyBegin, passkeyLogin } from '../../../lib/api';
+	import { ApiError, login, SIGN_IN_UNREACHABLE, passkeyBegin, passkeyLogin } from '../../../lib/api';
 	import { getPasskey, PasskeyCancelled, passkeySupported } from '../../../lib/passkey';
 	import { Countdown, humanDuration } from '../../../lib/countdown.svelte';
 	import { flash, flow } from '../../../lib/flow.svelte';
@@ -92,7 +92,7 @@
 				await tick();
 				document.getElementById('elsewhere-h')?.focus();
 			}
-			else if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			else if (err.code === 'network') await fail(SIGN_IN_UNREACHABLE);
 			else if (err.code === 'rate_limited') countdown.start(err.retryAfter ?? 60);
 			else if (err.code === 'busy' || err.code === 'audit_unavailable') await fail('The server is busy. Try again in a moment. Nothing was changed.');
 			else {
@@ -144,7 +144,7 @@
 				return;
 			}
 			if (!(err instanceof ApiError)) throw err;
-			if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			if (err.code === 'network') await fail(SIGN_IN_UNREACHABLE);
 			else if (err.code === 'rate_limited') countdown.start(err.retryAfter ?? 60);
 			else if (err.code === 'busy' || err.code === 'audit_unavailable') await fail('The server is busy. Try again in a moment. Nothing was changed.');
 			else await fail(err.message);
@@ -199,7 +199,7 @@
 {/if}
 <details class="help">
 	<summary>Can't sign in?</summary>
-	<p>Ask the server's operator to run <code>serverdock admin reset</code> on the server.</p>
+	<p>Ask an administrator first. If none can help, ask the server's operator to run <code>serverdock admin reset</code> on the server: it removes every account, and setup starts again.</p>
 </details>
 <p class="foot"><span class="host" data-testid="auth-host">{location.host}</span><span aria-hidden="true">·</span><a href={CERT_CHECK_URL} target="_blank" rel="noopener noreferrer">How to check this page is your server (opens GitHub)</a></p>
 {/if}

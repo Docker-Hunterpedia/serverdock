@@ -1130,7 +1130,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	deploy.RegisterGuardActions(reg, guardDeps)
 	deploy.RegisterRequestActions(reg, guardDeps)
 	deploy.RegisterNetdataActions(reg, guardDeps)
-	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log, Version: version, Outbound: guardDeps.Outbound})
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
 		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})

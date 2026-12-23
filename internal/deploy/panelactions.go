@@ -204,14 +204,14 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 					signedOut, keep = changed && old != "", ""
 					if signedOut {
 						// The caller stays signed in only if the request is known not to have come
-						// through the old name.
-						if h := c.Actor.Host(); h != "" && h != old {
+						// through the old name, nor the one the proxy still runs on.
+						if h := c.Actor.Host(); h != "" && h != old && h != d.Routes.PanelDomain() {
 							keep = c.Actor.SessionID()
 						}
 						if err := endSessionsTx(ctx, tx, keep); err != nil {
 							return err
 						}
-						if err := markPanelLeftTx(ctx, tx, d.Now(), keep); err != nil {
+						if err := setMetaTx(ctx, tx, metaPanelLeft, keep); err != nil {
 							return err
 						}
 					}

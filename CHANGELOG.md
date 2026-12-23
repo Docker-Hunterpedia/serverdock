@@ -10,6 +10,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
 
 ### Fixed
+- When the connection is lost during a change, the panel now says that the change may have gone through.
 - **A server with many long domain names:** its routes could grow past what one message to the agent holds, and then no change on that server was applied. The limit is now four times as large; an agent on another server has to be updated to take it.
 - **Private repositories on a Git server with its own port** (such as `git.example.com:3000`) now build. ServerDock gave the builder the access token under the host name without the port, so it was never sent. The same happened when the host was typed with capital letters.
 - **Disk cleanup with more than one server** could remove an unused image on the main server that ServerDock never pulled, when an app on another server used the same image, and it listed the other server's versions as removed. Deleting kept versions of an app on another server had the same fault. Each server's images are now recorded on their own; after the update, some unused images may stay on the main server until you remove them on the Docker page.
@@ -21,6 +22,21 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Changed
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
+
+### Environments and members (plan 0039)
+- **Environments.** Give a project a staging, or any other standing environment, with its own variables, secrets, domains, volumes and databases. The panel shows the environments side by side, compares the names of their variables and files, takes in an existing project as an environment and deletes one. From a terminal, `serverdock app envs` lists them and `serverdock app promote` moves a version. [Guide](docs/guides/environments.md).
+- **Promotion between environments** works without an administrator when ServerDock can show that the image is the target's own program; so does a rollback. The panel lists the variables and files the target lacks before you confirm.
+- **`SD_ENV`** is now the environment's name (`production` for every other project). Environments other than production need upgraded agents on enrolled servers.
+- **People.** Invite a member with a one-time link, change roles, sign a person out, remove them. A member deploys and runs the apps that exist and sees only what they may do. Deploys, recent activity and change requests show who did it. [Guide](docs/guides/people.md).
+
+### Upgrade notes
+- **API tokens with write scope can no longer build a service that uses a folder of the server (bind mount).** A signed-in administrator or the service's webhook still can.
+- **A write token, like a member, cannot roll back to another container port when the service has a domain.** Until now only a public port counted. It can now promote a build between environments of one project.
+- **`serverdock admin reset` removes everyone,** members included, and names them before it asks.
+- **Sign-in slows down each unknown user name on its own,** as it does a real one.
+- **Restoring a state backup brings back people you removed since** (see Changed).
+- **Apps no longer receive `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` or `Cf-Ray` from a direct connection from a public address.** This affects your own proxy on another public machine, and other CDNs that send `True-Client-IP`. There is no setting yet to declare such a proxy. Connections from Cloudflare and from private addresses keep the headers. A proxy on the same machine that connects to a public address the machine only has through your provider's 1:1 NAT counts as public: point it at the loopback or private address.
+- **Going back to an older version** means restoring a backup from before the upgrade. Read [Downgrade](docs/install.md#downgrade) first: apps made since are removed, and their volumes stay.
 
 ### Operator tools (plan 0038)
 - **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).
@@ -50,7 +66,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Install
 - **An install that was interrupted after its host-units step finishes** when `install.sh` runs again.
 
-**Breaking changes.** None.
+**Breaking changes.** See Upgrade notes above: bind-mount builds and one rollback rule for write tokens, and the Cloudflare visitor headers.
 
 ## v0.1.1 — 2026-12-22
 

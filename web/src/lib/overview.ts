@@ -342,7 +342,7 @@ function serviceRef(subject: string | undefined): { project: string; name: strin
  */
 export function activityLine(it: ActivityItem, i: number, domains: Domain[] | undefined): ActivityLine {
 	const parts: string[] = [];
-	const by = byLabel(it.by);
+	const by = byLabel(it.by, it.by_name);
 	let label = kindLabel(it.kind) ?? 'activity recorded';
 	let subject = it.subject || undefined;
 	let subjectHref: string | undefined;

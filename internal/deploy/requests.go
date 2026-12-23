@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -69,18 +70,27 @@ func (l RequestLine) text() string {
 	if l.Aborted {
 		status += " aborted"
 	}
-	fmt.Fprintf(&b, "%s %s %s%s %s %dms %dB", l.Time, l.Method, at, l.Path, status, l.Millis, l.Bytes)
+	fmt.Fprintf(&b, "%s %s %s%s %s %dms %dB", l.Time, field(l.Method), field(at), field(l.Path), status, l.Millis, l.Bytes)
 	for _, f := range []struct{ name, v string }{
 		{"ip", l.Address}, {"via", l.Via}, {"country", l.Country}, {"cf_country", l.CFCountry}, {"ray", l.Ray}, {"guard", l.Decision}, {"id", l.ID},
 	} {
 		if f.v != "" {
-			b.WriteString(" " + f.name + "=" + f.v)
+			b.WriteString(" " + f.name + "=" + field(f.v))
 		}
 	}
 	if l.UserAgent != "" {
 		b.WriteString(" ua=" + strconv.Quote(l.UserAgent))
 	}
 	return b.String()
+}
+
+// field is a value in the text of a line: quoted when it could pass for more than one
+// field.
+func field(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return r == '"' || unicode.IsSpace(r) || !unicode.IsPrint(r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
 }
 
 // requestLine makes what an agent sent fit to show: its server wrote every field, so each is
@@ -209,7 +219,15 @@ func (g *GuardDeps) scanLog(ctx context.Context, a requestApp, args reqlog.ReadA
 		out.examined += page.Examined
 		out.reached, out.oldest, out.limited, out.disk = max(page.Reached, 0), page.Oldest, page.Limited, page.Disk
 		out.full = page.Full
+		matched := len(out.lines)
 		for _, e := range page.Lines {
+			// A slow expression stops here. The page then does not count as read, so the
+			// cursor skips nothing.
+			if ctx.Err() != nil {
+				out.lines, out.stoppedEarly = out.lines[:matched], true
+				out.examined -= page.Examined
+				return out, nil
+			}
 			if l := requestLine(e, rd, addresses); keep == nil || keep(&l) {
 				out.lines = append(out.lines, l)
 			}
@@ -379,6 +397,11 @@ func (g *GuardDeps) searchRequests(ctx context.Context, actor actions.Actor, in 
 	if limit == 0 {
 		limit = requestsDefaultLimit
 	}
+	release, err := g.Live.oneSearch(actor)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
 	sc, err := g.scanLog(ctx, a, args, addresses, limit, reqlog.MaxExamine, func(l *RequestLine) bool {
@@ -427,6 +450,9 @@ func (g *GuardDeps) searchLog(ctx context.Context, actor actions.Actor, ref stri
 				break
 			}
 			read++
+			if ctx.Err() != nil {
+				break
+			}
 			if line := l.text(); re.MatchString(line) && len(matches) <= SearchMaxMatches {
 				matches = append(matches, line)
 			}
@@ -489,6 +515,11 @@ func (g *GuardDeps) trace(ctx context.Context, actor actions.Actor, in TraceIn) 
 			return out, err
 		}
 	}
+	release, err := g.Live.oneSearch(actor)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
 	for _, ref := range refs {

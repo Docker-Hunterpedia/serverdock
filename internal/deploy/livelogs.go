@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -63,6 +64,18 @@ type LiveLogs struct {
 	// requests reads the request logs for logs.search (plan 0040); RegisterRequestActions
 	// sets it.
 	requests *GuardDeps
+	// searching holds who has a search running: one at a time each.
+	searching sync.Map
+}
+
+// oneSearch lets an actor run one search at a time, so that a slow expression holds at most
+// one core a person. release ends it.
+func (l *LiveLogs) oneSearch(a actions.Actor) (release func(), err error) {
+	key := fmt.Sprint(a.Kind(), " ", a.ID())
+	if _, busy := l.searching.LoadOrStore(key, true); busy {
+		return nil, actions.RateLimited("you have a search running: wait for it to end")
+	}
+	return func() { l.searching.Delete(key) }, nil
 }
 
 // The sources of logs.search.
@@ -347,6 +360,11 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 	if err != nil {
 		return SearchOut{}, actions.InvalidInput("%v", err)
 	}
+	release, err := l.oneSearch(actor)
+	if err != nil {
+		return SearchOut{}, err
+	}
+	defer release()
 	tail := in.Tail
 	if tail == 0 {
 		tail = SearchTailDefault
@@ -409,7 +427,7 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 		}
 		sc := bufio.NewScanner(io.LimitReader(rc, searchReadCap))
 		sc.Buffer(make([]byte, 64<<10), 1<<20)
-		for sc.Scan() {
+		for ctx.Err() == nil && sc.Scan() {
 			so.Searched++
 			// The line is cleaned and redacted BEFORE it is matched: a pattern can never
 			// find (or confirm) a secret value.

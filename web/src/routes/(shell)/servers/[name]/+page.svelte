@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { unknownOutcome } from '../../../../lib/api';
+	import { unlessLost } from '../../../../lib/labels';
 	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
 	// Check now, Re-enroll, New token and Revoke. The status line is updated only by load and Check now; nothing polls.
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
@@ -80,15 +82,15 @@
 	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'sync_failed' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
 	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
 
-	/** `what` is the full sentence for a network failure; `short` leads the hub's own message ("The agent on X was not upgraded"). */
-	async function fail(err: unknown, what: string, short: string) {
+	/** `short` leads the hub's own message ("The agent on X was not upgraded"). */
+	async function fail(err: unknown, short: string) {
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
 			return;
 		}
 		status = '';
-		alert = err.code === 'network' ? `Could not reach ServerDock. ${what}` : `${short}: ${err.message.replace(/^[a-z_.]+:\s*/i, '')}`;
+		alert = unlessLost(err.code, `${short}: `, err.code === 'network' ? unknownOutcome('use Refresh to see its status') : err.message.replace(/^[a-z_.]+:\s*/i, ''));
 		await tick();
 		alerts?.focus();
 	}
@@ -105,7 +107,7 @@
 			await load(false, true);
 			status = syncText(n, out) + (s?.status && s.status !== 'connected' ? ` Status: ${statusMark(s.status).word}.` : '');
 		} catch (err) {
-			await fail(err, `${n} was not checked. Use Check now to try again.`, `${n} was not checked`);
+			await fail(err, `${n} was not checked`);
 		} finally {
 			busy = false;
 		}
@@ -140,7 +142,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`, `The agent on ${n} was not upgraded`);
+			await fail(err, `The agent on ${n} was not upgraded`);
 		} finally {
 			busy = false;
 		}
@@ -160,7 +162,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `The certificate of ${n} was not renewed. Use Refresh to see its status.`, `The certificate of ${n} was not renewed`);
+			await fail(err, `The certificate of ${n} was not renewed`);
 		} finally {
 			busy = false;
 		}
@@ -191,7 +193,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `${n} was not revoked. Use Refresh to see its status.`, `${n} was not revoked`);
+			await fail(err, `${n} was not revoked`);
 		}
 	}
 

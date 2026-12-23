@@ -185,8 +185,8 @@ func (rec *requestRecord) after(err error, finished bool) {
 	if s == nil {
 		return
 	}
-	status, wrote := rec.status, rec.status != 0
-	if !wrote && finished {
+	status := rec.status
+	if status == 0 && finished {
 		status = http.StatusOK
 		if err != nil {
 			status = http.StatusInternalServerError
@@ -226,15 +226,8 @@ func (rec *requestRecord) after(err error, finished bool) {
 	}
 	buf := logLines.Get().(*[]byte)
 	*buf = e.AppendLine((*buf)[:0])
-	job := s.Append(rec.p.service, *buf)
+	s.Append(rec.p.service, *buf)
 	logLines.Put(buf)
-	if job != nil {
-		// This request writes the buffer. Its visitor does not wait for the disk.
-		if wrote && status != http.StatusSwitchingProtocols && finished && err == nil {
-			_ = http.NewResponseController(rec.ResponseWriter).Flush()
-		}
-		job.Write()
-	}
 }
 
 // logAddress is the visitor's address as the app's setting keeps it.

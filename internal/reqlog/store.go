@@ -1,6 +1,7 @@
 package reqlog
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -22,6 +23,7 @@ import (
 const (
 	Dir       = "requests" // below the data directory
 	MaxApps   = 40         // logged apps of one server
+	MaxDays   = 30         // the longest an app keeps its log
 	DefaultMB = 200        // of one server
 	bufSize   = 4 << 10
 	// SegmentBytes is one of an app's two segments.
@@ -60,7 +62,10 @@ type Store struct {
 
 	max     atomic.Int64
 	closed  atomic.Bool
-	reading sync.Mutex // one read at a time
+	reading chan struct{} // one read at a time: a token in it means held
+	pruning sync.Mutex
+	writers atomic.Int32 // buffers being written
+	rewrite sync.RWMutex // a write holds it to read; rewriting or removing a log holds it
 
 	// Seams for tests.
 	now     func() time.Time
@@ -92,7 +97,7 @@ type app struct {
 // New returns the store of dir. It touches nothing until a line is written or read.
 func New(dir string) *Store {
 	s := &Store{dir: dir, apps: map[int64]*app{}, off: map[int64]bool{}, over: map[int64]bool{}, disk: map[int64]*onDisk{},
-		now: time.Now, free: freeBytes, write: (*os.File).Write, segment: SegmentBytes}
+		reading: make(chan struct{}, 1), now: time.Now, free: freeBytes, write: (*os.File).Write, segment: SegmentBytes}
 	s.max.Store(DefaultMB << 20)
 	return s
 }
@@ -191,21 +196,20 @@ func (s *Store) Full(service int64) bool {
 	return s.over[service]
 }
 
-// Job is a full buffer that the caller writes. Nil: nothing to do.
-type Job struct {
-	s     *Store
+// job is a full buffer on its way to the disk.
+type job struct {
 	a     *app
 	data  []byte
 	lines int
 }
 
-// Append takes one line. When it fills the buffer it returns the full one, which the caller
-// writes with Write; meanwhile others use the second buffer, and when both are full the line
-// is dropped and counted. Append itself never waits for the disk.
-func (s *Store) Append(service int64, line []byte) *Job {
+// Append takes one line and never waits for the disk: a full buffer is written by a
+// goroutine of its own, at most one per app and MaxApps at once, while the second buffer
+// fills; when both are full the line is dropped and counted.
+func (s *Store) Append(service int64, line []byte) {
 	a := s.app(service)
-	if a == nil || len(line) > bufSize {
-		return nil
+	if a == nil || len(line) > bufSize || s.closed.Load() {
+		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -215,30 +219,31 @@ func (s *Store) Append(service int64, line []byte) *Job {
 	if len(a.buf)+len(line) <= bufSize {
 		a.buf = append(a.buf, line...)
 		a.lines++
-		return nil
+		return
 	}
-	if a.busy {
+	// writers outlives a.busy: an app switched off and on again has a new state.
+	if a.busy || s.writers.Load() >= MaxApps {
 		a.dropped.Add(1)
-		return nil
+		return
 	}
-	job := a.swap(s)
+	s.writers.Add(1)
+	go s.write1(a.swap())
 	a.buf = append(a.buf, line...)
 	a.lines = 1
-	return job
 }
 
 // swap hands out the buffer that is filled; the caller holds a.mu and a is not busy.
-func (a *app) swap(s *Store) *Job {
-	j := &Job{s: s, a: a, data: a.buf, lines: a.lines}
+func (a *app) swap() job {
+	j := job{a: a, data: a.buf, lines: a.lines}
 	a.buf, a.spare, a.busy, a.lines = a.spare[:0], nil, true, 0
 	return j
 }
 
-// Write writes the buffer and gives it back.
-func (j *Job) Write() {
+// write1 writes the buffer and gives it back.
+func (s *Store) write1(j job) {
 	a := j.a
 	a.io.Lock()
-	ok := j.s.writeSegment(a, j.data)
+	ok := s.writeSegment(a, j.data)
 	a.io.Unlock()
 	if !ok {
 		a.dropped.Add(uint64(j.lines))
@@ -246,24 +251,43 @@ func (j *Job) Write() {
 	a.mu.Lock()
 	a.spare, a.busy = j.data[:0], false
 	a.mu.Unlock()
+	s.writers.Add(-1)
 }
 
-// flush writes what is buffered, unless a write is running.
-func (s *Store) flush(a *app) {
-	a.mu.Lock()
-	if a.busy || a.lines == 0 {
+// flush writes what is buffered, after the write that is running, which it waits for until
+// ctx ends.
+func (s *Store) flush(ctx context.Context, a *app) {
+	for {
+		a.mu.Lock()
+		if !a.busy {
+			break
+		}
+		a.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if a.lines == 0 {
 		a.mu.Unlock()
 		return
 	}
-	j := a.swap(s)
+	s.writers.Add(1)
+	j := a.swap()
 	a.mu.Unlock()
-	j.Write()
+	s.write1(j)
 }
+
+// flushWait is how long a read or a prune waits for a write that is running.
+const flushWait = time.Second
 
 // Flush writes the buffered lines of one service.
 func (s *Store) Flush(service int64) {
 	if a := s.app(service); a != nil {
-		s.flush(a)
+		ctx, cancel := context.WithTimeout(context.Background(), flushWait)
+		defer cancel()
+		s.flush(ctx, a)
 	}
 }
 
@@ -283,18 +307,20 @@ func (s *Store) Close() {
 	if s.closed.Swap(true) {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), closeWait)
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		var wg sync.WaitGroup // side by side: a slow disk's time is not shared out among the apps
 		for _, a := range s.all() {
-			s.flush(a)
+			wg.Go(func() { s.flush(ctx, a) })
 		}
+		wg.Wait()
 	}()
-	t := time.NewTimer(closeWait)
-	defer t.Stop()
 	select {
 	case <-done:
-	case <-t.C:
+	case <-ctx.Done():
 	}
 }
 
@@ -356,6 +382,12 @@ func (s *Store) scan() {
 	}
 	s.scanned = true
 	for _, id := range s.services() {
+		// What a crash left of a rewrite. Prune scans before it rewrites anything.
+		if left, err := filepath.Glob(filepath.Join(s.appDir(id), "*.log.tmp")); err == nil {
+			for _, p := range left {
+				_ = os.Remove(p)
+			}
+		}
 		segs := s.segments(id)
 		for ; len(segs) > 2; segs = segs[1:] {
 			_ = os.Remove(s.segmentPath(id, segs[0]))
@@ -380,6 +412,8 @@ func (s *Store) scan() {
 // writeSegment appends data to the app's current segment, rotating and making room first.
 // The caller holds a.io. False: the lines are lost.
 func (s *Store) writeSegment(a *app, data []byte) bool {
+	s.rewrite.RLock()
+	defer s.rewrite.RUnlock()
 	if free, ok := s.free(s.dir); ok && free < MinFree {
 		return false
 	}

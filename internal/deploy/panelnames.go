@@ -6,9 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -19,8 +17,8 @@ import (
 // sessions end when the panel leaves a name.
 
 const (
-	// metaPanelLeft is "<unix seconds>|<kept session>": the panel left a name and the proxy
-	// has not yet committed the change, so people can still sign in at the old name.
+	// metaPanelLeft is the kept session ("": none): the panel left a name and the proxy has
+	// not yet committed the change, so people can still sign in at the old name.
 	metaPanelLeft = "panel_left_name"
 	// metaPanelHosts are the --panel-host names of the last start.
 	metaPanelHosts = "panel_hosts_seen"
@@ -49,25 +47,12 @@ func setMetaTx(ctx context.Context, tx *sql.Tx, key, value string) error {
 	return err
 }
 
-// markPanelLeftTx remembers when the panel left a name. A change that is still not committed
-// keeps its own, earlier time.
-func markPanelLeftTx(ctx context.Context, tx *sql.Tx, at time.Time, keep string) error {
-	since := strconv.FormatInt(at.Unix(), 10)
-	old, ok, err := metaTx(ctx, tx, metaPanelLeft)
-	if err != nil {
-		return err
-	}
-	if ok {
-		since, _, _ = strings.Cut(old, "|")
-	}
-	return setMetaTx(ctx, tx, metaPanelLeft, since+"|"+keep)
-}
-
 // endLateSessions runs once the proxy has committed the stored panel name: the sessions made
-// since the panel left the old name, which it may still have answered, end now.
+// while it may still have answered the old one end now. No time is compared (a clock that was
+// set back would hide them): all go but the one that was kept.
 func endLateSessions(ctx context.Context, db *store.Store) error {
-	var mark string
-	err := db.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaPanelLeft).Scan(&mark)
+	var keep string
+	err := db.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaPanelLeft).Scan(&keep)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -75,19 +60,11 @@ func endLateSessions(ctx context.Context, db *store.Store) error {
 		return err
 	}
 	return db.WriteTx(ctx, func(tx *sql.Tx) error {
-		mark, ok, err := metaTx(ctx, tx, metaPanelLeft)
+		keep, ok, err := metaTx(ctx, tx, metaPanelLeft)
 		if err != nil || !ok {
 			return err
 		}
-		since, keep, _ := strings.Cut(mark, "|")
-		at, err := strconv.ParseInt(since, 10, 64)
-		if err != nil {
-			at = 0 // unreadable: every session but the kept one
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE created_at >= ? AND public_id <> ?`, at, keep); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM auth_pending`); err != nil {
+		if err := endSessionsTx(ctx, tx, keep); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, metaPanelLeft)

@@ -338,16 +338,19 @@ func TestUploadedCertServedFromTheFirstDomainLoad(t *testing.T) {
 // after a load ever gets the panel leaf: the window above is the previous config's answer
 // and nothing the new config does (0 panel-leaf answers in 1,500 first handshakes; a
 // connection closed at the instant of the swap is the other accepted case, and is retried
-// by serialServed).
+// by serialServed). The site starts with the policy: a first config without it can stay
+// open past the next load on a loaded machine (Caddy's app.stop does not wait for it to
+// close), and its answer is the panel leaf.
 func TestUploadedCertNeverGetsThePanelLeafWhenTheOldConfigHasThePolicy(t *testing.T) {
 	resetUploads(t)
 	u := newUpload(t, time.Hour, "up.example.com")
 	mustPut(t, "up.example.com", u)
 	for i := 0; i < 25; i++ {
-		s := newSite(t, TLSPart{}, nil)
-		part := TLSPart{Domains: []Domain{{Host: "up.example.com", Upstream: hostPort(s.app)}}, Uploaded: []string{"up.example.com"}, ACME: ACME{Issuer: IssuerInternal}}
-		s.apply(t, Desired{TLS: part})
-		waitUntil(t, 10*time.Second, "the first load to serve the upload", func() bool { return serialServed(s, "up.example.com") == u.serial })
+		part := TLSPart{Domains: []Domain{{Host: "up.example.com"}}, Uploaded: []string{"up.example.com"}, ACME: ACME{Issuer: IssuerInternal}}
+		s := newSite(t, part, nil)
+		if got := serialServed(s, "up.example.com"); got != u.serial {
+			t.Fatalf("round %d: before the second load the name got %d, want %d", i, got, u.serial)
+		}
 		part.Domains = append(part.Domains, Domain{Host: "other.example.com", Upstream: hostPort(s.app)})
 		s.apply(t, Desired{TLS: part})
 		if got := serialServed(s, "up.example.com"); got != u.serial {

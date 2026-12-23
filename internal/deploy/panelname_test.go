@@ -90,7 +90,7 @@ func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
 		mustExec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1)`)
 		signIn := func(public string) {
 			mustExec(t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent)
-				VALUES (?, ?, 1, ?, 1, 4000000000, 4000000000, 0, 0, 'k', 'ua')`, []byte(public), public, g.clock().Unix())
+				VALUES (?, ?, 1, 1, 1, 4000000000, 4000000000, 0, 0, 'k', 'ua')`, []byte(public), public) // made "before" the change: a clock set back
 		}
 		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour)).WithHost("203.0.113.5")
 		g.must(a, "panel.set_domain", PanelDomainIn{Domain: "admin.example.com"})
@@ -145,4 +145,21 @@ func TestADroppedPanelHostEndsTheSessions(t *testing.T) {
 	start(1, "old.example.com", "new.example.com")
 	start(0, "new.example.com")
 	start(1, "new.example.com", "192.0.2.9")
+}
+
+// Plan 0041: a second change after one that did not load: a caller still on the name the proxy
+// runs on is not kept, though it is not the stored old name.
+func TestACallerOnTheStillRunningNameIsSignedOut(t *testing.T) {
+	g := newDomRig(t)
+	mustExec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1)`)
+	a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour))
+	g.must(a.WithHost("203.0.113.5"), "panel.set_domain", PanelDomainIn{Domain: "a.example.com"})
+	g.px.failWith = errors.New("lost")
+	_, _ = g.invoke(a.WithHost("203.0.113.5"), "panel.set_domain", PanelDomainIn{Domain: "b.example.com"})
+	mustExec(t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent)
+		VALUES (x'03', 'mine', 1, 1, 1, 4000000000, 4000000000, 0, 0, 'k', 'ua')`)
+	_, _ = g.invoke(a.WithHost("a.example.com"), "panel.set_domain", PanelDomainIn{Domain: "c.example.com"})
+	if n := g.rowsOf(`SELECT count(*) FROM sessions`); n != 0 {
+		t.Errorf("%d sessions", n)
+	}
 }
