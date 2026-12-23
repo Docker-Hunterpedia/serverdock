@@ -90,6 +90,7 @@ const axe = async (page, what) => {
     await cdp.send('Emulation.setDocumentCookieDisabled', { disabled: true });
     await page.goto(origin + '/shop');
     await page.getByRole('status').filter({ hasText: 'Cookies are off' }).waitFor();
+    if (await page.getByRole('button').count()) fail('a button that only repeats the message');
     await axe(page, 'cookies off');
     await context.close();
   }
@@ -102,11 +103,16 @@ const axe = async (page, what) => {
     page.on('request', (r) => { if (r.method() === 'POST') posts++; });
     await page.goto(origin + '/shop');
     await page.getByRole('status').filter({ hasText: 'did not stick' }).waitFor({ timeout: 30000 });
+    await page.getByRole('status').filter({ hasText: 'VPN or private relay' }).waitFor();
     const at = posts;
     await page.waitForTimeout(2000);
     if (posts !== at || posts > 3) fail('it loops: ' + posts + ' answers');
     await axe(page, 'a changed address');
-    await page.getByRole('button', { name: 'Continue' }).click();
+    // Pressed, it says it is busy and keeps the focus.
+    await page.getByRole('button', { name: 'Continue' }).focus();
+    await page.keyboard.press('Enter');
+    const busy = await page.evaluate(() => [document.activeElement.id, document.activeElement.getAttribute('aria-disabled')]).catch(() => null);
+    if (busy && (busy[0] !== 'b' || busy[1] !== 'true') && posts === at) fail('the pressed button: ' + busy);
     await page.waitForTimeout(3000);
     if (posts !== at + 1) fail('the button did not try once: ' + posts + ' after ' + at);
     if (problems.length) fail(problems.join('; '));

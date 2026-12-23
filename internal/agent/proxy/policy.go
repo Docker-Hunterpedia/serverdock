@@ -60,7 +60,7 @@ func (p *appPolicy) before(w http.ResponseWriter, r *http.Request, visit Visit) 
 	return w2, p.guard(w, r, visit)
 }
 
-const bodyClosed = "This app is closed until its protection rules reach this server (ServerDock)\n"
+const bodyClosed = "This app is temporarily unavailable. Try again later.\n"
 
 // restrictionsEnforced says that guard() refuses whom "Only these" and "Only through
 // Cloudflare" shut out. Until it does, an app whose policy restricts stays closed. Track 40-C

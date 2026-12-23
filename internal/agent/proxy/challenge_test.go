@@ -618,7 +618,7 @@ func TestARestrictionComesFirst(t *testing.T) {
 		t.Skip("40-C enforces the restrictions itself")
 	}
 	for _, c := range [][2]string{{"GET", "/"}, {"GET", challengePath}, {"POST", challengePath}} {
-		if w, _ := send(t, c[0], "https://a.example.com"+c[1], "t=x"); !strings.Contains(w.Body.String(), "closed") {
+		if w, _ := send(t, c[0], "https://a.example.com"+c[1], "t=x"); !strings.Contains(w.Body.String(), "temporarily unavailable") {
 			t.Errorf("%v: %d %s", c, w.Code, w.Body)
 		}
 	}
