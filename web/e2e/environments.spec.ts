@@ -437,6 +437,20 @@ test('A reload that fails is not reported as success', async ({ page, server, ad
 	await expect(status(page)).toBeEmpty();
 });
 
+test('After a promote, a reload that fails still says that the deploy is queued', async ({ page, server, admin }) => {
+	shop(server);
+	await mockAction(page, 'services.promote', { service: 'shop/web', deploy: 6 });
+	await open(page, server, admin);
+	await promoteButton(page, 'shop-staging/web').click();
+	const ask = page.getByRole('dialog', { name: 'Promote to shop/web?' });
+	await expect(ask).toBeVisible();
+	await mockActionError(page, 'environments.get', 409, 'conflict', 'the database is busy');
+	await ask.getByRole('button', { name: 'Promote' }).click();
+	await expect(alert(page)).toContainText('Deploy #6 of shop/web is queued. It is not live yet. The page could not be loaded again: the database is busy');
+	await expect(alert(page)).toBeFocused();
+	await expect(status(page)).toBeEmpty();
+});
+
 test('The environment form says when the environments could not be loaded', async ({ page, server, admin }) => {
 	seedService(server, { project: 'shop', name: 'web' });
 	await mockActionError(page, 'projects.list', 409, 'conflict', 'the database is busy');

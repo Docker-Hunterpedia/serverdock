@@ -191,13 +191,14 @@
 			begin,
 			done: (r: Promoted) => {
 				promoted = { to: r.service, deploy: r.deploy, notice: r.notice ?? '' };
-				say(`Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`);
-				// The button that was pressed can be far below: focus goes to what was said.
+				const queuedText = `Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`;
+				say(queuedText);
+				// The button that was pressed can be far below: focus goes to what was said, or to why the page is not up to date.
 				const p = shown;
 				void load(false)
 					.then(tick)
 					.then(() => {
-						if (shown === p && !error) alerts?.focusStatus();
+						if (shown === p) void report(queuedText);
 					});
 			},
 			cancelled: () => say('Cancelled. Nothing was promoted.'),
