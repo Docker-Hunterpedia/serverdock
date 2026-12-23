@@ -96,6 +96,9 @@ BEGIN SELECT RAISE(ABORT, 'a wildcard needs a DNS check, a tunnel or an uploaded
 -- are queued for deletion. "Keep the records" deletes the rows first, in the same transaction.
 CREATE TRIGGER domains_delete_queues_records BEFORE DELETE ON domains
 BEGIN
-	DELETE FROM dns_records WHERE domain_id = OLD.id AND state IN ('missing', 'changed_outside');
+	-- A changed record of a revoked server stays: it may still name the server's address, which
+	-- the sweep then reads, and the alert stands for as long as it does.
+	DELETE FROM dns_records WHERE domain_id = OLD.id AND state IN ('missing', 'changed_outside')
+		AND NOT (state = 'changed_outside' AND ifnull(server_name, '') IN (SELECT name FROM servers WHERE state = 'revoked'));
 	UPDATE dns_records SET state = 'delete_pending' WHERE domain_id = OLD.id;
 END;
