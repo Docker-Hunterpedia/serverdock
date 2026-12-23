@@ -146,11 +146,15 @@ func TestAnUnsavedProtectedStateRemovesTheOlderFile(t *testing.T) {
 	if _, found, err := s.load(); !found || err != nil {
 		t.Error("names alone:", found, err)
 	}
-	for _, app := range []DomainSpec{{Host: "c.example.com", Guard: 1}, {Host: "c.example.com", Via: "tunnel"}} {
+	for app, keeps := range map[DomainSpec]bool{
+		{Host: "c.example.com", Guard: 1}:               true, // closes nothing
+		{Host: "c.example.com", Guard: 1, Closed: true}: false,
+		{Host: "c.example.com", Via: "tunnel"}:          false,
+	} {
 		s = older()
 		s.MarkStale(ApplyArgs{Domains: append(slices.Clone(names), app)})
-		if _, found, _ := s.load(); found {
-			t.Error("mixed:", app)
+		if _, found, _ := s.load(); found != keeps {
+			t.Error("mixed:", app, found)
 		}
 	}
 	// Neither removable nor emptiable: said so. A directory in the file's place.
