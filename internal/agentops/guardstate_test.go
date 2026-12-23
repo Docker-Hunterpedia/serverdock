@@ -147,3 +147,27 @@ func TestAnUnsavedProtectedStateRemovesTheOlderFile(t *testing.T) {
 		t.Error(ok, why)
 	}
 }
+
+// An apply that timed out or was cancelled may have landed: the older file must not open the
+// app after a restart.
+func TestAnUnfinishedProtectedApplyRemovesTheOlderFile(t *testing.T) {
+	for _, failed := range []error{context.DeadlineExceeded, context.Canceled} {
+		for _, closed := range []bool{false, true} {
+			dir := t.TempDir()
+			r := newStateRig(t, dir)
+			guard := fakeGuard{own: map[string]agent.Handler{agent.OpGuardPut: func(context.Context, json.RawMessage, *agent.Out) (any, error) { return Empty{}, nil }}}
+			h := &handlers{Deps: Deps{Remote: true, Proxy: r.ap, ProxyStore: r.store, Guard: guard, Log: slog.New(slog.DiscardHandler)}}
+			if ok, why := r.store.Save(ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Page: PageNotRunning}}}); !ok {
+				t.Fatal(why)
+			}
+			r.ap.err = failed
+			raw, _ := json.Marshal(ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Page: PageNotRunning, Guard: 7, Closed: closed}}})
+			if _, err := h.proxyApply(context.Background(), raw, nil); err == nil {
+				t.Fatal("applied")
+			}
+			if _, found, _ := r.store.load(); found == closed {
+				t.Errorf("%v, closed %v: the older file is there: %v", failed, closed, found)
+			}
+		}
+	}
+}

@@ -291,8 +291,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
+		h.markStale(ctx, a, &ApplyResult{}) // it may have landed: an older file must not open an app
 		return nil, opErr(agent.CodeTimeout, "timed out")
 	case errors.Is(err, context.Canceled):
+		h.markStale(ctx, a, &ApplyResult{})
 		return nil, opErr(agent.CodeCancelled, "cancelled")
 	case errors.Is(err, proxyspec.ErrNotStarted):
 		return nil, opErr(agent.CodeConflict, "the proxy is not running on this server")
