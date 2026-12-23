@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
 
 // Notice is shown to the admin at sign-in: second-factor failures since the last
@@ -29,6 +31,7 @@ type Session struct {
 	IPKey          string
 	UserAgent      string
 	Notice         Notice
+	Role           actions.Role // the person's role as it is now (plan 0039); 0: none
 }
 
 // createSession inserts a new session inside tx. A session id is only ever made
@@ -97,12 +100,13 @@ func (s *Store) LookupSession(ctx context.Context, secret string) (*Session, err
 	var (
 		sess                            Session
 		created, last, idle, abs, fresh int64
-		notice                          string
+		notice, userScope               string
 	)
-	err := s.st.R.QueryRowContext(ctx, `SELECT public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent, notice_json
+	err := s.st.R.QueryRowContext(ctx, `SELECT public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent, notice_json,
+		(SELECT scope FROM users WHERE id = sessions.user_id)
 		FROM sessions WHERE id_hash = ?
 		AND user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, idHash).
-		Scan(&sess.PublicID, &sess.UserID, &created, &last, &idle, &abs, &fresh, &sess.ReauthFailures, &sess.IPKey, &sess.UserAgent, &notice)
+		Scan(&sess.PublicID, &sess.UserID, &created, &last, &idle, &abs, &fresh, &sess.ReauthFailures, &sess.IPKey, &sess.UserAgent, &notice, &userScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &SessionError{Reason: "revoked"}
 	}
@@ -131,6 +135,7 @@ func (s *Store) LookupSession(ctx context.Context, secret string) (*Session, err
 		}
 		return nil, &SessionError{Reason: reason}
 	}
+	sess.Role = RoleOf(userScope)
 	sess.CreatedAt, sess.LastSeenAt = time.Unix(created, 0), time.Unix(last, 0)
 	sess.IdleExpiresAt, sess.AbsExpiresAt, sess.MFAFreshUntil = time.Unix(idle, 0), time.Unix(abs, 0), time.Unix(fresh, 0)
 	_ = json.Unmarshal([]byte(notice), &sess.Notice)
@@ -305,8 +310,8 @@ func (e *LoginError) Unwrap() error { return e.Err }
 //
 //  1. It counts one try against the pending row (an atomic decrement, before the
 //     code is looked at); no pending row, a used-up or expired one is
-//     ErrPendingInvalid. The user must still be an admin (password and confirmed
-//     TOTP): after `admin reset` a pending row from before cannot complete.
+//     ErrPendingInvalid. The user must still be able to sign in (password and
+//     confirmed TOTP): after `admin reset` a pending row from before cannot complete.
 //  2. It opens the user's sealed seed and verifies the code (TOTP within +-1
 //     step, or an unused recovery code).
 //  3. In one transaction it deletes the pending row (single use: exactly one row),
@@ -361,7 +366,7 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 			if errors.Is(err, ErrKeyMismatch) {
 				return LoginResult{}, &LoginError{Err: err, UserID: info.UserID, TriesLeft: info.TriesLeft}
 			}
-			return fail(ErrPendingInvalid) // no seed: not an admin (after a reset)
+			return fail(ErrPendingInvalid) // no seed: cannot sign in (after a reset)
 		}
 		c, ok := VerifyTOTP(seed, in.Code, s.now())
 		if !ok {
@@ -377,11 +382,11 @@ func (s *Store) CompleteLogin(ctx context.Context, in LoginInput) (LoginResult, 
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		now := s.now().Unix()
-		var admin bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, info.UserID).Scan(&admin); err != nil {
+		var canSignIn bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, info.UserID).Scan(&canSignIn); err != nil {
 			return err
 		}
-		if !admin {
+		if !canSignIn {
 			return ErrPendingInvalid
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM auth_pending WHERE id_hash = ? AND expires_at > ?`, hashSecret(in.PendingSecret), now)

@@ -2,11 +2,13 @@ package changes
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 )
 
 // ListIn is the input of changes.list.
@@ -20,7 +22,9 @@ func (ListIn) Validate() error { return nil }
 // RequestOut is one request.
 type RequestOut struct {
 	ID        int64  `json:"id"`
-	Token     string `json:"token" doc:"the name of the API token that asked"`
+	Token     string `json:"token" doc:"the name of the API token that asked, chosen by its owner"`
+	Owner     string `json:"owner,omitempty" doc:"the person whose token asked; absent once the token is gone"`
+	OwnerRole string `json:"owner_role,omitempty" doc:"admin or member"`
 	Action    string `json:"action"`
 	Target    string `json:"target"`
 	Risk      string `json:"risk" doc:"mutate or destructive"`
@@ -111,6 +115,11 @@ func (s *Service) list(ctx context.Context, actor actions.Actor, brief bool) (Li
 	for _, r := range append(rs, old...) {
 		o := RequestOut{ID: r.id, Token: r.tokenName, Action: r.action, Target: r.target, Risk: r.risk, Input: r.input, Reason: r.note, State: r.state,
 			CreatedAt: unixText(r.created), ExpiresAt: unixText(r.expires), Job: r.job.Int64, Result: r.result}
+		if r.token.Valid {
+			if o.Owner, o.OwnerRole, err = s.owner(ctx, r.token.Int64); err != nil {
+				return out, err
+			}
+		}
 		if r.decided.Valid {
 			o.DecidedAt = unixText(r.decided.Int64)
 		}
@@ -135,6 +144,20 @@ func (s *Service) list(ctx context.Context, actor actions.Actor, brief bool) (Li
 		out.Requests = append(out.Requests, o)
 	}
 	return out, nil
+}
+
+// owner is who a token belongs to, and what he is.
+func (s *Service) owner(ctx context.Context, token int64) (name, role string, err error) {
+	var scope string
+	err = s.DB.R.QueryRowContext(ctx, `SELECT COALESCE(u.removed_name, u.username) || CASE WHEN u.removed_at IS NULL THEN '' ELSE ' (removed)' END, u.scope
+		FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, token).Scan(&name, &scope)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", "", nil
+	case err != nil:
+		return "", "", err
+	}
+	return name, auth.RoleName(auth.RoleOf(scope)), nil
 }
 
 // Register adds the actions a person decides with. Asking is no action: it is a tool of the MCP

@@ -39,6 +39,8 @@ var refusedActions = map[string]bool{
 var refusedRoutes = map[string]bool{
 	"POST /api/v1/setup/enroll":   true,
 	"POST /api/v1/setup/complete": true,
+	"POST /api/v1/join/begin":     true,
+	"POST /api/v1/join/complete":  true,
 	"POST /api/v1/auth/login":     true,
 	"POST /api/v1/auth/2fa":       true,
 	"POST /api/v1/auth/reauth":    true,

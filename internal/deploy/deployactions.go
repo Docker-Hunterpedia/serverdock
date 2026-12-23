@@ -187,6 +187,13 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 		if cur != r.imageRef {
 			return actions.Conflict("the service's image was changed while this deploy was being queued; try again")
 		}
+		// This deploy pulls, so even the same name can bring another image: beside a bind
+		// mount a member never gets one.
+		if c.Actor.Role() == actions.RoleMember {
+			if err := d.bindGate(ctx, tx, c, r.id); err != nil {
+				return err
+			}
+		}
 		if image == r.imageRef {
 			return nil
 		}
@@ -333,6 +340,9 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 			}
 			cur, err := checkFrozen(ctx, tx, r.id, was, withEnv)
 			if err != nil {
+				return err
+			}
+			if err := d.memberBind(ctx, tx, c, r.id, snap.ImageRef, snap.ImageID); err != nil {
 				return err
 			}
 			return check(ctx, tx, cur)

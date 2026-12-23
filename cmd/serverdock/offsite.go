@@ -422,9 +422,9 @@ func (m *maintenance) remoteStatus(ctx context.Context, b *housekeeping.BackupSt
 }
 
 // privileged is true for the readers who may see where the copies are, why one failed
-// and which key opens which: a signed-in session, or a token with admin scope.
+// and which key opens which: an administrator's session or admin-scope token.
 func privileged(who actions.Actor) bool {
-	return who.Kind() == actions.KindUser || who.Kind() == actions.KindSystem || who.Scope() >= actions.ScopeAdmin
+	return who.Kind() == actions.KindSystem || who.Admin()
 }
 
 // stripRemote removes from o what a read token or an MCP client must not get.

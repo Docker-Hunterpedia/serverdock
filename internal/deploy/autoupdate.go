@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -331,13 +332,10 @@ func (d *svcDeps) registerAutoUpdate(r *actions.Registry) {
 	})
 }
 
-// actorName is the username of a user actor, or its kind and id.
+// actorName is who the actor is, by name, or its kind and id.
 func (d *svcDeps) actorName(ctx context.Context, a actions.Actor) string {
-	var name string
-	if a.Kind() == actions.KindUser {
-		if err := d.DB.R.QueryRowContext(ctx, `SELECT username FROM users WHERE id = CAST(? AS INTEGER)`, a.ID()).Scan(&name); err == nil && name != "" {
-			return name
-		}
+	if name := auth.ActorNames(ctx, d.DB.R)(string(a.Kind()), a.ID()); name != "" {
+		return name
 	}
 	return string(a.Kind()) + " " + a.ID()
 }

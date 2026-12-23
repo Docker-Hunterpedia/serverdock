@@ -38,6 +38,7 @@ type rig struct {
 	st   *store.Store
 	srv  *Server
 	down bool
+	reg  *actions.Registry
 }
 
 type flakySink struct {
@@ -90,6 +91,7 @@ func newRig(t *testing.T) *rig {
 	actions.Register(reg, actions.Def[actions.None, hostile]{Name: "x.mutate", Summary: "A write.", Risk: actions.RiskMutate, Scope: actions.ScopeWrite,
 		Target:  func(actions.None) string { return "m" },
 		Execute: func(context.Context, actions.Call, actions.None) (hostile, error) { return hostile{}, nil }})
+	r.reg = reg
 	r.srv = New(Config{Actions: reg, Audit: sink, Version: "test", Log: log, Limiter: limits.NewKeyed(60, 100, 0, nil)})
 	return r
 }
@@ -109,7 +111,7 @@ func (r *rig) post(body string, hdr ...string) rpcResp {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	rec := httptest.NewRecorder()
-	r.srv.ServeHTTP(rec, req, 42)
+	r.srv.ServeHTTP(rec, req, 42, actions.RoleAdmin)
 	out := rpcResp{Status: rec.Code, Header: rec.Header(), Raw: rec.Body.String()}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out.Body)
 	return out

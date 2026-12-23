@@ -19,7 +19,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **`serverdock admin rekey-master` needs much less memory with a large database** (about 64 MB instead of 270 MB for 50 MB of data), and names older copies to delete when there is too little disk space.
 
 ### Changed
-- **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again.
+- **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
 
 ### Operator tools (plan 0038)
 - **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).

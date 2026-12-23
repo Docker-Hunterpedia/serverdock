@@ -297,7 +297,7 @@ func (u passkeyUse) record(ctx context.Context, tx *sql.Tx, now int64) error {
 // checkPasskey verifies an assertion for purpose. For PurposeLogin, wantUser is 0
 // and the user comes from the credential; for PurposeSecondFactor the credential
 // must belong to wantUser. The challenge is used up whatever the outcome. The
-// user must be an admin (password and confirmed TOTP: plan 0013 D8).
+// user must be able to sign in (password and confirmed TOTP: plan 0013 D8).
 func (s *Store) checkPasskey(ctx context.Context, in PasskeyAssertion, p PasskeyPurpose, wantUser int64, rpID, origin string) (passkeyUse, error) {
 	var u passkeyUse
 	if rpID == "" {
@@ -359,11 +359,11 @@ func (s *Store) PasskeyLogin(ctx context.Context, in PasskeyAssertion, rpID, ori
 	var out LoginResult
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		now := s.now().Unix()
-		var admin bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, u.userID).Scan(&admin); err != nil {
+		var canSignIn bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, u.userID).Scan(&canSignIn); err != nil {
 			return err
 		}
-		if !admin {
+		if !canSignIn {
 			return ErrPasskeyInvalid
 		}
 		if err := u.record(ctx, tx, now); err != nil {

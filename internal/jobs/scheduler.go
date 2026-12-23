@@ -313,6 +313,23 @@ func (s *Scheduler) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, session
 	}, nil
 }
 
+// CancelPersonJobsTx is Store.CancelPersonJobsTx with the in-memory cancel: the caller runs the
+// returned function only after the transaction committed.
+func (s *Scheduler) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (afterCommit func(), err error) {
+	flagged, n, err := s.cfg.Store.CancelPersonJobsTx(ctx, tx, user, running, reason)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		for _, id := range flagged {
+			s.cancelRunning(id, reason)
+		}
+		if n > 0 {
+			s.Notify()
+		}
+	}, nil
+}
+
 // CancelSessionJobs is CancelSessionJobsTx in its own transaction. It returns
 // how many jobs were cancelled.
 func (s *Scheduler) CancelSessionJobs(ctx context.Context, sessions []string, reason string) (int, error) {

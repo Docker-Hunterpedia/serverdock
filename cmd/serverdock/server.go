@@ -838,7 +838,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				RenewSoon: time.Until(panel.NotAfter) < pki.PanelRenewBefore}
 		}
 	}
-	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
+	var alertEngine *alerts.Engine // made below; the people actions raise an alert through it
+	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, PersonJobs: sched, OnPromoted: func(id int64, name string) { promotedAlert(alertEngine)(id, name) }, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
 	registerLifecycleAction(reg, st)
 	if cfg.hooks.Registry != nil {
 		cfg.hooks.Registry(reg)
@@ -876,7 +877,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
 	notifyStore := newNotifyStore(st, box, docker, version, log)
 	notifych.Register(reg, notifyStore)
-	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine), Install: installID}
+	alertEngine = &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine), Install: installID}
 	// A change that weakens alert delivery is announced loudly first (plan 0018 E18).
 	notifyStore.Announce = alertEngine.Announce
 	maint.announce = alertEngine.Announce
@@ -1138,7 +1139,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	changes.Register(reg, asked)
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
-		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain}),
+		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),

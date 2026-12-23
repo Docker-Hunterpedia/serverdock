@@ -115,6 +115,12 @@ func Exposed(a actions.Info) bool {
 	return a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly
 }
 
+// offered reports whether a token of this role is shown an exposed action: a member's only what
+// a member may run. The registry refuses the rest whatever this says.
+func offered(role actions.Role, name string) bool {
+	return role == actions.RoleAdmin || (role == actions.RoleMember && actions.MemberMay(name))
+}
+
 // ToolName is the MCP name of an action ("system.info" -> "system_info").
 func ToolName(action string) string { return strings.ReplaceAll(action, ".", "_") }
 
@@ -151,9 +157,9 @@ func rpcFail(w http.ResponseWriter, status int, id json.RawMessage, code int, ms
 	writeRPC(w, status, response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}})
 }
 
-// ServeHTTP handles one POST /mcp for the token tokenID. The caller has already
-// authenticated the token and checked that its scope is read.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request, tokenID int64) {
+// ServeHTTP handles one POST /mcp for the token tokenID, whose owner has the role. The caller has
+// already authenticated the token and checked that its scope is read.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request, tokenID int64, role actions.Role) {
 	if v := r.Header.Get("MCP-Protocol-Version"); v != "" && !known(v) {
 		rpcFail(w, http.StatusBadRequest, nil, codeInvalidRequest, "unsupported MCP-Protocol-Version "+strconv.Quote(v)+"; this server speaks "+strings.Join(protocolVersions, ", "))
 		return
@@ -189,9 +195,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request, tokenID int64
 	case "ping":
 		writeRPC(w, http.StatusOK, response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}})
 	case "tools/list":
-		s.toolsList(w, req, s.mayPropose(r.Context(), tokenID))
+		s.toolsList(w, req, role, s.mayPropose(r.Context(), tokenID))
 	case "tools/call":
-		s.toolsCall(w, r, req, tokenID)
+		s.toolsCall(w, r, req, tokenID, role)
 	default:
 		rpcFail(w, http.StatusOK, req.ID, codeMethodNotFound, "method not found: this server offers tools only")
 	}
@@ -261,15 +267,18 @@ func (s *Server) Tools() ([]tool, map[string]string, error) {
 	return out, names, nil
 }
 
-func (s *Server) toolsList(w http.ResponseWriter, req request, propose bool) {
-	ts, _, err := s.Tools()
+func (s *Server) toolsList(w http.ResponseWriter, req request, role actions.Role, propose bool) {
+	all, names, err := s.Tools()
 	if err != nil {
 		s.cfg.Log.Error("mcp tool list failed", "err", err.Error())
 		rpcFail(w, http.StatusOK, req.ID, codeInternal, "could not build the tool list")
 		return
 	}
-	if ts == nil {
-		ts = []tool{}
+	ts := []tool{}
+	for _, t := range all {
+		if offered(role, names[t.Name]) {
+			ts = append(ts, t)
+		}
 	}
 	if propose {
 		ts = append(ts, changeTools()...)
@@ -281,7 +290,7 @@ func toolError(msg string) map[string]any {
 	return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": msg}}, "_meta": map[string]any{"serverdock/untrusted": true}}
 }
 
-func (s *Server) toolsCall(w http.ResponseWriter, r *http.Request, req request, tokenID int64) {
+func (s *Server) toolsCall(w http.ResponseWriter, r *http.Request, req request, tokenID int64, role actions.Role) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
@@ -296,9 +305,9 @@ func (s *Server) toolsCall(w http.ResponseWriter, r *http.Request, req request, 
 		return
 	}
 	action, ok := names[p.Name]
+	ok = ok && offered(role, action)
 	run := func(ctx context.Context, args json.RawMessage, reqID string) (any, error) {
-		// Plan 0039 step C1 passes the token owner's role here; until then no member exists.
-		res, err := s.cfg.Actions.Invoke(ctx, actions.MCPActor(strconv.FormatInt(tokenID, 10), actions.RoleAdmin), action, args, actions.Options{RequestID: reqID})
+		res, err := s.cfg.Actions.Invoke(ctx, actions.MCPActor(strconv.FormatInt(tokenID, 10), role), action, args, actions.Options{RequestID: reqID})
 		return res.Out, err
 	}
 	// The database is asked on every call, so a revoked permission ends at once.

@@ -442,7 +442,7 @@ test.describe('sign in', () => {
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('not the password at all');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask the server\'s operator to run serverdock admin reset.');
+		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server\'s operator to run serverdock admin reset.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await expect(page.getByLabel('Password')).toHaveValue('');
 		await expectNoAxeViolations(page, 'sign in, wrong credentials');

@@ -45,9 +45,10 @@ func jobDenied(reason string) error { return &actions.DeniedError{Reason: reason
 // and nothing runs.
 //
 //   - Token: it must still exist, not be revoked or expired, and its user must
-//     still be the admin. The scope is read from the database (never wider than
-//     the one stored when the job was queued), so a narrowed scope takes effect.
-//   - User: the user must still be the admin (a password and a confirmed
+//     still be able to sign in. The scope is read from the database (never wider than
+//     the one stored when the job was queued), so a narrowed scope takes effect, and
+//     so is the owner's role.
+//   - User: the user must still be able to sign in (a password and a confirmed
 //     authenticator), and neither the password nor the authenticator may have
 //     changed since the job was queued (a change, a re-enrolment or `admin reset`
 //     stops work queued before it). Signing out or letting the session expire does
@@ -70,56 +71,57 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 	switch a.Kind() {
 	case actions.KindToken:
 		var (
-			scope   string
-			expires int64
-			revoked sql.NullInt64
-			admin   bool
+			scope, userScope string
+			expires          int64
+			revoked          sql.NullInt64
+			canSignIn        bool
 		)
 		err := s.st.R.QueryRowContext(ctx, `SELECT t.scope, t.expires_at, t.revoked_at,
-			EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL)
-			FROM api_tokens t WHERE t.id = ?`, id).Scan(&scope, &expires, &revoked, &admin)
+			EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL),
+			COALESCE((SELECT scope FROM users WHERE id = t.user_id), '')
+			FROM api_tokens t WHERE t.id = ?`, id).Scan(&scope, &expires, &revoked, &canSignIn, &userScope)
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.Actor{}, jobDenied("the API token that queued this job no longer exists")
 		}
 		if err != nil {
 			return actions.Actor{}, s.refreshFailed(err)
 		}
-		if revoked.Valid || s.now().Unix() >= expires || !admin {
+		if revoked.Valid || s.now().Unix() >= expires || !canSignIn {
 			return actions.Actor{}, jobDenied("the API token that queued this job was revoked or has expired")
 		}
-		sc := minScope(a.Scope(), scopeOf(scope))
-		if sc == 0 {
+		role := RoleOf(userScope)
+		sc := minScope(a.Scope(), scopeOf(tokenScope(scope, role)))
+		if sc == 0 || role == 0 {
 			return actions.Actor{}, jobDenied("the API token's scope is not valid")
 		}
-		// Plan 0039 step C1 reads the owner's role; until then only an administrator passes above.
-		return actions.TokenActor(a.ID(), actions.RoleAdmin, sc), nil
+		return actions.TokenActor(a.ID(), role, sc), nil
 	case actions.KindUser:
 		var (
 			scope              string
-			admin              bool
+			canSignIn          bool
 			passwordAt, totpAt int64
 		)
 		err := s.st.R.QueryRowContext(ctx, `SELECT scope, password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL,
-			COALESCE(password_changed_at, 0), COALESCE(totp_confirmed_at, 0) FROM users WHERE id = ?`, id).Scan(&scope, &admin, &passwordAt, &totpAt)
+			COALESCE(password_changed_at, 0), COALESCE(totp_confirmed_at, 0) FROM users WHERE id = ?`, id).Scan(&scope, &canSignIn, &passwordAt, &totpAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.Actor{}, jobDenied("the user that queued this job no longer exists")
 		}
 		if err != nil {
 			return actions.Actor{}, s.refreshFailed(err)
 		}
-		if !admin {
-			return actions.Actor{}, jobDenied("the user that queued this job is no longer an administrator")
+		if !canSignIn {
+			return actions.Actor{}, jobDenied("the user that queued this job can no longer sign in")
 		}
 		// Fail closed on a tie: a change in the same second as the enqueue stops the job.
 		if max(passwordAt, totpAt) >= enqueuedAt.Unix() {
 			return actions.Actor{}, jobDenied("the password or authenticator changed after this job was queued")
 		}
 		sc := minScope(a.Scope(), scopeOf(scope))
-		if sc == 0 {
+		role := RoleOf(scope)
+		if sc == 0 || role == 0 {
 			return actions.Actor{}, jobDenied("the user's scope is not valid")
 		}
-		// Plan 0039 step C1 reads the role; until then only an administrator passes above.
-		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+		return actions.UserSessionActor(a.ID(), a.SessionID(), role, sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
 	}
 	return actions.Actor{}, jobDenied("this kind of caller cannot own a job")
 }

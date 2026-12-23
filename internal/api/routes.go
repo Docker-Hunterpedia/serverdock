@@ -26,6 +26,8 @@ const (
 	// SetupOpen: no credential; the setup token travels in the POST body, and the
 	// route answers 404 once an admin exists.
 	SetupOpen
+	// JoinOpen: no credential; an invitation's token travels in the POST body (plan 0039).
+	JoinOpen
 	// Pending2FA: only the __Host-sd_pending cookie.
 	Pending2FA
 	// Session: only the __Host-sd_session cookie (an Authorization header is a 400).
@@ -43,7 +45,7 @@ const (
 )
 
 func (k AuthKind) String() string {
-	return [...]string{"Public", "SetupOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket", "Signature"}[k]
+	return [...]string{"Public", "SetupOpen", "JoinOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket", "Signature"}[k]
 }
 
 // Route is one entry of the route table. Every route of the control plane and of
@@ -117,6 +119,7 @@ type AccessGate interface {
 // AuthHandlers are the pre-session endpoints.
 type AuthHandlers struct {
 	SetupStatus, SetupEnroll, SetupComplete, Login, TwoFA, SessionInfo, Reauth, Logout http.Handler
+	JoinBegin, JoinComplete                                                            http.Handler
 	// Passkey sign-in (plan 0013).
 	PasskeyBegin, PasskeyLogin, TwoFAPasskeyBegin http.Handler
 }
@@ -182,6 +185,8 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/api/v1/setup/status", Auth: Public, Handler: or(a.SetupStatus)},
 		{Method: "POST", Pattern: "/api/v1/setup/enroll", Auth: SetupOpen, Handler: or(a.SetupEnroll)},
 		{Method: "POST", Pattern: "/api/v1/setup/complete", Auth: SetupOpen, Handler: or(a.SetupComplete)},
+		{Method: "POST", Pattern: "/api/v1/join/begin", Auth: JoinOpen, Handler: or(a.JoinBegin)},
+		{Method: "POST", Pattern: "/api/v1/join/complete", Auth: JoinOpen, Handler: or(a.JoinComplete)},
 		{Method: "POST", Pattern: "/api/v1/auth/login", Auth: Public, Handler: or(a.Login)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa", Auth: Pending2FA, Handler: or(a.TwoFA)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa/passkey/begin", Auth: Pending2FA, Handler: or(a.TwoFAPasskeyBegin)},
@@ -270,5 +275,5 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "no such route")
 		return
 	}
-	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID)
+	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID, p.Token.Role)
 }

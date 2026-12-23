@@ -10,6 +10,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -67,6 +68,7 @@ type DeployItem struct {
 	// TriggeredBy is the kind of caller that queued the deploy: user, token, mcp,
 	// webhook or system. It never names a user or a token.
 	TriggeredBy  string `json:"triggered_by,omitempty" doc:"who queued it: user, token, mcp, webhook or system"`
+	By           string `json:"by,omitempty" doc:"the person or token that queued it, for example alice or alice, token ci; only for a signed-in session, so no AI client gets a name"`
 	Strategy     string `json:"strategy,omitempty" doc:"blue_green or stop_first: the strategy this deploy's settings recorded (a rollback to it keeps it)"`
 	SupersededBy int    `json:"superseded_by,omitempty" doc:"for a superseded deploy: the number of the deploy that replaced it in the queue"`
 	CreatedAt    string `json:"created_at"`
@@ -147,6 +149,7 @@ type DeploysGetOut struct {
 	Commands    []TaskOut        `json:"commands,omitempty" doc:"the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output"`
 	Differs     []string         `json:"differs_from_live,omitempty" doc:"the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, deploy_commands"`
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
+	by          string           // the queuing actor's id, for Deploy.By
 }
 
 // DeploysLogOut is the output of deploys.log.
@@ -171,15 +174,19 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 	actions.Register(r, actions.Def[DeploysListIn, DeploysListOut]{
 		Name: "deploys.list", Summary: "List a service's deploys, newest first: status, stage, reason, whether it was once live, whether a log is kept.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in DeploysListIn) (DeploysListOut, error) {
-			return d.list(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in DeploysListIn) (DeploysListOut, error) {
+			return d.list(ctx, in, c.Actor.Kind() == actions.KindUser)
 		},
 	})
 	actions.Register(r, actions.Def[DeploysGetIn, DeploysGetOut]{
 		Name: "deploys.get", Summary: "One deploy: its stages, the live progress of its image pull, and whether it can be cancelled now.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in DeploysGetIn) (DeploysGetOut, error) {
-			return d.get(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in DeploysGetIn) (DeploysGetOut, error) {
+			out, err := d.get(ctx, in)
+			if err == nil && c.Actor.Kind() == actions.KindUser {
+				out.Deploy.By = auth.ActorNames(ctx, d.DB.R)(out.Deploy.TriggeredBy, out.by)
+			}
+			return out, err
 		},
 	})
 	actions.Register(r, actions.Def[DeploysGetIn, DeploysLogOut]{
@@ -194,11 +201,12 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 
 const deployItemCols = `d.id, d.service_id, d.number, d.kind, d.status, d.stage, d.reason_code, d.reason, d.app_safe, json_extract(d.snapshot_json, '$.image_ref'),
 	d.image_id, d.repo_digest, COALESCE(d.id = s.active_deploy_id, 0), d.committed_at IS NOT NULL, d.created_at, d.started_at, d.finished_at,
-	d.actor_kind, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), ''),
+	d.actor_kind, d.actor_id, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), ''),
 	d.image_removed_at IS NOT NULL, CASE WHEN d.image_removed_at IS NOT NULL THEN d.snapshot_json END`
 
 type itemRow struct {
 	id, service int64
+	actorID     string
 	item        DeployItem
 }
 
@@ -208,7 +216,7 @@ func scanItem(s rowScanner, extra ...any) (itemRow, error) {
 	var active, was, removed bool
 	var removedSnap sql.NullString
 	dst := append([]any{&r.id, &r.service, &r.item.Number, &r.item.Kind, &r.item.Status, &stage, &code, &reason, &safe, &image, &imageID, &digest,
-		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap}, extra...)
+		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.actorID, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap}, extra...)
 	if err := s.Scan(dst...); err != nil {
 		return r, err
 	}
@@ -235,7 +243,7 @@ func (d *deployReads) serviceID(ctx context.Context, ref string) (int64, error) 
 	return id, err
 }
 
-func (d *deployReads) list(ctx context.Context, in DeploysListIn) (DeploysListOut, error) {
+func (d *deployReads) list(ctx context.Context, in DeploysListIn, withNames bool) (DeploysListOut, error) {
 	svc, err := d.serviceID(ctx, in.Service)
 	if err != nil {
 		return DeploysListOut{}, err
@@ -252,6 +260,7 @@ func (d *deployReads) list(ctx context.Context, in DeploysListIn) (DeploysListOu
 	defer rows.Close()
 	kept := d.Logs.Kept(svc)
 	out := DeploysListOut{Service: in.Service, Deploys: []DeployItem{}}
+	var actors []string
 	for rows.Next() {
 		r, err := scanItem(rows)
 		if err != nil {
@@ -259,8 +268,19 @@ func (d *deployReads) list(ctx context.Context, in DeploysListIn) (DeploysListOu
 		}
 		r.item.LogKept = kept[r.id]
 		out.Deploys = append(out.Deploys, r.item)
+		actors = append(actors, r.actorID)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return DeploysListOut{}, err
+	}
+	rows.Close()
+	if withNames {
+		names := auth.ActorNames(ctx, d.DB.R)
+		for i := range out.Deploys {
+			out.Deploys[i].By = names(out.Deploys[i].TriggeredBy, actors[i])
+		}
+	}
+	return out, nil
 }
 
 func (d *deployReads) one(ctx context.Context, ref string, number int, extra ...any) (itemRow, error) {
@@ -283,7 +303,7 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 	if err != nil {
 		return DeploysGetOut{}, err
 	}
-	out := DeploysGetOut{Service: in.Service, Deploy: r.item, Stages: []StageItem{}}
+	out := DeploysGetOut{Service: in.Service, Deploy: r.item, Stages: []StageItem{}, by: r.actorID}
 	r.item.LogKept = d.Logs.Kept(r.service)[r.id]
 	out.Deploy = r.item
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT stage, state, started_at, finished_at, detail FROM deploy_stages WHERE deploy_id = ? ORDER BY rowid`, r.id)
