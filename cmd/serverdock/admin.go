@@ -154,6 +154,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		if rep.BackupTarget {
 			fmt.Fprintln(stdout, "  the S3 backup target and its secret key (set it again in Settings > Backups)")
 		}
+		for _, n := range rep.Targets {
+			fmt.Fprintf(stdout, "  credentials of the backup target %s (enter them again in Settings > Backups)\n", n)
+		}
 		for _, c := range rep.Channels {
 			fmt.Fprintf(stdout, "  notification channel %s (its URL, token or password; the channel is disabled)\n", c)
 		}
@@ -239,6 +242,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	if out.BackupTargetDeleted > 0 {
 		fmt.Fprint(stdout, ", the S3 backup target deleted")
+	}
+	if out.BackupTargetsCleared > 0 {
+		fmt.Fprintf(stdout, ", the credentials of %d backup target(s) cleared", out.BackupTargetsCleared)
 	}
 	if out.ChannelsCleared > 0 {
 		fmt.Fprintf(stdout, ", %d notification channel secret(s) cleared", out.ChannelsCleared)

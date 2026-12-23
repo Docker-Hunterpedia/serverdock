@@ -96,6 +96,9 @@ func (r *rk) fill() {
 			if name == "kind" && c.Table == "notify_channels" {
 				v = "webhook"
 			}
+			if name == "settings_json" { // CHECK: json (plan 0042)
+				v = "{}"
+			}
 			if name == "state" && c.Table == "dns_zones" { // CHECKed words (plan 0041)
 				v = "ok"
 			}
