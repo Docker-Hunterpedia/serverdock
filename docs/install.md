@@ -103,7 +103,7 @@ sudo -u serverdock serverdock state restore /path/to/state-<time>.sdstate
 sudo systemctl start serverdock
 ```
 
-The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts. On a fresh install, install first, then restore the same way. If a restore is interrupted, run it again before you start the server, and keep every `pre-restore-` folder until that worked: the first one holds the old master key.
+The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. A restore also signs everyone out, revokes every API token, cancels queued jobs and deletes open invitations, then lists who can sign in and which servers are enrolled: create the API tokens again. Passwords, two-factor setups and roles are those of the backup's date. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts. On a fresh install, install first, then restore the same way. If a restore is interrupted, run it again before you start the server, and keep every `pre-restore-` folder until that worked: the first one holds the old master key.
 
 > [!WARNING]
 > Restoring an older state makes the reconciler remove the containers of apps the older database does not know (architecture.md, Failure-handling rules). Apps deployed after the archive was made are removed and must be deployed again.
@@ -135,6 +135,8 @@ sudo serverdock upgrade --version X.Y.Z --downgrade-to X.Y.Z
 
 It refuses while the database is newer than the target version.
 
+An older database does not know what was made since. At the next start ServerDock removes the containers and networks of those apps, on enrolled servers too, but keeps their volumes. An older version can also give a new app the id of one of them, so that it starts on that volume. Before you create anything, look at `docker volume ls --filter dangling=true --filter label=serverdock.service` on each server, and copy or remove those volumes. The list can also hold the volume of an app that is only stopped.
+
 ## Master key recovery
 
 Every secret in the database is sealed with `DATA/keys/master.key`. Keep a copy in your state backup (it is included, encrypted).
@@ -154,6 +156,8 @@ What it protects: a copy of the old key file taken **without** the database no l
 ## Lost password or authenticator
 
 On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.
+
+`admin reset` removes **every** account, members included. It names them before it asks, and you invite them again afterwards. If only one person lost their authenticator, do not reset: see [People](guides/people.md#lost-access).
 
 ## Uninstall
 

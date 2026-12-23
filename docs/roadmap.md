@@ -70,13 +70,13 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 
 ## Phase 2 — Multi-server & builds
 
-- [ ] Remote agent (outbound, enrollment token, mTLS), SSH-assisted one-time install — **M10a done and M10b done** (M10b: deploy, domains and a per-server proxy on enrolled servers, the Servers page at `/servers`, the shared agent token removed; [plan 0031](plans/0031-m10b-remote-operations.md), [ADR 0030](decisions/0030-remote-servers-run-their-own-apps.md)); **M10c** (slim agent, SSH-assisted install, agent upgrade; [plan 0032](plans/0032-m10c-slim-agent-and-ssh-install.md)) and **M10d** (certificate renewal; [plan 0033](plans/0033-m10d-certificate-renewal.md)) — all four shipped in v0.1.1 (2026-12-22); the integration tests, benches and install and upgrade checks are recorded in the plans. Still open: M10d's closing reviews and the screen-reader pass. M10a: (enrollment token + per-server mTLS identity, Settings › Servers, `serverdock servers`, `serverdock agent enroll`; [plan 0028](plans/0028-m10a-server-enrollment.md), [ADR 0027](decisions/0027-server-enrollment.md))
+- [ ] Remote agent (outbound, enrollment token, mTLS), SSH-assisted one-time install — **M10a done and M10b done** (M10b: deploy, domains and a per-server proxy on enrolled servers, the Servers page at `/servers`, the shared agent token removed; [plan 0031](plans/0031-m10b-remote-operations.md), [ADR 0030](decisions/0030-remote-servers-run-their-own-apps.md)); **M10c** (slim agent, SSH-assisted install, agent upgrade; [plan 0032](plans/0032-m10c-slim-agent-and-ssh-install.md)) and **M10d** (certificate renewal; [plan 0033](plans/0033-m10d-certificate-renewal.md)) — all four shipped in v0.1.1 (2026-12-22); the integration tests, benches and install and upgrade checks are recorded in the plans. Still open: M10d's screen-reader pass. M10a: (enrollment token + per-server mTLS identity, Settings › Servers, `serverdock servers`, `serverdock agent enroll`; [plan 0028](plans/0028-m10a-server-enrollment.md), [ADR 0027](decisions/0027-server-enrollment.md))
 - [x] Slim agent build (no SQLite/SPA/control plane); scenario 3 gate ≤ 20 MB, hard fail 25 (ADR 0008) — shipped in v0.1.1; 12.0 MB median in CI
 - [ ] Builder servers; CI build mode (generated GitHub Actions)
 - [ ] Railpack zero-config builds
 - [x] Push to deploy and commit statuses from GitLab, Gitea/Forgejo and Bitbucket Cloud ([plan 0038](plans/0038-operator-tools.md)); tested against their documented deliveries, not against the real services
 - [ ] PR previews incl. Compose; Compose diff review
-- [ ] Environments
+- [x] Environments: standing environments per project, compare, and promote between them ([plan 0039](plans/0039-environments-and-members.md), [ADR 0037](decisions/0037-environments-and-members.md), [guide](guides/environments.md)); previews are not part of it. The screen-reader pass for its screens is open
 - [x] Cron jobs, pre/post-deploy commands ([plan 0037](plans/0037-daily-app-features.md))
 - [ ] Move/copy app between servers
 - [ ] Web terminal (container; host shell behind 2FA + hostname confirmation)
@@ -99,7 +99,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Cloudflare Tunnel for servers with no public IP
 - [ ] MongoDB and ClickHouse
 - [x] App auto-update policies for registry images (patch or minor, a window, backup first, through the health gate + rollback; [plan 0021](plans/0021-auto-update-policies.md), [ADR 0024](decisions/0024-unattended-app-updates.md)); templates and floating tags (`follow`) are not built
-- [ ] Minimal multi-user (admin + member)
+- [x] Minimal multi-user (admin + member): invitations by one-time link, roles, sign-out and removal ([plan 0039](plans/0039-environments-and-members.md), [guide](guides/people.md)). The screen-reader pass for its screens is open
 - [x] Import `.env` ([plan 0037](plans/0037-daily-app-features.md))
 - [x] Config files: edited in the panel, encrypted, in place before the app starts ([plan 0038](plans/0038-operator-tools.md))
 - [ ] Per-repo `serverdock.toml`; adopt existing Compose stacks/containers
@@ -110,7 +110,7 @@ Milestone order (2026-11-27, maintainer decision; [plan 0002](plans/0002-phase-1
 - [ ] Preview lifecycle (auto-delete, cap, DB seed, fork approval)
 - [ ] DB major-version upgrade; optional PgBouncer; backups to local disk / SFTP
 - [ ] Build for target architecture (arm64); templates tested on arm64
-- [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), reviews pending): agent certificate renewal and master key re-key** (`admin rekey-master`); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Per-project alert routing is built ([plan 0038](plans/0038-operator-tools.md)) *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
+- [ ] **M10d (implemented, [plan 0033](plans/0033-m10d-certificate-renewal.md), screen-reader pass open): agent certificate renewal and master key re-key** (`admin rekey-master`); the closing security and systems reviews are done, and renewal and `admin rekey-master --resume` are tested with the real program ([evidence](security-evidence.md)); the internal CA for private names is **deferred** to a later Phase 2 plan (plan 0033 D9). Per-project alert routing is built ([plan 0038](plans/0038-operator-tools.md)) *(BYO TLS certificates per domain moved to Phase 1 M4a, 2026-12-01)*
 - [ ] Compose conformance test suite
 
 Big features added by the maintainer on 2026-12-11 ("record all the features for phase 2, the big ones only; the small ones we ship before the first release"). Details in [features.md §14](features.md#14-big-phase-2-features-maintainer-2026-12-11); each needs its own plan. The small items go into v0.1.0 through [plan 0026](plans/0026-small-pre-release-items.md).
