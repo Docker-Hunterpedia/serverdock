@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // Plan 0039, B1: environments.create and environments.set.
@@ -247,4 +249,194 @@ func TestANewEnvironmentAlertsProductionsChannels(t *testing.T) {
 	if notes, _ := json.Marshal(out.Notes); !strings.Contains(string(notes), "shop-team") || strings.Contains(string(notes), "others") {
 		t.Errorf("the answer does not name the channel: %s", notes)
 	}
+}
+
+// ---- B3: get, diff, delete ----
+
+// threeEnvironments is shop with staging and dev; production's web is live.
+func threeEnvironments(t *testing.T) *cfgRig {
+	t.Helper()
+	c := newCfgRig(t) // project p, service web
+	if _, err := c.invoke(adminActor(), "services.env_set", m{"service": "p/web", "base_version": 0, "vars": []m{
+		{"name": "MODE", "value": "value-SENTINEL-plain"}, {"name": "MAIL_KEY", "value": "value-SENTINEL-secret", "secret": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	c.mustSetFilesAs(adminActor(), plain("/etc/a", "value-SENTINEL-file"), secret("/etc/key", "value-SENTINEL-hidden"))
+	c.fixture(1, snapWith(func(s *Snapshot) { s.Commit = strings.Repeat("a", 40) }), true)
+	for _, name := range []string{"staging", "dev"} {
+		if _, err := c.invoke(adminActor(), "environments.create", m{"project": "p", "name": name, "secrets": "copy"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+func TestEnvironmentsGet(t *testing.T) {
+	c := threeEnvironments(t)
+	for _, asked := range []string{"p", "p-staging"} {
+		out, err := c.invoke(readTok, "environments.get", m{"project": asked})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := out.(EnvironmentsGetOut)
+		var names []string
+		for _, e := range got.Environments {
+			names = append(names, e.Environment+"="+e.Project)
+		}
+		if got.Project != "p" || got.ProductionMissing || !slices.Equal(names, []string{"production=p", "dev=p-dev", "staging=p-staging"}) {
+			t.Fatalf("%s: %+v", asked, got)
+		}
+		web := got.Environments[0].Services[0]
+		if web.Name != "web" || web.Image != "nginx:1" || web.Commit != strings.Repeat("a", 40) || web.Deploy == nil || *web.Deploy != 1 || web.State == "" || got.Environments[0].Server != "local" {
+			t.Errorf("%+v", web)
+		}
+		if s := got.Environments[2].Services[0]; s.Deploy != nil || s.Commit != "" {
+			t.Errorf("staging was never deployed: %+v", s)
+		}
+	}
+	mustExec(t, c.st, `UPDATE projects SET environment_of = 'gone' WHERE environment_of = 'p'`)
+	out, err := c.invoke(readTok, "environments.get", m{"project": "gone"})
+	if got, _ := out.(EnvironmentsGetOut); err != nil || !got.ProductionMissing || len(got.Environments) != 2 {
+		t.Errorf("%+v %v", out, err)
+	}
+	if _, err := c.invoke(readTok, "environments.get", m{"project": "nope"}); !errors.Is(err, actions.ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestEnvironmentsDiffNamesAndNeverAValue(t *testing.T) {
+	c := threeEnvironments(t)
+	mustExec(t, c.st, `UPDATE services SET env_version_id = NULL WHERE project_id = (SELECT id FROM projects WHERE name = 'p-staging')`)
+	mustExec(t, c.st, `UPDATE services SET file_version_id = NULL WHERE project_id = (SELECT id FROM projects WHERE name = 'p-staging')`)
+	var staging int64
+	c.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'p-staging'`).Scan(&staging)
+	addServiceTo(t, c.st, staging, "worker")
+	var de *actions.DeniedError
+	if _, err := c.invoke(readTok, "environments.diff", m{"from": "p", "to": "p-staging"}); !errors.As(err, &de) {
+		t.Errorf("a read token: %v", err)
+	}
+	out, err := c.invoke(writeTok, "environments.diff", m{"from": "p-staging", "to": "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "SENTINEL") {
+		t.Errorf("a value was returned: %s", raw)
+	}
+	want := `{"from":"p-staging","to":"p","services_only_in_from":["worker"],"services_only_in_to":[],"services":[{"name":"web","variables_only_in_from":[],"variables_only_in_to":["MAIL_KEY","MODE"],"files_only_in_from":[],"files_only_in_to":["/etc/a","/etc/key"]}]}`
+	if string(raw) != want {
+		t.Errorf("%s", raw)
+	}
+	if _, err := c.invoke(writeTok, "environments.diff", m{"from": "nope", "to": "p"}); !errors.Is(err, actions.ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+}
+
+func (c *cfgRig) deleteEnvironment(a actions.Actor, project, confirm string, services ...string) (EnvironmentDeleteOut, error) {
+	c.t.Helper()
+	raw, _ := json.Marshal(m{"project": project, "services": services})
+	res, err := c.reg.Invoke(context.Background(), a, "environments.delete", raw, actions.Options{Confirm: confirm})
+	out, _ := res.Out.(EnvironmentDeleteOut)
+	return out, err
+}
+
+func queuedServices(out EnvironmentDeleteOut) (refs []string) {
+	for _, q := range out.Queued {
+		refs = append(refs, q.Service)
+	}
+	return refs
+}
+
+func TestEnvironmentDelete(t *testing.T) {
+	c := threeEnvironments(t)
+	var staging int64
+	c.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'p-staging'`).Scan(&staging)
+	db := addServiceTo(t, c.st, staging, "a-db")
+	mustExec(t, c.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'redis', '', '', 'x')`, db)
+	jobsNow := func() int { return countRows(t, c.st, "jobs") }
+	before := jobsNow()
+	all := []string{"a-db", "web"}
+	refused := func(what, part string, a actions.Actor, project, confirm string, services ...string) {
+		t.Helper()
+		_, err := c.deleteEnvironment(a, project, confirm, services...)
+		refusedWith(t, what, err, part)
+		if n := jobsNow(); n != before {
+			t.Errorf("%s: %d jobs were queued", what, n-before)
+		}
+	}
+	refused("production", "production", adminActor(), "p", "p", "web")
+	refused("an unseen service", "a-db", adminActor(), "p-staging", "p-staging", "web")
+	refused("no confirmation", "", adminActor(), "p-staging", "", all...)
+	refused("the wrong confirmation", "", adminActor(), "p-staging", "p", all...)
+	refused("a token", "", adminTok, "p-staging", "p-staging", all...)
+	refused("no such project", "nope", adminActor(), "nope", "nope", all...)
+
+	out, err := c.deleteEnvironment(adminActor(), "p-staging", "p-staging", all...)
+	if err != nil || !slices.Equal(queuedServices(out), []string{"p-staging/web", "p-staging/a-db"}) {
+		t.Fatalf("the database is deleted last: %+v %v", out, err)
+	}
+	// Pressed again while both are pending: nothing more, and no error.
+	before = jobsNow()
+	out, err = c.deleteEnvironment(adminActor(), "p-staging", "p-staging", all...)
+	if err != nil || len(out.Queued) != 0 || jobsNow() != before {
+		t.Errorf("again: %+v %v, %d more jobs", out, err, jobsNow()-before)
+	}
+	// One is gone, one delete ended without removing its service: only that one is queued.
+	mustExec(t, c.st, `DELETE FROM services WHERE project_id = ? AND name = 'web'`, staging)
+	mustExec(t, c.st, `UPDATE jobs SET state = 'failed' WHERE kind = 'service_delete'`)
+	out, err = c.deleteEnvironment(adminActor(), "p-staging", "p-staging", all...)
+	if err != nil || !slices.Equal(queuedServices(out), []string{"p-staging/a-db"}) {
+		t.Errorf("after one is gone: %+v %v", out, err)
+	}
+}
+
+// beforeDelete runs f before each delete is queued.
+type beforeDelete struct {
+	DeployQueue
+	f func()
+}
+
+func (q beforeDelete) EnqueueDelete(ctx context.Context, n jobs.NewDelete) (jobs.Deleted, error) {
+	q.f()
+	return q.DeployQueue.EnqueueDelete(ctx, n)
+}
+
+// Each service's enqueue checks again that this is still not production.
+func TestEnvironmentDeleteStopsWhenItBecomesProduction(t *testing.T) {
+	var flip func()
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Box, d.Jobs = testBox(t, 7), beforeDelete{d.Jobs, func() { flip() }} })
+	open(t, g.r)
+	g.create("shop", "web", nil)
+	g.create("shop", "worker", nil)
+	if _, err := g.newEnvironment(nil); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	flip = func() {
+		if n++; n == 2 {
+			mustExec(t, g.st, `UPDATE projects SET environment = 'production', environment_of = NULL WHERE name = 'shop-staging'`)
+		}
+	}
+	raw := []byte(`{"project":"shop-staging","services":["web","worker"]}`)
+	_, err := g.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "shop-staging"})
+	refusedWith(t, "it became production", err, "production")
+	refusedWith(t, "what was queued is said", err, "shop-staging/web")
+	var queued int
+	g.st.R.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind = 'service_delete'`).Scan(&queued)
+	if queued != 1 {
+		t.Errorf("%d deletes were queued", queued)
+	}
+}
+
+func TestEnvironmentDeleteOnARevokedServer(t *testing.T) {
+	g := newShopRig(t)
+	mustExec(t, g.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	mustExec(t, g.st, `INSERT INTO projects(name, server_name, environment, environment_of, created_at) VALUES ('far', 'web1', 'staging', 'shop', 'x')`)
+	var far int64
+	g.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'far'`).Scan(&far)
+	addServiceTo(t, g.st, far, "web")
+	g2 := newSvcRig2(g, func() error { return ErrServerRevoked })
+	raw := []byte(`{"project":"far","services":["web"]}`)
+	_, err := g2.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "far"})
+	refusedWith(t, "revoked", err, "forget")
 }

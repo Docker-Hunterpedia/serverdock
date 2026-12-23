@@ -917,6 +917,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"projects.clone":   {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0039: making an environment is as sensitive as a clone; adopting one is admin.
 		"environments.create": {actions.RiskMutate, actions.ScopeAdmin}, "environments.set": {actions.RiskMutate, actions.ScopeAdmin},
+		"environments.get": {actions.RiskRead, actions.ScopeRead}, "environments.diff": {actions.RiskRead, actions.ScopeWrite},
+		"environments.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// What a finished delete did to each volume (read by the Storage screen).
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).

@@ -378,6 +378,27 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 }
 
 func registerEnvironmentActions(r *actions.Registry, d *svcDeps) {
+	actions.Register(r, actions.Def[EnvironmentRefIn, EnvironmentsGetOut]{
+		Name: "environments.get", Summary: "The services of a project's environments side by side: image, commit, live deploy, state and server.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead,
+		Execute: func(ctx context.Context, _ actions.Call, in EnvironmentRefIn) (EnvironmentsGetOut, error) {
+			return d.environmentsGet(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[EnvironmentsDiffIn, EnvironmentsDiffOut]{
+		Name: "environments.diff", Summary: "The names of variables, the paths of config files and the services that only one of two projects has. No value is compared or returned.",
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
+		Execute: func(ctx context.Context, _ actions.Call, in EnvironmentsDiffIn) (EnvironmentsDiffOut, error) {
+			return d.environmentsDiff(ctx, in)
+		},
+	})
+	actions.Register(r, actions.Def[EnvironmentDeleteIn, EnvironmentDeleteOut]{
+		Name: "environments.delete", Summary: "Delete an environment: every one of its services as services.delete does it, the databases last. Production is refused. Needs fresh two-factor confirmation and the project's name as Confirm; API tokens are always denied.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in EnvironmentDeleteIn) string { return in.Project },
+		Execute: func(ctx context.Context, c actions.Call, in EnvironmentDeleteIn) (EnvironmentDeleteOut, error) {
+			return d.environmentDelete(ctx, c, in)
+		},
+	})
 	actions.Register(r, actions.Def[EnvironmentCreateIn, EnvironmentCreateOut]{
 		Name: "environments.create", Summary: "Add an environment, such as staging, to a project: a new project with the same services, variables, files and empty volumes and databases. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in EnvironmentCreateIn) string { return in.opts().Project },
