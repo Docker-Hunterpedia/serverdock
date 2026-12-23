@@ -1,0 +1,42 @@
+package edgepolicy
+
+// The arguments and answers of the guard's ops, as the hub sends them and the agent reads
+// them. Both ends decode strictly (unknown and repeated keys are refused).
+
+// PutArgs is guard_put. Policy nil removes the service's policy.
+type PutArgs struct {
+	Service int64   `json:"service"`
+	Version int64   `json:"version"`
+	Policy  *Policy `json:"policy"`
+}
+
+// PutResult answers guard_put. The policy is in force when it arrives; Saved says whether it
+// is also on disk, so that it is there after a restart.
+type PutResult struct {
+	Saved  bool   `json:"saved"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// ReadArgs is guard_read. Cursor continues the list of bans (track 40-C).
+type ReadArgs struct {
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// ReadResult answers guard_read. Track 40-A needs the policies the agent holds; track 40-C
+// adds the state of the apps and the bans.
+type ReadResult struct {
+	Policies []Held `json:"policies"`
+}
+
+// Held is one policy in force on a server.
+type Held struct {
+	Service   int64 `json:"service"`
+	Version   int64 `json:"version"`
+	Restricts bool  `json:"restricts,omitempty"`
+}
+
+// MaxHeld and MaxHeldBytes bound the policies one server holds, in number and as JSON.
+const (
+	MaxHeld      = 512
+	MaxHeldBytes = 8 << 20
+)

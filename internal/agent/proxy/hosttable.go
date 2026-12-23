@@ -131,7 +131,8 @@ func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, t
 		misdirected(w)
 		return nil
 	}
-	visit := Visitor(r, ClientEdge{Proxied: e.proxied, Tunnel: tunnel}) // once per request
+	visit := Visitor(r, e.edge(tunnel)) // once per request
+	noteCountry(e.seen, &visit)
 	if e.app != nil {
 		return serveGuardedHost(w, r, next, e, visit)
 	}

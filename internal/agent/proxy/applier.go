@@ -74,6 +74,11 @@ type Applier struct {
 	// fallback and the restore load use the committed part with these merged in, so a
 	// name the budget paused in a failing attempt is not put back (D3, D10a).
 	pausedNow map[string]bool
+
+	// The protection policies in force and their sizes (plan 0040), under tableMu.
+	policies    policySet
+	policyBytes map[int64]int
+	policyInUse int
 }
 
 // NewApplier returns an Applier over base. base.Apps is ignored: routes come
@@ -240,7 +245,7 @@ func (a *Applier) swapHosts(d Desired) {
 		panelObtained.Store(0)
 		panelFailed.Store(0)
 	}
-	hosts.Store(t)
+	a.storeHosts(t)
 }
 
 // Stop shuts Caddy down.
@@ -286,7 +291,7 @@ func (a *Applier) commit(applied []AppRoute, failed []int) {
 		table.Store(nil)
 		return
 	}
-	table.Store(newTable(applied))
+	a.storePorts(newTable(applied))
 }
 
 // try loads routes' port set with the domain part tls. A successful load clears
@@ -567,6 +572,8 @@ func (a *Applier) Apply(ctx context.Context, routes []AppRoute, retryFailed bool
 // table has no row for. It is for the ways out of ApplyDesired that leave the tables as they
 // are: a wanted name must not reach a wildcard's app meanwhile (plan 0041).
 func blockUnserved(d Desired) {
+	tableMu.Lock()
+	defer tableMu.Unlock()
 	old := hosts.Load()
 	if old == nil || old.wild == nil {
 		return

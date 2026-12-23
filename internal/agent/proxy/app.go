@@ -105,6 +105,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhtt
 	}
 	e := lookup(table.Load(), localPort(r)) // the table is loaded once per request
 	visit := Visitor(r, ClientEdge{})       // once per request; a public port is never marked
+	noteCountry(e.seen, &visit)
 	if e.app != nil {
 		return serveGuardedPort(w, r, next, e, visit)
 	}
