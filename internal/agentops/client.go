@@ -70,6 +70,9 @@ func bad(op string, why string) error { return fmt.Errorf("%w: %s: %s", ErrBadRe
 
 // call runs op and decodes its result into dst.
 func (c *Client) call(ctx context.Context, op string, args, dst any, onLine func(agent.Line)) error {
+	if w, ok := args.(interface{ wire() any }); ok {
+		args = w.wire() // the only place a Hidden secret is written out
+	}
 	raw, err := c.c.Call(ctx, op, args, onLine)
 	if err != nil {
 		return err

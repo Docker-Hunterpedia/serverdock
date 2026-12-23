@@ -482,11 +482,9 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 	return nil
 }
 
-// longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
-// restore, a restore test, the daily housekeeping): at most one of them runs at a time, so of the two
-// workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'restore_test', 'restore_test_scheduled', 'housekeeping', 'autoupdate', " +
-	"'volume_backup', 'volume_backup_scheduled', 'volume_restore', 'data_deploy')"
+// longKindsSQL is LongKinds as SQL: at most one of them runs at a time, so of the two
+// workers one is always free for a deploy, a restart or a delete.
+func longKindsSQL() string { return "('" + strings.Join(LongKinds, "', '") + "')" }
 
 // restoreTestKindsSQL are the long kinds nobody waits for: they start only when no other due
 // job is waiting, and one that runs gives way to a restore or a build (yieldTests).
@@ -507,7 +505,7 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 		row := tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', boot_id = ?, started_at = ?, request_id = 'job-' || id || '-a' || attempt
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
-				AND (kind NOT IN `+longKindsSQL+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL+`))
+				AND (kind NOT IN `+longKindsSQL()+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL()+`))
 				ORDER BY kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error

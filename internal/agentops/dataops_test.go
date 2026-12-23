@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -66,21 +67,117 @@ var (
 )
 
 func secretValues() []any {
-	s3 := TargetArgs{Kind: TargetS3, S3: &S3Target{Endpoint: "https://s3.example.com", Bucket: "b", SecretKey: secretA}}
-	key := TargetArgs{Kind: TargetSFTP, SFTP: &SFTPTarget{Host: "h", Port: 22, User: "u", HostKey: "ssh-ed25519 AAAA", PrivateKey: secretB}}
-	pw := TargetArgs{Kind: TargetSFTP, SFTP: &SFTPTarget{Host: "h", Port: 22, User: "u", HostKey: "ssh-ed25519 AAAA", Password: secretC}}
+	s3 := TargetArgs{Kind: TargetS3, S3: Hide(S3Target{Endpoint: "https://s3.example.com", Bucket: "b", SecretKey: secretA})}
+	key := TargetArgs{Kind: TargetSFTP, SFTP: &SFTPTarget{Host: "h", Port: 22, User: "u", HostKey: "ssh-ed25519 AAAA", PrivateKey: Hide(secretB)}}
+	pw := TargetArgs{Kind: TargetSFTP, SFTP: &SFTPTarget{Host: "h", Port: 22, User: "u", HostKey: "ssh-ed25519 AAAA", Password: Hide(secretC)}}
 	dump := DumpSpec{Engine: "postgres", Env: []string{"PGPASSWORD=" + secretC}, Cmd: []string{"pg_dump"}}
 	var out []any
 	for _, t := range []TargetArgs{s3, key, pw} {
 		out = append(out, t, &t,
-			ConvertDumpArgs{Deploy: 1, Service: 1, Target: t, Key: "k", DataKey: testDataKey, Wrapped: "w", Dump: dump},
-			ConvertLoadArgs{Deploy: 1, Service: 1, Target: t, Key: "k", DataKey: testDataKey, Dump: dump})
+			ConvertDumpArgs{Deploy: 1, Service: 1, Target: t, Key: "k", DataKey: Hide(testDataKey), Wrapped: "w", Dump: Hide(dump)},
+			ConvertLoadArgs{Deploy: 1, Service: 1, Target: t, Key: "k", DataKey: Hide(testDataKey), Dump: Hide(dump)})
 	}
-	return append(out, s3.S3, key.SFTP, pw.SFTP, dump,
-		BackupArgs{Target: *s3.S3, DataKey: testDataKey, Dump: dump},
-		DBSetPasswordArgs{Env: dump.Env},
-		ConvertStartArgs{Env: dump.Env},
-		SCRAMSecret{Secret: "SCRAM-SHA-256$" + secretC})
+	return append(out, newSecretValues()...)
+}
+
+// newSecretValues are plan 0042's secret-bearing values: they also marshal without their secrets.
+func newSecretValues() []any {
+	env := Hide([]string{"PGPASSWORD=" + secretC})
+	return []any{
+		SFTPTarget{PrivateKey: Hide(secretB), Password: Hide(secretC)},
+		DBSetPasswordArgs{Env: env},
+		DBCheckArgs{Env: env},
+		ConvertStartArgs{Env: env, Command: Hide([]string{"redis-server", "--requirepass", secretC})},
+		ConvertDumpArgs{DataKey: Hide(testDataKey), Dump: Hide(DumpSpec{Env: env.Get()})},
+		SCRAMSecret{Secret: Hide("SCRAM-SHA-256$" + secretC)},
+		TargetSecret{Kind: TargetSFTP, SecretKey: secretA, PrivateKey: secretB, Password: secretC},
+	}
+}
+
+// unexported is what fmt cannot call methods on.
+type unexported struct {
+	t  TargetArgs
+	p  DBSetPasswordArgs
+	d  ConvertDumpArgs
+	st ConvertStartArgs
+	c  DBCheckArgs
+	s  SCRAMSecret
+}
+
+func TestSecretsStayOutOfJSONAndUnexportedFields(t *testing.T) {
+	vals := append(newSecretValues(), secretValues()[0])
+	for _, v := range secretValues() {
+		switch v.(type) {
+		case TargetArgs, ConvertDumpArgs, ConvertLoadArgs:
+			vals = append(vals, v)
+		}
+	}
+	for _, v := range vals {
+		if _, ok := v.(TargetSecret); ok {
+			continue // it is JSON to be sealed
+		}
+		var js bytes.Buffer
+		slog.New(slog.NewJSONHandler(&js, nil)).Info("x", "wrapped", struct{ A any }{v})
+		b, err := json.Marshal(struct{ A any }{v})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{secretA, secretB, secretC, testDataKey} {
+			if bytes.Contains(b, []byte(s)) || strings.Contains(js.String(), s) {
+				t.Errorf("%T marshals %s: %s %s", v, s, b, js.String())
+			}
+		}
+	}
+	all := secretValues()
+	s3 := all[0].(TargetArgs)
+	u := unexported{t: s3, p: newSecretValues()[1].(DBSetPasswordArgs), d: all[2].(ConvertDumpArgs),
+		st: newSecretValues()[3].(ConvertStartArgs), c: newSecretValues()[2].(DBCheckArgs), s: newSecretValues()[5].(SCRAMSecret)}
+	out := fmt.Sprintf("%v %+v %#v", u, u, u)
+	for _, s := range []string{secretA, secretB, secretC, testDataKey} {
+		if strings.Contains(out, s) {
+			t.Errorf("unexported fields show %s: %s", s, out)
+		}
+	}
+}
+
+func TestClientWireCarriesTheSecrets(t *testing.T) {
+	for _, v := range secretValues() {
+		w, ok := v.(interface{ wire() any })
+		if !ok {
+			continue
+		}
+		b, err := json.Marshal(w.wire())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The handler's decode gives back what the client had.
+		back := reflect.New(reflect.Indirect(reflect.ValueOf(v)).Type())
+		if err := agent.DecodeArgs(b, back.Interface()); err != nil {
+			t.Fatalf("%T: %v %s", v, err, b)
+		}
+		if got, want := back.Elem().Interface(), reflect.Indirect(reflect.ValueOf(v)).Interface(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%T changed on the wire: %s", v, b)
+		}
+	}
+	var r SCRAMSecret
+	good := "SCRAM-SHA-256$4096:c2FsdHNhbHRzYWx0c2FsdA==$" + strings.Repeat("A", 43) + "=:" + strings.Repeat("B", 43) + "="
+	b, _ := json.Marshal(SCRAMSecret{Secret: Hide(good)}.Reply())
+	if err := agent.DecodeArgs(b, &r); err != nil || r.Secret.Get() != good {
+		t.Fatal(err)
+	}
+}
+
+func TestSCRAMFormat(t *testing.T) {
+	k := strings.Repeat("A", 43) + "="
+	good := "SCRAM-SHA-256$4096:c2FsdHNhbHRzYWx0c2FsdA==$" + k + ":" + k
+	if !scramRe().MatchString(good) {
+		t.Error("a real secret is refused")
+	}
+	for _, bad := range []string{"SCRAM-SHA-256$x", "SCRAM-SHA-256$4096:c2FsdA==$" + k, "md5abc", good + "\n", good + "'", "SCRAM-SHA-256$0:c2FsdA==$" + k + ":" + k} {
+		if scramRe().MatchString(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
 }
 
 func TestSecretsNeverPrint(t *testing.T) {
@@ -96,11 +193,6 @@ func TestSecretsNeverPrint(t *testing.T) {
 			}
 		}
 	}
-	// The request itself must carry them.
-	b, err := json.Marshal(secretValues()[0])
-	if err != nil || !bytes.Contains(b, []byte(secretA)) {
-		t.Fatalf("%s %v", b, err)
-	}
 }
 
 func TestTargetArgsCheck(t *testing.T) {
@@ -109,7 +201,7 @@ func TestTargetArgsCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	sftp := func(f func(*SFTPTarget)) TargetArgs {
-		s := &SFTPTarget{Host: "h", Port: 22, User: "u", HostKey: "k", Password: secretC}
+		s := &SFTPTarget{Host: "h", Port: 22, User: "u", HostKey: "k", Password: Hide(secretC)}
 		f(s)
 		return TargetArgs{Kind: TargetSFTP, SFTP: s}
 	}
@@ -119,13 +211,13 @@ func TestTargetArgsCheck(t *testing.T) {
 	for name, v := range map[string]TargetArgs{
 		"empty":        {},
 		"wrong kind":   {Kind: TargetS3, Local: ok.Local},
-		"two":          {Kind: TargetLocal, Local: ok.Local, S3: &S3Target{}},
+		"two":          {Kind: TargetLocal, Local: ok.Local, S3: Hide(S3Target{})},
 		"relative":     {Kind: TargetLocal, Local: &LocalTarget{Dir: "backups", Marker: "m"}},
 		"no marker":    {Kind: TargetLocal, Local: &LocalTarget{Dir: "/b"}},
 		"no host key":  sftp(func(s *SFTPTarget) { s.HostKey = "" }),
 		"port":         sftp(func(s *SFTPTarget) { s.Port = 70000 }),
-		"both secrets": sftp(func(s *SFTPTarget) { s.PrivateKey = secretB }),
-		"no secret":    sftp(func(s *SFTPTarget) { s.Password = "" }),
+		"both secrets": sftp(func(s *SFTPTarget) { s.PrivateKey = Hide(secretB) }),
+		"no secret":    sftp(func(s *SFTPTarget) { s.Password = Hidden[string]{} }),
 	} {
 		err := v.Check()
 		if err == nil {
@@ -144,7 +236,7 @@ func TestDataOpArgsBounds(t *testing.T) {
 		return a.Check()
 	}
 	start := func(f func(*ConvertStartArgs)) error {
-		a := ConvertStartArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql"}
+		a := ConvertStartArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql", Target: "/var/lib/mysql"}
 		f(&a)
 		return a.Check()
 	}
@@ -155,8 +247,9 @@ func TestDataOpArgsBounds(t *testing.T) {
 		DBReadyArgs{Container: strings.Repeat("c", 64), Service: 7, Engine: "clickhouse"}.Check(),
 		DBScramSecretArgs{Container: strings.Repeat("c", 64), Service: 7, User: "app"}.Check(),
 		ConvertEndArgs{Service: 7}.Check(),
+		DBCheckArgs{Container: strings.Repeat("c", 64), Service: 7, Engine: "postgres", Env: Hide([]string{"PGPASSWORD=x"})}.Check(),
 		ConvertLoadArgs{Deploy: 1, Service: 7, Target: TargetArgs{Kind: TargetLocal, Local: &LocalTarget{Dir: "/b", Marker: "m"}}, Key: "a/b",
-			DataKey: testDataKey, DumpBytes: 1, DumpSHA256: testSHA, Dump: DumpSpec{Engine: "redis"}}.Check(),
+			DataKey: Hide(testDataKey), DumpBytes: 1, DumpSHA256: testSHA, Dump: Hide(DumpSpec{Engine: "redis"})}.Check(),
 	}
 	for i, err := range good {
 		if err != nil {
@@ -172,12 +265,18 @@ func TestDataOpArgsBounds(t *testing.T) {
 		out(func(a *VolumeOutArgs) { a.Service = 0 }),
 		start(func(a *ConvertStartArgs) { a.Deploy = 0 }),
 		start(func(a *ConvertStartArgs) { a.Engine = "oracle" }),
-		start(func(a *ConvertStartArgs) { a.Env = []string{"novalue"} }),
-		start(func(a *ConvertStartArgs) { a.Env = make([]string, maxEnv+1) }),
-		start(func(a *ConvertStartArgs) { a.Command = make([]string, maxArgv+1) }),
-		start(func(a *ConvertStartArgs) { a.Command = []string{strings.Repeat("a", maxArg+1)} }),
+		start(func(a *ConvertStartArgs) { a.Env = Hide([]string{"novalue"}) }),
+		start(func(a *ConvertStartArgs) { a.Env = Hide(make([]string, maxEnv+1)) }),
+		start(func(a *ConvertStartArgs) { a.Command = Hide(make([]string, maxArgv+1)) }),
+		start(func(a *ConvertStartArgs) { a.Command = Hide([]string{strings.Repeat("a", maxArg+1)}) }),
 		DBScramSecretArgs{Container: strings.Repeat("c", 64), Service: 7, User: "a'b"}.Check(),
-		DBSetPasswordArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql"}.Check(),
+		DBSetPasswordArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql", Target: "/var/lib/mysql"}.Check(),
+		start(func(a *ConvertStartArgs) { a.Target = "" }),
+		start(func(a *ConvertStartArgs) { a.Target = "/var/lib/postgresql" }),
+		start(func(a *ConvertStartArgs) { a.Target = "/var/lib/mysql/.." }),
+		DBCheckArgs{Container: strings.Repeat("c", 64), Service: 7, Engine: "mysql"}.Check(),
+		out(func(a *VolumeOutArgs) { a.Service = 1; a.Volume = policy.VolumeDockerName(testInstance, 2, "data") }),
+		VolumeInArgs{Service: 7, Volume: policy.VolumeDockerName(testInstance, 70, "data")}.Check(),
 		ConvertEndArgs{Service: 7, Deploy: -1}.Check(),
 		ConvertDumpArgs{}.Check(),
 		ConvertLoadArgs{}.Check(),

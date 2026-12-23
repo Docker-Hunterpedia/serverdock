@@ -251,3 +251,30 @@ func FuzzVolumeTar(f *testing.F) {
 		}
 	})
 }
+
+// A long-name header (PAX or GNU) ends in zero padding; a cut right after it is not the end mark.
+func TestVolumeTarRefusesACutAfterALongNameHeader(t *testing.T) {
+	long := reg(strings.Repeat("n", 200), 0)
+	for name, format := range map[string]tar.Format{"pax": tar.FormatPAX, "gnu": tar.FormatGNU} {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		first := reg("a", 0)
+		first.Format, long.Format = format, format
+		for _, h := range []*tar.Header{&first, &long} {
+			if err := w.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// "a" is one block; the long-name header and its data are one each.
+		cut := b.Bytes()[:512+1024]
+		if _, err := readTar(cut, TarOptions{}); !errors.Is(err, ErrTarTruncated) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := readTar(b.Bytes(), TarOptions{}); err != nil {
+			t.Errorf("%s whole: %v", name, err)
+		}
+	}
+}

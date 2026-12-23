@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -24,7 +25,7 @@ import (
 
 var dataOps = []string{
 	agent.OpVolumeOut, agent.OpVolumeIn, agent.OpDBReady, agent.OpDBSetPassword, agent.OpDBScramSecret,
-	agent.OpConvertStart, agent.OpConvertDump, agent.OpConvertLoad, agent.OpConvertEnd,
+	agent.OpConvertStart, agent.OpConvertDump, agent.OpConvertLoad, agent.OpConvertEnd, agent.OpDBCheck,
 }
 
 // Bounds of the ops' fields.
@@ -39,10 +40,19 @@ const (
 
 var (
 	dataVolumeRe = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^sd-[0-9a-f]{8}-s[0-9]{1,18}-[a-z][a-z0-9-]{0,29}(\.[0-9a-f]{8})?$`)
+		return regexp.MustCompile(`^sd-[0-9a-f]{8}-s([0-9]{1,18})-[a-z][a-z0-9-]{0,29}(\.[0-9a-f]{8})?$`)
 	})
 	dbUserRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`) })
+	scramRe  = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^SCRAM-SHA-256\$[1-9][0-9]{0,6}:[A-Za-z0-9+/]{1,64}={0,2}\$[A-Za-z0-9+/]{43}=:[A-Za-z0-9+/]{43}=$`)
+	})
 	dbEngine = []string{"postgres", "mysql", "redis", "mongodb", "clickhouse"}
+	// dataDirs is where each engine's image keeps its data, so where its volume is mounted.
+	// Postgres 18 moved it. A test keeps this in step with databases.Versions.
+	dataDirs = map[string][]string{
+		"postgres": {"/var/lib/postgresql/data", "/var/lib/postgresql"}, "mysql": {"/var/lib/mysql"}, "redis": {"/data"},
+		"mongodb": {"/data/db"}, "clickhouse": {"/var/lib/clickhouse"},
+	}
 )
 
 var errArgs = errors.New("invalid arguments")
@@ -58,7 +68,7 @@ func checkDataVolume(service int64, name string) error {
 	if err := checkService(service); err != nil {
 		return err
 	}
-	if !dataVolumeRe().MatchString(name) {
+	if m := dataVolumeRe().FindStringSubmatch(name); m == nil || m[1] != strconv.FormatInt(service, 10) {
 		return fmt.Errorf("%w: volume name", errArgs)
 	}
 	return nil
@@ -67,6 +77,13 @@ func checkDataVolume(service int64, name string) error {
 func checkEngine(e string) error {
 	if !slices.Contains(dbEngine, e) {
 		return fmt.Errorf("%w: engine", errArgs)
+	}
+	return nil
+}
+
+func checkTarget(engine, path string) error {
+	if !slices.Contains(dataDirs[engine], path) {
+		return fmt.Errorf("%w: mount path", errArgs)
 	}
 	return nil
 }
@@ -209,21 +226,30 @@ type DBReadyResult struct {
 // DBSetPasswordArgs sets the passwords inside an old volume to today's variables before it goes
 // on the network, in a helper without network.
 type DBSetPasswordArgs struct {
-	Deploy   int64    `json:"deploy"` // the switch's deploy: the helper's label
-	Service  int64    `json:"service"`
-	Volume   string   `json:"volume"`
-	Image    string   `json:"image"`
-	Engine   string   `json:"engine"`
-	MemoryMB int      `json:"memory_mb,omitempty"`
-	Env      []string `json:"env"` // secret
+	Deploy   int64            `json:"deploy"` // the switch's deploy: the helper's label
+	Service  int64            `json:"service"`
+	Volume   string           `json:"volume"`
+	Image    string           `json:"image"`
+	Target   string           `json:"target"` // where the image expects the volume
+	Engine   string           `json:"engine"`
+	MemoryMB int              `json:"memory_mb,omitempty"`
+	Env      Hidden[[]string] `json:"env"` // secret
+}
+
+func (a DBSetPasswordArgs) wire() any {
+	type plain DBSetPasswordArgs
+	return struct {
+		plain
+		Env []string `json:"env"`
+	}{plain(a), a.Env.Get()}
 }
 
 // Check validates the request.
 func (a DBSetPasswordArgs) Check() error {
-	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 || len(a.Env) == 0 {
+	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 || len(a.Env.Get()) == 0 {
 		return fmt.Errorf("%w: deploy, memory or environment", errArgs)
 	}
-	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkEnv(a.Env))
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkTarget(a.Engine, a.Target), checkEnv(a.Env.Get()))
 }
 
 func (a DBSetPasswordArgs) String() string {
@@ -248,31 +274,71 @@ func (a DBScramSecretArgs) Check() error {
 	return errors.Join(checkContainer(a.Container), checkService(a.Service))
 }
 
-// SCRAMSecret is the db_scram_secret result. It stands for the password, so it prints as
-// nothing.
+// SCRAMSecret is the db_scram_secret result. It stands for the password, so it prints and
+// marshals as nothing; the handler answers with Reply.
 type SCRAMSecret struct {
-	Secret string `json:"secret"`
+	Secret Hidden[string] `json:"secret"`
 }
 
-const scramPrefix = "SCRAM-SHA-256$"
+// Reply is what the op's handler sends.
+func (s SCRAMSecret) Reply() any {
+	return struct {
+		Secret string `json:"secret"`
+	}{s.Secret.Get()}
+}
 
-func (SCRAMSecret) String() string               { return "scram secret (hidden)" }
-func (s SCRAMSecret) GoString() string           { return s.String() }
-func (s SCRAMSecret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
-func (s SCRAMSecret) LogValue() slog.Value       { return slog.StringValue(s.String()) }
+// DBCheckArgs signs in to a live database with the given password variables.
+type DBCheckArgs struct {
+	Container string           `json:"container"`
+	Service   int64            `json:"service"`
+	Engine    string           `json:"engine"`
+	Env       Hidden[[]string] `json:"env"` // secret: exec environment or stdin, never argv
+}
+
+// Check validates the request.
+func (a DBCheckArgs) Check() error {
+	if len(a.Env.Get()) == 0 {
+		return fmt.Errorf("%w: environment", errArgs)
+	}
+	return errors.Join(checkContainer(a.Container), checkService(a.Service), checkEngine(a.Engine), checkEnv(a.Env.Get()))
+}
+
+func (a DBCheckArgs) wire() any {
+	type plain DBCheckArgs
+	return struct {
+		plain
+		Env []string `json:"env"`
+	}{plain(a), a.Env.Get()}
+}
+
+// DBCheckResult is the db_check result: whether the database accepted the password.
+type DBCheckResult struct {
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+}
 
 // ConvertStartArgs starts a database helper without network on one volume: the old image on the
 // old volume, or (New) the new image on a new, empty one.
 type ConvertStartArgs struct {
-	Deploy   int64    `json:"deploy"`
-	Service  int64    `json:"service"`
-	Volume   string   `json:"volume"`
-	Image    string   `json:"image"`
-	Engine   string   `json:"engine"`
-	Command  []string `json:"command,omitempty"`
-	Env      []string `json:"env,omitempty"` // secret
-	MemoryMB int      `json:"memory_mb,omitempty"`
-	New      bool     `json:"new,omitempty"`
+	Deploy   int64            `json:"deploy"`
+	Service  int64            `json:"service"`
+	Volume   string           `json:"volume"`
+	Image    string           `json:"image"`
+	Target   string           `json:"target"` // where the image expects the volume
+	Engine   string           `json:"engine"`
+	Command  Hidden[[]string] `json:"command,omitzero"` // secret: Redis takes its password here
+	Env      Hidden[[]string] `json:"env,omitzero"`     // secret
+	MemoryMB int              `json:"memory_mb,omitempty"`
+	New      bool             `json:"new,omitempty"`
+}
+
+func (a ConvertStartArgs) wire() any {
+	type plain ConvertStartArgs
+	return struct {
+		plain
+		Command []string `json:"command,omitempty"`
+		Env     []string `json:"env,omitempty"`
+	}{plain(a), a.Command.Get(), a.Env.Get()}
 }
 
 // Check validates the request.
@@ -280,7 +346,7 @@ func (a ConvertStartArgs) Check() error {
 	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 {
 		return fmt.Errorf("%w: deploy or memory", errArgs)
 	}
-	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkEnv(a.Env), checkArgv(a.Command))
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkTarget(a.Engine, a.Target), checkEnv(a.Env.Get()), checkArgv(a.Command.Get()))
 }
 
 func (a ConvertStartArgs) String() string {
@@ -298,13 +364,23 @@ type ConvertStartResult struct {
 // ConvertDumpArgs dumps the old helper's database into the target as the pre_upgrade backup and
 // reads it back.
 type ConvertDumpArgs struct {
-	Deploy  int64      `json:"deploy"`
-	Service int64      `json:"service"`
-	Target  TargetArgs `json:"target"`
-	Key     string     `json:"key"`
-	DataKey string     `json:"data_key"`    // secret
-	Wrapped string     `json:"wrapped_key"` // the data key sealed by the master key
-	Dump    DumpSpec   `json:"dump"`
+	Deploy  int64            `json:"deploy"`
+	Service int64            `json:"service"`
+	Target  TargetArgs       `json:"target"`
+	Key     string           `json:"key"`
+	DataKey Hidden[string]   `json:"data_key"`    // secret
+	Wrapped string           `json:"wrapped_key"` // the data key sealed by the master key
+	Dump    Hidden[DumpSpec] `json:"dump"`        // its environment is secret
+}
+
+func (a ConvertDumpArgs) wire() any {
+	type plain ConvertDumpArgs
+	return struct {
+		plain
+		Target  any      `json:"target"`
+		DataKey string   `json:"data_key"`
+		Dump    DumpSpec `json:"dump"`
+	}{plain(a), a.Target.wire(), a.DataKey.Get(), a.Dump.Get()}
 }
 
 // Check validates the request.
@@ -312,7 +388,7 @@ func (a ConvertDumpArgs) Check() error {
 	if !policy.ValidObjectID(a.Deploy) || a.Wrapped == "" || len(a.Wrapped) > 1024 {
 		return fmt.Errorf("%w: deploy or wrapped key", errArgs)
 	}
-	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey), checkDump(a.Dump))
+	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey.Get()), checkDump(a.Dump.Get()))
 }
 
 func checkDump(d DumpSpec) error {
@@ -328,15 +404,25 @@ func (a ConvertDumpArgs) LogValue() slog.Value       { return slog.StringValue(a
 
 // ConvertLoadArgs loads that verified copy into the new helper.
 type ConvertLoadArgs struct {
-	Deploy     int64      `json:"deploy"`
-	Service    int64      `json:"service"`
-	Target     TargetArgs `json:"target"`
-	Key        string     `json:"key"`
-	DataKey    string     `json:"data_key"` // secret
-	DumpBytes  int64      `json:"dump_bytes"`
-	DumpSHA256 string     `json:"dump_sha256"`
-	RawBytes   int64      `json:"raw_bytes"`
-	Dump       DumpSpec   `json:"dump"`
+	Deploy     int64            `json:"deploy"`
+	Service    int64            `json:"service"`
+	Target     TargetArgs       `json:"target"`
+	Key        string           `json:"key"`
+	DataKey    Hidden[string]   `json:"data_key"` // secret
+	DumpBytes  int64            `json:"dump_bytes"`
+	DumpSHA256 string           `json:"dump_sha256"`
+	RawBytes   int64            `json:"raw_bytes"`
+	Dump       Hidden[DumpSpec] `json:"dump"`
+}
+
+func (a ConvertLoadArgs) wire() any {
+	type plain ConvertLoadArgs
+	return struct {
+		plain
+		Target  any      `json:"target"`
+		DataKey string   `json:"data_key"`
+		Dump    DumpSpec `json:"dump"`
+	}{plain(a), a.Target.wire(), a.DataKey.Get(), a.Dump.Get()}
 }
 
 // Check validates the request.
@@ -344,7 +430,7 @@ func (a ConvertLoadArgs) Check() error {
 	if !policy.ValidObjectID(a.Deploy) || a.DumpBytes < 1 || a.RawBytes < 0 || !sha256Re().MatchString(a.DumpSHA256) {
 		return fmt.Errorf("%w: deploy or what the upload recorded", errArgs)
 	}
-	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey), checkDump(a.Dump))
+	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey.Get()), checkDump(a.Dump.Get()))
 }
 
 func (a ConvertLoadArgs) String() string {
@@ -416,6 +502,17 @@ func (c *Client) DBSetPassword(ctx context.Context, a DBSetPasswordArgs) error {
 	return c.call(ctx, agent.OpDBSetPassword, a, &Empty{}, nil)
 }
 
+// DBCheck runs db_check.
+func (c *Client) DBCheck(ctx context.Context, a DBCheckArgs) (DBCheckResult, error) {
+	var r DBCheckResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	err := c.call(ctx, agent.OpDBCheck, a, &r, nil)
+	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
+	return r, err
+}
+
 // DBScramSecret runs db_scram_secret.
 func (c *Client) DBScramSecret(ctx context.Context, a DBScramSecretArgs) (SCRAMSecret, error) {
 	var r SCRAMSecret
@@ -425,7 +522,7 @@ func (c *Client) DBScramSecret(ctx context.Context, a DBScramSecretArgs) (SCRAMS
 	if err := c.call(ctx, agent.OpDBScramSecret, a, &r, nil); err != nil {
 		return SCRAMSecret{}, err
 	}
-	if !strings.HasPrefix(r.Secret, scramPrefix) || len(r.Secret) > 256 || strings.ContainsAny(r.Secret, "\"\r\n\x00 ") {
+	if v := r.Secret.Get(); len(v) > 256 || !scramRe().MatchString(v) {
 		return SCRAMSecret{}, bad(agent.OpDBScramSecret, "secret")
 	}
 	return r, nil

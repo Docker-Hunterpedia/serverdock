@@ -100,6 +100,7 @@ const (
 	OpConvertDump   = "convert_dump"
 	OpConvertLoad   = "convert_load"
 	OpConvertEnd    = "convert_end"
+	OpDBCheck       = "db_check" // signs in to a live database (plan 0042)
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
@@ -256,6 +257,7 @@ var opSpecs = []OpSpec{
 	{Name: OpConvertDump, Timeout: BackupOpTimeout},
 	{Name: OpConvertLoad, Timeout: BackupOpTimeout},
 	{Name: OpConvertEnd, Timeout: 5 * time.Minute},
+	{Name: OpDBCheck, Timeout: shortOpTimeout},
 }
 
 const (

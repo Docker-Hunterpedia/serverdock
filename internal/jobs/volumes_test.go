@@ -10,7 +10,7 @@ import (
 
 func TestVolumeJobKindsAreLongAndListedInPick(t *testing.T) {
 	for _, k := range []string{KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy} {
-		if !slices.Contains(LongKinds, k) || !strings.Contains(longKindsSQL, "'"+k+"'") {
+		if !slices.Contains(LongKinds, k) || !strings.Contains(longKindsSQL(), "'"+k+"'") {
 			t.Errorf("%s is not a long kind in both lists", k)
 		}
 		if IsSystemKind(k) {
@@ -93,5 +93,14 @@ func TestScheduledVolumeBackupsAreOnePerServiceAndVolume(t *testing.T) {
 	}
 	if _, _, err := e.js.EnqueueScheduledVolumeBackup(ctx, svc, "", at); err == nil {
 		t.Error("no volume name was accepted")
+	}
+}
+
+// Every long kind shares the one slot Pick gives them (netdata_refresh was missing).
+func TestEveryLongKindIsInPick(t *testing.T) {
+	for _, k := range LongKinds {
+		if !strings.Contains(longKindsSQL(), "'"+k+"'") {
+			t.Errorf("%s is not in longKindsSQL", k)
+		}
 	}
 }

@@ -468,7 +468,7 @@ Until B7 is merged, the pages and Needs attention say **"Not backed up"** for vo
 ## What ships in the slim agent
 
 - **Only `agentops/volumecopy.go`**, which B7 needs, and the few lines of the agent's guard in `handlers.go`.
-- `internal/localops` (`db_ready`, `db_set_password`, `db_scram_secret`, `convert_start`, `convert_dump`, `convert_load`, `convert_end`) and `internal/backup/targets` (local, SFTP) are registered by the server alone through `agent.Config.Ops`. The database backup ops open their target through an injected function that the slim agent does not have.
+- `internal/localops` (`db_ready`, `db_set_password`, `db_scram_secret`, `convert_start`, `convert_dump`, `convert_load`, `convert_end`, `db_check`) and `internal/backup/targets` (local, SFTP) are registered by the server alone through `agent.Config.Ops`. The database backup ops open their target through an injected function that the slim agent does not have.
 - `TestSlimAgentDeps` refuses `internal/localops`, `internal/backup/targets`, `github.com/pkg/sftp` and `golang.org/x/crypto/ssh`.
 
 ## Data model
@@ -686,7 +686,7 @@ CREATE TABLE db_poolers (
 
 None of these is offered to members (`member.go`), to an MCP client or as a change request. The scheduled backup with Stop, its clean-up, and an agent starting a held app are added to "Unattended destructive actions" in `security.md`.
 
-**New ops:** `volume_out` and `volume_in` (streams; from B7 also for enrolled servers), and the seven of `internal/localops`, which are local only. Each accepts only containers with its own label or of the named service. `volume_ensure` gets `must_exist` and `must_be_new`, sent only when true, so an older agent is asked nothing it does not know.
+**New ops:** `volume_out` and `volume_in` (streams; from B7 also for enrolled servers), and the eight of `internal/localops`, which are local only; one of them, `db_check`, signs in to the live database for the upgrade check and "Update pooler". Each accepts only containers with its own label or of the named service. `volume_ensure` gets `must_exist` and `must_be_new`, sent only when true, so an older agent is asked nothing it does not know.
 
 ## Screens
 
@@ -784,16 +784,32 @@ None of these is offered to members (`member.go`), to an MCP client or as a chan
 |---|---|
 | 0 | `0026_*.sql` and store tests; additions to `secretbox/registry.go`, `internal/jobs`, `agent/{protocol,serverinfo}.go`, `agentops/{types,client,handlers,volnet,serverinfo}.go`, `agentcmd/agentcmd.go`; `internal/actions` and `changes/plan.go` (one line each); the split of `backup/backup.go` into `targetuse.go`, `schedule.go`, `retention.go`, `dump.go`, `restore.go`; the hooks below; `deploy/datahooks.go`; `policy/{objnames,create_m3b}.go`; **all of this plan's lines in `deploy/clone.go`** (the new engines' passwords, a hook for the pooler) and in `cmd/serverdock/{server,deploywiring}.go` |
 | A | `internal/backup/targets/`, `backup/{target,targetuse,offsite}.go`, `backup/stream/`, `cmd/serverdock/{offsite,backupwiring}.go`, `auth/adminreset.go`, `deploy/autoupdate.go` (one line each); the Storage settings page |
-| B | `internal/volumes/`, `backup/{schedule,retention}.go`, `agentops/volumecopy.go`, `dockerapi/archive.go`, `policy/volumecopy.go`, `deploy/{volumeswitch,hold}.go`; the volumes card. B7: `hub/hub.go`, `agent/session.go`, and its lines in `agent/serverinfo.go`, `agentops/serverinfo.go` and `agentcmd/agentcmd.go`, which announce `volume_stream/1` |
-| C | `internal/databases/databases.go`, `backup/{dump,restore,restoretest}.go`, `agentops/{backupops,restoretest}.go`, `internal/localops/ready.go`, `checks/{cpu,parse}.go`, one line each in `hostupdate/actions.go` and `internal/alerts` (the MongoDB kernel texts); the new database page |
+| B | `internal/volumes/`, `backup/{schedule,retention}.go`, `agentops/volumecopy.go`, `dockerapi/archive.go`, `policy/volumecopy.go`, `deploy/{volumeswitch,hold}.go`; the volumes card. B2: streaming in `hub/hub.go`, `agent/session.go`, `agentops/{client,handlers}.go`. B7: the enrolled side in `hub/hub.go` and `agent/session.go`, and its lines in `agent/serverinfo.go`, `agentops/serverinfo.go` and `agentcmd/agentcmd.go`, which announce `volume_stream/1` |
+| C | `internal/databases/{databases,versions}.go`, `backup/{dump,restore,restoretest}.go`, `agentops/{backupops,restoretest}.go`, `internal/localops/ready.go`, `checks/{cpu,parse}.go`, one line each in `hostupdate/actions.go` and `internal/alerts` (the MongoDB kernel texts); the new database page |
 | D | `deploy/convert.go`, `internal/localops/{convert,password}.go`, `policy/convert.go`, `backup/upgrade.go`, `databases/upgrade.go`; the Upgrade card, the deploy page's stage |
 | E | `databases/pooler.go`, `internal/localops/scram.go`; the Pooler card |
 
 - **Hooks:** step 0b adds one-line calls in `deploy/{stages,restart,webhooks,builds,rundeploy,stopfirst,resync,runner,interrupted,switch,snapshot,snapfreeze,mounts,cron,delete,deployactions,buildrun,autoupdate_record,keepset,volumes,clone}.go`. They call functions of one struct, `deploy.DataHooks` in `datahooks.go`, which `server.go` fills. A missing function does nothing. Each track sets its functions from its own files, so no track touches these files or `datahooks.go` again.
-- **Fixed in step 0, changed by nobody alone:** `stream.Target`; `agentops.TargetArgs` (a tagged union whose secrets `%v` hides); the frames of `volume_out` and `volume_in`; `databases.EngineVersion` and `databases.Versions(engine)`; `deploy.DataHooks`; `Snapshot.Switch`, absent in every ordinary deploy.
+- **Fixed in step 0, changed by nobody alone:** `stream.Target`; `agentops.TargetArgs` (a tagged union whose secrets `%v` and `json.Marshal` hide), `agentops.Hidden` and `agentops.TargetSecret` (what `backup_targets.secret` holds); the frames of `volume_out` and `volume_in`; `databases.EngineVersion` and `databases.Versions(engine)`; `deploy.DataHooks`; `Snapshot.Switch`, absent in every ordinary deploy.
 - **Order with the other plans:** step 0a lands after 40-S, because both edit `agent/protocol.go`, `secretbox/registry.go` and `internal/jobs`. **Steps 0b and 0c wait for 0039's tracks B and C, and for 41-A and 41-B** (`delete.go`, `deployactions.go`, `adminreset.go`, `server.go`, `internal/alerts`). All tracks of this plan follow them.
 - **A, B, C and E run side by side after step 0** and share no file. D starts after B5 and C4. B7 is last.
 - Generated files (`openapi.json`, `api-types.ts`, `size-limits.mjs`) are made again at the merge, never resolved by hand.
+
+## Later tracks must hold to
+
+Conditions from the security and systems reviews of step 0a.
+
+| Track | Condition |
+|---|---|
+| 0b, B5, D3 | Redeploy, rollback and automatic updates clear `Snapshot.Switch` when they copy a snapshot |
+| 0b, D3 | `data_deploy` is queued and repeated by its own job action, not `jobs.run_deploy`: a member may **not** repeat or cancel a switch |
+| 0b, D2 | The boot pass settles both tables (`volume_backups`, `spare_volumes`); step 0a does it by `job_id`, and whatever a track adds that stays `running` or `filling` joins it |
+| A | Seals `agentops.TargetSecret`; unwraps `Hidden` values only where they are used |
+| B | `volume_in` proves the volume is empty: `must_be_new` can lose a create race |
+| B | Bound the time and the bytes read after the tar's end mark; drain the remaining frames |
+| B | Buffer the tar writer: `FrameWriter` sends one frame per write |
+| C, D, E | Passwords reach a container by exec environment or stdin, never argv |
+| C, D, E | A handler answers `db_scram_secret` with `SCRAMSecret.Reply()` |
 
 ## Steps
 

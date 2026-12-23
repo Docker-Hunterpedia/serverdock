@@ -51,6 +51,7 @@ type VolumeTar struct {
 type limitedCounter struct {
 	r        io.Reader
 	n, limit int64
+	zeros    int64 // how many of the last bytes read are zero
 }
 
 func (c *limitedCounter) Read(p []byte) (int, error) {
@@ -59,6 +60,14 @@ func (c *limitedCounter) Read(p []byte) (int, error) {
 	}
 	n, err := c.r.Read(p)
 	c.n += int64(n)
+	i := n
+	for i > 0 && p[i-1] == 0 {
+		i--
+	}
+	if i > 0 {
+		c.zeros = 0
+	}
+	c.zeros += int64(n - i)
 	return n, err
 }
 
@@ -116,8 +125,9 @@ func (v *VolumeTar) next() (*tar.Header, error) {
 	h, err := v.tr.Next()
 	if errors.Is(err, io.EOF) {
 		// Go's reader also accepts a stream with no end mark, or with half of one. The end
-		// mark is two blocks of 512 zero bytes.
-		if v.in.n-before < 1024 {
+		// mark is two blocks of 512 zero bytes: they must have been read here, and a long-name
+		// header just before the cut must not count as them.
+		if v.in.n-before < 1024 || v.in.zeros < 1024 {
 			return nil, ErrTarTruncated
 		}
 		return nil, io.EOF
