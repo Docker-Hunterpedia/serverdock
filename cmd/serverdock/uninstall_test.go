@@ -367,3 +367,28 @@ func TestUninstallRemovesOurAppArmorProfileOnly(t *testing.T) {
 		}
 	}
 }
+
+// The Cloudflare tunnel's container is named first and removed after the service stopped
+// (plan 0041).
+func TestUninstallRemovesTheTunnelContainer(t *testing.T) {
+	h := newHost(t)
+	h.uninstallSetup()
+	removed := 0
+	h.env.Life.Tunnel = func(_ context.Context, instance string) ([]string, error) {
+		if instance != testInstance {
+			t.Errorf("instance %q", instance)
+		}
+		return []string{"serverdock-tunnel-abc-1"}, nil
+	}
+	h.env.Life.RemoveTunnel = func(_ context.Context, _, instance string) error {
+		removed++
+		return nil
+	}
+	code, out := h.uninstall(uninstallOpts{DryRun: true})
+	if code != 0 || removed != 0 || !strings.Contains(out, "serverdock-tunnel-abc-1") || !strings.Contains(out, "stays listed in your Cloudflare account") {
+		t.Fatalf("%d %d\n%s", code, removed, out)
+	}
+	if code, out = h.uninstall(uninstallOpts{Yes: true}); code != 0 || removed != 1 {
+		t.Fatalf("%d %d\n%s", code, removed, out)
+	}
+}

@@ -47,6 +47,9 @@ type lifeHooks struct {
 	Hostname   func() (string, error)
 	Containers func(ctx context.Context, instance string) ([]string, error)
 	InstallID  func(dir string) string
+	// Tunnel names the Cloudflare tunnel's containers, and RemoveTunnel removes them.
+	Tunnel       func(ctx context.Context, instance string) ([]string, error)
+	RemoveTunnel func(ctx context.Context, data, instance string) error
 }
 
 // upgradeOpts is the command line of `serverdock upgrade`.
@@ -99,12 +102,14 @@ func upgradeMain(args []string, stdout, stderr io.Writer) int {
 
 func realLifeHooks() lifeHooks {
 	return lifeHooks{
-		HTTP:      newReleaseClient(),
-		Floor:     floor,
-		FreeSpace: statfsFree,
-		RunNew:    execNew,
-		Hostname:  os.Hostname,
-		InstallID: readInstallID,
+		HTTP:         newReleaseClient(),
+		Floor:        floor,
+		FreeSpace:    statfsFree,
+		RunNew:       execNew,
+		Hostname:     os.Hostname,
+		InstallID:    readInstallID,
+		Tunnel:       listTunnelContainers,
+		RemoveTunnel: removeTunnel,
 		Containers: func(ctx context.Context, instance string) ([]string, error) {
 			return listAppContainers(ctx, instance)
 		},
