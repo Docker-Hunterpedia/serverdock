@@ -3,6 +3,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -271,6 +272,12 @@ func (s *Session) Closed() <-chan struct{} { return s.ys.CloseChan() }
 // Serial is the certificate serial the session authenticated with ("" for the local
 // agent).
 func (s *Session) Serial() string { return s.cred.serial }
+
+// CertKeyIs reports whether spki (DER) is the public key of the certificate the session
+// authenticated with.
+func (s *Session) CertKeyIs(spki []byte) bool {
+	return len(s.cred.spki) != 0 && bytes.Equal(s.cred.spki, spki)
+}
 
 // Replaced reports whether s is no longer the hub's current session for its name.
 func (h *Hub) Replaced(s *Session) bool {

@@ -423,3 +423,37 @@ func TestParseFingerprintRoundTrip(t *testing.T) {
 	_ = errors.New
 	_ = net.IP{}
 }
+
+// An agent certificate starts where the CA does, so a hub clock that was ahead when it was issued
+// does not make it unusable later; one that is not valid yet is not called expired.
+func TestAgentCertificateStartsWithTheCA(t *testing.T) {
+	var offset time.Duration
+	m, err := Open(Options{Dir: t.TempDir(), SANs: []string{"127.0.0.1"}, Now: func() time.Time { return time.Now().Add(offset) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, csr, err := NewAgentKey("web-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset = 6 * time.Hour
+	ac, err := m.SignAgent(csr, "web-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := x509.ParseCertificate(ac.DER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.NotBefore.Equal(m.ca.NotBefore) {
+		t.Errorf("NotBefore %s, want the CA's %s", c.NotBefore, m.ca.NotBefore)
+	}
+	offset = 0
+	if _, err := m.VerifyAgent([]*x509.Certificate{c}); err != nil {
+		t.Errorf("after the clock was corrected: %v", err)
+	}
+	offset = m.ca.NotBefore.Add(-time.Hour).Sub(time.Now())
+	if _, err := m.VerifyAgent([]*x509.Certificate{c}); err == nil || !strings.Contains(err.Error(), "not yet valid") || strings.Contains(err.Error(), "expired") {
+		t.Errorf("before the certificate starts: %v", err)
+	}
+}

@@ -745,6 +745,28 @@ jobs:
           path: m10b.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: the certificate renewal and re-key tests (plan 0046)
+        # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -v \
+            -run '^TestIntegration(AgentRenews|RenewKillNine|RenewHubRestored|TwoAgentsOneIdentity|RekeyResumeRealProgram)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee renewal.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh renewal.log TestIntegrationAgentRenews TestIntegrationRenewKillNine TestIntegrationRenewHubRestored TestIntegrationTwoAgentsOneIdentity TestIntegrationRekeyResumeRealProgram
+          exit "$status"
+      - name: upload the renewal log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renewal-log
+          path: renewal.log
+          if-no-files-found: ignore
+          retention-days: 14
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
@@ -765,6 +787,8 @@ jobs:
   # release/** or a PR into one), and on PRs that change internal/agent/dockerapi,
   # internal/agentops or this workflow (.github/scripts/docker-rc-needed.sh decides).
   # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE (the M10b steps too).
+  # One exception (plan 0046 E6): "the certificate renewal and re-key tests" and the upload of its log run
+  # in `integration` only; they test ServerDock's own programs, not the Docker Engine.
   # Rule 11 (never pull_request_target) applies: nothing here sees a secret.
   integration-rc:
     needs: [changes]

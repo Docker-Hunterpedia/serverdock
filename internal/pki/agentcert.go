@@ -96,9 +96,13 @@ func (m *Manager) SignAgent(csrDER []byte, name string) (AgentCert, error) {
 	}
 	now := m.now()
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: name},
-		NotBefore:             now.Add(-clockSkew),
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: name},
+		// From the CA's own start, not from now: a hub clock that was ahead while it renewed a server
+		// would otherwise leave that server "not yet valid" once the clock is corrected, with its old
+		// certificate already replaced. The early start gives nothing away: the registry accepts a
+		// certificate only by the serial and fingerprint it stored when it issued it.
+		NotBefore:             m.ca.NotBefore,
 		NotAfter:              now.Add(AgentLifetime),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
@@ -184,6 +188,9 @@ func (m *Manager) VerifyAgent(chain []*x509.Certificate) (AgentIdentity, error) 
 	pool.AddCert(m.ca)
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: m.now(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		var inv x509.CertificateInvalidError
+		if m.now().Before(leaf.NotBefore) {
+			return AgentIdentity{}, fmt.Errorf("%w: not yet valid (check the hub's clock)", ErrAgentCert)
+		}
 		if errors.As(err, &inv) && inv.Reason == x509.Expired {
 			return AgentIdentity{}, fmt.Errorf("%w: expired (re-enroll this server)", ErrAgentCert)
 		}

@@ -14,6 +14,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **Disk cleanup with more than one server** could remove an unused image on the main server that ServerDock never pulled, when an app on another server used the same image, and it listed the other server's versions as removed. Deleting kept versions of an app on another server had the same fault. Each server's images are now recorded on their own; after the update, some unused images may stay on the main server until you remove them on the Docker page.
 - **`serverdock state restore`:** after a restore, a new app could get the id of an app made after the backup, and start on that app's old volume.
 - **An interrupted restore** no longer leaves the data directory without a database.
+- **A server's certificate that runs out now also ends a connection that is already open.** Until now the expiry was checked only when the server connected.
+- **A wrong clock on the main server no longer locks out a server** whose certificate was renewed while the clock was ahead.
+- **`serverdock admin rekey-master` needs much less memory with a large database** (about 64 MB instead of 270 MB for 50 MB of data), and names older copies to delete when there is too little disk space.
 
 ### Changed
 - **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again.

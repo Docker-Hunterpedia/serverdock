@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -266,5 +267,80 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 	checkLine("integration-m10b-full", full, strconv.Itoa(len(m10bMatrix)), []string{"TestIntegrationAgentKillNineMatrix"})
 	for _, env := range []string{"REGISTRY_IMAGE", "PEBBLE_IMAGE", "CHALLTESTSRV_IMAGE"} {
 		pinned("integration-m10b-full", full, env)
+	}
+}
+
+// renewalTests are the real-program tests of certificate renewal and re-key (plan 0046 E1 to E5).
+var renewalTests = []string{
+	"TestIntegrationAgentRenews", "TestIntegrationRenewKillNine", "TestIntegrationRenewHubRestored",
+	"TestIntegrationTwoAgentsOneIdentity", "TestIntegrationRekeyResumeRealProgram",
+}
+
+// TestRenewalSuiteIsListedInCI: the integration job runs the five by name, requires their
+// prerequisites and checks a PASS line for each, between the M10b check and the daemon restart.
+func TestRenewalSuiteIsListedInCI(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := ciJob(t, string(b), "integration")
+	const title = "- name: the certificate renewal and re-key tests (plan 0046)"
+	i := strings.Index(block, title)
+	after, before := strings.Index(block, "the M10b tests passed (not skipped)"), strings.Index(block, "Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)")
+	if i < 0 || after < 0 || before < 0 || i < after || i > before {
+		t.Fatalf("the step is missing or out of place (M10b check %d, step %d, daemon restart %d)", after, i, before)
+	}
+	step := block[i+len(title):]
+	if j := strings.Index(step, "\n      - "); j >= 0 {
+		step = step[:j]
+	}
+	for _, want := range []string{
+		`SD_M10B_REQUIRED: "1"`, `SD_PEBBLE_REQUIRED: "1"`, `PEBBLE_VA_NOSLEEP: "1"`, `PEBBLE_WFE_NONCEREJECT: "0"`,
+		"go test -race -tags integration", " -v", "-timeout 20m", "tee renewal.log", `status="${PIPESTATUS[0]}"`, `exit "$status"`,
+		"-run '^TestIntegration(AgentRenews|RenewKillNine|RenewHubRestored|TwoAgentsOneIdentity|RekeyResumeRealProgram)$'",
+		".github/scripts/pass-check.sh renewal.log " + strings.Join(renewalTests, " "),
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the step lacks %q", want)
+		}
+	}
+	rest := block[i:before]
+	for _, want := range []string{"- name: upload the renewal log", "if: always()", "name: renewal-log", "path: renewal.log"} {
+		if !strings.Contains(rest, want) {
+			t.Errorf("the log of the step is not uploaded: %q is missing", want)
+		}
+	}
+}
+
+// TestPassCheckScript: a run counts only when each named test passed and nothing was skipped.
+func TestPassCheckScript(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	const one, two = "--- PASS: TestOne (1.00s)\n", "--- PASS: TestTwo (2.00s)\n"
+	for name, c := range map[string]struct {
+		log   string
+		names []string
+		ok    bool
+	}{
+		"both passed":        {one + two + "PASS\n", []string{"TestOne", "TestTwo"}, true},
+		"one did not run":    {one + "PASS\n", []string{"TestOne", "TestTwo"}, false},
+		"a skip":             {one + "--- SKIP: TestTwo (0.00s)\n", []string{"TestOne", "TestTwo"}, false},
+		"a skipped subtest":  {one + "    --- SKIP: TestOne/x (0.00s)\n", []string{"TestOne"}, false},
+		"another test fails": {one + "--- FAIL: TestTwo (0.00s)\n", []string{"TestOne"}, false},
+		"only a longer name": {"--- PASS: TestOneMore (1.00s)\n", []string{"TestOne"}, false},
+		"no names":           {one, nil, false},
+		"an empty log":       {"", []string{"TestOne"}, false},
+	} {
+		log := filepath.Join(t.TempDir(), "test.log")
+		if err := os.WriteFile(log, []byte(c.log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(filepath.Join("..", "..", ".github", "scripts", "pass-check.sh"), append([]string{log}, c.names...)...)
+		cmd.Env = append(os.Environ(), "GITHUB_STEP_SUMMARY=")
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: ok %v (%v), want %v:\n%s", name, err == nil, err, c.ok, out)
+		}
 	}
 }

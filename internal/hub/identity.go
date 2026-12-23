@@ -57,6 +57,8 @@ type Registry interface {
 // fingerprint); zero for the local agent and in-process test sessions.
 type credential struct {
 	serial, sha string
+	// spki is the certificate's public key (DER), which a renewal must not ask for again.
+	spki []byte
 	// next: the session authenticated with an issued next certificate (plan 0033); current is the
 	// serial the registry held then, which the promotion compares against.
 	next    bool
@@ -90,7 +92,7 @@ func (h *Hub) authCert(ctx context.Context, chain []*x509.Certificate, ip string
 	if err != nil {
 		return pki.AgentIdentity{}, credential{}, err
 	}
-	cr := credential{serial: ident.Serial, sha: ident.SHA256}
+	cr := credential{serial: ident.Serial, sha: ident.SHA256, spki: chain[0].RawSubjectPublicKeyInfo}
 	if rr, ok := h.reg.(RenewalRegistry); ok {
 		a, err := rr.AuthenticateCert(ctx, ident.Name, ident.Serial, ident.SHA256)
 		if err != nil {
@@ -126,7 +128,7 @@ func (h *Hub) stillValid(ctx context.Context, s *Session) error {
 			return ErrRegistryUnavailable
 		}
 		if !ok {
-			return errors.New("certificate revoked or replaced")
+			return errors.New("certificate revoked, replaced or expired")
 		}
 		return nil
 	}

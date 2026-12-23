@@ -391,7 +391,7 @@ Remote operations on enrolled servers. The integration tests (`TestIntegration*`
 
 ## M10d surface (plan 0033, ADR 0032 and 0033, as built, with the tests that pin it)
 
-*Implementation evidence only; the security review of this surface is still to be done.*
+**Closing reviews.** The closing security review of M10d (2026-12-23, commit `e461515`) read the certificate renewal on hub and agent, the master-key re-key with `--resume`, the test hooks and the CI step, and ran their unit tests plus its own attack tests. It found one defect, a live session that outlived its certificate's expiry, which is fixed (`TestOpenSessionEndsWithItsCertificate`). The review did not run the Docker integration tests or the CI step, and did not test real power loss; a stolen key used while the real server is offline, or from the same IP address, remains a documented limit answered by revoke and re-enroll. The systems review of the same commit found that a hub clock that was ahead during a renewal locked the server out, and that half of one integration test proved nothing; both are fixed (`TestHubClockAheadDuringRenewalDoesNotLockOut`, `TestIntegrationRenewHubRestored`). Both reviewers read the fixes at `72caa8d` and confirmed them; the systems review also confirmed that M10d adds no idle timer or goroutine and only a few bytes per session. The error text for a read that fails during a re-key was corrected after that (`TestAFailedReadIsNoDamagedValue`).
 
 | Control | Where | Pinned by |
 |---|---|---|
@@ -400,8 +400,21 @@ Remote operations on enrolled servers. The integration tests (`TestIntegration*`
 | The takeover ping runs with the hub mutex released | `internal/hub/hub.go` | `TestPingDoesNotHoldHubMutex` |
 | The private key is made on the agent; the ops are enrolled-only and bounded to 10 s | `internal/agent/renew.go`, `internal/agentops/identity.go` | `internal/agent/renew_test.go`, `internal/agentops/identity_test.go` |
 | An expired certificate, an agent without `identity/1`, a changed instance id, a busy server and a second issue within 24 h never renew | `internal/deploy/serverrenew.go` | `TestExpiredCertificateNeverRenews`, `TestAgentWithoutIdentityCannotRenew`, `TestNoRenewalWhenInstanceChanged`, `TestDailyRenewalSkipsBusyServer`, `TestAtMostOneIssuePer24h` |
+| An open session ends with its certificate: the check before every op reads `cert_not_after` | `internal/servers/renewal.go` | `TestOpenSessionEndsWithItsCertificate`, `TestExpiredCurrentCertificateDoesNotAuthenticate` |
+| An agent certificate starts where the CA does, so a hub clock that was ahead locks no server out; a renewal for the key the server already has is refused | `internal/pki/agentcert.go`, `internal/deploy/serverrenew.go` | `TestAgentCertificateStartsWithTheCA`, `TestHubClockAheadDuringRenewalDoesNotLockOut`, `TestRenewalRefusesTheCurrentKey` |
 | Every sealed class is registered; `Seal` refuses an unregistered one; retired keys open only backups and the re-key paths | `internal/secretbox/registry.go`, `ring.go` | `TestSealRefusesUnregisteredClass`, `TestSealRefusesAShapeNoColumnHas`, `TestEveryExistingSealSiteRegisters` (each seal site's package), `TestRetiredKeyOpensOnlyBackups`, `TestRekeyResealsEveryColumn` |
 | A crash at any point of a re-key leaves a state `Recover` repairs; key bytes never appear in output or audit rows | `internal/secretbox/recover.go`, `rekey.go` | `TestRekeyKillPoints`, `TestRecoverTable`, `TestRekeyPowerLossAfterCommit`, `TestRekeyNeverLogsKeyBytes`, `TestAdminRekeyMasterEndToEnd` |
 | A re-key is refused while an update trial runs; a restored old database is refused until `--resume` | `cmd/serverdock/rekeycmd.go` | `TestRekeyRefusedDuringUpdateTrial`, `TestUpdateRollbackPrintsResume`, `TestStateRestoreRow5PrintsResume`, `TestOldS3BackupRestoresAfterRekey` (integration) |
 
 **Not run here:** `TestOldS3BackupRestoresAfterRekey` (needs MinIO; CI integration), and the tests that need Docker, systemd or real binaries.
+
+**M10d integration tests (plan 0046, E1 to E5).** The built program (with the `testhooks` tag) as hub and agents, real Docker and Pebble; the stable time before a renewal is 15 s instead of 10 minutes. "Another address" is a TCP relay in the test that reaches the hub from `127.0.0.2`. They passed on 2026-12-23 on a development machine; the CI step "the certificate renewal and re-key tests (plan 0046)" runs them and requires a PASS line for each, and the URL of its first green run is still to be written here.
+
+| Surface | What the test proves | Test |
+|---|---|---|
+| Renewal | Renew now is refused right after a connect and then installs a certificate that the agent takes into use; the daily run renews a due one; the replaced certificate is refused from another address, and after 15 minutes raises one alert and pauses renewal | `TestIntegrationAgentRenews` |
+| Agent killed during a renewal | killed with the new certificate on disk and not yet used, and with only the key moved into place: it connects again with the new one and no `.next` file is left | `TestIntegrationRenewKillNine` |
+| Hub database restored | an agent that had not switched goes on with its old certificate and drops the new one only after the old one was accepted; one that had switched is refused, keeps its files and returns with `agent enroll --force` | `TestIntegrationRenewHubRestored` |
+| One identity, two agents | a live copy of the key raises one takeover alert and pauses renewal; one agent whose old connection is dead and that returns from another address raises none | `TestIntegrationTwoAgentsOneIdentity` |
+| Re-key with the real program | a database from before the re-key makes the server exit 78 naming `--resume`; `--resume` killed before or after its commit can be run again; a deploy then gives the app its secret; no output holds key bytes. No server is enrolled | `TestIntegrationRekeyResumeRealProgram` |
+| The new test hooks never ship | a build without the `testhooks` tag compiles neither hook file and no file of it names their variables | `TestRenewAndRekeyHooksOnlyInTesthookBuilds`, `TestRenewHooksAreAbsentFromAShippedBuild` |
