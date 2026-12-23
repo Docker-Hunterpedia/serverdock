@@ -397,8 +397,10 @@
 	let dAlerts: Alerts | undefined = $state();
 	const deleteAgain = $derived(again || svc.needs_attention === 'delete_confirm_again' || svc.needs_attention === 'delete_interrupted');
 
+	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
+	let reading = false;
 	async function deleteService() {
-		if (!ctx.idle()) return;
+		if (reading || !ctx.idle()) return;
 		dStatus = '';
 		dSummary = null;
 		const ref = ctx.ref;
@@ -411,10 +413,13 @@
 		const hasBinds = (svc.volumes ?? []).some((m) => m.kind === 'bind');
 		const n = items.length;
 		let dns: Awaited<ReturnType<typeof deletionRecords>>;
+		reading = true;
 		try {
 			dns = await deletionRecords([ref]);
 		} catch (e) {
 			return void (await ctx.fail(e));
+		} finally {
+			reading = false;
 		}
 		if (ctx.ref !== ref) return;
 		const r = await formDialog?.ask({

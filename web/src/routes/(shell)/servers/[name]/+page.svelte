@@ -202,14 +202,19 @@
 		}
 	}
 
+	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
+	let reading = false;
 	async function revoke() {
-		if (!s || busy) return;
+		if (!s || busy || reading) return;
 		const n = s.name;
 		let records: string[] | undefined;
+		reading = true;
 		try {
 			records = await recordsHere();
 		} catch (e) {
 			return void (await fail(e, `${n} was not revoked`));
+		} finally {
+			reading = false;
 		}
 		const ok = await confirmDialog?.ask({
 			title: `Revoke ${n}?`,
