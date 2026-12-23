@@ -912,6 +912,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	if err != nil {
 		return err
 	}
+	if r.noGuard { // plan 0040
+		part.specs = withoutGuard(agentops.ApplyArgs{Domains: part.specs}).Domains
+	}
 	h := hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
 	troubled := r.hasFailed() || d.configError() != ""
 	if h == r.lastHash && !(retry && troubled) {
