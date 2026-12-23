@@ -57,7 +57,7 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 		if h.Tunnel != nil {
 			r.Caps = append(r.Caps, agent.CapTunnel)
 		}
-		if h.Guard != nil {
+		if h.canGuard() {
 			r.Caps = append(r.Caps, agent.CapGuard)
 		}
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS

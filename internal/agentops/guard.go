@@ -32,8 +32,24 @@ func (c *Client) GuardCall(ctx context.Context, op string, args, dst any) error 
 	return c.call(ctx, op, args, dst, nil)
 }
 
-// guarded reports a request that wants an app protected or closed.
-func (a ApplyArgs) guarded() bool {
-	return slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Guard != 0 || r.Closed }) ||
-		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Guard != 0 || d.Closed })
+// maxGuard is the largest service id that JSON readers keep exactly.
+const maxGuard = 1 << 53
+
+// checkGuard refuses an app that is to be protected or closed where nothing here can do it:
+// ignoring the wish would serve the app open.
+func (h *handlers) checkGuard(guard int64, closed bool) error {
+	switch {
+	case guard < 0 || guard > maxGuard:
+		return opErr(agent.CodeInvalid, "the protected app's number is not valid")
+	case closed && guard == 0:
+		return opErr(agent.CodeInvalid, "a closed app needs its number")
+	case guard != 0 && !h.canGuard():
+		return opErr(agent.CodeConflict, "this server cannot protect apps yet: update its agent")
+	}
+	return nil
+}
+
+// canGuard reports whether policies can reach this agent; only then is guard/1 listed.
+func (h *handlers) canGuard() bool {
+	return h.Guard != nil && h.Guard.Handlers()[agent.OpGuardPut] != nil
 }

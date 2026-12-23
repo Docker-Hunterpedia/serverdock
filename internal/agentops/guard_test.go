@@ -47,20 +47,37 @@ func TestADomainKeepsItsGuard(t *testing.T) {
 	}
 }
 
-// An agent without a guard refuses an app that is to be protected, instead of serving it open.
+// An app that is to be protected is refused where nothing can protect it, instead of being
+// served open; a value that makes no sense is refused everywhere.
 func TestAGuardedAppNeedsAGuard(t *testing.T) {
-	for name, d := range map[string]DomainSpec{
-		"guard":  {Host: "a.example.com", Page: PageNotRunning, Guard: 7},
-		"closed": {Host: "a.example.com", Page: PageNotRunning, Closed: true},
+	put := func(context.Context, json.RawMessage, *agent.Out) (any, error) { return Empty{}, nil }
+	full := fakeGuard{own: map[string]agent.Handler{agent.OpGuardPut: put}}
+	for _, c := range []struct {
+		name   string
+		guard  Guard
+		id     int64
+		closed bool
+		want   string
+	}{
+		{"no guard", nil, 7, false, "update its agent"},
+		{"no guard, closed", nil, 7, true, "update its agent"},
+		{"a guard without its op", fakeGuard{own: map[string]agent.Handler{}}, 7, true, "update its agent"},
+		{"closed without a number", full, 0, true, "needs its number"},
+		{"negative", full, -1, false, "not valid"},
+		{"too large", full, maxGuard + 1, false, "not valid"},
+		{"protected", full, 7, true, ""},
+		{"plain", nil, 0, false, ""},
 	} {
-		px := &fakeApplier{}
-		rg := remoteProxyRig(t, px, nil)
-		if _, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Domains: []DomainSpec{d}}); err == nil || !strings.Contains(err.Error(), "update its agent") {
-			t.Errorf("%s: %v", name, err)
+		rg := newRigMode(t, agent.ModeEnrolled, func(d *Deps) { d.Remote, d.Proxy, d.Guard = true, &fakeDesired{}, c.guard })
+		_, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Page: PageNotRunning, Guard: c.id, Closed: c.closed}}})
+		if (c.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
-	if !(ApplyArgs{Routes: []Route{{Port: 8080, Closed: true}}}).guarded() || (ApplyArgs{Routes: []Route{{Port: 8080}}}).guarded() {
-		t.Error("a public port counts as a domain does")
+	// The same for a public port, which only this server has.
+	h := &handlers{Deps: Deps{}}
+	if _, err := h.appRoutes(ApplyArgs{Routes: []Route{{Port: 8080, Page: PageNotRunning, Guard: 7}}}); err == nil || !strings.Contains(err.Error(), "update its agent") {
+		t.Errorf("a public port: %v", err)
 	}
 }
 
