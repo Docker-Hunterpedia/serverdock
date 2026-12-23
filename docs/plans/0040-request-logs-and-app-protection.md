@@ -196,6 +196,8 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 | **Limit** | its own rate | a rate |
 | **Browser check** | see D | a path, a country or a network kind |
 
+An end time on the only "Only these" rule of an app would open it to everyone when it ends. Until the rule is saved without one, the app is closed and says why.
+
 - Conditions: addresses and CIDRs, countries (in or not in), network kind (Tor, hosting), path prefix, method, text in the user agent. All must match; values inside one are alternatives. An optional end time. 32 rules per app and 32 for all apps; 1,500 CIDRs per policy and **5,000 per server**.
 - Each rule is on, off or in **watch**, which only counts and marks the log line. That is the roadmap's "log" rule.
 - **Fixed order,** pinned by a test. The rules for all apps come before the app's own inside each step:
@@ -543,7 +545,7 @@ Every file has one owner. A file of another plan is changed only in the step nam
 - The page of "Only these" says the same in one sentence, and `docs/install.md` is corrected.
 - **An agent rolled back** refuses a version 3 state file, so all its apps wait until the hub connects, not only the restricted ones. Site logins work that way today (`internal/agentops/proxystate.go:33-37`). The downgrade text says it.
 - **A state that cannot be saved takes the older one with it.** When the new state is version 2 or 3 and `proxy-state.json` cannot be written (a full disk, or a configuration that did not load), the older file is removed or emptied, and the result says so. The cost: after a restart of that agent its apps are not served until the hub has sent them again. If the file cannot be removed or emptied either, the reason says that a restart would serve it. A version 1 state (no closed app, no login, no new kind of name) keeps the older file, also when it names guards. The boot part of this server needs no such rule: it serves every name as not running.
-- **`guard` without `closed` does not raise the state version.** An agent rolled back to before this plan reads such a file, ignores the field and serves the app without its rules, limits, bans and headers until the agent is updated; an older hub does the same from the first sync. Only apps that are `closed` are protected against this. The confirmation of 40-G's rollback commands says so, next to the list of restricted apps: "Other protection (blocks, limits, bans, headers) stops applying too."
+- **`guard` without `closed` does not raise the state version.** An agent rolled back to before this plan reads such a file, ignores the field and serves the app without its rules, limits, bans and headers until the agent is updated. An older **hub** sends a newer agent no guard, so each app's own policy stops applying from the first sync; the rules for all apps that the agent has saved **stay active** there, and nothing in the older hub can change or remove them (delete `guard/0.json` in the agent's data directory and restart the agent). Only apps that are `closed` are protected against this. The confirmation of 40-G's rollback commands says so, next to the list of restricted apps: "Other protection (blocks, limits, bans, headers) stops applying too."
 - Policy, log and data files stay on disk, unused. The guide names them.
 
 ## Security notes

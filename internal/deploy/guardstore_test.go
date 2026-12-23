@@ -504,3 +504,29 @@ func TestAWarningIsNotAProblem(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 }
+
+// An end time on the only "only these" rule never opens the app to everyone.
+func TestAnOnlyRuleThatEndsKeepsTheAppClosed(t *testing.T) {
+	g := newGuardRig(t)
+	only := `INSERT INTO guard_rules(service_id, name, action, match_json, until, created_at, updated_at) VALUES (?, ?, 'only', '{"cidrs":["192.0.2.0/24"]}', ?, 1, 1)`
+	load := func() (guardApp, bool) {
+		t.Helper()
+		s, err := loadGuards(context.Background(), g.st.R, "", netip.Prefix{}, time.Unix(1000, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, ok := s.apps[g.svc]
+		return a, ok
+	}
+	for name, until := range map[string]int{"running": 2000, "ended": 500} {
+		mustExec(t, g.st, `DELETE FROM guard_rules`)
+		mustExec(t, g.st, only, g.svc, name, until)
+		if a, ok := load(); !ok || !a.closed || a.policy != nil || !strings.Contains(a.problem, "end time") {
+			t.Errorf("%s: %v %+v", name, ok, a)
+		}
+	}
+	mustExec(t, g.st, only, g.svc, "lasting", nil)
+	if a, _ := load(); a.problem != "" || a.policy == nil || !a.closed || len(a.policy.Rules) != 1 {
+		t.Errorf("%+v", a)
+	}
+}

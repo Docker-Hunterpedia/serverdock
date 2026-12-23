@@ -187,6 +187,9 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 
 	// The rules: for all apps (no service) and of this server's apps.
 	restricting := map[int64]bool{} // decided from the columns, so unreadable conditions never open an app
+	// An "only these" rule with an end would open its app to everyone when it ends, unless
+	// another one has none.
+	endingOnly, lastingOnly := map[int64]bool{}, map[int64]bool{}
 	err = queryEach(ctx, q, `SELECT x.service_id, x.id, x.name, x.action, x.state, x.match_json, x.limit_per_min, x.until FROM guard_rules x
 		LEFT JOIN services s ON s.id = x.service_id LEFT JOIN projects p ON p.id = s.project_id
 		WHERE x.state <> 'off' AND (x.service_id IS NULL OR ifnull(p.server_name, '') = ? COLLATE NOCASE) ORDER BY x.id`, []any{server}, func(rows *sql.Rows) error {
@@ -198,7 +201,17 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 		if err := rows.Scan(&service, &r.ID, &r.Name, &r.Action, &state, &match, &perMin, &until); err != nil {
 			return err
 		}
-		if until.Valid && until.Int64 <= now.Unix() || !service.Valid && enabled == 0 || off[service.Int64] {
+		if !service.Valid && enabled == 0 || off[service.Int64] {
+			return nil
+		}
+		if service.Valid && r.Action == edgepolicy.ActionOnly && state == "on" {
+			if until.Valid {
+				endingOnly[service.Int64] = true
+			} else {
+				lastingOnly[service.Int64] = true
+			}
+		}
+		if until.Valid && until.Int64 <= now.Unix() {
 			return nil
 		}
 		if state != "on" {
@@ -226,6 +239,16 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 	})
 	if err != nil {
 		return guardSet{}, err
+	}
+
+	for id := range endingOnly {
+		if !lastingOnly[id] {
+			restricting[id] = true
+			problems[id] = "its only \"only these\" rule has an end time, so the app is closed: save the rule without one"
+			if policies[id] == nil {
+				policies[id] = &edgepolicy.Policy{Version: 1}
+			}
+		}
 	}
 
 	if len(withProxy) > 0 {
