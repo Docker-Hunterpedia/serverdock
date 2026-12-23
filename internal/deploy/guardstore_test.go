@@ -188,7 +188,7 @@ func TestGuardOrderAndRoutes(t *testing.T) {
 	g.send()
 	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 0, version = 3 WHERE service_id = ?`, g.svc)
 	g.routes.ForgetApplied(context.Background())
-	want(t, g.send(), "read", "put 0 v1", "apply", "put "+svc+" v3")
+	want(t, g.send(), "read", "apply", "put "+svc+" v3")
 
 	// Removed: the route first.
 	mustExec(t, g.st, `DELETE FROM app_guard WHERE service_id = ?`, g.svc)
@@ -225,12 +225,12 @@ func TestGuardFailureAndLeftovers(t *testing.T) {
 	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || s.Reason != "" {
 		t.Errorf("%+v", s)
 	}
-	// Docker came back: everything is read and sent again.
+	// Docker came back: everything is read again, and what differs is sent.
 	g.px.take()
 	if err := g.routes.Load(context.Background(), g.routes.state.snapshot(), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.px.take(); len(got) < 4 || got[0] != "read" || got[1] != "put 0 v1" {
+	if got := g.px.take(); len(got) == 0 || got[0] != "read" || slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "put") }) {
 		t.Errorf("%q", got)
 	}
 }
@@ -423,4 +423,31 @@ func TestNothingIsConfirmedWhileTheRouteIsRefused(t *testing.T) {
 	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 0, version = 3 WHERE service_id = ?`, g.svc)
 	g.send()
 	confirmed(3)
+}
+
+// After a restart of the hub, what the agent has saved is not sent again.
+func TestEqualPoliciesAreNotSentAgain(t *testing.T) {
+	g := newGuardRig(t)
+	ctx := context.Background()
+	mustExec(t, g.st, protect, g.svc)
+	mustExec(t, g.st, `UPDATE app_guard SET log_mode = 'errors', headers_json = '{"nosniff":true,"referrer":"","frame":"","permissions":"","hsts_days":0}' WHERE service_id = ?`, g.svc)
+	g.send()
+	g.routes.ForgetApplied(ctx)
+	g.routes.guardState = nil // a new hub
+	want(t, g.send(), "read", "apply")
+	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || s.Reason != "" || s.At.IsZero() {
+		t.Errorf("%+v", s)
+	}
+	// An agent that names no hash is sent everything.
+	old := g.px.ops[agent.OpGuardRead]
+	g.px.ops[agent.OpGuardRead] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		res, err := old(ctx, raw, out)
+		r := res.(edgepolicy.ReadResult)
+		for i := range r.Policies {
+			r.Policies[i].Hash = ""
+		}
+		return r, err
+	}
+	g.routes.ForgetApplied(ctx)
+	want(t, g.send(), "read", "put 0 v1", fmt.Sprintf("put %d v1", g.svc), "apply")
 }

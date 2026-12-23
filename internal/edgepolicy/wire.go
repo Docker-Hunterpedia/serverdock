@@ -1,5 +1,11 @@
 package edgepolicy
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+)
+
 // The arguments and answers of the guard's ops, as the hub sends them and the agent reads
 // them. Both ends decode strictly (unknown and repeated keys are refused).
 
@@ -41,6 +47,19 @@ type Held struct {
 	Service   int64 `json:"service"`
 	Version   int64 `json:"version"`
 	Restricts bool  `json:"restricts,omitempty"`
+	// Hash is Policy.Hash of what is saved on disk; "" when it is not saved, or the agent
+	// does not say: the hub then sends the policy again.
+	Hash string `json:"hash,omitempty"`
+}
+
+// Hash names the content of a policy: the hex SHA-256 of its JSON.
+func (p *Policy) Hash() string {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // MaxHeld and MaxHeldBytes bound the policies one server holds, in number and as JSON.

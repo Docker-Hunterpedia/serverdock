@@ -2,7 +2,6 @@ package deploy
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -338,7 +337,7 @@ func (r *Routes) GuardState(service int64) (GuardState, bool) {
 
 // sentPolicy is what the agent is known to hold of one service (route lock).
 type sentPolicy struct {
-	key       [32]byte // of the policy's JSON; zero: send it again
+	key       string // the policy's Hash; "": send it again
 	restricts bool
 }
 
@@ -466,7 +465,7 @@ func (p *guardPush) call(ctx context.Context, op string, args, dst any) (reason 
 	return reason, false
 }
 
-// read learns what the agent holds. What it says about a service that is not this server's
+// read learns what the agent holds: a saved policy with the same hash is not sent again. What it says about a service that is not this server's
 // is dropped; a policy of such a service is only removed.
 func (p *guardPush) read(ctx context.Context) {
 	var out edgepolicy.ReadResult
@@ -477,7 +476,7 @@ func (p *guardPush) read(ctx context.Context) {
 	p.r.sent = map[int64]sentPolicy{}
 	for _, h := range out.Policies {
 		if h.Service >= 0 && h.Service <= edgepolicy.MaxService {
-			p.r.sent[h.Service] = sentPolicy{restricts: h.Restricts}
+			p.r.sent[h.Service] = sentPolicy{key: h.Hash, restricts: h.Restricts}
 		}
 	}
 	for _, u := range out.Unreadable {
@@ -492,12 +491,9 @@ func (p *guardPush) put(ctx context.Context, service int64, policy *edgepolicy.P
 	if policy == nil {
 		return
 	}
-	b, err := json.Marshal(policy)
-	if err != nil {
-		return
-	}
-	key := sha256.Sum256(b)
-	if p.r.sent[service].key == key {
+	key := policy.Hash()
+	if key != "" && p.r.sent[service].key == key {
+		p.confirm(service, policy.Version, "")
 		return
 	}
 	var out edgepolicy.PutResult
@@ -509,17 +505,27 @@ func (p *guardPush) put(ctx context.Context, service int64, policy *edgepolicy.P
 		s := sentPolicy{key: key, restricts: policy.Restricts()}
 		if !out.Saved {
 			reason = "on, but lost at the next restart: " + agent.CleanText(out.Reason, 200)
-			s.key = [32]byte{} // sent again, so that it is saved when it can be
+			s.key = "" // sent again, so that it is saved when it can be
 		}
 		p.r.sent[service] = s
 	}
-	if _, app := p.r.guards.apps[service]; !app || p.r.noGuard {
+	version := policy.Version
+	if !ok {
+		version = 0
+	}
+	p.confirm(service, version, reason)
+}
+
+// confirm records what the agent said about one policy: that it holds version (0: not said),
+// and why it is not enforced or not saved.
+func (p *guardPush) confirm(service, version int64, reason string) {
+	if _, app := p.r.guards.apps[service]; !app && service != 0 || p.r.noGuard {
 		return
 	}
 	p.r.setGuardState(service, func(s *GuardState) {
 		s.Reason, s.Unsupported = reason, false
-		if ok {
-			s.Confirmed, s.At = policy.Version, time.Now()
+		if version != 0 && s.Confirmed != version {
+			s.Confirmed, s.At = version, time.Now()
 		}
 	})
 }
