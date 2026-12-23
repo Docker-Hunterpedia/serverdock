@@ -51,7 +51,7 @@ func TestEnqueueRefusesTheSystemActorForUserTriggeredKinds(t *testing.T) {
 func TestActorOfRoundTripsThroughTheRowAndRebuild(t *testing.T) {
 	e := newEnv(t)
 	svc := e.service(t, "web")
-	user := actions.UserSessionActor("7", "pub-7", actions.ScopeAdmin, time.Now().Add(time.Minute)).WithHostKind("name")
+	user := actions.UserSessionActor("7", "pub-7", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Minute)).WithHostKind("name")
 	n := job(LockKey(svc))
 	n.Actor = ActorOf(user)
 	id, err := e.js.Enqueue(ctx, n)

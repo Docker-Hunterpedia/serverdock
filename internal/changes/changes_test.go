@@ -89,7 +89,7 @@ func newRig(t *testing.T) *rig {
 	}
 	changes.Register(r.reg, r.svc)
 	r.mcp = mcp.New(mcp.Config{Actions: r.reg, Audit: al, Log: log, Version: "t", Changes: r.svc})
-	r.admin = actions.UserSessionActor("1", "sess", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	r.admin = actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	return r
 }
 
@@ -382,7 +382,7 @@ func TestADestructiveRequestNeedsTheNameAndAFreshCode(t *testing.T) {
 		}
 		return de.Code
 	}
-	stale := actions.UserSessionActor("1", "sess", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := r.approve(stale, id, "shop/web"); code(err) != "mfa_required" {
 		t.Error(err)
 	}
@@ -408,7 +408,7 @@ func TestOnlyASessionDecides(t *testing.T) {
 	r := newRig(t)
 	id := r.ask("services.restart", m{"service": "shop/web"})
 	digest := r.shown(id).Digest
-	for _, a := range []actions.Actor{actions.MCPActor("42"), actions.TokenActor("3", actions.ScopeAdmin), actions.UserActor("2", actions.ScopeWrite, time.Now().Add(time.Hour))} {
+	for _, a := range []actions.Actor{actions.MCPActor("42", actions.RoleAdmin), actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin), actions.UserActor("2", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Hour))} {
 		for _, name := range []string{"changes.list", "changes.approve", "changes.reject"} {
 			in := m{"id": id, "digest": digest}
 			if name == "changes.list" {

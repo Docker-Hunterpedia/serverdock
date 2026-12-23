@@ -25,7 +25,7 @@ func (g *rrig) adminSession(public string, fresh time.Time) actions.Actor {
 	mustExec(g.t, g.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
 	mustExec(g.t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 		VALUES (?, ?, 1, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`, []byte(public), public)
-	return actions.UserSessionActor("1", public, actions.ScopeAdmin, fresh)
+	return actions.UserSessionActor("1", public, actions.RoleAdmin, actions.ScopeAdmin, fresh)
 }
 
 func (g *rrig) deleteAs(a actions.Actor, ref, confirm string) (DeleteOut, error) {
@@ -65,7 +65,7 @@ func TestDeleteTokensAreDeniedAndAUserNeedsFresh2FAAndTheExactConfirm(t *testing
 	g.start(true)
 	g.services()
 	before := g.rows(`SELECT COUNT(*) FROM jobs`)
-	for _, tok := range []actions.Actor{rigRead, rigWrite, actions.TokenActor("3", actions.ScopeAdmin)} {
+	for _, tok := range []actions.Actor{rigRead, rigWrite, actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)} {
 		_, err := g.deleteAs(tok, "p/web", "p/web")
 		wantKind(t, err, actions.ErrDenied)
 	}

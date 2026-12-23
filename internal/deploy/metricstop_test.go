@@ -143,7 +143,7 @@ func TestMetricsTopOrderUnknownsDeletedAndStale(t *testing.T) {
 		t.Fatalf("the memory tie-break: %s", raw)
 	}
 	// An MCP client and an admin read the same.
-	if _, r := g.top(actions.MCPActor("m")); r != raw {
+	if _, r := g.top(actions.MCPActor("m", actions.RoleAdmin)); r != raw {
 		t.Errorf("the answer depends on the actor")
 	}
 

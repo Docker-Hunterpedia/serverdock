@@ -403,7 +403,7 @@ func TestSelfCheckFailureMeansNoSwap(t *testing.T) {
 		t.Errorf("update.json written: %+v", s)
 	}
 	// Writes are open again: a mutate action runs.
-	if _, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":true}`), actions.Options{}); err != nil {
+	if _, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":true}`), actions.Options{}); err != nil {
 		t.Fatalf("writes still closed: %v", err)
 	}
 }
@@ -418,7 +418,7 @@ func TestWritesAreClosedBeforeTheSnapshotAndSpaceIsChecked(t *testing.T) {
 	var refused atomic.Bool
 	var reg atomic.Pointer[actions.Registry]
 	cfg.update.BeforeSnapshot = func() {
-		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
+		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
 		refused.Store(err != nil && strings.Contains(err.Error(), "updating"))
 	}
 	// First run: no space for the snapshot.
@@ -486,7 +486,7 @@ func TestUpdateDefersOnARunningJobButNotOnAnOrphan(t *testing.T) {
 	if _, msg := jobRow(t, data, id); !strings.Contains(msg, "test_only_kind job") {
 		t.Fatalf("message %q", msg)
 	}
-	res, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "system.maintenance", json.RawMessage(`{}`), actions.Options{})
+	res, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "system.maintenance", json.RawMessage(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +629,7 @@ func TestTrialClosesWrites(t *testing.T) {
 	var reg atomic.Pointer[actions.Registry]
 	cfg.hooks.Registry = func(r *actions.Registry) { reg.Store(r) }
 	invoke := func() error {
-		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
+		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
 		return err
 	}
 	post := func(path string) int {

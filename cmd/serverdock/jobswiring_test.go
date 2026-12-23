@@ -34,7 +34,7 @@ func seedSession(t *testing.T, addrs serverAddrs, public string) string {
 }
 
 func sessionActor(public string) actions.Actor {
-	return actions.UserSessionActor("1", public, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	return actions.UserSessionActor("1", public, actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 }
 
 // deployAs creates a service with deploy:true as the session's actor (through the

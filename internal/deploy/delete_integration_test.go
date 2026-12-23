@@ -66,7 +66,7 @@ func TestDeleteRemovesOnlyLabelledContainers(t *testing.T) {
 		resp.Body.Close()
 	}
 
-	out, err := x.js.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: x.svc, Target: "p/web", Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite)), StopGraceS: 1})
+	out, err := x.js.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: x.svc, Target: "p/web", Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)), StopGraceS: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

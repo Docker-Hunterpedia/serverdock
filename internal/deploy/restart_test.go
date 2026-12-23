@@ -27,8 +27,8 @@ func (g *rrig) services() {
 }
 
 var (
-	rigWrite = actions.TokenActor("1", actions.ScopeWrite)
-	rigRead  = actions.TokenActor("2", actions.ScopeRead)
+	rigWrite = actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)
+	rigRead  = actions.TokenActor("2", actions.RoleAdmin, actions.ScopeRead)
 )
 
 func (g *rrig) invoke(a actions.Actor, name string, in any) (any, error) {
@@ -376,7 +376,7 @@ func TestRestartRedeployRollbackScopesAndJobOnly(t *testing.T) {
 			t.Errorf("%s as a read token: %v", a.name, err)
 		}
 	}
-	admin := actions.UserSessionActor("1", "sess-a", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserSessionActor("1", "sess-a", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := g.reg.Invoke(context.Background(), admin, "jobs.run_restart", []byte(`{"job":1}`), actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("a direct jobs.run_restart: %v", err)
 	}
@@ -476,7 +476,7 @@ func TestRollbackNeedsAdminForAnotherRepositoryOrPort(t *testing.T) {
 	g := newRRig(t)
 	g.start(false)
 	g.services()
-	adminTok := actions.TokenActor("3", actions.ScopeAdmin)
+	adminTok := actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
 	g.liveVia(func(s *Snapshot) { s.ImageRef = "redis:7" })                            // #1: a repository since retired
 	g.liveVia(func(s *Snapshot) { s.ContainerPort = 9090; s.Health.Kind = "running" }) // #2: another port
 	g.liveVia()                                                                        // #3: the current one

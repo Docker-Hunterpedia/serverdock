@@ -260,14 +260,14 @@ func TestSetVolumesNeedsFreshTwoFactorAndDeniesTokens(t *testing.T) {
 	open(t, g.r)
 	g.create("shop", "api", nil)
 	in := m{"service": "shop/api", "volumes": []any{vol("data", "/data", false)}}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	_, err := callAs[ServiceChangeOut](g.svcRig, stale, "services.set_volumes", in)
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Errorf("without fresh 2FA: %v", err)
 	}
-	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1"),
-		"write user": actions.UserActor("1", actions.ScopeWrite, time.Now().Add(time.Hour))} {
+	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1", actions.RoleAdmin),
+		"write user": actions.UserActor("1", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Hour))} {
 		if _, err := callAs[ServiceChangeOut](g.svcRig, a, "services.set_volumes", in); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -533,7 +533,7 @@ func TestImageChangesOfAServiceWithABindMountNeedFreshTwoFactor(t *testing.T) {
 	if _, err := g.set("shop/api", bind("/srv/bind/a", "/a", true)); err != nil {
 		t.Fatal(err)
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, g.clk.Now().Add(-time.Minute)) // the actions' own clock (a fixed one in this rig)
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, g.clk.Now().Add(-time.Minute)) // the actions' own clock (a fixed one in this rig)
 	fresh := adminActor()
 	type call struct {
 		action string
@@ -544,7 +544,7 @@ func TestImageChangesOfAServiceWithABindMountNeedFreshTwoFactor(t *testing.T) {
 		"update, a new tag": {"services.update", m{"service": "shop/api", "image_ref": "nginx:1.28"}},
 	}
 	for name, c := range calls {
-		for who, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "mcp": actions.MCPActor("1")} {
+		for who, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "mcp": actions.MCPActor("1", actions.RoleAdmin)} {
 			_, err := callAs[any](g.svcRig, a, c.action, c.in)
 			var de *actions.DeniedError
 			if !errors.Is(err, actions.ErrDenied) || (errors.As(err, &de) && de.Code == "mfa_required") {

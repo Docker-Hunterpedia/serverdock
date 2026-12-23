@@ -573,19 +573,19 @@ func TestADockerErrorIsUnknownNotEmpty(t *testing.T) {
 func TestPolicyAdminReadsAndEveryoneElseIsDenied(t *testing.T) {
 	g := newRig(t)
 	raw := json.RawMessage(`{}`)
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Time{})
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
 	if _, err := g.reg.Invoke(t.Context(), admin, "docker.inventory", raw, actions.Options{}); err != nil {
 		t.Fatalf("admin session: %v", err)
 	}
-	if _, err := g.reg.Invoke(t.Context(), actions.TokenActor("t", actions.ScopeAdmin), "docker.inventory", raw, actions.Options{}); err != nil {
+	if _, err := g.reg.Invoke(t.Context(), actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "docker.inventory", raw, actions.Options{}); err != nil {
 		t.Fatalf("admin token: %v", err)
 	}
 	for name, a := range map[string]actions.Actor{
-		"read token":  actions.TokenActor("t", actions.ScopeRead),
-		"write token": actions.TokenActor("t", actions.ScopeWrite),
-		"mcp":         actions.MCPActor("t"),
+		"read token":  actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead),
+		"write token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite),
+		"mcp":         actions.MCPActor("t", actions.RoleAdmin),
 		"webhook":     actions.WebhookActor("h", "x"),
-		"member":      actions.UserActor("2", actions.ScopeWrite, time.Time{}),
+		"member":      actions.UserActor("2", actions.RoleAdmin, actions.ScopeWrite, time.Time{}),
 	} {
 		if _, err := g.reg.Invoke(t.Context(), a, "docker.inventory", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)

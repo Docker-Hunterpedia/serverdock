@@ -219,7 +219,8 @@ func (s *Service) Propose(ctx context.Context, token int64, in ProposeIn) (Propo
 		reason = string([]rune(reason)[:maxReason])
 	}
 	// Read with the client's own rights: it gets nothing back that it could not read.
-	service, plan, err := s.plan(ctx, actions.MCPActor(strconv.FormatInt(token, 10)), in.Action, c.Input)
+	// Plan 0039 step C1 passes the token owner's role here; until then no member exists.
+	service, plan, err := s.plan(ctx, actions.MCPActor(strconv.FormatInt(token, 10), actions.RoleAdmin), in.Action, c.Input)
 	if err != nil {
 		return ProposeOut{}, err
 	}

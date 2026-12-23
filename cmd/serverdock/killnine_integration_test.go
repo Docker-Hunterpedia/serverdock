@@ -479,7 +479,7 @@ func (k *killRig) enqueueWith(ctx context.Context, s *store.Store, n int) {
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	actor := actions.UserSessionActor("1", "killsess", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	actor := actions.UserSessionActor("1", "killsess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := jobs.NewStore(s, nil).EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: k.svc, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(actor)}); err != nil {
 		k.t.Fatalf("queuing deploy %d: %v", n, err)
 	}

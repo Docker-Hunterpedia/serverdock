@@ -371,9 +371,9 @@ func TestRestartActionsAreSystemOnly(t *testing.T) {
 	}
 	raw, _ := json.Marshal(RestartRecordedIn{What: "docker", At: time.Now().UTC().Format(time.RFC3339)})
 	for name, a := range map[string]actions.Actor{
-		"admin user": actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)),
-		"token":      actions.TokenActor("1", actions.ScopeAdmin),
-		"mcp":        actions.MCPActor("1"),
+		"admin user": actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"token":      actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp":        actions.MCPActor("1", actions.RoleAdmin),
 	} {
 		if _, err := g.reg.Invoke(context.Background(), a, ActionRestartRecorded, raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)

@@ -773,9 +773,9 @@ func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 	}
 	raw, _ := json.Marshal(RemoveContainerIn{Container: strings.Repeat("a", 64), Service: 1, Deploy: 1, Grace: 1})
 	for name, a := range map[string]actions.Actor{
-		"admin user": actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)),
-		"token":      actions.TokenActor("1", actions.ScopeAdmin),
-		"mcp":        actions.MCPActor("1"),
+		"admin user": actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"token":      actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp":        actions.MCPActor("1", actions.RoleAdmin),
 	} {
 		if _, err := g.reg.Invoke(context.Background(), a, ActionRemoveContainer, raw, actions.Options{Confirm: "container:" + strings.Repeat("a", 12)}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
@@ -1514,7 +1514,7 @@ func TestInterruptedStopFirstCandidateFlagsTheServiceAndRefusesAQueuedRestart(t 
 	}
 	// A restart queued before the gate opened is refused at run time and touches nothing.
 	payload, _ := json.Marshal(restartPayload{Service: g.svc})
-	rj, err := g.js.Enqueue(context.Background(), jobs.NewJob{Kind: jobs.KindRestart, LockKey: jobs.LockKey(g.svc), Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite)), Payload: payload, MaxAttempts: 1, TimeoutS: 60})
+	rj, err := g.js.Enqueue(context.Background(), jobs.NewJob{Kind: jobs.KindRestart, LockKey: jobs.LockKey(g.svc), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)), Payload: payload, MaxAttempts: 1, TimeoutS: 60})
 	if err != nil {
 		t.Fatal(err)
 	}

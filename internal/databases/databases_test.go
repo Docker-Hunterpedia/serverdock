@@ -72,7 +72,9 @@ func (g *rig) call(a actions.Actor, name string, in any) (any, error) {
 	return res.Out, err
 }
 
-var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+var admin = func() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
 
 func TestCreateEachEngine(t *testing.T) {
 	g := newRig(t)
@@ -104,7 +106,7 @@ func TestCreateEachEngine(t *testing.T) {
 	if strings.Join(templates[Redis].Command, " ") != "redis-server --requirepass $(REDIS_PASSWORD) --appendonly no" {
 		t.Fatal("redis command")
 	}
-	lo, err := g.call(actions.TokenActor("r", actions.ScopeRead), "databases.list", map[string]any{})
+	lo, err := g.call(actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead), "databases.list", map[string]any{})
 	if err != nil || len(lo.(ListOut).Databases) != 3 {
 		t.Fatalf("%v %+v", err, lo)
 	}
@@ -127,7 +129,7 @@ func TestCreateEachEngine(t *testing.T) {
 
 func TestCreatePolicyAndValidation(t *testing.T) {
 	g := newRig(t)
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "postgres"}); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "postgres"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
 	for _, in := range []map[string]any{
@@ -181,7 +183,7 @@ func TestListLastBackupAt(t *testing.T) {
 	ins("failed", "2026-12-10T10:04:00.000Z") // newer, but failed
 	ins("running", "")
 	ins("deleted", "2026-12-11T10:04:00.000Z")
-	out, err := g.call(actions.TokenActor("r", actions.ScopeRead), "databases.list", map[string]any{})
+	out, err := g.call(actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead), "databases.list", map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ func TestWriteGateRefusesNonReadActions(t *testing.T) {
 		Execute: func(context.Context, Call, gateIn) (struct{}, error) { ran++; return struct{}{}, nil }})
 	closed := true
 	r.SetWriteGate(func() bool { return closed })
-	admin := UserActor("1", ScopeAdmin, time.Time{})
+	admin := UserActor("1", RoleAdmin, ScopeAdmin, time.Time{})
 	if _, err := r.Invoke(context.Background(), admin, "t.read", json.RawMessage(`{}`), Options{}); err != nil {
 		t.Fatalf("read: %v", err)
 	}

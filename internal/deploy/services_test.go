@@ -81,10 +81,12 @@ func newSvcRig(t *testing.T, mod ...func(*ServiceDeps)) *svcRig {
 }
 
 var (
-	adminActor = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
-	readTok    = actions.TokenActor("1", actions.ScopeRead)
-	writeTok   = actions.TokenActor("2", actions.ScopeWrite)
-	adminTok   = actions.TokenActor("3", actions.ScopeAdmin)
+	adminActor = func() actions.Actor {
+		return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	}
+	readTok  = actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead)
+	writeTok = actions.TokenActor("2", actions.RoleAdmin, actions.ScopeWrite)
+	adminTok = actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
 )
 
 type m = map[string]any
@@ -858,7 +860,7 @@ func TestTokenScopesForServiceActions(t *testing.T) {
 	wantKind(t, err, actions.ErrInvalidInput)
 
 	// MCP clients are read-only.
-	mcp := actions.MCPActor("m1")
+	mcp := actions.MCPActor("m1", actions.RoleAdmin)
 	allowed("mcp", mcp, "services.list", m{})
 	denied("mcp", mcp, "services.update", web(m{"strategy": "blue_green"}))
 	denied("mcp", mcp, "services.create", createIn("m1"))

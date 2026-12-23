@@ -724,9 +724,9 @@ func (g *rrig) deploy(svc int64, mods ...snapMod) (int64, int64) {
 	}
 	var out jobs.Enqueued
 	if g.sched != nil {
-		out, err = g.sched.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite))})
+		out, err = g.sched.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
 	} else {
-		out, err = g.js.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite))})
+		out, err = g.js.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
 	}
 	if err != nil {
 		g.t.Fatal(err)

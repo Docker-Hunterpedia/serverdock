@@ -400,7 +400,7 @@ func TestTwoServicesDeployingAtTheSameTimeBothEndLive(t *testing.T) {
 	var jobsQueued []job
 	for _, svc := range []int64{x.svc, svcB} {
 		out, err := x.js.EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(),
-			Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite))})
+			Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
 		if err != nil {
 			t.Fatal(err)
 		}

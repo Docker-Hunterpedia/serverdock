@@ -98,7 +98,7 @@ func (x *itRunner) deploy(t *testing.T, s Snapshot) (int64, error) {
 	t.Helper()
 	raw, _ := s.Marshal()
 	out, err := x.js.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: x.svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(),
-		Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite))})
+		Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
 	if err != nil {
 		t.Fatal(err)
 	}

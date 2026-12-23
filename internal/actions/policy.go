@@ -18,12 +18,25 @@ const (
 	KindSystem  ActorKind = "system"
 )
 
+// Role is what a person is (plan 0039). It is separate from the scope, which limits one
+// token. The zero value is no role at all, so a forgotten role fails closed.
+type Role int
+
+// Roles.
+const (
+	RoleAdmin Role = iota + 1
+	RoleMember
+)
+
+func (r Role) valid() bool { return r == RoleAdmin || r == RoleMember }
+
 // Actor is who an action runs for. Its fields are unexported and there is no
 // exported constructor for KindSystem: unattended work goes through the one-time
 // SystemInvoker, so API and MCP code cannot mint a system actor.
 type Actor struct {
 	kind          ActorKind
 	id            string
+	role          Role // user, token and MCP actors; a job blob never carries it
 	scope         Scope
 	mfaFreshUntil time.Time
 	boundTarget   string
@@ -35,15 +48,22 @@ type Actor struct {
 }
 
 // UserActor is a signed-in user session; mfaFreshUntil is when its fresh-2FA
-// window ends.
-func UserActor(id string, scope Scope, mfaFreshUntil time.Time) Actor {
-	return Actor{kind: KindUser, id: id, scope: scope, mfaFreshUntil: mfaFreshUntil}
+// window ends. With an unknown role it is the empty actor, which authorize refuses;
+// the other constructors of people and their tokens do the same.
+func UserActor(id string, role Role, scope Scope, mfaFreshUntil time.Time) Actor {
+	if !role.valid() {
+		return Actor{}
+	}
+	return Actor{kind: KindUser, id: id, role: role, scope: scope, mfaFreshUntil: mfaFreshUntil}
 }
 
 // UserSessionActor is UserActor that also knows which session it is (its public
 // id), so an action can tell "this session" from "the other sessions".
-func UserSessionActor(id, sessionPublicID string, scope Scope, mfaFreshUntil time.Time) Actor {
-	a := UserActor(id, scope, mfaFreshUntil)
+func UserSessionActor(id, sessionPublicID string, role Role, scope Scope, mfaFreshUntil time.Time) Actor {
+	a := UserActor(id, role, scope, mfaFreshUntil)
+	if a.kind == "" {
+		return a
+	}
 	a.session = sessionPublicID
 	return a
 }
@@ -81,11 +101,21 @@ func (a Actor) Host() string { return a.host }
 // HostKind is how the panel was reached ("" when unknown).
 func (a Actor) HostKind() string { return a.hostKind }
 
-// TokenActor is an API token with a scope.
-func TokenActor(id string, scope Scope) Actor { return Actor{kind: KindToken, id: id, scope: scope} }
+// TokenActor is an API token with a scope; role is its owner's.
+func TokenActor(id string, role Role, scope Scope) Actor {
+	if !role.valid() {
+		return Actor{}
+	}
+	return Actor{kind: KindToken, id: id, role: role, scope: scope}
+}
 
-// MCPActor is an MCP client; it only ever has read scope.
-func MCPActor(tokenID string) Actor { return Actor{kind: KindMCP, id: tokenID, scope: ScopeRead} }
+// MCPActor is an MCP client; it only ever has read scope. role is its token owner's.
+func MCPActor(tokenID string, role Role) Actor {
+	if !role.valid() {
+		return Actor{}
+	}
+	return Actor{kind: KindMCP, id: tokenID, role: role, scope: ScopeRead}
+}
 
 // WebhookActor is a webhook bound to one target.
 func WebhookActor(hookID, boundTarget string) Actor {
@@ -100,6 +130,15 @@ func (a Actor) Scope() Scope { return a.scope }
 
 // MFAFreshUntil is when a user actor's fresh-2FA window ends (zero otherwise).
 func (a Actor) MFAFreshUntil() time.Time { return a.mfaFreshUntil }
+
+// Role is the person's role (0 for webhooks, the system and a job actor that was not
+// refreshed yet).
+func (a Actor) Role() Role { return a.role }
+
+// Admin reports a signed-in administrator, or an administrator's token with admin scope.
+func (a Actor) Admin() bool {
+	return a.role == RoleAdmin && (a.kind == KindUser || (a.kind == KindToken && a.scope == ScopeAdmin))
+}
 
 // Kind and ID identify the actor.
 func (a Actor) Kind() ActorKind { return a.kind }
@@ -121,6 +160,9 @@ func (a Actor) SessionID() string { return a.session }
 // refuse every actor except the system (the console recovery command). JobOnly
 // actions refuse every call except SystemInvoker.InvokeAs for a non-system actor
 // (then the table above applies to that actor).
+//
+// The role (plan 0039) is checked before the table: a user, token or MCP actor without
+// one is refused everything, and a member may run only what member.go lists.
 func (r *Registry) authorize(a Actor, executor string, act *action, target string, opts Options) error {
 	if a.kind == "" {
 		return denied("no actor")
@@ -135,9 +177,32 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 	if act.sessionOnly && a.kind != KindUser {
 		return denied("%s is only available to a signed-in user session", act.name)
 	}
+	scope := a.scope
+	ownAccount := false
+	if a.kind == KindUser || a.kind == KindToken || a.kind == KindMCP {
+		switch a.role {
+		case RoleAdmin:
+		case RoleMember:
+			switch {
+			case memberApps[act.name]:
+				// Never more than write, so an admin-scope name listed here by
+				// mistake still gives nothing.
+				scope = min(scope, ScopeWrite)
+			case memberOwnAccount[act.name]:
+				scope = min(scope, ScopeWrite)
+				ownAccount = a.kind == KindUser
+			default:
+				return denied("needs an administrator")
+			}
+		default:
+			return denied("no role")
+		}
+	}
 	switch a.kind {
 	case KindUser:
-		if a.scope < act.scope {
+		// The list stands in for the scope of a member's own-account actions, which
+		// carry admin scope. Fresh two-factor and confirmation still apply.
+		if !ownAccount && scope < act.scope {
 			return denied("needs a higher scope")
 		}
 		if act.sensitive || act.risk == RiskDestructive {
@@ -155,7 +220,7 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 		if act.risk == RiskDestructive {
 			return denied("API tokens cannot run destructive actions")
 		}
-		if a.scope < act.scope {
+		if scope < act.scope {
 			return denied("the token's scope is too low")
 		}
 	case KindMCP:

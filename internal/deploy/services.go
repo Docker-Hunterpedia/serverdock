@@ -155,9 +155,11 @@ type exposureCache struct {
 
 // ProjectOut is one entry of projects.list.
 type ProjectOut struct {
-	Name      string `json:"name"`
-	Services  int    `json:"services"`
-	CreatedAt string `json:"created_at"`
+	Name          string `json:"name"`
+	Environment   string `json:"environment" doc:"production, or the name of the environment this project is"`
+	EnvironmentOf string `json:"environment_of" doc:"the production project this is an environment of; empty for production"`
+	Services      int    `json:"services"`
+	CreatedAt     string `json:"created_at"`
 }
 
 // ProjectsOut is the output of projects.list.
@@ -196,6 +198,8 @@ type ServiceOut struct {
 	Service       string    `json:"service" doc:"<project>/<service>: the name every service action takes"`
 	Project       string    `json:"project"`
 	Name          string    `json:"name"`
+	Environment   string    `json:"environment" doc:"production, or the name of the environment its project is"`
+	EnvironmentOf string    `json:"environment_of" doc:"the production project its project is an environment of; empty for production"`
 	ImageRef      string    `json:"image_ref" doc:"the image the next deploy uses"`
 	ContainerPort *int      `json:"container_port" doc:"the port the app listens on; null for a worker"`
 	PublicPort    *int      `json:"public_port" doc:"the host port the proxy serves; null when not exposed"`
@@ -807,7 +811,8 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
-	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id)`
+	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
+	p.environment, COALESCE(p.environment_of, '')`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -858,6 +863,8 @@ type svcRow struct {
 	fileID    sql.NullInt64
 	filesLost bool
 	database  bool
+	// Plan 0039: the project's environment.
+	environment, environmentOf string
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -876,7 +883,8 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
-		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database)
+		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
+		&r.environment, &r.environmentOf)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	return r, err
 }
@@ -969,6 +977,7 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) ServiceOut {
 	o := ServiceOut{
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
+		Environment: r.environment, EnvironmentOf: r.environmentOf,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
 		Health:   HealthOut{Kind: r.healthKind, Path: r.healthPath.String, TimeoutS: r.timeoutS, Passes: r.passes},
 		Strategy: r.strategy, DrainS: r.drainS, StopGraceS: r.graceS, KeepVersions: r.keepVersions,
@@ -1155,8 +1164,8 @@ func stateFromMap(routes *Routes, r svcRow) string {
 }
 
 func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
-	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.created_at, (SELECT COUNT(*) FROM services s WHERE s.project_id = p.id)
-		FROM projects p ORDER BY p.name`)
+	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.environment, COALESCE(p.environment_of, ''), p.created_at,
+		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id) FROM projects p ORDER BY p.name`)
 	if err != nil {
 		return ProjectsOut{}, err
 	}
@@ -1164,7 +1173,7 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	out := ProjectsOut{Projects: []ProjectOut{}}
 	for rs.Next() {
 		var p ProjectOut
-		if err := rs.Scan(&p.Name, &p.CreatedAt, &p.Services); err != nil {
+		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services); err != nil {
 			return ProjectsOut{}, err
 		}
 		out.Projects = append(out.Projects, p)

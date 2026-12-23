@@ -361,7 +361,7 @@ func TestOffsiteListIsCappedAndTargetChangeForgetsWithoutDeleting(t *testing.T) 
 	if len(l) != 1 || l[0].Prefix != "srv2/" {
 		t.Fatalf("%+v", l)
 	}
-	out := g.status(t, actions.UserActor("1", actions.ScopeAdmin, time.Time{}))
+	out := g.status(t, actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}))
 	if r := out.Backup.Remote; r == nil || r.Copies != 1 || r.KeptByBucket != 0 || out.Backup.LocalOnly {
 		t.Fatalf("%+v", out.Backup)
 	}
@@ -461,13 +461,13 @@ func TestOffsiteStatusIsSplitByActorAndLeaksNoSecret(t *testing.T) {
 	g.src.s3 = nil
 	_, _ = g.up(g.archive(100)) // records last_error
 	g.src.openErr = nil
-	adminSess := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Time{})
+	adminSess := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
 	out := g.status(t, adminSess)
 	r := out.Backup.Remote
 	if r == nil || r.Copies != 1 || out.Backup.LocalOnly || r.Location != "s3://b/srv1/serverdock-state/" || r.LastError == "" || len(r.Items) != 1 || r.Items[0].KeyFP == "" || out.Backup.KeyFP == "" {
 		t.Fatalf("admin: %+v", out.Backup)
 	}
-	for _, who := range []actions.Actor{actions.TokenActor("t", actions.ScopeRead), actions.MCPActor("m")} {
+	for _, who := range []actions.Actor{actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), actions.MCPActor("m", actions.RoleAdmin)} {
 		o := g.status(t, who)
 		r := o.Backup.Remote
 		if r == nil || r.Copies != 1 || r.Newest == nil || r.Location != "" || r.LastError != "" || r.Items != nil || o.Backup.KeyFP != "" {
@@ -480,11 +480,11 @@ func TestOffsiteStatusIsSplitByActorAndLeaksNoSecret(t *testing.T) {
 			}
 		}
 	}
-	if o := g.status(t, actions.TokenActor("t", actions.ScopeAdmin)); o.Backup.Remote.Location == "" {
+	if o := g.status(t, actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)); o.Backup.Remote.Location == "" {
 		t.Fatal("an admin token does not get the location")
 	}
 	// No secret anywhere, for anyone.
-	for _, who := range []actions.Actor{adminSess, actions.TokenActor("t", actions.ScopeAdmin)} {
+	for _, who := range []actions.Actor{adminSess, actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)} {
 		raw, _ := json.Marshal(g.status(t, who))
 		if strings.Contains(string(raw), offSecret) || strings.Contains(string(raw), "X-Amz") {
 			t.Fatalf("a secret leaks: %s", raw)
@@ -582,22 +582,22 @@ func TestUploadSwitchNeedsFreshTwoFactor(t *testing.T) {
 		_, err := g.reg.Invoke(ctx, who, "housekeeping.set_task", json.RawMessage(`{"task":"state_backup_upload","on":false}`), actions.Options{})
 		return err
 	}
-	if err := call(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))); err == nil {
+	if err := call(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))); err == nil {
 		t.Fatal("a stale session turned the switch off")
 	}
-	if err := call(actions.TokenActor("t", actions.ScopeAdmin)); err == nil {
+	if err := call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)); err == nil {
 		t.Fatal("a token turned the switch off")
 	}
 	if on, _ := housekeeping.Enabled(ctx, g.m.st.R, housekeeping.TaskStateBackupUpload); !on {
 		t.Fatal("the switch is not on by default")
 	}
-	if err := call(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))); err != nil {
+	if err := call(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	if on, _ := housekeeping.Enabled(ctx, g.m.st.R, housekeeping.TaskStateBackupUpload); on {
 		t.Fatal("the switch is still on")
 	}
-	if _, err := g.reg.Invoke(ctx, actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"nonsense","on":false}`), actions.Options{}); err == nil {
+	if _, err := g.reg.Invoke(ctx, actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"nonsense","on":false}`), actions.Options{}); err == nil {
 		t.Fatal("an unknown task was accepted")
 	}
 }
@@ -619,7 +619,7 @@ func TestOffsiteTaskMessageIsGenericForReadersAndTheReasonStaysAdminOnly(t *test
 	} {
 		task := func(ctx context.Context) (string, error) { return stored, uerr }
 		_ = housekeeping.Run(context.Background(), housekeeping.DB{R: g.m.st.R, W: g.m.st.W}, []housekeeping.Task{{Name: housekeeping.TaskStateBackup, Run: task}}, g.m.now, nil)
-		for _, who := range []actions.Actor{actions.TokenActor("t", actions.ScopeRead), actions.MCPActor("m")} {
+		for _, who := range []actions.Actor{actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), actions.MCPActor("m", actions.RoleAdmin)} {
 			raw, _ := json.Marshal(g.status(t, who))
 			if bytes.Contains(raw, []byte("10.9.8.7")) || bytes.Contains(raw, []byte("connection refused")) {
 				t.Fatalf("%s sees the reason: %s", who.Kind(), raw)
@@ -629,7 +629,7 @@ func TestOffsiteTaskMessageIsGenericForReadersAndTheReasonStaysAdminOnly(t *test
 			}
 		}
 	}
-	adminSess := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Time{})
+	adminSess := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
 	if r := g.status(t, adminSess).Backup.Remote; r == nil || r.LastError == "" {
 		t.Fatalf("the admin does not get the reason: %+v", r)
 	}

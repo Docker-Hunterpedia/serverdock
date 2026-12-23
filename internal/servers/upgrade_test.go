@@ -32,9 +32,9 @@ func TestUpgradeAgentIsSessionOnlyAndAdmin(t *testing.T) {
 	if _, err := e.fixture.reg.Add(ctx, "web-1", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	low := actions.UserSessionActor("1", "s1", actions.ScopeWrite, e.clk.Now().Add(time.Minute))
-	for name, a := range map[string]actions.Actor{"write scope": low, "admin token": actions.TokenActor("t", actions.ScopeAdmin),
-		"mcp": actions.MCPActor("m"), "webhook": actions.WebhookActor("h", "web-1")} {
+	low := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeWrite, e.clk.Now().Add(time.Minute))
+	for name, a := range map[string]actions.Actor{"write scope": low, "admin token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp": actions.MCPActor("m", actions.RoleAdmin), "webhook": actions.WebhookActor("h", "web-1")} {
 		if _, err := e.run(a, "servers.upgrade_agent", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}

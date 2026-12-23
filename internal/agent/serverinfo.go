@@ -26,6 +26,9 @@ const (
 	CapRules = "rules/1"
 	// CapUpgrade is the capability of agent_upgrade and the last_upgrade field of server_info.
 	CapUpgrade = "upgrade/1"
+	// CapEnvironments is the capability of running a container whose SD_ENV is not
+	// "production" (plan 0039).
+	CapEnvironments = "environments/1"
 	// MaxCaps and MaxCapLen bound the capability list.
 	MaxCaps   = 16
 	MaxCapLen = 32

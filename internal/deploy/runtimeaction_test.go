@@ -110,7 +110,7 @@ func TestRuntimeLiveContainerAndLatestFigure(t *testing.T) {
 		t.Fatalf("latest %+v", l)
 	}
 	// Tokens of every scope and MCP read it.
-	for _, a := range []actions.Actor{readTok, adminTok, actions.MCPActor("m")} {
+	for _, a := range []actions.Actor{readTok, adminTok, actions.MCPActor("m", actions.RoleAdmin)} {
 		if _, err := g.run(a, "p/web"); err != nil {
 			t.Fatalf("%v", err)
 		}

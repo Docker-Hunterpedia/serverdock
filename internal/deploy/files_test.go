@@ -111,7 +111,7 @@ func TestFilesSetGetAndReveal(t *testing.T) {
 	if _, err := reveal(adminTok, "/etc/app/secret.ini"); !errors.As(err, &de) {
 		t.Errorf("an API token revealed a file: %v", err)
 	}
-	if _, err := reveal(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour)), "/etc/app/secret.ini"); !errors.As(err, &de) {
+	if _, err := reveal(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Hour)), "/etc/app/secret.ini"); !errors.As(err, &de) {
 		t.Errorf("without fresh two-factor: %v", err)
 	}
 	if _, err := c.setFiles(rigWrite, 1); !errors.As(err, &de) {
@@ -283,7 +283,7 @@ func TestFilesAndMounts(t *testing.T) {
 	if _, err := c.setFiles(adminTok, 1, plain("/etc/app/x.conf", "y")); !errors.As(err, &de) || !strings.Contains(de.Reason, "bind mount") {
 		t.Errorf("a token, with a bind mount: %v", err)
 	}
-	if _, err := c.setFiles(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour)), 1); !errors.As(err, &de) || de.Code != "mfa_required" {
+	if _, err := c.setFiles(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Hour)), 1); !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Errorf("without fresh two-factor: %v", err)
 	}
 	if _, err := c.setFiles(adminActor(), 1, plain("/etc/app/x.conf", "y")); err != nil {

@@ -6583,6 +6583,10 @@ export interface components {
         ProjectsListOutput: {
             projects: {
                 created_at: string;
+                /** @description production, or the name of the environment this project is */
+                environment: string;
+                /** @description the production project this is an environment of; empty for production */
+                environment_of: string;
                 name: string;
                 services: number;
             }[];
@@ -7384,6 +7388,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -7818,6 +7826,10 @@ export interface components {
             effective_strategy?: string;
             /** @description the service's environment variables were lost with the master key; save them again before deploying */
             env_lost?: boolean;
+            /** @description production, or the name of the environment its project is */
+            environment: string;
+            /** @description the production project its project is an environment of; empty for production */
+            environment_of: string;
             /** @description the service's config files were lost with the master key; save them again before deploying */
             files_lost?: boolean;
             /** @description set when the service builds from a git repository (services.get only) */
@@ -8085,6 +8097,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -8478,6 +8494,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -8857,6 +8877,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -9164,6 +9188,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -9477,6 +9505,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -9848,6 +9880,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -10188,6 +10224,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -10483,6 +10523,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -10788,6 +10832,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */
@@ -11126,6 +11174,10 @@ export interface components {
                 effective_strategy?: string;
                 /** @description the service's environment variables were lost with the master key; save them again before deploying */
                 env_lost?: boolean;
+                /** @description production, or the name of the environment its project is */
+                environment: string;
+                /** @description the production project its project is an environment of; empty for production */
+                environment_of: string;
                 /** @description the service's config files were lost with the master key; save them again before deploying */
                 files_lost?: boolean;
                 /** @description set when the service builds from a git repository (services.get only) */

@@ -250,7 +250,7 @@ func TestNotifyWritesAreSensitive(t *testing.T) {
 		}
 	}
 	// Without a fresh code, a signed-in session is refused and nothing changes.
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Hour))
 	_, err := g.reg.Invoke(context.Background(), stale, "notify.delete", []byte(`{"name":"ops"}`), actions.Options{})
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {
@@ -264,7 +264,7 @@ func TestNotifyWritesAreSensitive(t *testing.T) {
 // Tokens and MCP clients can no longer change channels (a breaking change, in the CHANGELOG).
 func TestTokensAndMCPRefusedForChannelAndTaskWrites(t *testing.T) {
 	g, _ := deliveryRig(t)
-	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t1", actions.ScopeAdmin), "mcp": actions.MCPActor("m1")} {
+	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t1", actions.RoleAdmin, actions.ScopeAdmin), "mcp": actions.MCPActor("m1", actions.RoleAdmin)} {
 		for _, call := range []struct{ action, body string }{
 			{"notify.set", `{"name":"ops","kind":"webhook","keep_secret":true}`},
 			{"notify.delete", `{"name":"ops"}`},
