@@ -91,11 +91,11 @@ func TestRequestIDHeaders(t *testing.T) {
 			t.Errorf("%+v", l)
 		}
 	}
-	// A closed app's page carries the ID too.
+	// A refusal carries the ID too.
 	loggedApplier(t, &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate, CloudflareOnly: true})
 	w, _ := do(visit("GET", "https://a.example.com/"), nil)
-	if w.Code != 503 || !reqlog.IsID(w.Header().Get(requestIDHeader)) {
-		t.Errorf("closed: %d %v", w.Code, w.Header())
+	if w.Code != 403 || !reqlog.IsID(w.Header().Get(requestIDHeader)) {
+		t.Errorf("refused: %d %v", w.Code, w.Header())
 	}
 }
 
@@ -322,8 +322,8 @@ func TestRequestLogThroughCaddy(t *testing.T) {
 	}
 }
 
-// BenchmarkRequestIDOnly is what an app with a request ID and no log pays (at most 1 us and
-// 3 allocations); BenchmarkRequestLog is that and a line.
+// BenchmarkRequestIDOnly is what an app with a request ID and no log pays (over the base
+// path, BenchmarkGuardOff/domain: at most 1 us and 2 allocations); BenchmarkRequestLog is that and a line.
 func BenchmarkRequestIDOnly(b *testing.B) {
 	benchRecorder(b, &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate})
 }
