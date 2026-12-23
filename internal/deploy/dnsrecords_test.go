@@ -1123,3 +1123,67 @@ func TestEditedCommentKeepsTheRevokedAlert(t *testing.T) {
 		t.Error("the alert stays")
 	}
 }
+
+// pending makes n names with a record and leaves every one waiting to be deleted.
+func (x *dnsRig) pending(names ...string) {
+	x.t.Helper()
+	for _, n := range names {
+		x.addWith(n, DNSAddIn{Create: true})
+		x.advance(time.Second)
+	}
+	mustExec(x.t, x.st, `UPDATE dns_records SET state = 'delete_pending', domain_id = NULL`)
+	mustExec(x.t, x.st, `DELETE FROM domains`)
+}
+
+func TestSweepRecordsLimits(t *testing.T) {
+	three := []string{"a.example.com", "b.example.com", "c.example.com"}
+	deletes := func(x *dnsRig, from int) (n int) {
+		for _, l := range x.cf.Log()[from:] {
+			if strings.HasPrefix(l, "DELETE ") {
+				n++
+			}
+		}
+		return n
+	}
+	// One refused delete holds back only its own record.
+	x := newRecordRig(t)
+	x.pending(three...)
+	x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 400, Once: true})
+	x.sweepNow()
+	left := func() int { return x.count(`SELECT count(*) FROM dns_records`) }
+	if left() != 1 {
+		t.Error("rejected: rows left", left())
+	}
+	// Cloudflare away: one call is enough to know.
+	x = newRecordRig(t)
+	x.pending(three...)
+	x.cf.Fail(cftest.Failure{Path: "/dns_records", Status: 500})
+	n := len(x.cf.Log())
+	x.sweepNow()
+	if left() != 3 || len(x.cf.Log())-n != 1 {
+		t.Errorf("away: %d rows, %d calls", left(), len(x.cf.Log())-n)
+	}
+	// A call that hangs ends with the budget.
+	x.cf.Heal()
+	old := sweepBudget
+	sweepBudget = 200 * time.Millisecond
+	defer func() { sweepBudget = old }()
+	x.cf.Fail(cftest.Failure{Path: "/dns_records", Hang: true, Once: true})
+	start := time.Now()
+	x.sweepNow()
+	if left() != 3 || time.Since(start) > 5*time.Second {
+		t.Errorf("hang: %d rows after %s", left(), time.Since(start))
+	}
+	sweepBudget = old
+	// Fifty at most in one pass.
+	x = newRecordRig(t)
+	x.pending(three[0])
+	for i := range sweepMax + 4 {
+		mustExec(t, x.st, `INSERT INTO dns_records(zone_id, kind, type, name, content, state, created_at, updated_at)
+			SELECT zone_id, 'address', 'A', ?, '93.184.216.34', 'delete_pending', 'x', 'x' FROM dns_records LIMIT 1`, fmt.Sprintf("n%d.example.com", i))
+	}
+	n = len(x.cf.Log())
+	if o := x.sweepNow(); o.Deleted != sweepMax || o.Pending != 5 || deletes(x, n) > sweepMax {
+		t.Errorf("cap: %+v", o)
+	}
+}

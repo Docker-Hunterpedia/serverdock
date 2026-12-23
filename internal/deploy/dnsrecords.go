@@ -707,6 +707,12 @@ func (r sweepResult) summary() string {
 	return strings.Join(parts, " ")
 }
 
+// One pass stops after sweepMax records or sweepBudget, so that it neither holds the record
+// slot for long nor uses up the calls the certificate checks share. Tests shorten the budget.
+const sweepMax = 50
+
+var sweepBudget = recordBudget
+
 // sweep deletes the records that wait for it; where narrows them ("" all).
 func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepResult, err error) {
 	cond := `state = 'delete_pending'`
@@ -726,10 +732,17 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 		res.Pending = len(rows)
 		return res, err
 	}
+	// The longest untried first: a record that was refused goes to the end.
+	slices.SortStableFunc(rows, func(a, b domainstore.DNSRecord) int { return strings.Compare(a.Updated, b.Updated) })
+	if len(rows) > sweepMax {
+		res.Pending, rows = len(rows)-sweepMax, rows[:sweepMax]
+	}
+	ctx, cancel := context.WithTimeout(ctx, sweepBudget)
+	defer cancel()
 	failed := map[int64]bool{} // one failure is enough for a zone
-	limited := false           // the calls are shared with the certificate checks: stop at once
+	stop := false              // Cloudflare is away or says to wait
 	for _, row := range rows {
-		if limited || failed[row.ZoneID] {
+		if stop || failed[row.ZoneID] || ctx.Err() != nil {
 			res.Pending++
 			continue
 		}
@@ -751,8 +764,16 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 				}
 			}
 		}
-		failed[row.ZoneID] = true
-		limited = errors.Is(err, cloudflare.ErrRateLimited)
+		if errors.Is(err, cloudflare.ErrRejected) {
+			// About this record alone: the others go on.
+			row.Detail = "Cloudflare refused to delete it; ServerDock tries again once a day"
+			if serr := s.save(ctx, &row); serr != nil {
+				return res, serr
+			}
+		} else {
+			failed[row.ZoneID] = true
+			stop = errors.Is(err, cloudflare.ErrRateLimited) || errors.Is(err, cloudflare.ErrUnreachable)
+		}
 		res.Pending++
 		if res.Err == nil {
 			res.Err = callError(err)

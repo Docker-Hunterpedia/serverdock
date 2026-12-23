@@ -431,6 +431,8 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			}
 		}
 	}
+	// Outside the route lock: Cloudflare can take its time.
+	r.sweepRecords(ctx)
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
 	out.Status = "deleted"
 	if len(out.Volumes) > 0 {
@@ -474,7 +476,6 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 		return false, err
 	}
 	r.cfg.OOM.Forget(service) // the service's coalescing timestamp goes with it
-	r.sweepRecords(ctx)
 	return projectGone, nil
 }
 
