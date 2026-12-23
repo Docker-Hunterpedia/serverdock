@@ -98,3 +98,56 @@ func TestMigration0023Rules(t *testing.T) {
 	ok(invite + `('carol', x'01', 2, (SELECT id FROM users WHERE username = 'admin'), 1)`)
 	no(unique, invite+`('CAROL', x'02', 2, (SELECT id FROM users WHERE username = 'admin'), 1)`)
 }
+
+// Cleanup's list of images is this server's: the migration takes the images of enrolled
+// servers off it, and the marks cleanup set on their deploys.
+func TestMigration0023ImagesPerServer(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWithT(t, dir, Options{Migrations: builtin[:22]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := s.W.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO servers(name, state, created_at, updated_at) VALUES ('far', 'pending', 'x', 'x')`)
+	exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`)
+	exec(`INSERT INTO projects(id, name, created_at, server_name) VALUES (2, 'edge', 'x', 'far')`)
+	for i := 1; i <= 2; i++ {
+		exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (?, ?, 'web', 'nginx:1', 'running', 60, 3, 'stop_first', 10, 10, 'x', 'x')`, i, i)
+	}
+	for i, d := range []struct {
+		service int
+		server  any
+		image   string
+	}{{1, nil, id("a")}, {1, nil, id("b")}, {2, "far", id("b")}, {2, "far", id("c")}} {
+		exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, server_name) VALUES (?, ?, ?, 'deploy', '{}', 'succeeded', 'user', '1', 'x', ?)`, i+1, d.service, i+1, d.server)
+		exec(`UPDATE deploys SET image_id = ? WHERE id = ?`, d.image, i+1)
+	}
+	// A built image has a row and no deploy yet.
+	exec(`INSERT INTO managed_images(image_id, ref, first_seen) VALUES (?, 'built', 1)`, id("d"))
+	exec(`UPDATE deploys SET image_removed_at = 5 WHERE id IN (1, 3, 4)`)
+	s.Close()
+
+	if s, err = openWithT(t, dir, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for q, want := range map[string]string{
+		`SELECT group_concat(substr(image_id, 8, 1), '') FROM (SELECT image_id FROM managed_images ORDER BY image_id)`: "abd",
+		`SELECT group_concat(id) FROM (SELECT id FROM deploys WHERE image_removed_at IS NOT NULL ORDER BY id)`:         "1",
+	} {
+		var got string
+		if err := s.R.QueryRow(q).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if got != want {
+			t.Errorf("%s = %q, want %q", q, got, want)
+		}
+	}
+}
