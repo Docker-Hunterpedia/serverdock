@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -92,6 +93,8 @@ type Policy struct {
 
 	// LogMB is the size of the request logs of one server; only policy 0 has it.
 	LogMB int `json:"log_mb,omitempty"`
+
+	received time.Time // by the agent; not sent
 }
 
 // OwnProxy is a proxy of the admin's own in front of the server: a request from one of its
@@ -173,6 +176,16 @@ func (p *Policy) Restricts() bool {
 		}
 	}
 	return false
+}
+
+// MarkReceived notes when the agent got the policy, before anyone else reads it.
+func (p *Policy) MarkReceived(now time.Time) { p.received = now }
+
+// Attacked reports whether "Under attack" is on: until its end, and never longer than 25
+// hours from the receipt, on the monotonic clock (24 is the most that can be set). So a
+// server whose clock is behind still enforces it, and a clock set back does not keep it.
+func (p *Policy) Attacked(now time.Time) bool {
+	return p != nil && now.Unix() < p.AttackUntil && (p.received.IsZero() || now.Sub(p.received) < 25*time.Hour)
 }
 
 // Empty reports whether the policy asks for nothing.

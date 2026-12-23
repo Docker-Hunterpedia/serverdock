@@ -176,6 +176,56 @@ The command before a deploy becomes the release step: **"Before the new version 
 
 For the last one ServerDock uses its own constant Dockerfile: `FROM scratch`, `COPY --from=src / /site/`. The repository folder is the named context `src`, since BuildKit takes the Dockerfile from the repository when the main context is a Git address [1][2]. The two-line file is written into the builder by a fixed command without user text. **C1 proves this first, once for this plan and 0044.** If it fails, both refuse the folder by name and ask for a Dockerfile. There are no framework presets.
 
+### C1: proven / not proven
+
+Run on BuildKit `moby/buildkit:v0.34.2-rootless` (the pinned digest), Docker 29.10.1 and `docker:25-dind`, amd64, 2026-12-23. The proof is `internal/build/static_integration_test.go` (`go test -tags integration -run StaticSource ./internal/build`; in CI with the other integration tests, about 35 s, needs no internet but the two images).
+
+**Verdict: the folder and the file work (a, c). b holds except for argument lists.**
+
+**Not proven, and it is so for today's Dockerfile builds too:** BuildKit hands the token to git as `-c http.<url>.extraheader=Authorization: basic <base64>`. While a fetch runs, **every user of the server can read it** in the process list (checked once as `nobody` on the host). A repository's RUN steps can't see those processes (own PID namespace), though they can mount the secret (G18). Smallest ways on, for `security` to choose:
+
+1. Accept it and write it into `docs/security.md`: the exposure lasts one fetch; GitHub App tokens are read-only, for one repository, for one hour; stored tokens are not.
+2. Fetch ourselves in the builder, with `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.http(s)://<authority>/.extraheader` and `GIT_CONFIG_VALUE_0=Authorization: basic …` in the exec environment, and give BuildKit the checkout as a local context. **Proven:** that fetch and checkout leave the header in no argument list and no file. **Not proven:** building from the checkout (`.git` left out, links). It changes ADR 0021 ("no checkout").
+
+**The call** (argv for the builder's exec; the credential as `build.Request.Env()` makes it):
+
+```
+sh -c "mkdir -p /tmp/sd-src && printf '%s' '<constant Dockerfile>' > /tmp/sd-src/Dockerfile"
+
+buildctl --addr unix:///run/user/1000/buildkit/buildkitd.sock build --progress plain
+  --frontend dockerfile.v0
+  --local dockerfile=/tmp/sd-src --local context=/tmp/sd-src
+  --opt context:src=<https URL>.git#<commit or branch>[:<folder>]
+  --output type=tar            (the image: type=docker,name=<tag>)
+  --secret id=GIT_AUTH_HEADER.<host[:port] as in the URL>,env=SD_GIT_AUTH_HEADER
+```
+
+| Use | Dockerfile (constant) | Extra |
+|---|---|---|
+| Folder (0043) | `FROM scratch` / `COPY --from=src / /site/` | |
+| One file (0044) | `FROM scratch` / `ARG CONFIG_GLOB` / `COPY --from=src ["${CONFIG_GLOB}", "/out/"]` | `--opt build-arg:CONFIG_GLOB=<path, last character in brackets>` |
+
+**For 0044 A1:** `serverdock.toml` is passed as `serverdock.tom[l]`; the path must pass `ValidPath` and end in a letter or digit. The results are told apart:
+
+| In the repository | Result |
+|---|---|
+| A regular file, or a link to one inside the repository | exit 0, one regular entry `out/<name>` |
+| Nothing there (the file or its folder) | exit 0, **no entry** |
+| A link that leads out of the repository (file or folder on the way), or a `../` path | exit not 0 |
+| A folder | exit 0, its content, not one entry `out/<name>`: refuse |
+
+Without the brackets a missing file and a link that leads out give the same error. BuildKit does not bound the tar: the reader stops at 64 KiB. A pinned commit works.
+
+**Folder names** (BuildKit alone, without `ValidPath`): a leading `-`, spaces, `#` and `:` name exactly that folder. `..` and `site/../..` give the repository's root, never anything above it. A link used as the folder, to inside or outside, is refused ("contains non-directory"), as are a missing folder and a file. `ValidPath` stays in front: it refuses the `-`, space, `#`, `:` and `..` cases. Links **inside** the folder arrive as links, absolute targets included: C2 skips them, as planned. `.git` is not in the output.
+
+**Token, proven absent from:** build logs, tar and image output, image config, history and layers, provenance (`mode=max` on an OCI output; these calls ask for none), BuildKit's history records, the builder's log and its state volume. A wrong token fails on a commit not yet held, and on a branch.
+
+**Limit to know:** BuildKit serves a **pinned commit it already holds without asking the server again**, so a wrong or withdrawn token still gets it from the shared cache (`--no-cache` does not change that). A branch is looked up with the token.
+
+**The never-started container** (Docker 29.10.1 and 25): a `FROM scratch` image has no command and create refuses that ("no command specified"), so `POST /containers/create` gets `{"Image": …, "Cmd": ["/serverdock-never-started"], "HostConfig": {"NetworkMode": "none"}, "Labels": …}`. `GET /containers/{id}/archive?path=/site` returns the tar (entries `site/…`), the state stays `created`, then `DELETE /containers/{id}?v=1`. The test goes through `docker create`, `docker cp` and `docker rm`, which call these.
+
+**Not tested:** https (the test server is plain http), submodules, Git LFS, a `.dockerignore` in the repository.
+
 ### Publishing
 
 New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`, `site_list`.
@@ -665,7 +715,7 @@ Read on 2026-12-23 through `raw.githubusercontent.com` by a model that quoted th
 
 | Not confirmed | Step |
 |---|---|
-| The pinned BuildKit behaves like `master` in 1 and 2, with the Git token; a never-started `FROM scratch` container on Docker 25 | C1 |
+| The pinned BuildKit behaves like `master` in 1 and 2, with the Git token; a never-started `FROM scratch` container on Docker 25 | C1: done, see "C1: proven / not proven" |
 | ARP poisoning works today and stops with the drop; `ping` in the common images | S3 |
 | Docker's DNS returns all replicas for one name | A2 |
 | Clients of Redis, MongoDB and ClickHouse work when TLS ends in front of the server | D3 |

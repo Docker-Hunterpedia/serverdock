@@ -1194,3 +1194,210 @@ func TestSweepRecordsLimits(t *testing.T) {
 		t.Errorf("cap: %+v", o)
 	}
 }
+
+// "created" only when every record was confirmed.
+func TestDoneOnlyWhenConfirmed(t *testing.T) {
+	x := newRecordRig(t)
+	x.addWith(name1, DNSAddIn{Create: true})
+	x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 500, Once: true})
+	x.remove(name1, false)
+	x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Content = "93.184.216.99" })
+	out := x.addWith(name1, DNSAddIn{Create: true})
+	if out.RecordResult.Done || !strings.Contains(out.RecordResult.Message, "not created") {
+		t.Errorf("%+v", out.RecordResult)
+	}
+}
+
+// A record kept because its name is in use is counted and named, not counted as deleted.
+func TestKeptRecordsAreNamed(t *testing.T) {
+	x := newRecordRig(t)
+	x.addWith(name1, DNSAddIn{Create: true})
+	mustExec(t, x.st, `UPDATE dns_records SET state = 'delete_pending', domain_id = NULL`)
+	mustExec(t, x.st, `DELETE FROM domains`)
+	mustExec(t, x.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES (?, 'app', ?, 'acme', 'x')`, name1, x.svc)
+	o := x.sweepNow()
+	if o.Deleted != 0 || len(o.Kept) != 1 || o.Kept[0].Name != name1 {
+		t.Errorf("%+v", o)
+	}
+	got := sweepResult{Deleted: 1, Kept: o.Kept, Left: []RecordOut{{Type: "A", Name: "b.example.com"}}}.summary()
+	for _, want := range []string{"Records deleted: 1.", "Kept because a domain uses the name: 1 (A shop.example.com).", "1 (A b.example.com)"} {
+		if !strings.Contains(got, want) {
+			t.Error(got)
+		}
+	}
+	if (sweepResult{Deleted: 2}).summary() != "The records were deleted." {
+		t.Error("all deleted")
+	}
+}
+
+// The mark is on, but a record ServerDock cannot switch is not said to be proxied.
+func TestProxiedOnNotConfirmed(t *testing.T) {
+	dns01On(t)
+	x := newRecordRig(t)
+	x.addWith(name1, DNSAddIn{Create: true})
+	x.px.enterHook = func(agentops.ApplyArgs) {
+		x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Content = "93.184.216.99" })
+		x.px.enterHook = nil
+	}
+	out, err := x.dnsSet(name1, true)
+	if err != nil || out.RecordResult == nil || out.RecordResult.Done {
+		t.Fatalf("%+v %v", out.RecordResult, err)
+	}
+}
+
+// dns.address_set stops at the first answer that says Cloudflare is away, or when its time is
+// up, and says which records it did not try.
+func TestAddressSetStops(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		f    cftest.Failure
+	}{
+		{"500", cftest.Failure{Path: "/dns_records", Status: 500}},
+		{"429", cftest.Failure{Path: "/dns_records", Status: 429, RetryAfter: "0"}},
+		{"hang", cftest.Failure{Path: "/dns_records", Hang: true}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			x := newRecordRig(t)
+			for _, n := range []string{"a.example.com", "b.example.com", "c.example.com"} {
+				x.addWith(n, DNSAddIn{Create: true})
+			}
+			if c.f.Hang {
+				old := sweepBudget
+				sweepBudget = 200 * time.Millisecond
+				t.Cleanup(func() { sweepBudget = old })
+			}
+			x.cf.Fail(c.f)
+			n, start := len(x.cf.Log()), time.Now()
+			out := x.must(x.user(true), "dns.address_set", AddressSetIn{IPv4: "93.184.216.35", UpdateRecords: true}).(AddressSetOut)
+			if got := len(x.cf.Log()) - n; got != 1 || time.Since(start) > 5*time.Second {
+				t.Errorf("%d calls in %s", got, time.Since(start))
+			}
+			if len(out.Records) != 3 || out.Records[0].Updated || out.Records[1].Note != notTried || out.Records[2].Note != notTried {
+				t.Errorf("%+v", out.Records)
+			}
+			// Saving again goes on.
+			x.cf.Heal()
+			x.advance(10 * time.Minute)
+			x.dns.API = x.cf.API()
+			out = x.must(x.user(true), "dns.address_set", AddressSetIn{IPv4: "93.184.216.35", UpdateRecords: true}).(AddressSetOut)
+			if len(out.Records) != 3 || !out.Records[2].Updated {
+				t.Errorf("again: %+v", out.Records)
+			}
+		})
+	}
+}
+
+// Forgetting the service does not end the alert while a changed record still names the revoked
+// server's address, and the answer says so.
+func TestForgetKeepsTheRevokedAlert(t *testing.T) {
+	x := farRecord(t)
+	x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Comment = "mine now" })
+	if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+		t.Fatal(err)
+	}
+	var svc int64
+	if err := x.st.R.QueryRow(`SELECT service_id FROM domains WHERE name = ?`, name1).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	x.resolved = nil
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: x.st, DNS: x.dns}}
+	out, err := d.forget(context.Background(), svcRow{id: svc}, "far/app", ErrServerRevoked, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Status, "still point to the revoked server's address") || !strings.Contains(out.Status, "A "+name1+" 93.184.216.50") {
+		t.Error(out.Status)
+	}
+	x.sweepNow()
+	x.want("A shop.example.com changed_outside 93.184.216.50", "A shop.example.com 93.184.216.50")
+	if slices.Contains(x.resolved, revokedRecordsKey("web1")) {
+		t.Error("the alert ended")
+	}
+}
+
+// The address changed while the deletion was pending: a plain add takes the record back, does
+// not call it ok and changes nothing; Fix it brings it up to date.
+func TestReAddAfterTheAddressChanged(t *testing.T) {
+	for _, create := range []bool{false, true} {
+		x := newRecordRig(t)
+		x.addWith(name1, DNSAddIn{Create: true})
+		x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 500, Once: true})
+		x.remove(name1, false)
+		x.address("", "93.184.216.35", "")
+		n := x.cf.Writes()
+		if create {
+			x.addWith(name1, DNSAddIn{Create: true})
+		} else {
+			x.add(name1)
+			if x.cf.Writes() != n {
+				t.Error("a plain add wrote:", x.writes(0))
+			}
+			x.want("A shop.example.com creating 93.184.216.34", "A shop.example.com 93.184.216.34")
+			if out, err := x.fix(name1); err != nil || !out.RecordResult.Done {
+				t.Fatal(out, err)
+			}
+		}
+		x.want("A shop.example.com ok 93.184.216.35", "A shop.example.com 93.184.216.35")
+	}
+}
+
+// A name whose revoked server's record cannot be removed is not taken over by another server,
+// with a record or by a plain add and Fix it: the row and the alert stay that server's.
+func TestAKeptRecordIsNotTakenOver(t *testing.T) {
+	for _, what := range []string{"changed", "unreachable", "refused"} {
+		for _, way := range []string{"add with record", "add then fix"} {
+			t.Run(what+", "+way, func(t *testing.T) {
+				x := farRecord(t)
+				switch what {
+				case "changed":
+					x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Comment = "mine now" })
+				case "unreachable":
+					x.cf.Fail(cftest.Failure{Path: "/dns_records", Status: 500})
+				case "refused":
+					x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 400})
+					x.cf.Fail(cftest.Failure{Method: "PUT", Status: 400})
+				}
+				if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+					t.Fatal(err)
+				}
+				mustExec(t, x.st, `DELETE FROM domains`)
+				x.resolved = nil
+				var err error
+				if way == "add then fix" {
+					x.add(name1)
+					_, err = x.fix(name1)
+				} else {
+					_, err = x.invoke(x.user(true), "domains.add", DomainAddIn{Service: "p/web", Name: name1, dnsAddIn: dnsAddIn{DNS: &DNSAddIn{Create: true}}})
+				}
+				if err == nil || !strings.Contains(err.Error(), "delete it in Cloudflare first") {
+					t.Error("not refused:", err)
+				}
+				x.cf.Heal()
+				if x.count(`SELECT count(*) FROM dns_records WHERE server_name = 'web1'`) != 1 || x.at() != "A shop.example.com 93.184.216.50" {
+					t.Error(x.rows(), x.at())
+				}
+				if err := x.dns.syncRevokedAlerts(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if slices.Contains(x.resolved, revokedRecordsKey("web1")) {
+					t.Error("the alert ended")
+				}
+			})
+		}
+	}
+}
+
+// A name moved off a revoked server whose record still says ok: a refused write must not hand
+// the row to the new server either.
+func TestAnOkRecordOfARevokedServerIsNotTakenOver(t *testing.T) {
+	x := farRecord(t)
+	mustExec(t, x.st, `UPDATE domains SET service_id = ? WHERE name = ?`, x.svc, name1)
+	x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 400})
+	x.cf.Fail(cftest.Failure{Method: "PUT", Status: 400})
+	if _, err := x.fix(name1); err == nil {
+		t.Error("not refused")
+	}
+	if x.count(`SELECT count(*) FROM dns_records WHERE server_name = 'web1'`) != 1 {
+		t.Error("taken over:", x.rows())
+	}
+}

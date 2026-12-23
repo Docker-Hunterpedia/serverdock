@@ -291,7 +291,15 @@ func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
 	var offset atomic.Int64
 	g.clk = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
 	g.live(g.svc, 1, "10.250.0.2")
-	g.ops.stopGraceFn = func(int) { offset.Store(int64(6 * time.Minute)) } // the old container's stop takes "6 minutes"
+	var hold atomic.Bool
+	read := make(chan struct{})
+	g.ops.stopGraceFn = func(int) {
+		if hold.Load() {
+			<-read // the second delete waits here until the test has read the service's row
+			return
+		}
+		offset.Store(int64(6 * time.Minute)) // the old container's stop takes "6 minutes"
+	}
 	g.start(false)
 	g.services()
 	d, deployJob := g.deploy(g.svc, func(s *Snapshot) { s.StopGraceS = 300 })
@@ -325,13 +333,17 @@ func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
 	offset.Store(0)
 	g.clk = func() time.Time { return time.Now() }
 	again := g.adminSession("sess-e", time.Now().Add(time.Hour))
+	hold.Store(true)
 	out2, err := g.deleteAs(again, "p/web", "p/web")
 	if err != nil {
+		close(read)
 		t.Fatal(err)
 	}
 	// The new delete clears the flag when it is queued (in the enqueue transaction).
 	var after sql.NullString
-	if err := g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = ?`, g.svc).Scan(&after); err != nil {
+	err = g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = ?`, g.svc).Scan(&after)
+	close(read)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if after.Valid {

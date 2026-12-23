@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -675,7 +676,24 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 	if gate == nil || !errors.Is(gate, ErrServerRevoked) && !isRevokedConflict(gate) {
 		return DeleteOut{}, actions.Conflict("forget is only for a service on a revoked server")
 	}
+	var names []any // of the service's domains, for what the answer says about their records
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		names = nil
+		rows, err := tx.QueryContext(ctx, `SELECT name FROM domains WHERE service_id = ?`, r.id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				return err
+			}
+			names = append(names, n)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		var busy int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deploys WHERE service_id = ? AND status IN ('queued', 'running')`, r.id).Scan(&busy); err != nil {
 			return err
@@ -698,7 +716,7 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
 		return err
 	})
 	if err != nil {
@@ -715,7 +733,37 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
 		}
 	}
-	return DeleteOut{Service: target, Status: "forgotten: the containers and volumes on the revoked server were not touched"}, nil
+	status := "forgotten: the containers and volumes on the revoked server were not touched"
+	return DeleteOut{Service: target, Status: status + d.recordsLeft(context.WithoutCancel(ctx), names)}, nil
+}
+
+// recordsLeft names the DNS records of names that are still at Cloudflare after a forget.
+func (d *svcDeps) recordsLeft(ctx context.Context, names []any) string {
+	if d.DNS == nil || d.DNS.DB == nil || len(names) == 0 {
+		return ""
+	}
+	rows, err := domainstore.DNSRecords(ctx, d.DB.R, `name IN (?`+strings.Repeat(", ?", len(names)-1)+`)`, names...)
+	if err != nil {
+		return ""
+	}
+	var changed, pending []string
+	for _, x := range rows {
+		s := x.Type + " " + x.Name + " " + shown(x.Type, x.Content)
+		switch x.State {
+		case domainstore.RecordChangedOutside:
+			changed = append(changed, s)
+		case domainstore.RecordDeletePending:
+			pending = append(pending, s)
+		}
+	}
+	var out string
+	if len(changed) > 0 {
+		out += ". These DNS records were changed in Cloudflare and still point to the revoked server's address; delete them there: " + strings.Join(changed, ", ")
+	}
+	if len(pending) > 0 {
+		out += ". These DNS records are not deleted yet; ServerDock tries again once a day: " + strings.Join(pending, ", ")
+	}
+	return out
 }
 
 func isRevokedConflict(err error) bool {

@@ -292,3 +292,19 @@ func TestBootPartKeepsProxiedAndBlock(t *testing.T) {
 		t.Errorf("boot: %+v", boot.Domains)
 	}
 }
+
+// Plan 0040: a changed guard is sent. Without it in the send hash a table-only change of the
+// protection would never reach the proxy.
+func TestGuardIsInTheSendHash(t *testing.T) {
+	part := func(s agentops.DomainSpec) domainPart {
+		s.Host = "a.example.com"
+		return domainPart{specs: []agentops.DomainSpec{s}}
+	}
+	seen := map[string]bool{}
+	for _, s := range []agentops.DomainSpec{{}, {Guard: 1}, {Guard: 2}, {Guard: 1, Closed: true}} {
+		seen[part(s).hash()] = true
+	}
+	if len(seen) != 4 {
+		t.Errorf("%d different hashes of 4 guards", len(seen))
+	}
+}

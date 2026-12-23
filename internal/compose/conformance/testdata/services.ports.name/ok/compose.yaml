@@ -1,0 +1,6 @@
+services:
+  web:
+    image: nginx:1.27
+    ports:
+      - target: 80
+        name: web

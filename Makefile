@@ -11,7 +11,7 @@ DIST ?= dist
 comma := ,
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-build release-manifest release-install-script release-verify
+.PHONY: build test lint vuln fmt bench guard-bench guard-load openapi web dev web-types e2e screens release-build release-manifest release-install-script release-verify
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
 # The other tags are Caddy's own release tags: its certificate library then links no Badger, MySQL or PostgreSQL
@@ -37,6 +37,18 @@ fmt:
 
 bench:
 	bench/run.sh
+
+# The CPU gates of the app protection, with a count below what the limits allow.
+guard-bench:
+	go test -run '^$$' -bench 'Benchmark(GuardOff|GuardOn|GuardTenRules|GuardFull|GuardFullBanTable|RequestIDOnly)$$' -benchtime=50000x ./internal/agent/proxy
+	go test -run '^$$' -bench '^BenchmarkGuardHeap$$' -benchtime=3x ./internal/agent/proxy
+
+# The load test of the app protection (plan 0040): one process per phase, so that the
+# memory of "off" can be taken from the others. Takes about five minutes.
+guard-load:
+	@for phase in off core full blocked; do \
+		SERVERDOCK_GUARD_LOAD=$$phase go test -tags testhooks -count=1 -run '^TestGuardLoad$$' -v ./internal/agent/proxy | grep -E 'phase |FAIL|guard_load_test|^ok' || exit 1; \
+	done
 
 # Regenerate docs/api/openapi.json (the golden file TestOpenAPIGolden compares against).
 openapi:
