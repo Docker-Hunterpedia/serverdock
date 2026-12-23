@@ -2897,6 +2897,358 @@
         ],
         "type": "object"
       },
+      "CfAnalyticsListInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "CfAnalyticsListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "max": {
+            "type": "integer"
+          },
+          "token_note": {
+            "description": "goes beside the token field",
+            "type": "string"
+          },
+          "zones": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "has_token": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "last_error": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "availableFields": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "maxDuration": {
+                      "type": "integer"
+                    },
+                    "maxNumberOfFields": {
+                      "type": "integer"
+                    },
+                    "maxPageSize": {
+                      "type": "integer"
+                    },
+                    "notOlderThan": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "maxDuration",
+                    "maxNumberOfFields",
+                    "maxPageSize",
+                    "notOlderThan",
+                    "availableFields"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "limits_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "zone_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "zone_id",
+                "has_token",
+                "limits_at",
+                "last_used_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "zones",
+          "max",
+          "token_note"
+        ],
+        "type": "object"
+      },
+      "CfAnalyticsLookupInput": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "RFC 3339; default 24 hours before to",
+            "type": "string"
+          },
+          "kind": {
+            "description": "ray, address or blocked",
+            "type": "string"
+          },
+          "to": {
+            "description": "RFC 3339; default now",
+            "type": "string"
+          },
+          "value": {
+            "description": "a Ray ID, an IP address, or for blocked a domain",
+            "type": "string"
+          },
+          "zone": {
+            "description": "the id of cf_analytics.list",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "zone",
+          "kind",
+          "value"
+        ],
+        "type": "object"
+      },
+      "CfAnalyticsLookupOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "cut": {
+            "type": "boolean"
+          },
+          "empty": {
+            "description": "what no event means, when there is none",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string"
+                },
+                "address": {
+                  "type": "string"
+                },
+                "asn": {
+                  "type": "string"
+                },
+                "country": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "ray": {
+                  "type": "string"
+                },
+                "rule_id": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "time": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "user_agent": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "time",
+                "action",
+                "source",
+                "address",
+                "country",
+                "asn",
+                "host",
+                "path",
+                "user_agent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "sampled": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "events",
+          "from",
+          "to",
+          "cut",
+          "more",
+          "sampled",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "CfAnalyticsZoneRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "CfAnalyticsZoneRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "CfAnalyticsZoneSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "1 to 64 characters",
+            "type": "string"
+          },
+          "token": {
+            "description": "a read-only token of its own: Zone, Analytics, Read",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "zone_id": {
+            "description": "32 characters, 0-9 and a-f",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "zone_id",
+          "token"
+        ],
+        "type": "object"
+      },
+      "CfAnalyticsZoneSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "has_token": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "limits": {
+            "additionalProperties": false,
+            "properties": {
+              "availableFields": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "maxDuration": {
+                "type": "integer"
+              },
+              "maxNumberOfFields": {
+                "type": "integer"
+              },
+              "maxPageSize": {
+                "type": "integer"
+              },
+              "notOlderThan": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enabled",
+              "maxDuration",
+              "maxNumberOfFields",
+              "maxPageSize",
+              "notOlderThan",
+              "availableFields"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "limits_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "zone_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "zone_id",
+          "has_token",
+          "limits_at",
+          "last_used_at"
+        ],
+        "type": "object"
+      },
       "ChangesApproveInput": {
         "additionalProperties": false,
         "properties": {
@@ -9085,6 +9437,1154 @@
         ],
         "type": "object"
       },
+      "GuardAttackSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "hours": {
+            "description": "1 to 24: Under attack for that long from now; 0: end it",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "hours"
+        ],
+        "type": "object"
+      },
+      "GuardAttackSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "status": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "description": "the app is closed without its protection",
+                "type": "boolean"
+              },
+              "confirmed_at": {
+                "description": "RFC 3339",
+                "type": "string"
+              },
+              "confirmed_version": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                "type": "string"
+              },
+              "unsupported": {
+                "description": "the server's agent cannot protect apps",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GuardBansInput": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "next of the page before",
+            "type": "string"
+          },
+          "server": {
+            "description": "empty: this server",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "GuardBansOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "bans": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "domain": {
+                  "description": "empty: the whole app; \":port\": its public port",
+                  "type": "string"
+                },
+                "hits": {
+                  "description": "requests since the ban: still trying",
+                  "type": "integer"
+                },
+                "per_min": {
+                  "description": "0: refused; else slowed to this rate",
+                  "type": "integer"
+                },
+                "reason": {
+                  "description": "probes, missing_pages or slow_scan",
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                },
+                "strikes": {
+                  "type": "integer"
+                },
+                "until": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "address",
+                "reason",
+                "since",
+                "until",
+                "strikes",
+                "hits"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "full": {
+            "description": "the ban table is full",
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          },
+          "ranges": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bans": {
+                  "type": "integer"
+                },
+                "range": {
+                  "type": "string"
+                },
+                "search_engine": {
+                  "type": "boolean"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "range",
+                "bans"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "bans",
+          "ranges"
+        ],
+        "type": "object"
+      },
+      "GuardGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e; empty: the rules for all apps",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "GuardGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses_hidden": {
+            "description": "the addresses of the rules are not shown to you",
+            "type": "boolean"
+          },
+          "attack_until": {
+            "description": "RFC 3339, while Under attack is on",
+            "type": "string"
+          },
+          "bans_watch_until": {
+            "type": "string"
+          },
+          "claimed_domain": {
+            "description": "a name behind Cloudflare or a tunnel: no rule by address can let people in",
+            "type": "string"
+          },
+          "counters": {
+            "additionalProperties": false,
+            "description": "since the server's proxy started; absent when the server did not answer",
+            "properties": {
+              "bans_full": {
+                "type": "boolean"
+              },
+              "missing": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "partly": {
+                "type": "boolean"
+              },
+              "refused": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "service": {
+                "type": "integer"
+              },
+              "signin_until": {
+                "type": "integer"
+              },
+              "watched": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "service"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "domains": {
+            "description": "0: the app has only a public port, so it cannot have the browser check",
+            "type": "integer"
+          },
+          "probes_watch_until": {
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "allow, only, block, limit or check",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "match": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cidrs": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "countries_not": {
+                      "type": "boolean"
+                    },
+                    "methods": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "networks": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "paths": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "user_agent": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "name": {
+                  "description": "1 to 64 characters, unique in its list",
+                  "type": "string"
+                },
+                "per_min": {
+                  "description": "the rate of a limit",
+                  "type": "integer"
+                },
+                "state": {
+                  "description": "on (default), watch (only counts) or off",
+                  "type": "string"
+                },
+                "until": {
+                  "description": "RFC 3339; empty: no end",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "action",
+                "match"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "server": {
+            "description": "empty: this server",
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": false,
+            "properties": {
+              "app_per_min": {
+                "description": "0: no limit",
+                "type": "integer"
+              },
+              "bans": {
+                "description": "off, watch or on",
+                "type": "string"
+              },
+              "browser_check": {
+                "description": "stops only simple scripts; a browser-driven bot passes",
+                "type": "boolean"
+              },
+              "cloudflare_only": {
+                "type": "boolean"
+              },
+              "excluded": {
+                "description": "prefixes that never see the check and never give a strike",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "headers": {
+                "additionalProperties": false,
+                "properties": {
+                  "frame": {
+                    "type": "string"
+                  },
+                  "hsts_days": {
+                    "type": "integer"
+                  },
+                  "nosniff": {
+                    "type": "boolean"
+                  },
+                  "permissions": {
+                    "type": "string"
+                  },
+                  "referrer": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "log": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "full (default), short or none",
+                    "type": "string"
+                  },
+                  "country": {
+                    "type": "boolean"
+                  },
+                  "days": {
+                    "description": "1 to 30 (default 7)",
+                    "type": "integer"
+                  },
+                  "hide": {
+                    "description": "path prefixes hidden on top of the built-in ones, at most 16",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "mode": {
+                    "description": "off, errors or all",
+                    "type": "string"
+                  },
+                  "sample": {
+                    "description": "keep 1 in N successful requests, 1 to 1000 (default 1)",
+                    "type": "integer"
+                  },
+                  "show_uuids": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "type": "object"
+              },
+              "probes": {
+                "description": "off, watch or on",
+                "type": "string"
+              },
+              "probes_skip": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "proxy": {
+                "additionalProperties": false,
+                "description": "a proxy of your own in front of the server",
+                "properties": {
+                  "cidrs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "header": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "header",
+                  "cidrs"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "request_id": {
+                "description": "off, separate or replace",
+                "type": "string"
+              },
+              "sensitive": {
+                "additionalProperties": false,
+                "properties": {
+                  "hosting": {
+                    "type": "boolean"
+                  },
+                  "paths": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "tools": {
+                    "type": "boolean"
+                  },
+                  "tor": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "signin_detect": {
+                "type": "boolean"
+              },
+              "visitor_burst": {
+                "type": "integer"
+              },
+              "visitor_per_min": {
+                "description": "0: no limit",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "log",
+              "sensitive",
+              "excluded",
+              "headers"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "status": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "description": "the app is closed without its protection",
+                "type": "boolean"
+              },
+              "confirmed_at": {
+                "description": "RFC 3339",
+                "type": "string"
+              },
+              "confirmed_version": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                "type": "string"
+              },
+              "unsupported": {
+                "description": "the server's agent cannot protect apps",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "version": {
+            "description": "give it back with guard.set and guard.rules_set",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "rules",
+          "domains"
+        ],
+        "type": "object"
+      },
+      "GuardOverviewInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "GuardOverviewOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "apps": {
+            "description": "apps that ask for protection",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "attack_until": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "status": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "closed": {
+                      "description": "the app is closed without its protection",
+                      "type": "boolean"
+                    },
+                    "confirmed_at": {
+                      "description": "RFC 3339",
+                      "type": "string"
+                    },
+                    "confirmed_version": {
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                      "type": "string"
+                    },
+                    "unsupported": {
+                      "description": "the server's agent cannot protect apps",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "service",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "log_mb": {
+            "type": "integer"
+          },
+          "member_addresses": {
+            "type": "boolean"
+          },
+          "rules_status": {
+            "additionalProperties": false,
+            "description": "the rules for all apps on this server",
+            "properties": {
+              "closed": {
+                "description": "the app is closed without its protection",
+                "type": "boolean"
+              },
+              "confirmed_at": {
+                "description": "RFC 3339",
+                "type": "string"
+              },
+              "confirmed_version": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                "type": "string"
+              },
+              "unsupported": {
+                "description": "the server's agent cannot protect apps",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "rules_version": {
+            "type": "integer"
+          },
+          "servers_behind": {
+            "description": "enrolled servers that have not confirmed the rules for all apps",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "apps",
+          "rules_version",
+          "rules_status",
+          "servers_behind",
+          "log_mb",
+          "member_addresses"
+        ],
+        "type": "object"
+      },
+      "GuardRulesSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "ack_lockout": {
+            "description": "save although these rules would refuse the address you are using",
+            "type": "boolean"
+          },
+          "rules": {
+            "description": "the whole list; a rule left out is removed",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "allow, only, block, limit or check",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "match": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cidrs": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "countries": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "countries_not": {
+                      "type": "boolean"
+                    },
+                    "methods": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "networks": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "paths": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "user_agent": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "name": {
+                  "description": "1 to 64 characters, unique in its list",
+                  "type": "string"
+                },
+                "per_min": {
+                  "description": "the rate of a limit",
+                  "type": "integer"
+                },
+                "state": {
+                  "description": "on (default), watch (only counts) or off",
+                  "type": "string"
+                },
+                "until": {
+                  "description": "RFC 3339; empty: no end",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "action",
+                "match"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e; empty: the rules for all apps",
+            "type": "string"
+          },
+          "version": {
+            "description": "the version guard.get gave",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "GuardRulesSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "status": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "description": "the app is closed without its protection",
+                "type": "boolean"
+              },
+              "confirmed_at": {
+                "description": "RFC 3339",
+                "type": "string"
+              },
+              "confirmed_version": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                "type": "string"
+              },
+              "unsupported": {
+                "description": "the server's agent cannot protect apps",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GuardSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": false,
+            "properties": {
+              "app_per_min": {
+                "description": "0: no limit",
+                "type": "integer"
+              },
+              "bans": {
+                "description": "off, watch or on",
+                "type": "string"
+              },
+              "browser_check": {
+                "description": "stops only simple scripts; a browser-driven bot passes",
+                "type": "boolean"
+              },
+              "cloudflare_only": {
+                "type": "boolean"
+              },
+              "excluded": {
+                "description": "prefixes that never see the check and never give a strike",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "headers": {
+                "additionalProperties": false,
+                "properties": {
+                  "frame": {
+                    "type": "string"
+                  },
+                  "hsts_days": {
+                    "type": "integer"
+                  },
+                  "nosniff": {
+                    "type": "boolean"
+                  },
+                  "permissions": {
+                    "type": "string"
+                  },
+                  "referrer": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "log": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "description": "full (default), short or none",
+                    "type": "string"
+                  },
+                  "country": {
+                    "type": "boolean"
+                  },
+                  "days": {
+                    "description": "1 to 30 (default 7)",
+                    "type": "integer"
+                  },
+                  "hide": {
+                    "description": "path prefixes hidden on top of the built-in ones, at most 16",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "mode": {
+                    "description": "off, errors or all",
+                    "type": "string"
+                  },
+                  "sample": {
+                    "description": "keep 1 in N successful requests, 1 to 1000 (default 1)",
+                    "type": "integer"
+                  },
+                  "show_uuids": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "type": "object"
+              },
+              "probes": {
+                "description": "off, watch or on",
+                "type": "string"
+              },
+              "probes_skip": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "proxy": {
+                "additionalProperties": false,
+                "description": "a proxy of your own in front of the server",
+                "properties": {
+                  "cidrs": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "header": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "header",
+                  "cidrs"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "request_id": {
+                "description": "off, separate or replace",
+                "type": "string"
+              },
+              "sensitive": {
+                "additionalProperties": false,
+                "properties": {
+                  "hosting": {
+                    "type": "boolean"
+                  },
+                  "paths": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "tools": {
+                    "type": "boolean"
+                  },
+                  "tor": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "signin_detect": {
+                "type": "boolean"
+              },
+              "visitor_burst": {
+                "type": "integer"
+              },
+              "visitor_per_min": {
+                "description": "0: no limit",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "log",
+              "sensitive",
+              "excluded",
+              "headers"
+            ],
+            "type": "object"
+          },
+          "skip_watch": {
+            "description": "bans and the probe pack enforce at once, not after 24 hours of watch",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "the version guard.get gave; 0 for an app without settings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "GuardSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "status": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "description": "the app is closed without its protection",
+                "type": "boolean"
+              },
+              "confirmed_at": {
+                "description": "RFC 3339",
+                "type": "string"
+              },
+              "confirmed_version": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                "type": "string"
+              },
+              "unsupported": {
+                "description": "the server's agent cannot protect apps",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GuardSettingsSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "log_mb": {
+            "description": "request logs per server in MB, 50 to 2000",
+            "type": "integer"
+          },
+          "member_addresses": {
+            "description": "members and API tokens see visitor addresses",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "log_mb",
+          "member_addresses"
+        ],
+        "type": "object"
+      },
+      "GuardSettingsSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "status": {
+            "additionalProperties": false,
+            "properties": {
+              "closed": {
+                "description": "the app is closed without its protection",
+                "type": "boolean"
+              },
+              "confirmed_at": {
+                "description": "RFC 3339",
+                "type": "string"
+              },
+              "confirmed_version": {
+                "type": "integer"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "state": {
+                "description": "off, watching, enforcing, partly_enforced or not_enforced",
+                "type": "string"
+              },
+              "unsupported": {
+                "description": "the server's agent cannot protect apps",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
+      "GuardUnbanInput": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "as guard.bans shows it",
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "address"
+        ],
+        "type": "object"
+      },
+      "GuardUnbanOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "description": "the server took the request; also when there was no such ban",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
       "HostRebootInput": {
         "additionalProperties": false,
         "properties": {},
@@ -11603,6 +13103,364 @@
         "required": [
           "host",
           "servers"
+        ],
+        "type": "object"
+      },
+      "RequestsSearchInput": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "a visitor address or range; only for those who see addresses",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "continue below the last answer",
+            "type": "string"
+          },
+          "decision": {
+            "description": "what the guard did, for example blocked",
+            "type": "string"
+          },
+          "from": {
+            "description": "only requests that ended at or after this time (RFC 3339)",
+            "type": "string"
+          },
+          "id": {
+            "description": "a request ID",
+            "type": "string"
+          },
+          "limit": {
+            "description": "stop once this many lines matched, 1 to 200 (default 100); the last page read is returned whole",
+            "type": "integer"
+          },
+          "literal": {
+            "description": "match the query as plain text",
+            "type": "boolean"
+          },
+          "match_case": {
+            "type": "boolean"
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "description": "text in the path",
+            "type": "string"
+          },
+          "query": {
+            "description": "an RE2 regular expression (or plain text) matched against the whole line, at most 200 characters",
+            "type": "string"
+          },
+          "ray": {
+            "description": "a Cloudflare Ray ID; only the part before the dash is compared",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "status": {
+            "description": "a status such as 404, a class such as 5xx, or errors (400 and up)",
+            "type": "string"
+          },
+          "to": {
+            "description": "only requests that ended at or before this time (RFC 3339)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "RequestsSearchOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "description": "visitor addresses are shown to you",
+            "type": "boolean"
+          },
+          "cursor": {
+            "description": "pass it to read older lines",
+            "type": "string"
+          },
+          "disk_lines": {
+            "description": "lines not written because the disk was slow or full, since the agent started",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "done": {
+            "description": "the end of the log was reached",
+            "type": "boolean"
+          },
+          "examined": {
+            "description": "lines read",
+            "type": "integer"
+          },
+          "gone": {
+            "description": "the part of the log the cursor pointed at is gone: search again",
+            "type": "boolean"
+          },
+          "limited_lines": {
+            "description": "lines not written because of the limit a second, since the agent started",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lines": {
+            "description": "newest first",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "aborted": {
+                  "type": "boolean"
+                },
+                "address": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "type": "integer"
+                },
+                "country": {
+                  "type": "string"
+                },
+                "country_from_cloudflare": {
+                  "type": "string"
+                },
+                "decision": {
+                  "type": "string"
+                },
+                "domain": {
+                  "description": "the domain as configured; empty for a public port",
+                  "type": "string"
+                },
+                "duration_ms": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "without the query; parts that look like secrets read [hidden]",
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "ray": {
+                  "type": "string"
+                },
+                "rule": {
+                  "type": "integer"
+                },
+                "status": {
+                  "description": "0 when a response was cut before it started",
+                  "type": "integer"
+                },
+                "time": {
+                  "description": "when the request ended (RFC 3339, UTC)",
+                  "type": "string"
+                },
+                "user_agent": {
+                  "type": "string"
+                },
+                "via": {
+                  "description": "direct, cloudflare, tunnel, undeclared, proxy or unknown",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "time",
+                "id",
+                "method",
+                "path",
+                "status",
+                "duration_ms",
+                "bytes",
+                "via"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "logging": {
+            "description": "off, errors or all",
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "oldest": {
+            "description": "the log goes back to",
+            "type": "string"
+          },
+          "reached": {
+            "description": "the time of the oldest line read",
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "lines",
+          "done",
+          "examined",
+          "limited_lines",
+          "disk_lines",
+          "logging",
+          "addresses"
+        ],
+        "type": "object"
+      },
+      "RequestsTraceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "a request ID, 32 hex characters",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e; empty looks in every app that keeps a log",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "RequestsTraceOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "when the request came in, as the ID says",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "additionalProperties": false,
+            "description": "the line of the request log",
+            "properties": {
+              "aborted": {
+                "type": "boolean"
+              },
+              "address": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "country": {
+                "type": "string"
+              },
+              "country_from_cloudflare": {
+                "type": "string"
+              },
+              "decision": {
+                "type": "string"
+              },
+              "domain": {
+                "description": "the domain as configured; empty for a public port",
+                "type": "string"
+              },
+              "duration_ms": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "description": "without the query; parts that look like secrets read [hidden]",
+                "type": "string"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "ray": {
+                "type": "string"
+              },
+              "rule": {
+                "type": "integer"
+              },
+              "status": {
+                "description": "0 when a response was cut before it started",
+                "type": "integer"
+              },
+              "time": {
+                "description": "when the request ended (RFC 3339, UTC)",
+                "type": "string"
+              },
+              "user_agent": {
+                "type": "string"
+              },
+              "via": {
+                "description": "direct, cloudflare, tunnel, undeclared, proxy or unknown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "time",
+              "id",
+              "method",
+              "path",
+              "status",
+              "duration_ms",
+              "bytes",
+              "via"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "output": {
+            "description": "lines of the project's containers that hold the ID",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "line": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "requests for a line of the request log; empty for the container's output",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "line"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "output",
+          "notes"
         ],
         "type": "object"
       },
@@ -25711,7 +27569,7 @@
                   "type": "string"
                 },
                 "source": {
-                  "description": "host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened",
+                  "description": "host_check, sign_in_surge, allowlist_reverted, allowlist_reset, protection_weakened, app_signin_abuse, app_ban_table_full, app_not_enforced, app_log_dropping or app_country_missing",
                   "type": "string"
                 },
                 "title": {
@@ -25734,7 +27592,7 @@
             "type": "boolean"
           },
           "app_protection": {
-            "description": "not_available: ShieldDock does not filter app traffic yet",
+            "description": "off (no app is protected), on (every protection is confirmed by its server), attention (some is not enforced) or not_available",
             "type": "string"
           },
           "checks": {
@@ -35531,6 +37389,722 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/cf_analytics.list": {
+      "post": {
+        "operationId": "cf_analytics.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CfAnalyticsListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CfAnalyticsListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The Cloudflare zones set up for looking up requests, without their tokens.",
+        "tags": [
+          "cf_analytics"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/cf_analytics.lookup": {
+      "post": {
+        "operationId": "cf_analytics.lookup",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CfAnalyticsLookupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CfAnalyticsLookupOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Ask Cloudflare what its security products did with a request: by Ray ID, by address, or what it blocked for a domain. The read is audited.",
+        "tags": [
+          "cf_analytics"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/cf_analytics.zone_remove": {
+      "post": {
+        "operationId": "cf_analytics.zone_remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CfAnalyticsZoneRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CfAnalyticsZoneRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Forget a Cloudflare zone and its token.",
+        "tags": [
+          "cf_analytics"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/cf_analytics.zone_set": {
+      "post": {
+        "operationId": "cf_analytics.zone_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CfAnalyticsZoneSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CfAnalyticsZoneSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a fresh second factor.",
+        "tags": [
+          "cf_analytics"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/changes.approve": {
       "post": {
         "operationId": "changes.approve",
@@ -44610,6 +47184,1441 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/guard.attack_set": {
+      "post": {
+        "operationId": "guard.attack_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardAttackSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardAttackSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a fresh second factor.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/guard.bans": {
+      "post": {
+        "operationId": "guard.bans",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardBansInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardBansOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The active bans and slowed addresses of one server, in pages.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/guard.get": {
+      "post": {
+        "operationId": "guard.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The protection of one app (or the rules for all apps): settings, rules, state as its server confirmed it, and counters. No visitor address.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/guard.overview": {
+      "post": {
+        "operationId": "guard.overview",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardOverviewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardOverviewOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The protection of all apps and of the rules for all apps.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/guard.rules_set": {
+      "post": {
+        "operationId": "guard.rules_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardRulesSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardRulesSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Save the rules of one app or of all apps. A change that makes protection weaker needs a fresh second factor.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/guard.set": {
+      "post": {
+        "operationId": "guard.set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Save the protection and request log settings of one app. A change that makes protection weaker needs a fresh second factor.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/guard.settings_set": {
+      "post": {
+        "operationId": "guard.settings_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardSettingsSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardSettingsSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The size of the request logs per server, and whether members and API tokens see visitor addresses.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/guard.unban": {
+      "post": {
+        "operationId": "guard.unban",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardUnbanInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/GuardUnbanOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove one ban. Needs a fresh second factor.",
+        "tags": [
+          "guard"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/host.reboot": {
       "post": {
         "operationId": "host.reboot",
@@ -52207,6 +56216,370 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/requests.search": {
+      "post": {
+        "operationId": "requests.search",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestsSearchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RequestsSearchOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Search the request log of an app on the server that serves it, newest first: by time, status, method, address, request ID, path, the guard's decision, Ray ID or a pattern. The app's secret values are removed before anything is matched; visitor addresses are shown to a signed-in administrator only, unless switched on for everybody. The read is audited. Not for AI clients.",
+        "tags": [
+          "requests"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/requests.trace": {
+      "post": {
+        "operationId": "requests.trace",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestsTraceInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/RequestsTraceOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Follow one request ID: its line in the request log, then the lines of the project's containers that hold the ID (the last 5000 of each, at most 20 services). The read is audited. Not for AI clients.",
+        "tags": [
+          "requests"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/servers.add": {

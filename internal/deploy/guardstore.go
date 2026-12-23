@@ -11,8 +11,10 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
@@ -20,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -40,6 +43,16 @@ type GuardDeps struct {
 	Alerts  *alerts.Engine
 	// Outbound is the rule every download is checked against.
 	Outbound func(context.Context) netpolicy.Policy
+	// Episodes raises the alerts of kind shield (track 40-G); nil: none.
+	Episodes *shield.Episodes
+	// Run carries out what the console asked for (nil: nothing).
+	Run *actions.SystemInvoker
+	// Now is the clock of the protection actions (nil: time.Now).
+	Now func() time.Time
+
+	fileMu  sync.Mutex // restricted-apps.json
+	reading sync.Mutex // one guard_read round at a time
+	dropped map[int64]uint64
 }
 
 // newAppGuard gives a new service the settings a new app starts with, in the transaction

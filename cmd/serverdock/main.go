@@ -41,6 +41,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "access":
 		restrictUmask()
 		return accessMain(args[1:], stdout, stderr)
+	case "shield":
+		restrictUmask()
+		return shieldMain(args[1:], stdout, stderr)
 	case "install":
 		return installMain(args[1:], stdout, stderr)
 	case "upgrade":
@@ -81,5 +84,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|app|agent|audit|admin|access|servers|state|install|upgrade|update|uninstall|host-updates|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|app|agent|audit|admin|access|shield|servers|state|install|upgrade|update|uninstall|host-updates|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }

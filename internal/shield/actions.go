@@ -21,6 +21,8 @@ type Deps struct {
 	// AlertsDelivered says at least one notification channel is enabled (nil: unknown,
 	// reported as not delivered).
 	AlertsDelivered func(ctx context.Context) bool
+	// AppProtection is "off", "on" or "attention" (nil: "not_available").
+	AppProtection func(ctx context.Context) string
 }
 
 // StatusAccess is the allowlist as the Overview card shows it: no address.
@@ -34,7 +36,7 @@ type StatusAccess struct {
 
 // StatusAlert is an open alert episode.
 type StatusAlert struct {
-	Source   string `json:"source" doc:"host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened"`
+	Source   string `json:"source" doc:"host_check, sign_in_surge, allowlist_reverted, allowlist_reset, protection_weakened, app_signin_abuse, app_ban_table_full, app_not_enforced, app_log_dropping or app_country_missing"`
 	Key      string `json:"key"`
 	Title    string `json:"title"`
 	OpenedAt string `json:"opened_at" doc:"RFC 3339"`
@@ -52,8 +54,8 @@ type StatusOut struct {
 	// AlertsDelivered is false when no notification channel is enabled: alerts show in
 	// the panel only.
 	AlertsDelivered bool `json:"alerts_delivered"`
-	// AppProtection is "not_available" until ShieldDock filters app traffic (Phase 2).
-	AppProtection string `json:"app_protection" doc:"not_available: ShieldDock does not filter app traffic yet"`
+	// AppProtection says how the apps' protection stands (plan 0040).
+	AppProtection string `json:"app_protection" doc:"off (no app is protected), on (every protection is confirmed by its server), attention (some is not enforced) or not_available"`
 }
 
 // AccessGetOut is the output of access.get.
@@ -294,6 +296,9 @@ func status(ctx context.Context, d Deps) StatusOut {
 	out := StatusOut{Checks: []HostCheck{}, Alerts: []StatusAlert{}, AppProtection: "not_available"}
 	if d.AlertsDelivered != nil {
 		out.AlertsDelivered = d.AlertsDelivered(ctx)
+	}
+	if d.AppProtection != nil {
+		out.AppProtection = d.AppProtection(ctx)
 	}
 	if d.Checks != nil {
 		out.Checks = d.Checks.Get(ctx)
