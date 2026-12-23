@@ -846,7 +846,12 @@ func TestRestoreKilledBeforeTheDatabaseKeepsTheOldOne(t *testing.T) {
 	st.Close()
 	before, _ := os.ReadFile(filepath.Join(dir, store.FileName))
 	_, err = Restore(context.Background(), RestoreConfig{Data: dir, Archive: filepath.Join(dir, StateDir, c.Name), Passphrase: pass, KnownSchema: store.KnownSchema(), FreeSpace: noLimit,
-		beforeDatabase: func() error { return errors.New("killed") }})
+		atStep: func(step string) error {
+			if step == stepBeforeDatabase {
+				return errors.New("killed")
+			}
+			return nil
+		}})
 	if err == nil {
 		t.Fatal("the simulated kill did not fail")
 	}

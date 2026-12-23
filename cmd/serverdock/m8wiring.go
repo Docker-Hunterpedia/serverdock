@@ -167,3 +167,13 @@ func restartAlert(r deploy.RestartCheckReport) alerts.RestartCheck {
 	}
 	return out
 }
+
+// dailyWithDNS adds the zone tokens to the daily expiry check (plan 0041).
+func dailyWithDNS(next func(context.Context), dns *deploy.DNS, log *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
+		next(ctx)
+		if err := dns.DailyAlerts(ctx); err != nil {
+			log.Warn("housekeeping: the DNS zones could not be checked", "err", err.Error())
+		}
+	}
+}
