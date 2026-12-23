@@ -372,8 +372,20 @@ func (f *Files) Put(a PutArgs) (PutResult, error) {
 	if st, err := os.Lstat(part); err == nil {
 		have = st.Size()
 	}
+	if have > a.Size {
+		os.Remove(part)
+		have = 0
+	}
 	if have == 0 && a.Offset == 0 && f.inForce(k, a.SHA256) {
 		return PutResult{Have: a.Size, Done: true}, nil
+	}
+	// Every byte is here: this agent stopped between the last piece and the rename.
+	if have == a.Size {
+		res, err := f.finish(k, part, a.SHA256, have)
+		if errors.Is(err, ErrBadPut) { // the part is gone: from the start
+			return PutResult{}, nil
+		}
+		return res, err
 	}
 	if a.Offset != have || len(a.Data) == 0 {
 		return PutResult{Have: have}, nil
@@ -394,14 +406,19 @@ func (f *Files) Put(a PutArgs) (PutResult, error) {
 	if have < a.Size {
 		return PutResult{Have: have}, nil
 	}
+	return f.finish(k, part, a.SHA256, have)
+}
+
+// finish checks a complete part and puts it in force; one that is not acceptable is deleted.
+func (f *Files) finish(k Kind, part, sha string, have int64) (PutResult, error) {
 	d, got, err := open(part, k)
-	if err != nil || got != a.SHA256 {
+	if err != nil || got != sha {
 		os.Remove(part)
-		return none, bad("the file that arrived is damaged")
+		return PutResult{}, bad("the file that arrived is damaged")
 	}
 	if err := os.Rename(part, Path(f.dir, k)); err != nil {
 		os.Remove(part)
-		return none, err
+		return PutResult{}, err
 	}
 	f.adopt(k, got, d)
 	return PutResult{Have: have, Done: true}, nil

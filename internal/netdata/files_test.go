@@ -768,3 +768,28 @@ func TestCountrySpecialSpaceAndMerging(t *testing.T) {
 		t.Error("three rows that are one range passed a minimum of two")
 	}
 }
+
+// An agent stopped between the last piece and the rename goes on by itself.
+func TestPutRecoversACompletePart(t *testing.T) {
+	good := compile(t, madeUp)
+	for name, part := range map[string][]byte{
+		"complete": good,
+		"damaged":  append([]byte("x"), good[1:]...),
+		"longer":   append(append([]byte{}, good...), 'x'),
+	} {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "country."+sha(good)+".part")
+		if err := os.WriteFile(p, part, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f := newFiles(dir)
+		res, err := f.Put(PutArgs{Kind: "country", SHA256: sha(good), Size: int64(len(good))})
+		if err != nil || res.Done != (name == "complete") || (!res.Done && res.Have != 0) {
+			t.Fatal(name, res, err)
+		}
+		send(t, f, "country", good)
+		if f.Hash(Country) != sha(good) {
+			t.Error(name, "not in force")
+		}
+	}
+}
