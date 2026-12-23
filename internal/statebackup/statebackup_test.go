@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -489,5 +490,261 @@ func TestStateArchiveCarriesRetiredKeys(t *testing.T) {
 	}
 	if fi, _ := os.Stat(filepath.Join(fresh, "keys", "retired")); fi == nil || fi.Mode().Perm() != 0o700 {
 		t.Errorf("retired/ mode %v", fi)
+	}
+}
+
+// addApp makes a project with one service that has a named volume, and returns the
+// service's id: the number in the Docker name of its volume (sd-<install>-s<id>-<name>).
+func addApp(t *testing.T, db *sql.DB, name string) int64 {
+	t.Helper()
+	const at = "2026-12-01T00:00:00.000Z"
+	id := insertID(t, db, `INSERT INTO projects(name, created_at) VALUES (?, ?)`, name, at)
+	svc := insertID(t, db, `INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (?, 'web', 'nginx', 'running', 60, 3, 'stop_first', 10, 10, ?, ?)`, id, at, at)
+	insertID(t, db, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', ?)`, svc, at)
+	return svc
+}
+
+func insertID(t *testing.T, db *sql.DB, q string, args ...any) int64 {
+	t.Helper()
+	res, err := db.Exec(q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// restoreInto restores arch over dir, whose database must be closed.
+func restoreInto(t *testing.T, dir, arch string, at time.Time) {
+	t.Helper()
+	unlock, err := store.Lock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if _, err := Restore(context.Background(), RestoreConfig{Data: dir, Archive: arch, Passphrase: pass, KnownSchema: store.KnownSchema(), FreeSpace: noLimit, Now: func() time.Time { return at }}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reopen(t *testing.T, dir string) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// An app made after the archive leaves its volume behind when the archive is
+// restored; the next new app must not get that app's id, or it would start on its data.
+func TestRestoreNeverGivesAnOldIDToANewApp(t *testing.T) {
+	dir, st := liveData(t)
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := addApp(t, st.W, "after-the-archive")
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Now())
+	if next := addApp(t, reopen(t, dir).W, "after-the-restore"); next <= lost {
+		t.Fatalf("the new service got id %d; the lost one had %d", next, lost)
+	}
+}
+
+// Every id that is AUTOINCREMENT starts again above the archive's counters and the
+// time: with rows in the archive or none, and higher again on a second restore.
+func TestRestoreRaisesEveryIDCounter(t *testing.T) {
+	dir, st := liveData(t)
+	addApp(t, st.W, "in-the-archive")
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	arch := filepath.Join(dir, StateDir, c.Name)
+	at := time.Now().Add(time.Hour)
+	for _, at := range []time.Time{at, at.Add(time.Hour)} {
+		restoreInto(t, dir, arch, at)
+		db := reopen(t, dir)
+		var tables, raised int
+		if err := db.R.QueryRow(`SELECT count(*), count(s.seq) FILTER (WHERE s.seq >= ?) FROM sqlite_master m LEFT JOIN sqlite_sequence s ON s.name = m.name
+			WHERE m.type = 'table' AND instr(upper(m.sql), 'AUTOINCREMENT') > 0`, at.Unix()).Scan(&tables, &raised); err != nil || tables == 0 || raised != tables {
+			t.Fatalf("%d of %d counters raised: %v", raised, tables, err)
+		}
+		// projects and services had a row; deploys and task_runs were empty.
+		svc := addApp(t, db.W, "new-"+at.Format("150405"))
+		ids := map[string]int64{"service": svc,
+			"deploy": insertDeploy(t, db.W, svc, nil, "queued"),
+			"run":    insertID(t, db.W, `INSERT INTO task_runs(service_id, kind, state, started_at, finished_at, command_json) VALUES (?, 'run', 'succeeded', 1, 2, '["ls"]')`, svc)}
+		var project int64
+		if err := db.R.QueryRow(`SELECT project_id FROM services WHERE id = ?`, svc).Scan(&project); err != nil {
+			t.Fatal(err)
+		}
+		ids["project"] = project
+		for what, id := range ids {
+			if id <= at.Unix() {
+				t.Errorf("%s id %d is not above the restore's time %d", what, id, at.Unix())
+			}
+		}
+		db.Close()
+	}
+}
+
+// A clock that is behind the archive does not give lower ids than the archive's time.
+func TestRestoreRaisesIDsToTheArchiveTimeWhenTheClockIsBehind(t *testing.T) {
+	dir, st := liveData(t)
+	made := time.Now()
+	c, err := create(t, dir, st, testKey(t), made, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Unix(1000, 0))
+	if id := addApp(t, reopen(t, dir).W, "app"); id <= made.Unix() {
+		t.Errorf("id %d is not above the archive's time %d", id, made.Unix())
+	}
+}
+
+func insertDeploy(t *testing.T, db *sql.DB, service int64, job any, status string) int64 {
+	t.Helper()
+	return insertID(t, db, `INSERT INTO deploys(service_id, number, job_id, kind, status, snapshot_json, actor_kind, actor_id, created_at)
+		VALUES (?, (SELECT count(*) + 1 FROM deploys WHERE service_id = ?), ?, 'deploy', ?, '{}', 'user', '1', '2026-12-01T00:00:00.000Z')`, service, service, job, status)
+}
+
+// addAccess signs a person in, gives them a token and queues a job with its deploy.
+func addAccess(t *testing.T, db *sql.DB) {
+	t.Helper()
+	const at = "2026-12-01T00:00:00.000Z"
+	user := insertID(t, db, `INSERT INTO users(username, password_hash, totp_confirmed_at, scope, created_at) VALUES ('alice', 'x', 1, 'admin', 1)`)
+	insertID(t, db, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+		VALUES (x'01', 's1', ?, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`, user)
+	insertID(t, db, `INSERT INTO auth_pending(id_hash, user_id, expires_at, tries_left, ip_key, created_at) VALUES (x'02', ?, 9999999999, 3, 'ip', 1)`, user)
+	insertID(t, db, `INSERT INTO api_tokens(user_id, name, prefix, hash, scope, created_at, expires_at) VALUES (?, 'ci', 'sd_', x'03', 'write', 1, 9999999999)`, user)
+	svc := addApp(t, db, "queued")
+	for _, state := range []string{"queued", "succeeded"} {
+		job := insertID(t, db, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+			VALUES ('deploy', 'service:1', ?, 'user', '1', '{}', ?, '{}', ?, 60, ?)`, state, at, at, at)
+		status := "queued"
+		if state == "succeeded" {
+			status = state
+		}
+		insertDeploy(t, db, svc, job, status)
+	}
+}
+
+// count runs a SELECT count(*).
+func count(t *testing.T, db *sql.DB, q string) (n int) {
+	t.Helper()
+	if err := db.QueryRow(q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The archive's sessions, pending sign-ins, invitations, tokens and queued jobs do
+// not come back to life; people and finished work stay.
+func TestRestoreEndsOldAccess(t *testing.T) {
+	dir, st := liveData(t)
+	addAccess(t, st.W)
+	// The invitations table is migration 0023's; make it where this binary has none.
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS member_invites (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, token_hash BLOB NOT NULL UNIQUE,
+			expires_at INTEGER NOT NULL, enrollment_hash BLOB, pending_seed BLOB, invited_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL) STRICT`,
+		`INSERT INTO member_invites(username, token_hash, expires_at, invited_by, created_at) VALUES ('carol', x'04', 9999999999, 1, 1)`,
+	} {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Now())
+	if _, err := os.Stat(filepath.Join(dir, store.FileName+"-wal")); !os.IsNotExist(err) {
+		t.Errorf("a -wal beside the restored database: %v", err)
+	}
+	db := reopen(t, dir).R
+	for q, want := range map[string]int{
+		`SELECT count(*) FROM sessions`:                              0,
+		`SELECT count(*) FROM auth_pending`:                          0,
+		`SELECT count(*) FROM member_invites`:                        0,
+		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:   0,
+		`SELECT count(*) FROM api_tokens`:                            1,
+		`SELECT count(*) FROM jobs WHERE state = 'queued'`:           0,
+		`SELECT count(*) FROM jobs WHERE state = 'cancelled'`:        1,
+		`SELECT count(*) FROM jobs WHERE state = 'succeeded'`:        1,
+		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:    1,
+		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:    1,
+		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`: 1,
+	} {
+		if n := count(t, db, q); n != want {
+			t.Errorf("%s = %d, want %d", q, n, want)
+		}
+	}
+}
+
+// An archive from an older ServerDock lacks tables; what it has is still prepared,
+// and it migrates afterwards. (Job ids are not asserted: before schema 7 a later
+// migration rebuilds jobs and drops its counter.)
+func TestRestoreOfAnOlderSchema(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.OpenWith(context.Background(), dir, store.Options{Migrations: store.BuiltinMigrations()[:6]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	addAccess(t, st.W)
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Facts.Schema != 6 {
+		t.Fatalf("schema %d", c.Facts.Schema)
+	}
+	lost := addApp(t, st.W, "after-the-archive")
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Now())
+	db := reopen(t, dir)
+	if n := count(t, db.R, `SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL) + (SELECT count(*) FROM jobs WHERE state = 'queued')`); n != 0 {
+		t.Errorf("%d sessions, tokens or queued jobs left", n)
+	}
+	if next := addApp(t, db.W, "after-the-restore"); next <= lost {
+		t.Errorf("service id %d, the lost one had %d", next, lost)
+	}
+}
+
+// A failure while preparing the copy stops the restore before any file is moved.
+func TestRestoreThatCannotPrepareTheCopyChangesNothing(t *testing.T) {
+	dir, st := liveData(t)
+	addAccess(t, st.W)
+	if _, err := st.W.Exec(`CREATE TRIGGER stop BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stop here'); END`); err != nil {
+		t.Fatal(err)
+	}
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	before, _ := os.ReadFile(filepath.Join(dir, store.FileName))
+	_, err = Restore(context.Background(), RestoreConfig{Data: dir, Archive: filepath.Join(dir, StateDir, c.Name), Passphrase: pass, KnownSchema: store.KnownSchema(), FreeSpace: noLimit})
+	if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("err %v", err)
+	}
+	if after, _ := os.ReadFile(filepath.Join(dir, store.FileName)); !bytes.Equal(before, after) {
+		t.Error("the live database changed")
+	}
+	if ents, _ := os.ReadDir(filepath.Join(dir, "backups")); len(ents) != 1 { // state/ only
+		t.Errorf("something was moved aside: %v", ents)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "keys/master.key")); string(b) != "MASTER" {
+		t.Errorf("master key %q", b)
 	}
 }

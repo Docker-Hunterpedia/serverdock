@@ -4,10 +4,12 @@ import (
 	"archive/tar"
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -364,7 +367,8 @@ type Restored struct {
 }
 
 // Restore puts an archive's database, keys and certificates in place. It extracts
-// and checks first (authentic, schema known, database readable), moves what it
+// and checks first (authentic, schema known, database readable), makes the extracted
+// database safe to serve (prepareRestored), moves what it
 // replaces to DATA/backups/pre-restore-<utc>/, then renames the archive's keys/ and
 // pki/ into place and the database last, in the snapshot restore order. Nothing is
 // destroyed.
@@ -408,6 +412,11 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if qerr != nil || qc != "ok" {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: the archived database failed its integrity check (%s %v)", qc, qerr)
 	}
+	// On the extracted copy, so a stop or a failure never leaves an unprepared
+	// database in service.
+	if err := prepareRestored(ctx, filepath.Join(src, dbName), cfg.Now(), facts.Created); err != nil {
+		return Restored{Facts: facts}, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
+	}
 	// Keep what is replaced.
 	kept := filepath.Join(cfg.Data, "backups", "pre-restore-"+cfg.Now().UTC().Format(nameTime))
 	moved := false
@@ -446,4 +455,121 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 		_ = store.SyncDir(filepath.Dir(kept))
 	}
 	return out, nil
+}
+
+// restoreCancelReason is what a job cancelled by a restore says about itself.
+const restoreCancelReason = "cancelled by a state restore"
+
+// prepareRestored changes the database file at path, a private copy, before it goes
+// into service (plan 0039 F). The archive's schema may be older than this binary's,
+// so what it does not have is skipped. The copy is closed with no -wal left, because
+// store.RestoreSnapshot moves only the main file.
+func prepareRestored(ctx context.Context, path string, now, created time.Time) error {
+	// journal_mode(DELETE): everything ends up in the one file. secure_delete as the
+	// store does: the deleted session and token rows must not stay readable.
+	q := url.Values{"_pragma": {"journal_mode(DELETE)", "synchronous(FULL)", "foreign_keys(1)", "secure_delete(ON)"}}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := raiseIDs(ctx, tx, max(now.Unix(), created.Unix())); err != nil {
+		return fmt.Errorf("raising the id counters: %w", err)
+	}
+	if err := endOldAccess(ctx, tx, now); err != nil {
+		return fmt.Errorf("ending old sessions, tokens and jobs: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if err := db.Close(); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("a write-ahead log was left beside the copy (%v)", err)
+	}
+	return nil
+}
+
+// raiseIDs sets every AUTOINCREMENT counter to at least floor. Docker names and
+// labels carry these ids, and the archive brings its old counters back: without this
+// a new app could get the id of one made after the archive, and start on its volume.
+// A time in seconds is above what any install has counted to, and needs nothing from
+// the database being replaced, which may be lost.
+func raiseIDs(ctx context.Context, tx *sql.Tx, floor int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND instr(upper(sql), 'AUTOINCREMENT') > 0`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var tables []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		tables = append(tables, n)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, n := range tables {
+		res, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = ?`, floor, n)
+		if err != nil {
+			return err
+		}
+		if set, err := res.RowsAffected(); err != nil {
+			return err
+		} else if set > 0 {
+			continue
+		}
+		// A table that never had a row has no counter yet.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)`, n, floor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endOldAccess takes away what the archive would bring back to life: it can hold
+// somebody who was removed, or a token that was revoked, after it was made. Queued
+// jobs would run in such a person's name, or repeat work that is long done; their
+// deploys and builds end with them, as a cancel in the queue does.
+func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	ts := jobs.FormatTime(now)
+	const queued = ` AND job_id IN (SELECT id FROM jobs WHERE state = 'queued')`
+	// In this order: deploys and builds are found through their still queued jobs.
+	for _, s := range []struct {
+		table, query string
+		args         []any
+	}{
+		{"sessions", `DELETE FROM sessions`, nil},
+		{"auth_pending", `DELETE FROM auth_pending`, nil},
+		{"member_invites", `DELETE FROM member_invites`, nil},
+		{"api_tokens", `UPDATE api_tokens SET revoked_at = ? WHERE revoked_at IS NULL`, []any{now.Unix()}},
+		{"deploys", `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE status IN ('queued', 'running')` + queued, []any{restoreCancelReason, ts}},
+		{"builds", `UPDATE builds SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE status IN ('queued', 'running')` + queued, []any{restoreCancelReason, ts}},
+		{"jobs", `UPDATE jobs SET state = 'cancelled', cancel_requested = 1, cancel_reason = ?, finished_at = ?, error = ?
+			WHERE state = 'queued'`, []any{restoreCancelReason, ts, restoreCancelReason}},
+	} {
+		var there bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, s.table).Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, s.query, s.args...); err != nil {
+			return fmt.Errorf("%s: %w", s.table, err)
+		}
+	}
+	return nil
 }
