@@ -665,7 +665,8 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		await signIn(page, server, admin);
 		await open(page, server);
 		await page.getByRole('button', { name: 'Dismiss' }).click();
-		await expect(page.getByRole('alert')).toContainText('Not dismissed:');
+		await expect(page.getByRole('alert')).toContainText('The request may or may not have gone through');
+		await expect(page.getByRole('alert')).not.toContainText('Not dismissed:');
 		await expect(page.getByTestId('needs-attention').locator('li')).toHaveCount(1);
 	});
 

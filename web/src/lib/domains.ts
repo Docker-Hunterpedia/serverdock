@@ -178,6 +178,6 @@ export function recordsHint(addrs: string[] = serverAddrs.list): string {
 /** The message of a refused Check DNS (a rate limit is the common one). */
 export function checkFailure(e: { status: number; code: string; message: string; retryAfter?: number }): string {
 	if (e.code === 'rate_limited') return `Too many checks just now. Try again in ${e.retryAfter ?? 10} ${e.retryAfter === 1 ? 'second' : 'seconds'}.`;
-	if (e.code === 'network') return 'Could not reach the server. Nothing was changed.';
+	if (e.code === 'network') return 'Could not reach the server.';
 	return e.message;
 }

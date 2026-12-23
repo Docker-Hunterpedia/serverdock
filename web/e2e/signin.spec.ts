@@ -315,6 +315,22 @@ test.describe('two-factor step', () => {
 		await expect(page.getByLabel('Username')).toHaveValue('');
 	});
 
+	test('no answer: signing in says to try again; a recovery code may be used up, and that is said', async ({ page, server }) => {
+		await page.route('**/api/v1/auth/login', (r) => r.abort());
+		await page.goto(url(server, '/login'));
+		await page.getByLabel('Username').fill('admin');
+		await page.getByLabel('Password').fill(PASSWORD);
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+		await expect(alert(page)).toHaveText('Could not reach the server. Try again.');
+		await page.unroute('**/api/v1/auth/login');
+		await toTwoFactor(page, server);
+		await page.route('**/api/v1/auth/2fa', (r) => r.abort());
+		await page.getByRole('button', { name: 'Use a recovery code instead' }).click();
+		await page.getByLabel('Recovery code').fill('aaaa-bbbb-cccc-dddd');
+		await page.getByRole('button', { name: 'Verify' }).click();
+		await expect(alert(page)).toContainText('may or may not have gone through: if this recovery code is refused now, use another one.');
+	});
+
 	test('"Use a passkey instead" waits and cancels like sign-in: polite status, empty alert, focus back, nothing sent', async ({ page, server }) => {
 		await offerPasskey(page);
 		await holdPasskey(page);

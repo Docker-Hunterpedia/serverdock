@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	// Settings › Security › Passkeys (plan 0013). Adding needs the panel domain and fresh
 	// two-factor; removing works anywhere (fresh two-factor too). The page owns the alert
@@ -131,7 +132,7 @@
 			<p class="hint">This browser cannot use passkeys here.</p>
 		{:else if !available}
 			<p class="hint" data-testid="passkey-elsewhere">
-				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security/passkeys">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. Set one in Settings › Panel first.{/if}
+				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security/passkeys">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. {isAdmin() ? 'Set one in Settings › Panel first.' : 'An administrator can set one.'}{/if}
 			</p>
 		{:else}
 			<div class="actions"><button type="button" onclick={() => dlg?.open()}>Add a passkey…</button></div>
