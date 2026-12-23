@@ -75,7 +75,7 @@ func (g guardSet) of(service int64) (guard int64, closed bool) {
 }
 
 // loadGuards reads the policies of the apps of one server ("" is this one).
-func loadGuards(ctx context.Context, q queryer, server string, now time.Time) (guardSet, error) {
+func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix, now time.Time) (guardSet, error) {
 	out := guardSet{apps: map[int64]guardApp{}, all: &edgepolicy.Policy{}}
 	var enabled int
 	err := queryEach(ctx, q, `SELECT version, enabled, log_mb FROM guard_settings WHERE id = 1`, nil, func(rows *sql.Rows) error {
@@ -221,10 +221,13 @@ func loadGuards(ctx context.Context, q queryer, server string, now time.Time) (g
 		if err != nil {
 			return guardSet{}, err
 		}
+		if pool.IsValid() {
+			nets = append(nets, pool)
+		}
 		for _, id := range withProxy {
 			if p := policies[id]; p.Proxy != nil && p.Proxy.CheckProxyNetworks(nets) != nil {
 				p.Proxy = nil
-				problems[id] = "its trusted proxy overlaps ServerDock's container networks or is too wide, so it is not used"
+				problems[id] = "its trusted proxy overlaps Cloudflare's or ServerDock's container networks or is too wide, so it is not used"
 			}
 		}
 	}
@@ -261,7 +264,7 @@ func queryEach(ctx context.Context, q queryer, query string, args []any, scan fu
 }
 
 // containerNetworks are the ranges ServerDock's containers can have on a server: the pool
-// its networks come from and the recorded app subnet.
+// its networks come from, the recorded app subnet and the networks of its projects.
 func containerNetworks(ctx context.Context, q queryer, server string) ([]netip.Prefix, error) {
 	out := []netip.Prefix{netip.MustParsePrefix(netpolicy.DefaultPool)}
 	query, args := `SELECT value FROM meta WHERE key = ?`, []any{metaAppSubnet}
@@ -269,6 +272,19 @@ func containerNetworks(ctx context.Context, q queryer, server string) ([]netip.P
 		query, args = `SELECT ifnull(app_subnet, '') FROM servers WHERE name = ? COLLATE NOCASE`, []any{server}
 	}
 	err := queryEach(ctx, q, query, args, func(rows *sql.Rows) error {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return err
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = queryEach(ctx, q, `SELECT subnet FROM projects WHERE subnet IS NOT NULL AND ifnull(server_name, '') = ? COLLATE NOCASE`, []any{server}, func(rows *sql.Rows) error {
 		var s string
 		if err := rows.Scan(&s); err != nil {
 			return err
@@ -347,7 +363,7 @@ func (r *Routes) forgetGuards() { r.sent, r.reread, r.noGuard = nil, true, false
 // failed guard_put is recorded and tried again at the next send; it never stops the routes.
 // The caller holds the route lock.
 func (r *Routes) pushGuards(ctx context.Context) (after func(context.Context), err error) {
-	g, err := loadGuards(ctx, r.db.R, r.server, time.Now())
+	g, err := loadGuards(ctx, r.db.R, r.server, r.ProjectPool, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("reading the app protection: %w", err)
 	}

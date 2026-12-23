@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -353,6 +354,9 @@ type Routes struct {
 	// routes it serves may not be the saved ones (statusMu): nothing is confirmed then.
 	configRefused bool
 	routeRefused  bool
+	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
+	// be in it. Set before the first apply.
+	ProjectPool netip.Prefix
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -266,7 +267,7 @@ func TestLoadGuards(t *testing.T) {
 	ctx, now := context.Background(), time.Unix(1000, 0)
 	load := func() guardSet {
 		t.Helper()
-		s, err := loadGuards(ctx, g.st.R, "", now)
+		s, err := loadGuards(ctx, g.st.R, "", g.routes.ProjectPool, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -305,6 +306,15 @@ func TestLoadGuards(t *testing.T) {
 	if a := load().apps[g.svc]; a.policy == nil || a.policy.Proxy != nil || !strings.Contains(a.problem, "overlaps") {
 		t.Errorf("%+v", a)
 	}
+	// Nor one in a project's network, or in the pool new ones come from.
+	mustExec(t, g.st, `UPDATE projects SET subnet = '172.30.1.0/25' WHERE id = (SELECT project_id FROM services WHERE id = ?)`, g.svc)
+	g.routes.ProjectPool = netip.MustParsePrefix("192.168.200.0/24")
+	for cidr, refused := range map[string]bool{"172.30.1.0/24": true, "192.168.200.8/29": true, "172.30.2.0/24": false} {
+		mustExec(t, g.st, `UPDATE app_guard SET proxy_cidrs_json = ? WHERE service_id = ?`, `["`+cidr+`"]`, g.svc)
+		if a := load().apps[g.svc]; (a.policy.Proxy == nil) != refused {
+			t.Error(cidr, a.problem)
+		}
+	}
 	// Unreadable conditions never open an app: it is closed, and no policy takes the old one's place.
 	mustExec(t, g.st, `UPDATE app_guard SET enabled = 1 WHERE service_id = ?`, g.svc2)
 	mustExec(t, g.st, `UPDATE guard_rules SET match_json = '{"nope":1}' WHERE name = 'office'`)
@@ -329,7 +339,7 @@ func TestNewAppsGetARequestID(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := loadGuards(context.Background(), g.st.R, "", time.Now())
+	s, err := loadGuards(context.Background(), g.st.R, "", netip.Prefix{}, time.Now())
 	if err != nil || s.apps[g.svc].policy.RequestID != edgepolicy.RequestIDSeparate || s.apps[g.svc].closed {
 		t.Errorf("%+v %v", s.apps, err)
 	}

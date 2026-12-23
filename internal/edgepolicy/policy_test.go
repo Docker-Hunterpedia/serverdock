@@ -90,11 +90,23 @@ func TestRestrictsAndEmpty(t *testing.T) {
 }
 
 func TestProxyNetworks(t *testing.T) {
-	o := &OwnProxy{Header: HeaderForwardedFor, CIDRs: []string{"10.250.0.0/24"}}
-	if o.CheckProxyNetworks([]netip.Prefix{netip.MustParsePrefix("10.250.0.128/25")}) == nil {
+	o := &OwnProxy{Header: HeaderForwardedFor, CIDRs: []string{"10.1.0.0/24"}}
+	if o.CheckProxyNetworks([]netip.Prefix{netip.MustParsePrefix("10.1.0.128/25")}) == nil {
 		t.Error("an overlap with a container network was accepted")
 	}
-	if err := o.CheckProxyNetworks([]netip.Prefix{netip.MustParsePrefix("10.251.0.0/24")}); err != nil {
+	if err := o.CheckProxyNetworks([]netip.Prefix{netip.MustParsePrefix("10.2.0.0/24")}); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestAProxyNobodyElseCanUse(t *testing.T) {
+	for _, c := range []string{"173.245.48.0/20", "104.16.1.0/24", "2606:4700::/32", "10.250.3.0/24", "10.250.0.0/16"} {
+		o := &OwnProxy{Header: HeaderRealIP, CIDRs: []string{"203.0.113.0/24", c}}
+		if _, err := o.Prefixes(); err == nil {
+			t.Error(c, "was accepted")
+		}
+		if (&Policy{Version: 1, Proxy: o}).ValidateFor(1) == nil { // what the agent runs
+			t.Error(c, "was accepted in a policy")
+		}
 	}
 }

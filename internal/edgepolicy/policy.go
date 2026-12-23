@@ -11,6 +11,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/cfranges"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
 // MaxBytes bounds one policy as JSON; MaxService is the largest service a policy may name.
@@ -350,8 +353,9 @@ func (r *Rule) validate() error {
 	return nil
 }
 
-// Prefixes are the ranges of the proxy. A range is refused when it is wider than /16 (IPv6
-// /32): anyone in it could forge the visitor's address.
+// Prefixes are the ranges of the proxy. A range is refused when anyone in it could forge the
+// visitor's address: wider than /16 (IPv6 /32), shared with Cloudflare, whose addresses anyone
+// can use, or in the pool of ServerDock's container networks.
 func (o *OwnProxy) Prefixes() ([]netip.Prefix, error) {
 	if !oneOf(o.Header, HeaderForwardedFor, HeaderRealIP) {
 		return nil, errors.New("the proxy's header is X-Forwarded-For or X-Real-IP")
@@ -367,6 +371,9 @@ func (o *OwnProxy) Prefixes() ([]netip.Prefix, error) {
 		}
 		if wide := 32; p.Addr().Is4() && p.Bits() < 16 || p.Addr().Is6() && p.Bits() < wide {
 			return nil, errors.New("a proxy range is too wide")
+		}
+		if cfranges.Overlaps(p) || p.Overlaps(netip.MustParsePrefix(netpolicy.DefaultPool)) {
+			return nil, errors.New("a proxy range overlaps Cloudflare's addresses or ServerDock's container networks")
 		}
 		out = append(out, p)
 	}
