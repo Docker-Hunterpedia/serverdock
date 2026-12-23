@@ -3,8 +3,10 @@ package agentops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -89,5 +91,58 @@ func TestALaterStateVersionIsRefused(t *testing.T) {
 	}
 	if _, found, err := store.load(); !found || err == nil {
 		t.Errorf("%v %v", found, err)
+	}
+}
+
+// A protected state that cannot be saved never leaves an older file that a restart would
+// serve.
+func TestAnUnsavedProtectedStateRemovesTheOlderFile(t *testing.T) {
+	open := ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com"}}}
+	closed := ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Guard: 1, Closed: true}}}
+	tooLarge := func(a ApplyArgs) ApplyArgs {
+		a.Uploaded = []string{strings.Repeat("x", maxProxyStateBytes)}
+		return a
+	}
+	busy := func(string) error { return errors.New("busy") }
+	older := func() *ProxyStateStore {
+		s := NewProxyStateStore(t.TempDir())
+		if ok, why := s.Save(open); !ok {
+			t.Fatal(why)
+		}
+		return s
+	}
+	// An unprotected state keeps the older file.
+	s := older()
+	if ok, _ := s.Save(tooLarge(open)); ok {
+		t.Fatal("saved")
+	}
+	if _, found, err := s.load(); !found || err != nil {
+		t.Error(found, err)
+	}
+	for name, fail := range map[string]func(*ProxyStateStore) (bool, string){
+		"write":  func(s *ProxyStateStore) (bool, string) { return s.Save(tooLarge(closed)) },
+		"config": func(s *ProxyStateStore) (bool, string) { return s.MarkStale(closed) },
+	} {
+		s := older()
+		ok, why := fail(s)
+		if _, found, _ := s.load(); ok || found || !strings.Contains(why, "wait for the hub") {
+			t.Error(name, ok, found, why)
+		}
+		// Not removable: emptied, which is never applied.
+		s = older()
+		s.remove = busy
+		fail(s)
+		if b, err := os.ReadFile(s.path); err != nil || len(b) != 0 {
+			t.Error(name, len(b), err)
+		}
+	}
+	// Neither removable nor emptiable: said so. A directory in the file's place.
+	s = older()
+	s.remove = busy
+	if err := errors.Join(os.Remove(s.path), os.Mkdir(s.path, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := s.Save(closed); ok || !strings.Contains(why, "could not be removed") {
+		t.Error(ok, why)
 	}
 }

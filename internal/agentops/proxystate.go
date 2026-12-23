@@ -20,7 +20,9 @@ import (
 // DATA/proxy-state.json (plan 0031 D7): the last route list an edge proxy applied, so a
 // remote server that reboots while the hub is down serves its apps again. The result is
 // the truth: it is written after each successful proxy_apply, and a failed write does not
-// fail the apply (the result says saved:false and why). It holds no key, because uploaded
+// fail the apply (the result says saved:false and why). When the state that could not be
+// saved protects an app, the older file is removed too (plan 0040): a restart must not serve
+// it, so that server's apps wait for the hub. It holds no key, because uploaded
 // certificates are refused on a remote server; the salted hashes of site logins (plan 0037)
 // are in it, and only the agent's own user can read it.
 
@@ -70,6 +72,8 @@ type ProxyStateStore struct {
 	now  func() time.Time
 	euid int // the user the agent runs as: the file must be owned by it
 
+	remove func(string) error // os.Remove; a test makes it fail
+
 	mu     sync.Mutex
 	saved  bool
 	reason string
@@ -77,7 +81,7 @@ type ProxyStateStore struct {
 
 // NewProxyStateStore returns a store for DATA/proxy-state.json under dataDir.
 func NewProxyStateStore(dataDir string) *ProxyStateStore {
-	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, euid: os.Geteuid(), saved: true}
+	return &ProxyStateStore{path: filepath.Join(dataDir, ProxyStateFile), now: time.Now, euid: os.Geteuid(), saved: true, remove: os.Remove}
 }
 
 // Status is "saved" and the reason when not: what server_info reports.
@@ -95,18 +99,44 @@ func (s *ProxyStateStore) Save(a ApplyArgs) (saved bool, reason string) {
 	defer s.mu.Unlock()
 	s.saved, s.reason = err == nil, ""
 	if err != nil {
-		s.reason = "the saved routes could not be written: " + errText(err)
+		s.reason = "the saved routes could not be written: " + errText(err) + s.dropOlder(a)
 	}
 	return s.saved, s.reason
 }
 
 // MarkStale records that an apply landed its routes but not its configuration, so the saved file
-// is not what runs now. It writes nothing.
-func (s *ProxyStateStore) MarkStale() (saved bool, reason string) {
+// is not what runs now. It writes no state.
+func (s *ProxyStateStore) MarkStale(a ApplyArgs) (saved bool, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.saved, s.reason = false, "the last apply did not load its domain settings; the saved routes are from an earlier apply"
+	if more := s.dropOlder(a); more != "" {
+		s.reason = "the last apply did not load its domain settings" + more
+	}
 	return s.saved, s.reason
+}
+
+// dropOlder removes the saved file, or empties it, when a, which did not take its place,
+// protects an app: served after a restart, the older file could open it. It returns what to
+// add to the reason, "" when the older file may stay.
+func (s *ProxyStateStore) dropOlder(a ApplyArgs) string {
+	if stateVersion(a) == proxyStatePlain {
+		return ""
+	}
+	err := s.remove(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		var f *os.File
+		if f, err = os.OpenFile(s.path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0); err == nil {
+			err = f.Close()
+		}
+	}
+	if err != nil {
+		return "; the older ones could not be removed (" + errText(err) + "): a restart would serve them, maybe without the protection"
+	}
+	return "; the older ones were removed: after a restart the apps here wait for the hub"
 }
 
 // errText is a short, path-free text of a file error.
