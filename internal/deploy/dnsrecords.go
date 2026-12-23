@@ -261,6 +261,15 @@ func (e foreignError) Error() string {
 
 func isAddressType(t string) bool { return t == "A" || t == "AAAA" || t == "CNAME" }
 
+// callError words a failed Cloudflare call for the caller; any other error stays as it is.
+func callError(err error) error {
+	var ce *cloudflare.Error
+	if errors.As(err, &ce) {
+		return cfError(err)
+	}
+	return err
+}
+
 // noRecordMade reports whether a failed call certainly made no record. After no answer, or one
 // that cannot be read, it may have.
 func noRecordMade(err error) bool {
@@ -300,11 +309,18 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 		}
 		return false
 	}
+	// foreign is somebody else's record at the name; changed is one of ServerDock's that
+	// somebody changed, which its row says. Either stops every creation.
 	var foreign error
+	changed := false
 	for _, rec := range list {
-		if rec.Name == q.Name && isAddressType(rec.Type) && !ours(rec) {
+		if rec.Name != q.Name || !isAddressType(rec.Type) || ours(rec) {
+			continue
+		}
+		if slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool { return r.CFID == rec.ID }) {
+			changed = true
+		} else if foreign == nil {
 			foreign = foreignError{q.Name, rec.Content}
-			break
 		}
 	}
 	for _, w := range q.Want {
@@ -313,7 +329,7 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 			row = rows[i]
 		}
 		row.DomainID, row.Server = q.DomainID, q.Server
-		if err := s.ensureOne(ctx, c, q, w, row, list, foreign != nil); err != nil {
+		if err := s.ensureOne(ctx, c, q, w, row, list, foreign != nil || changed); err != nil {
 			return err
 		}
 	}
@@ -323,7 +339,7 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 			continue
 		}
 		if _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
-			return err
+			return callError(err)
 		}
 	}
 	return foreign
@@ -434,6 +450,9 @@ func (s *DNS) setProxied(ctx context.Context, z domainstore.Zone, name string, o
 	if err := s.RefuseUnderHold(ctx); err != nil {
 		return err
 	}
+	if z, err = s.zoneByID(ctx, z.ID); err != nil {
+		return err
+	}
 	c, err := s.Client(z)
 	if err != nil {
 		return err
@@ -476,7 +495,7 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 		// A crash after the call: look for it. A list that failed or is partial keeps the row.
 		list, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{Name: row.Name, Type: row.Type})
 		if err != nil {
-			return nil, cfError(err)
+			return nil, err
 		}
 		held, err := domainstore.DNSRecords(ctx, s.DB.R, `cf_record_id IS NOT NULL AND zone_id = ?`, z.ID)
 		if err != nil {
@@ -498,7 +517,7 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 	case errors.Is(err, cloudflare.ErrNotFound):
 		return nil, s.forget(ctx, row.ID)
 	case err != nil:
-		return nil, cfError(err)
+		return nil, err
 	case !s.owns(rec, row):
 		return stays()
 	}
@@ -520,7 +539,7 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 		if serr := s.save(ctx, &row); serr != nil {
 			return nil, serr
 		}
-		return nil, cfError(err)
+		return nil, err
 	}
 	now, err := domainstore.DNSRecords(ctx, s.DB.R, `id = ?`, row.ID)
 	if err != nil {
@@ -561,8 +580,9 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 		return res, err
 	}
 	failed := map[int64]bool{} // one failure is enough for a zone
+	limited := false           // the calls are shared with the certificate checks: stop at once
 	for _, row := range rows {
-		if failed[row.ZoneID] {
+		if limited || failed[row.ZoneID] {
 			res.Pending++
 			continue
 		}
@@ -582,9 +602,10 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 			}
 		}
 		failed[row.ZoneID] = true
+		limited = errors.Is(err, cloudflare.ErrRateLimited)
 		res.Pending++
 		if res.Err == nil {
-			res.Err = err
+			res.Err = callError(err)
 		}
 	}
 	return res, nil
@@ -918,8 +939,11 @@ func (s *DNS) FillDomains(ctx context.Context, outs []DomainOut) error {
 			return err
 		}
 		outs[i].Proxied = way.Proxied
-		if z, ok, err := domainstore.ZoneHolding(ctx, s.DB.R, outs[i].Name); err == nil && ok && len(zones) > 0 {
-			outs[i].Zone = z.Name
+		// The longest stored zone that holds the name.
+		for _, z := range zones {
+			if (outs[i].Name == z.Name || strings.HasSuffix(outs[i].Name, "."+z.Name)) && len(z.Name) > len(outs[i].Zone) {
+				outs[i].Zone = z.Name
+			}
 		}
 		for _, r := range rows {
 			if r.Name == outs[i].Name {
@@ -1043,7 +1067,8 @@ func (d *svcDeps) answersCloudflare(ctx context.Context, name string) error {
 	if d.Check == nil {
 		return actions.Unavailable("domain checks are not available on this server, so DNS cannot be looked up")
 	}
-	res, err := d.Check.Check(ctx, domaincheck.Input{Name: name})
+	// The lookup alone: nothing is probed.
+	res, err := d.Check.Check(ctx, domaincheck.Input{Name: name, Remote: &domaincheck.Remote{}})
 	if err != nil {
 		return err
 	}
@@ -1501,7 +1526,7 @@ func (s *DNS) readdress(ctx context.Context, z domainstore.Zone, row domainstore
 	if content == "" {
 		left, err := s.deleteLocked(ctx, c, z, row, false)
 		if err != nil {
-			return fail(err)
+			return fail(callError(err))
 		}
 		if left != nil {
 			return false, changedOutside

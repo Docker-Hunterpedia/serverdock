@@ -3,7 +3,6 @@ package domainstore
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 )
 
@@ -148,9 +147,6 @@ func Way(ctx context.Context, q querier, name string) (w DomainWay, ok bool, err
 	}
 	if err == nil {
 		err = rows.Err()
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return w, false, nil
 	}
 	return w, ok, err
 }

@@ -283,7 +283,10 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		for k, v := range a {
 			full[k] = v
 		}
-		if m, ok := domains.CopyFor(code, full); ok {
+		if in.Remote != nil {
+			full["server"] = in.Remote.Server
+		}
+		if m, ok := copyFor(code, full, in.Remote != nil); ok {
 			findings = append(findings, finding{rank: rank, msg: m})
 		}
 	}
