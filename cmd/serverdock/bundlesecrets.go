@@ -118,6 +118,20 @@ func appSecretValues(data string) ([]string, error) {
 			return ct{"cert", "domain_certificates/" + name + "/key", b}, nil
 		})
 	}
+	// Plan 0041.
+	for _, q := range []struct{ table, column string }{{"dns_zones", "token"}, {"tunnels", "secret"}} {
+		if err != nil {
+			break
+		}
+		err = collect(q.table, `SELECT id, `+q.column+` FROM `+q.table+` WHERE `+q.column+` IS NOT NULL`, func(sc func(...any) error) (ct, error) {
+			var id int64
+			var b []byte
+			if err := sc(&id, &b); err != nil {
+				return ct{}, err
+			}
+			return ct{q.table, fmt.Sprintf("%s/%d/%s", q.table, id, q.column), b}, nil
+		})
+	}
 	if err != nil {
 		return nil, errors.New("the sealed values could not be listed")
 	}
