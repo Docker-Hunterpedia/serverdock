@@ -441,6 +441,32 @@ func (c *Client) VolumeEnsure(ctx context.Context, name string, service int64) (
 	return r, nil
 }
 
+// VolumeMustExist checks that the volume is there and is this service's; it never creates it
+// (plan 0042: a switch, an undo, a backup and a deploy with a hidden volume part).
+func (c *Client) VolumeMustExist(ctx context.Context, name string, service int64) error {
+	var r VolumeResult
+	if err := c.call(ctx, agent.OpVolumeEnsure, VolumeArgs{Name: name, Service: service, MustExist: true}, &r, nil); err != nil {
+		return err
+	}
+	if r.Name != name || r.Created {
+		return bad(agent.OpVolumeEnsure, "volume")
+	}
+	return nil
+}
+
+// VolumeCreateNew creates a volume whose name must not exist yet (plan 0042: a restore or a
+// convert fills only a volume it made).
+func (c *Client) VolumeCreateNew(ctx context.Context, name string, service int64) error {
+	var r VolumeResult
+	if err := c.call(ctx, agent.OpVolumeEnsure, VolumeArgs{Name: name, Service: service, MustBeNew: true}, &r, nil); err != nil {
+		return err
+	}
+	if r.Name != name || !r.Created {
+		return bad(agent.OpVolumeEnsure, "volume")
+	}
+	return nil
+}
+
 // VolumeRemove removes a service's volume without force. A volume in use is a
 // conflict error; a volume that is missing is not_found.
 func (c *Client) VolumeRemove(ctx context.Context, name string, service int64) error {

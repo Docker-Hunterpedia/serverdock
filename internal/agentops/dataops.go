@@ -1,0 +1,487 @@
+package agentops
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// The ops of plan 0042: volume copies (served by volumecopy.go) and the database helpers
+// (served by internal/localops). All are local-only until B7. Every args type has a Check, which
+// its handler and the client both run; a handler still checks ownership with this install's id
+// (policy.CheckDataVolumeName, the container's labels).
+
+var dataOps = []string{
+	agent.OpVolumeOut, agent.OpVolumeIn, agent.OpDBReady, agent.OpDBSetPassword, agent.OpDBScramSecret,
+	agent.OpConvertStart, agent.OpConvertDump, agent.OpConvertLoad, agent.OpConvertEnd,
+}
+
+// Bounds of the ops' fields.
+const (
+	// MaxVolumeCopyS is the longest a copy runs: 6 hours.
+	MaxVolumeCopyS = 6 * 3600
+	maxEnv         = 8
+	maxEnvEntry    = 4096
+	maxArgv        = 64
+	maxArg         = 4096
+)
+
+var (
+	dataVolumeRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^sd-[0-9a-f]{8}-s[0-9]{1,18}-[a-z][a-z0-9-]{0,29}(\.[0-9a-f]{8})?$`)
+	})
+	dbUserRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`) })
+	dbEngine = []string{"postgres", "mysql", "redis", "mongodb", "clickhouse"}
+)
+
+var errArgs = errors.New("invalid arguments")
+
+func checkService(n int64) error {
+	if !policy.ValidObjectID(n) {
+		return fmt.Errorf("%w: service must be a positive id", errArgs)
+	}
+	return nil
+}
+
+func checkDataVolume(service int64, name string) error {
+	if err := checkService(service); err != nil {
+		return err
+	}
+	if !dataVolumeRe().MatchString(name) {
+		return fmt.Errorf("%w: volume name", errArgs)
+	}
+	return nil
+}
+
+func checkEngine(e string) error {
+	if !slices.Contains(dbEngine, e) {
+		return fmt.Errorf("%w: engine", errArgs)
+	}
+	return nil
+}
+
+func checkImage(id string) error {
+	if !imageIDRe().MatchString(id) {
+		return fmt.Errorf("%w: image id", errArgs)
+	}
+	return nil
+}
+
+func checkContainer(id string) error {
+	if !dockerapi.ValidFullID(id) {
+		return fmt.Errorf("%w: container must be a full id", errArgs)
+	}
+	return nil
+}
+
+func checkEnv(env []string) error {
+	if len(env) > maxEnv {
+		return fmt.Errorf("%w: environment", errArgs)
+	}
+	for _, e := range env {
+		if len(e) > maxEnvEntry || strings.IndexByte(e, '=') < 1 || strings.IndexByte(e, 0) >= 0 {
+			return fmt.Errorf("%w: environment", errArgs)
+		}
+	}
+	return nil
+}
+
+func checkArgv(argv []string) error {
+	if len(argv) > maxArgv {
+		return fmt.Errorf("%w: command", errArgs)
+	}
+	for _, a := range argv {
+		if len(a) > maxArg || strings.IndexByte(a, 0) >= 0 {
+			return fmt.Errorf("%w: command", errArgs)
+		}
+	}
+	return nil
+}
+
+func checkObject(key, dataKey string) error {
+	if !objectKeyRe().MatchString(key) || strings.Contains(key, "..") || strings.Contains(key, "//") {
+		return fmt.Errorf("%w: object key", errArgs)
+	}
+	if k, err := base64.StdEncoding.DecodeString(dataKey); err != nil || len(k) != 32 {
+		return fmt.Errorf("%w: data key", errArgs)
+	}
+	return nil
+}
+
+// VolumeOutArgs is the volume_out request. The agent sends the volume's tar in frames over the
+// op's stream (FrameWriter), then the result line.
+type VolumeOutArgs struct {
+	Service int64  `json:"service"`
+	Volume  string `json:"volume"`          // the Docker name
+	Image   string `json:"image,omitempty"` // the helper's image when no empty one can be made
+	// Hold is the live container the agent stops for the copy and starts again whatever
+	// happens (the Stop choice); "" copies beside the running app.
+	Hold  string `json:"hold,omitempty"`
+	Grace int    `json:"grace,omitempty"`
+	MaxS  int    `json:"max_s"` // the longest the copy may take
+}
+
+// Check validates the request.
+func (a VolumeOutArgs) Check() error {
+	if err := checkDataVolume(a.Service, a.Volume); err != nil {
+		return err
+	}
+	if a.Image != "" {
+		if err := checkImage(a.Image); err != nil {
+			return err
+		}
+	}
+	if a.Hold != "" {
+		if err := checkContainer(a.Hold); err != nil {
+			return err
+		}
+	}
+	if a.Grace < 0 || a.Grace > MaxGraceS || a.MaxS < 1 || a.MaxS > MaxVolumeCopyS {
+		return fmt.Errorf("%w: limits", errArgs)
+	}
+	return nil
+}
+
+// VolumeInArgs is the volume_in request. The hub sends the tar in frames after the request
+// line; the volume must be one that was just made (VolumeCreateNew) and is still empty.
+type VolumeInArgs struct {
+	Service int64  `json:"service"`
+	Volume  string `json:"volume"`
+	Image   string `json:"image,omitempty"`
+}
+
+// Check validates the request.
+func (a VolumeInArgs) Check() error {
+	if err := checkDataVolume(a.Service, a.Volume); err != nil {
+		return err
+	}
+	if a.Image != "" {
+		return checkImage(a.Image)
+	}
+	return nil
+}
+
+// VolumeStreamResult is the result of volume_out and volume_in.
+type VolumeStreamResult struct {
+	Entries    int64  `json:"entries"`
+	Bytes      int64  `json:"bytes"`                 // logical bytes of the files
+	Skipped    int64  `json:"skipped"`               // devices and sockets left out
+	HoldMS     int64  `json:"hold_ms,omitempty"`     // how long the app was down (volume_out)
+	TreeSHA256 string `json:"tree_sha256,omitempty"` // what was written (volume_in)
+}
+
+// Valid reports whether every field is in range.
+func (r VolumeStreamResult) Valid() bool {
+	return r.Entries >= 0 && r.Entries <= MaxVolumeEntries && r.Bytes >= 0 && r.Bytes <= MaxVolumeBytes &&
+		r.Skipped >= 0 && r.Skipped <= MaxVolumeEntries && r.HoldMS >= 0 &&
+		(r.TreeSHA256 == "" || sha256Re().MatchString(r.TreeSHA256))
+}
+
+// DBReadyArgs asks once whether a database answers on its container's own network address.
+type DBReadyArgs struct {
+	Container string `json:"container"`
+	Service   int64  `json:"service"`
+	Engine    string `json:"engine"`
+}
+
+// Check validates the request.
+func (a DBReadyArgs) Check() error {
+	return errors.Join(checkContainer(a.Container), checkService(a.Service), checkEngine(a.Engine))
+}
+
+// DBReadyResult is the db_ready result.
+type DBReadyResult struct {
+	Ready  bool   `json:"ready"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// DBSetPasswordArgs sets the passwords inside an old volume to today's variables before it goes
+// on the network, in a helper without network.
+type DBSetPasswordArgs struct {
+	Deploy   int64    `json:"deploy"` // the switch's deploy: the helper's label
+	Service  int64    `json:"service"`
+	Volume   string   `json:"volume"`
+	Image    string   `json:"image"`
+	Engine   string   `json:"engine"`
+	MemoryMB int      `json:"memory_mb,omitempty"`
+	Env      []string `json:"env"` // secret
+}
+
+// Check validates the request.
+func (a DBSetPasswordArgs) Check() error {
+	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 || len(a.Env) == 0 {
+		return fmt.Errorf("%w: deploy, memory or environment", errArgs)
+	}
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkEnv(a.Env))
+}
+
+func (a DBSetPasswordArgs) String() string {
+	return fmt.Sprintf("db_set_password{service %d, %s}", a.Service, a.Engine)
+}
+func (a DBSetPasswordArgs) GoString() string           { return a.String() }
+func (a DBSetPasswordArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+func (a DBSetPasswordArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
+
+// DBScramSecretArgs reads the stored SCRAM secret of one Postgres user, for the pooler.
+type DBScramSecretArgs struct {
+	Container string `json:"container"`
+	Service   int64  `json:"service"`
+	User      string `json:"user"`
+}
+
+// Check validates the request.
+func (a DBScramSecretArgs) Check() error {
+	if !dbUserRe().MatchString(a.User) {
+		return fmt.Errorf("%w: user", errArgs)
+	}
+	return errors.Join(checkContainer(a.Container), checkService(a.Service))
+}
+
+// SCRAMSecret is the db_scram_secret result. It stands for the password, so it prints as
+// nothing.
+type SCRAMSecret struct {
+	Secret string `json:"secret"`
+}
+
+const scramPrefix = "SCRAM-SHA-256$"
+
+func (SCRAMSecret) String() string               { return "scram secret (hidden)" }
+func (s SCRAMSecret) GoString() string           { return s.String() }
+func (s SCRAMSecret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
+func (s SCRAMSecret) LogValue() slog.Value       { return slog.StringValue(s.String()) }
+
+// ConvertStartArgs starts a database helper without network on one volume: the old image on the
+// old volume, or (New) the new image on a new, empty one.
+type ConvertStartArgs struct {
+	Deploy   int64    `json:"deploy"`
+	Service  int64    `json:"service"`
+	Volume   string   `json:"volume"`
+	Image    string   `json:"image"`
+	Engine   string   `json:"engine"`
+	Command  []string `json:"command,omitempty"`
+	Env      []string `json:"env,omitempty"` // secret
+	MemoryMB int      `json:"memory_mb,omitempty"`
+	New      bool     `json:"new,omitempty"`
+}
+
+// Check validates the request.
+func (a ConvertStartArgs) Check() error {
+	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 {
+		return fmt.Errorf("%w: deploy or memory", errArgs)
+	}
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkEnv(a.Env), checkArgv(a.Command))
+}
+
+func (a ConvertStartArgs) String() string {
+	return fmt.Sprintf("convert_start{deploy %d, service %d, %s}", a.Deploy, a.Service, a.Engine)
+}
+func (a ConvertStartArgs) GoString() string           { return a.String() }
+func (a ConvertStartArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+func (a ConvertStartArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
+
+// ConvertStartResult is the helper's full container id.
+type ConvertStartResult struct {
+	Container string `json:"container"`
+}
+
+// ConvertDumpArgs dumps the old helper's database into the target as the pre_upgrade backup and
+// reads it back.
+type ConvertDumpArgs struct {
+	Deploy  int64      `json:"deploy"`
+	Service int64      `json:"service"`
+	Target  TargetArgs `json:"target"`
+	Key     string     `json:"key"`
+	DataKey string     `json:"data_key"`    // secret
+	Wrapped string     `json:"wrapped_key"` // the data key sealed by the master key
+	Dump    DumpSpec   `json:"dump"`
+}
+
+// Check validates the request.
+func (a ConvertDumpArgs) Check() error {
+	if !policy.ValidObjectID(a.Deploy) || a.Wrapped == "" || len(a.Wrapped) > 1024 {
+		return fmt.Errorf("%w: deploy or wrapped key", errArgs)
+	}
+	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey), checkDump(a.Dump))
+}
+
+func checkDump(d DumpSpec) error {
+	return errors.Join(checkEngine(d.Engine), checkEnv(d.Env), checkArgv(d.Cmd))
+}
+
+func (a ConvertDumpArgs) String() string {
+	return fmt.Sprintf("convert_dump{deploy %d, service %d, %s}", a.Deploy, a.Service, a.Target)
+}
+func (a ConvertDumpArgs) GoString() string           { return a.String() }
+func (a ConvertDumpArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+func (a ConvertDumpArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
+
+// ConvertLoadArgs loads that verified copy into the new helper.
+type ConvertLoadArgs struct {
+	Deploy     int64      `json:"deploy"`
+	Service    int64      `json:"service"`
+	Target     TargetArgs `json:"target"`
+	Key        string     `json:"key"`
+	DataKey    string     `json:"data_key"` // secret
+	DumpBytes  int64      `json:"dump_bytes"`
+	DumpSHA256 string     `json:"dump_sha256"`
+	RawBytes   int64      `json:"raw_bytes"`
+	Dump       DumpSpec   `json:"dump"`
+}
+
+// Check validates the request.
+func (a ConvertLoadArgs) Check() error {
+	if !policy.ValidObjectID(a.Deploy) || a.DumpBytes < 1 || a.RawBytes < 0 || !sha256Re().MatchString(a.DumpSHA256) {
+		return fmt.Errorf("%w: deploy or what the upload recorded", errArgs)
+	}
+	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey), checkDump(a.Dump))
+}
+
+func (a ConvertLoadArgs) String() string {
+	return fmt.Sprintf("convert_load{deploy %d, service %d, %s}", a.Deploy, a.Service, a.Target)
+}
+func (a ConvertLoadArgs) GoString() string           { return a.String() }
+func (a ConvertLoadArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+func (a ConvertLoadArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
+
+// Comparison is what a helper read from its database: the two sides must be equal. SHA256 is over
+// the engine's own list (table names with their rows, and so on), so no name leaves the agent.
+type Comparison struct {
+	SHA256 string `json:"sha256"`
+	Items  int64  `json:"items"`
+	Rows   int64  `json:"rows"`
+}
+
+func (c Comparison) valid() bool {
+	return sha256Re().MatchString(c.SHA256) && c.Items >= 0 && c.Rows >= 0
+}
+
+// ConvertDumpResult is the convert_dump result.
+type ConvertDumpResult struct {
+	Backup  BackupResult `json:"backup"`
+	Compare Comparison   `json:"compare"`
+}
+
+// ConvertLoadResult is the convert_load result.
+type ConvertLoadResult struct {
+	Compare Comparison `json:"compare"`
+}
+
+// ConvertEndArgs stops cleanly and removes the helpers of a service; Deploy 0 removes all of
+// them (before anything is started on a volume).
+type ConvertEndArgs struct {
+	Service int64 `json:"service"`
+	Deploy  int64 `json:"deploy,omitempty"`
+}
+
+// Check validates the request.
+func (a ConvertEndArgs) Check() error {
+	if a.Deploy < 0 {
+		return fmt.Errorf("%w: deploy", errArgs)
+	}
+	return checkService(a.Service)
+}
+
+// ConvertEndResult is how many helpers were removed. A reply means none is left.
+type ConvertEndResult struct {
+	Removed int `json:"removed"`
+}
+
+// DBReady runs db_ready.
+func (c *Client) DBReady(ctx context.Context, a DBReadyArgs) (DBReadyResult, error) {
+	var r DBReadyResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	err := c.call(ctx, agent.OpDBReady, a, &r, nil)
+	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
+	return r, err
+}
+
+// DBSetPassword runs db_set_password.
+func (c *Client) DBSetPassword(ctx context.Context, a DBSetPasswordArgs) error {
+	if err := a.Check(); err != nil {
+		return err
+	}
+	return c.call(ctx, agent.OpDBSetPassword, a, &Empty{}, nil)
+}
+
+// DBScramSecret runs db_scram_secret.
+func (c *Client) DBScramSecret(ctx context.Context, a DBScramSecretArgs) (SCRAMSecret, error) {
+	var r SCRAMSecret
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	if err := c.call(ctx, agent.OpDBScramSecret, a, &r, nil); err != nil {
+		return SCRAMSecret{}, err
+	}
+	if !strings.HasPrefix(r.Secret, scramPrefix) || len(r.Secret) > 256 || strings.ContainsAny(r.Secret, "\"\r\n\x00 ") {
+		return SCRAMSecret{}, bad(agent.OpDBScramSecret, "secret")
+	}
+	return r, nil
+}
+
+// ConvertStart runs convert_start.
+func (c *Client) ConvertStart(ctx context.Context, a ConvertStartArgs) (ConvertStartResult, error) {
+	var r ConvertStartResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	if err := c.call(ctx, agent.OpConvertStart, a, &r, nil); err != nil {
+		return ConvertStartResult{}, err
+	}
+	if !okID(r.Container) {
+		return ConvertStartResult{}, bad(agent.OpConvertStart, "container id")
+	}
+	return r, nil
+}
+
+// ConvertDump runs convert_dump.
+func (c *Client) ConvertDump(ctx context.Context, a ConvertDumpArgs) (ConvertDumpResult, error) {
+	var r ConvertDumpResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	if err := c.call(ctx, agent.OpConvertDump, a, &r, nil); err != nil {
+		return ConvertDumpResult{}, err
+	}
+	if !r.Compare.valid() || r.Backup.DumpBytes < 1 || !sha256Re().MatchString(r.Backup.DumpSHA256) {
+		return ConvertDumpResult{}, bad(agent.OpConvertDump, "result")
+	}
+	return r, nil
+}
+
+// ConvertLoad runs convert_load.
+func (c *Client) ConvertLoad(ctx context.Context, a ConvertLoadArgs) (ConvertLoadResult, error) {
+	var r ConvertLoadResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	if err := c.call(ctx, agent.OpConvertLoad, a, &r, nil); err != nil {
+		return ConvertLoadResult{}, err
+	}
+	if !r.Compare.valid() {
+		return ConvertLoadResult{}, bad(agent.OpConvertLoad, "result")
+	}
+	return r, nil
+}
+
+// ConvertEnd runs convert_end.
+func (c *Client) ConvertEnd(ctx context.Context, a ConvertEndArgs) (ConvertEndResult, error) {
+	var r ConvertEndResult
+	if err := a.Check(); err != nil {
+		return r, err
+	}
+	err := c.call(ctx, agent.OpConvertEnd, a, &r, nil)
+	return r, err
+}

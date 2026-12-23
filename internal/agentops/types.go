@@ -408,6 +408,11 @@ type ApplyResult struct {
 type VolumeArgs struct {
 	Name    string `json:"name"`
 	Service int64  `json:"service"`
+	// MustExist: never create; a missing volume is not_found. MustBeNew: the name must not
+	// exist yet. Only volume_ensure takes them, at most one, and each is sent only when true
+	// (plan 0042), so an older agent is asked nothing it does not know.
+	MustExist bool `json:"must_exist,omitempty"`
+	MustBeNew bool `json:"must_be_new,omitempty"`
 }
 
 // VolumeResult is the volume_ensure result. Created is false when the volume
