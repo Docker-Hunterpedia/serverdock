@@ -385,15 +385,23 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 	if err != nil {
 		return err
 	}
-	// A record that waits to be deleted and was made for another server is not taken over.
-	waiting, err := domainstore.DNSRecords(ctx, s.DB.R, `zone_id = ? AND name = ? AND state = 'delete_pending' AND ifnull(server_name, '') <> ? COLLATE NOCASE`, q.Zone.ID, q.Name, q.Server)
+	// What another server left at the name is deleted first, never taken over: its row stays that
+	// server's, and so does the alert, for as long as the record may name its address.
+	others, err := domainstore.DNSRecords(ctx, s.DB.R, `zone_id = ? AND `+otherServers, q.Zone.ID, q.Name, q.Server)
 	if err != nil {
 		return err
 	}
-	for _, r := range waiting {
+	for _, r := range others {
 		if _, _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
+			// The record is still there: that is what to say.
+			if left := s.refuseOthers(ctx, q.Name, q.Server); left != nil {
+				return left
+			}
 			return callError(err)
 		}
+	}
+	if err := s.refuseOthers(ctx, q.Name, q.Server); err != nil {
+		return err
 	}
 	// All of it or an error: what is not in this list is not at this name.
 	list, err := c.Records(ctx, q.Zone.CFZoneID, cloudflare.RecordFilter{Name: q.Name})
@@ -932,8 +940,10 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 		r := domainstore.DNSRecord{ZoneID: zone.ID, Kind: domainstore.RecordAddress, Type: w.Type, Name: row.Name, Content: w.Content}
 		if i := slices.IndexFunc(have, func(x domainstore.DNSRecord) bool { return x.Type == w.Type }); i >= 0 {
 			r = have[i] // its content stays what was last written
-			if r.State == domainstore.RecordDeletePending {
-				return actions.Conflict("the record of %s for another server still waits to be deleted; try again", row.Name)
+			// A row of this server was taken back above: any other pending or changed one is
+			// another server's.
+			if r.State == domainstore.RecordDeletePending || r.State == domainstore.RecordChangedOutside && !strings.EqualFold(r.Server, server) {
+				return actions.Conflict("the record of %s still points to another server's address: delete it in Cloudflare first, then try again", row.Name)
 			}
 		}
 		r.DomainID, r.Server, r.State, r.Proxied, r.Detail = row.ID, server, domainstore.RecordCreating, ask.Proxied, ""
@@ -1325,9 +1335,19 @@ func (d *svcDeps) checkDNSAdd(ctx context.Context, c actions.Call, in DomainAddI
 	return warnings, nil
 }
 
-// otherServers narrows to the rows of a name that wait to be deleted and were made for another
-// server than the one given.
-const otherServers = `name = ? AND state = 'delete_pending' AND ifnull(server_name, '') <> ? COLLATE NOCASE`
+// otherServers narrows to the rows of a name that another server than the one given left
+// behind: waiting to be deleted, changed by somebody, or of a revoked server.
+const otherServers = `name = ? AND ifnull(server_name, '') <> ? COLLATE NOCASE
+	AND (state IN ('delete_pending', 'changed_outside') OR server_name IN (SELECT name FROM servers WHERE state = 'revoked'))`
+
+// refuseOthers refuses while such a row remains.
+func (s *DNS) refuseOthers(ctx context.Context, name, server string) error {
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, otherServers, name, server)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	return actions.Conflict("the record of %s still points to another server's address: delete it in Cloudflare first, then try again", name)
+}
 
 // clearOthers deletes what another server left at a name before a record is made for this one.
 func (s *DNS) clearOthers(ctx context.Context, name, server string) error {
@@ -1335,13 +1355,17 @@ func (s *DNS) clearOthers(ctx context.Context, name, server string) error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	if _, err := s.sweep(ctx, otherServers, name, server); err != nil {
+	if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE dns_records SET state = 'delete_pending', updated_at = ? WHERE kind <> 'challenge' AND `+otherServers,
+			s.now().UTC().Format(time.RFC3339), name, server)
+		return err
+	}); err != nil {
 		return err
 	}
-	if rows, err = domainstore.DNSRecords(ctx, s.DB.R, otherServers, name, server); err != nil || len(rows) == 0 {
+	if _, err := s.sweep(ctx, `name = ? AND ifnull(server_name, '') <> ? COLLATE NOCASE`, name, server); err != nil {
 		return err
 	}
-	return actions.Conflict("the record of %s for another server could not be deleted yet; try again, or add the domain without a record", name)
+	return s.refuseOthers(ctx, name, server)
 }
 
 // DNSSetIn is the input of domains.dns_set.

@@ -1340,3 +1340,64 @@ func TestReAddAfterTheAddressChanged(t *testing.T) {
 		x.want("A shop.example.com ok 93.184.216.35", "A shop.example.com 93.184.216.35")
 	}
 }
+
+// A name whose revoked server's record cannot be removed is not taken over by another server,
+// with a record or by a plain add and Fix it: the row and the alert stay that server's.
+func TestAKeptRecordIsNotTakenOver(t *testing.T) {
+	for _, what := range []string{"changed", "unreachable", "refused"} {
+		for _, way := range []string{"add with record", "add then fix"} {
+			t.Run(what+", "+way, func(t *testing.T) {
+				x := farRecord(t)
+				switch what {
+				case "changed":
+					x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Comment = "mine now" })
+				case "unreachable":
+					x.cf.Fail(cftest.Failure{Path: "/dns_records", Status: 500})
+				case "refused":
+					x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 400})
+					x.cf.Fail(cftest.Failure{Method: "PUT", Status: 400})
+				}
+				if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+					t.Fatal(err)
+				}
+				mustExec(t, x.st, `DELETE FROM domains`)
+				x.resolved = nil
+				var err error
+				if way == "add then fix" {
+					x.add(name1)
+					_, err = x.fix(name1)
+				} else {
+					_, err = x.invoke(x.user(true), "domains.add", DomainAddIn{Service: "p/web", Name: name1, dnsAddIn: dnsAddIn{DNS: &DNSAddIn{Create: true}}})
+				}
+				if err == nil || !strings.Contains(err.Error(), "delete it in Cloudflare first") {
+					t.Error("not refused:", err)
+				}
+				x.cf.Heal()
+				if x.count(`SELECT count(*) FROM dns_records WHERE server_name = 'web1'`) != 1 || x.at() != "A shop.example.com 93.184.216.50" {
+					t.Error(x.rows(), x.at())
+				}
+				if err := x.dns.syncRevokedAlerts(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if slices.Contains(x.resolved, revokedRecordsKey("web1")) {
+					t.Error("the alert ended")
+				}
+			})
+		}
+	}
+}
+
+// A name moved off a revoked server whose record still says ok: a refused write must not hand
+// the row to the new server either.
+func TestAnOkRecordOfARevokedServerIsNotTakenOver(t *testing.T) {
+	x := farRecord(t)
+	mustExec(t, x.st, `UPDATE domains SET service_id = ? WHERE name = ?`, x.svc, name1)
+	x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 400})
+	x.cf.Fail(cftest.Failure{Method: "PUT", Status: 400})
+	if _, err := x.fix(name1); err == nil {
+		t.Error("not refused")
+	}
+	if x.count(`SELECT count(*) FROM dns_records WHERE server_name = 'web1'`) != 1 {
+		t.Error("taken over:", x.rows())
+	}
+}
