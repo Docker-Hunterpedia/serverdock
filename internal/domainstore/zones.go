@@ -61,6 +61,16 @@ func Zones(ctx context.Context, q querier, where string, args ...any) ([]Zone, e
 	return out, rows.Err()
 }
 
+// ZoneHasToken reports whether the zone is still there with that token (its ciphertext).
+func ZoneHasToken(ctx context.Context, q querier, id int64, token []byte) (bool, error) {
+	rows, err := q.QueryContext(ctx, `SELECT 1 FROM dns_zones WHERE id = ? AND token = ?`, id, token)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	return rows.Next(), rows.Err()
+}
+
 // ZoneHolding is the zone a domain name (a wildcard too) belongs to: the longest stored zone
 // that is the name or a suffix of it.
 func ZoneHolding(ctx context.Context, q querier, name string) (Zone, bool, error) {
@@ -108,10 +118,11 @@ func SaveZoneTx(ctx context.Context, tx *sql.Tx, z Zone, seal func(aad string) (
 	return id, err
 }
 
-// SetZoneStateTx records how the last call went, and says whether the state changed.
-func SetZoneStateTx(ctx context.Context, tx *sql.Tx, id int64, state, detail string, now time.Time) (bool, error) {
-	res, err := tx.ExecContext(ctx, `UPDATE dns_zones SET state = ?, state_detail = ?, updated_at = ? WHERE id = ? AND (state <> ? OR state_detail <> ?) AND token IS NOT NULL`,
-		state, detail, fmtT(now), id, state, detail)
+// SetZoneStateTx records how the last call with a token (its ciphertext) went, and says whether
+// the state changed. It changes nothing once the zone has another token or is gone.
+func SetZoneStateTx(ctx context.Context, tx *sql.Tx, id int64, token []byte, state, detail string, now time.Time) (bool, error) {
+	res, err := tx.ExecContext(ctx, `UPDATE dns_zones SET state = ?, state_detail = ?, updated_at = ? WHERE id = ? AND (state <> ? OR state_detail <> ?) AND token = ?`,
+		state, detail, fmtT(now), id, state, detail, token)
 	if err != nil {
 		return false, err
 	}

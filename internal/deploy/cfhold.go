@@ -43,33 +43,15 @@ func (s *DNS) RefuseUnderHold(ctx context.Context) error {
 	return nil
 }
 
-// usesCloudflare reports whether the database holds a zone or a tunnel.
-const usesCloudflare = `SELECT EXISTS (SELECT 1 FROM dns_zones) OR EXISTS (SELECT 1 FROM tunnels)`
-
-// AtStart ends a hold that has nothing to protect (no zone and no tunnel), and otherwise says
-// that it is there. The server calls it once at start.
+// AtStart says that the hold is there, if it is. Only dns.confirm_machine ends it: a restore
+// sets none for an archive without a zone or a tunnel, and removing them later, as somebody
+// could under the hold, must not end it. The server calls it once at start.
 func (s *DNS) AtStart(ctx context.Context) error {
 	held, err := s.Held(ctx)
-	if err != nil || !held {
-		return err
+	if held {
+		s.notice(alerts.DNSRestoreHold())
 	}
-	ended := false
-	if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		var used bool
-		if err := tx.QueryRowContext(ctx, usesCloudflare).Scan(&used); err != nil || used {
-			return err
-		}
-		ended = true
-		return domainstore.EndHoldTx(ctx, tx)
-	}); err != nil {
-		return err
-	}
-	if ended {
-		s.resolve(alerts.DNSRestoreHoldKey)
-		return nil
-	}
-	s.notice(alerts.DNSRestoreHold())
-	return nil
+	return err
 }
 
 // HoldOut is the hold as dns.zones_list shows it.

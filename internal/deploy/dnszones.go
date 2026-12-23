@@ -39,7 +39,35 @@ type DNS struct {
 	Notice  func(alerts.Alert)
 	Resolve func(key string)
 
+	// dbTimeout bounds the database work a client does on its own (0: 5 seconds).
+	dbTimeout time.Duration
+
 	once sync.Once
+}
+
+// deadline is ctx with that bound: a caller without a deadline is never left waiting, also not
+// one that calls Cloudflare inside a write transaction.
+func (s *DNS) deadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := s.dbTimeout
+	if d == 0 {
+		d = 5 * time.Second
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// TokenClient is the one way a client is made: its writes are always refused under the hold.
+// Client is the one for a stored zone's token.
+func (s *DNS) TokenClient(token string) (*cloudflare.Client, error) {
+	c, err := s.api().Client(token)
+	if err != nil {
+		return nil, actions.InvalidInput("%s", err)
+	}
+	c.Guard = func(ctx context.Context) error {
+		ctx, cancel := s.deadline(ctx)
+		defer cancel()
+		return s.RefuseUnderHold(ctx)
+	}
+	return c, nil
 }
 
 func (s *DNS) api() *cloudflare.API {
@@ -87,8 +115,8 @@ func (s *DNS) ZoneFor(ctx context.Context, name string) (domainstore.Zone, bool,
 // noTokenMessage is about a zone whose token `admin reset` removed.
 const noTokenMessage = "the token of this zone was removed by `admin reset`: replace it in Settings > DNS"
 
-// Client is a client with the zone's token. Its writes are refused under the hold, and how its
-// calls end is recorded on the zone.
+// Client is a client with the zone's token. Its writes are refused under the hold and once the
+// zone has another token or is gone, and how its calls end is recorded on the zone.
 func (s *DNS) Client(z domainstore.Zone) (*cloudflare.Client, error) {
 	if z.Token == nil || s.Box == nil {
 		return nil, actions.Conflict(noTokenMessage)
@@ -97,12 +125,28 @@ func (s *DNS) Client(z domainstore.Zone) (*cloudflare.Client, error) {
 	if err != nil {
 		return nil, actions.Conflict("the token of %s cannot be opened: replace it in Settings > DNS", z.Name)
 	}
-	c, err := s.api().Client(string(tok))
+	c, err := s.TokenClient(string(tok))
 	if err != nil {
 		return nil, actions.Conflict("the token of %s cannot be used: replace it in Settings > DNS", z.Name)
 	}
-	c.Guard = s.RefuseUnderHold
-	c.Observe = func(ctx context.Context, err error) { s.observe(context.WithoutCancel(ctx), z, err) }
+	held := c.Guard
+	c.Guard = func(ctx context.Context) error {
+		if err := held(ctx); err != nil {
+			return err
+		}
+		ctx, cancel := s.deadline(ctx)
+		defer cancel()
+		ok, err := domainstore.ZoneHasToken(ctx, s.DB.R, z.ID, z.Token)
+		if err == nil && !ok {
+			err = actions.Conflict("the zone %s was removed or its token replaced; try again", z.Name)
+		}
+		return err
+	}
+	c.Observe = func(ctx context.Context, err error) {
+		ctx, cancel := s.deadline(context.WithoutCancel(ctx))
+		defer cancel()
+		s.observe(ctx, z, err)
+	}
 	return c, nil
 }
 
@@ -120,7 +164,7 @@ func (s *DNS) observe(ctx context.Context, z domainstore.Zone, callErr error) {
 	changed := false
 	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		changed, err = domainstore.SetZoneStateTx(ctx, tx, z.ID, state, detail, s.now())
+		changed, err = domainstore.SetZoneStateTx(ctx, tx, z.ID, z.Token, state, detail, s.now())
 		return err
 	})
 	if err != nil {
@@ -173,7 +217,6 @@ func (s *DNS) DailyAlerts(ctx context.Context) error {
 			s.resolve(alerts.DNSTokenExpiringKey(z.Name))
 		}
 	}
-	// A hold at this point has a zone or a tunnel to protect, or had one at start.
 	held, err := s.Held(ctx)
 	if held {
 		s.notice(alerts.DNSRestoreHold())
@@ -339,11 +382,10 @@ func (s *DNS) verifyZone(ctx context.Context, name, token string) (domainstore.Z
 	z := domainstore.Zone{Name: name}
 	warnings := []string{}
 	fail := func(err error) (domainstore.Zone, []string, error) { return z, nil, err }
-	c, err := s.api().Client(token)
+	c, err := s.TokenClient(token)
 	if err != nil {
-		return fail(actions.InvalidInput("%s", cloudflare.ErrBadToken))
+		return fail(err)
 	}
-	c.Guard = s.RefuseUnderHold
 	found, _, err := c.Zones(ctx, name)
 	if err != nil {
 		return fail(cfError(err))
@@ -366,24 +408,27 @@ func (s *DNS) verifyZone(ctx context.Context, name, token string) (domainstore.Z
 		return fail(err)
 	}
 	test := "_serverdock-check-" + hex.EncodeToString(b) + "." + name
-	rec, err := c.CreateRecord(ctx, z.CFZoneID, cloudflare.RecordSpec{Type: "TXT", Name: test, Content: cloudflare.QuoteTXT(hex.EncodeToString(b)), TTL: 60, Comment: s.OwnerTag() + " token check, safe to delete"})
+	// From here on a caller who gives up does not leave the record behind.
+	clean := context.WithoutCancel(ctx)
+	rec, err := c.CreateRecord(clean, z.CFZoneID, cloudflare.RecordSpec{Type: "TXT", Name: test, Content: cloudflare.QuoteTXT(hex.EncodeToString(b)), TTL: 60, Comment: s.OwnerTag() + " token check, safe to delete"})
 	switch {
 	case errors.Is(err, cloudflare.ErrRefused):
 		return fail(actions.Conflict("the token cannot write records in %s: it lacks Zone DNS Edit, or is limited to another address", name))
-	case errors.Is(err, cloudflare.ErrUnreachable):
+	case errors.Is(err, cloudflare.ErrUnreachable), errors.Is(err, cloudflare.ErrBadAnswer):
 		return fail(actions.Unavailable("%s; if the test record %s was made, delete it in Cloudflare", err, test))
 	case err != nil:
 		return fail(cfError(err))
 	}
-	// The record is there: a caller who gives up now does not leave it behind.
-	clean := context.WithoutCancel(ctx)
 	if err := c.DeleteRecord(clean, z.CFZoneID, rec.ID); err != nil && !errors.Is(err, cloudflare.ErrNotFound) {
 		warnings = append(warnings, "The test record "+test+" could not be deleted: delete it in Cloudflare.")
 	}
-	if mode, err := c.SSLMode(clean, z.CFZoneID); err == nil {
+	switch mode, err := c.SSLMode(clean, z.CFZoneID); {
+	case err == nil:
 		z.SSLMode, z.CanReadSettings = mode, true
-	} else {
+	case errors.Is(err, cloudflare.ErrRefused):
 		warnings = append(warnings, "SSL mode not checked: the token needs Zone Settings Read for that.")
+	default:
+		warnings = append(warnings, "SSL mode not checked: "+err.Error()+".")
 	}
 	ends, known := c.TokenExpiry(clean, z.AccountID)
 	switch {

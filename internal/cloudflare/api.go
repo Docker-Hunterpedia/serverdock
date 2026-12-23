@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-// Records is what ServerDock needs of a DNS provider: a second provider is a new type with
-// these five methods.
-type Records interface {
-	Records(ctx context.Context, zoneID string, f RecordFilter) ([]Record, error)
-	Record(ctx context.Context, zoneID, id string) (Record, error)
-	CreateRecord(ctx context.Context, zoneID string, spec RecordSpec) (Record, error)
-	UpdateRecord(ctx context.Context, zoneID, id string, spec RecordSpec) (Record, error)
-	DeleteRecord(ctx context.Context, zoneID, id string) error
-}
-
-var _ Records = (*Client)(nil)
-
 // Zone is one zone the token sees.
 type Zone struct {
 	ID      string `json:"id"`
