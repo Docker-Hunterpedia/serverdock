@@ -55,7 +55,7 @@ func (n NewJob) validate() error {
 		if n.LockKey != RestoreTestLockKey {
 			return invalid("the lock key of a restore test must be " + RestoreTestLockKey)
 		}
-	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore:
+	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
 		if !lockKeyRe().MatchString(n.LockKey) {
 			return invalid("lock key must be service:<id>")
 		}
@@ -485,7 +485,8 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 // longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
 // restore, a restore test, the daily housekeeping): at most one of them runs at a time, so of the two
 // workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'restore_test', 'restore_test_scheduled', 'housekeeping', 'autoupdate')"
+const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'restore_test', 'restore_test_scheduled', 'housekeeping', 'autoupdate', " +
+	"'volume_backup', 'volume_backup_scheduled', 'volume_restore', 'data_deploy')"
 
 // restoreTestKindsSQL are the long kinds nobody waits for: they start only when no other due
 // job is waiting, and one that runs gives way to a restore or a build (yieldTests).
