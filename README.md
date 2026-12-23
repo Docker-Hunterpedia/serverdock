@@ -200,4 +200,4 @@ If ServerDock saves you a server bill, a star on GitHub helps other people find 
 
 ## License
 
-[AGPL-3.0](LICENSE)
+[AGPL-3.0](LICENSE). Material from others is listed in [NOTICE](NOTICE).
