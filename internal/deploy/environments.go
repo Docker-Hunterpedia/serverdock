@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -62,12 +61,11 @@ func (in EnvironmentCreateIn) Validate() error {
 	return nil
 }
 
-var previewName = regexp.MustCompile(`^pr-[0-9]+$`)
-
 // newEnvironmentName refuses the names that mean something else: production is the project
 // itself, preview and pr-<number> are kept for previews.
 func newEnvironmentName(s string) error {
-	if s == policy.EnvProduction || s == "preview" || previewName.MatchString(s) {
+	n, pr := strings.CutPrefix(s, "pr-")
+	if s == policy.EnvProduction || s == "preview" || pr && n != "" && strings.Trim(n, "0123456789") == "" {
 		return fmt.Errorf("%s is a reserved name", s)
 	}
 	return policy.ValidateEnvironmentName(s)
