@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -34,7 +35,10 @@ import (
 
 // recordSlot lets one record operation run at a time, so an action and the daily run never
 // work on one record together. It is never taken inside a database transaction.
-var recordSlot = make(chan struct{}, 1)
+var recordSlot struct {
+	once sync.Once
+	ch   chan struct{} // made at first use: nothing is allocated at load
+}
 
 // recordBudget bounds the record work of one action, which goes on when its caller gives up:
 // the database change it belongs to is already committed.
@@ -42,9 +46,10 @@ const recordBudget = 90 * time.Second
 
 // lockRecords takes the slot.
 func lockRecords(ctx context.Context) (func(), error) {
+	recordSlot.once.Do(func() { recordSlot.ch = make(chan struct{}, 1) })
 	select {
-	case recordSlot <- struct{}{}:
-		return func() { <-recordSlot }, nil
+	case recordSlot.ch <- struct{}{}:
+		return func() { <-recordSlot.ch }, nil
 	case <-ctx.Done():
 		return nil, actions.Unavailable("other DNS record changes are still running; try again in a moment")
 	}
@@ -64,7 +69,10 @@ type DomainRecordOut struct {
 func domainRecordOuts(rs []domainstore.DNSRecord) []DomainRecordOut {
 	out := []DomainRecordOut{}
 	for _, r := range rs {
-		out = append(out, DomainRecordOut{Type: r.Type, Name: r.Name, Content: r.Content, Proxied: r.Proxied, State: r.State, Detail: r.Detail, CheckedAt: r.Updated})
+		// Proxied is said only of a record Cloudflare confirmed: in any other state the row may
+		// hold what was asked for.
+		proxied := r.Proxied && r.State == domainstore.RecordOK
+		out = append(out, DomainRecordOut{Type: r.Type, Name: r.Name, Content: r.Content, Proxied: proxied, State: r.State, Detail: r.Detail, CheckedAt: r.Updated})
 	}
 	return out
 }

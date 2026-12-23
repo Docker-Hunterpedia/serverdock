@@ -811,7 +811,9 @@ func TestRevokedServerRecords(t *testing.T) {
 // ServerDock did not make is ever changed, and the second install changes nothing.
 func TestDNSInvariantForeignRecordsNeverChange(t *testing.T) {
 	dns01On(t)
-	names := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com"}
+	// a, c and d have somebody else's address record; b, e and f are free to be made.
+	names := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com", "f.example.com"}
+	writes := map[string]int{}
 	for seed := range uint64(12) {
 		rnd := rand.New(rand.NewPCG(seed, 41))
 		x := newRecordRig(t)
@@ -834,9 +836,9 @@ func TestDNSInvariantForeignRecordsNeverChange(t *testing.T) {
 				}
 			}
 		}
-		for i := range 60 {
+		for i := range 120 {
 			x.cf.Heal()
-			if rnd.IntN(3) == 0 {
+			if rnd.IntN(5) == 0 {
 				x.cf.Fail(cftest.Failure{Method: []string{"GET", "POST", "PUT", "DELETE"}[rnd.IntN(4)], Path: "/dns_records",
 					Status: []int{500, http.StatusForbidden, 400}[rnd.IntN(3)], Once: true, After: rnd.IntN(2) == 0})
 			}
@@ -862,6 +864,9 @@ func TestDNSInvariantForeignRecordsNeverChange(t *testing.T) {
 			x.advance(time.Minute)
 			untouched(fmt.Sprintf("step %d, op %d on %s", i, op, name))
 		}
+		for _, l := range x.cf.Log() {
+			writes[strings.Fields(l)[0]]++
+		}
 		// The restored copy: the same database under the hold.
 		x.cf.Heal()
 		mustExec(t, x.st, `INSERT INTO meta(key, value) VALUES ('cloudflare_hold', 'x')`)
@@ -876,6 +881,10 @@ func TestDNSInvariantForeignRecordsNeverChange(t *testing.T) {
 		if x.cf.Writes() != n || x.at() != before {
 			t.Fatalf("seed %d: written under the hold: %s", seed, x.at())
 		}
+	}
+	// The run means something only if records were made, changed and deleted.
+	if writes["POST"] < 50 || writes["PUT"] < 20 || writes["DELETE"] < 20 {
+		t.Error("too little was written to prove anything:", writes)
 	}
 }
 
