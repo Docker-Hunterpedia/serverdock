@@ -1,11 +1,17 @@
+import { createHash } from 'node:crypto';
 import type { Plugin } from 'vite';
 
 // xterm.js 6.0.0 styles itself in two ways that the panel's CSP (style-src 'self', internal/api/spa.go) blocks
 // (plan 0047 A1): it makes three <style> elements, and DomRendererRowFactory writes the style attribute of a cell
 // (24-bit colours and every minimumContrastRatio correction). This plugin rewrites both in the package's
 // lib/xterm.mjs: the elements become constructed style sheets, the attribute becomes element.style.cssText, which
-// the policy does not cover. It fails the build when the package's text is not what is expected here, so an upgrade
-// cannot silently bring a blocked style back. e2e/xterm-proof.spec.ts shows the result in the browsers.
+// the policy does not cover. It fails the build when the file is not the one that was read for this (XTERM_SHA256),
+// so an upgrade cannot silently bring a blocked style back. e2e/xterm-proof.spec.ts shows the result in the browsers.
+//
+// To upgrade: read the new lib/xterm.mjs for every way to add a style (elements, attributes, HTML, links, blobs),
+// change the rules below if needed, then the hash, and run the proof in all three engines.
+
+export const XTERM_SHA256 = 'b336ec65a086c056d4804b3d4c2347da5663d3f23c3f25be866467bd8857ad59'; // 6.0.0
 
 const STYLE_ELEMENTS = 3;
 const STYLE_ELEMENT = /(?<![\w$.])([\w$]+(?:\.[\w$]+)*)\.createElement\("style"\)/g;
@@ -60,10 +66,13 @@ export function xtermWithoutInlineStyle() {
 	return {
 		name: 'serverdock-xterm-csp',
 		enforce: 'pre',
+		// The dev server would bundle the package beforehand, past this plugin.
+		config: () => ({ optimizeDeps: { exclude: ['@xterm/xterm'] } }),
 		transform(code: string, id: string) {
 			const path = id.replaceAll('\\', '/').split('?')[0];
 			if (!/\/@xterm\/xterm\/.*\.[cm]?js$/.test(path)) return;
 			if (!path.endsWith('/@xterm/xterm/lib/xterm.mjs')) fail(`the build loads ${path}, only lib/xterm.mjs is rewritten`);
+			if (createHash('sha256').update(code).digest('hex') !== XTERM_SHA256) fail('lib/xterm.mjs is not the file of version 6.0.0');
 			return { code: patchXterm(code), map: null };
 		}
 	} satisfies Plugin;

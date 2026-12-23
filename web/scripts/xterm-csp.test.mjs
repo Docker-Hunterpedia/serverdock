@@ -28,6 +28,7 @@ test('the build fails when an expected text is missing, changed or added', () =>
 test('the plugin patches lib/xterm.mjs only and refuses any other script of the package', () => {
 	const { transform } = xtermWithoutInlineStyle();
 	assert.ok(transform(lib, '/a/node_modules/@xterm/xterm/lib/xterm.mjs').code.startsWith(STYLE_HELPER));
+	assert.throws(() => transform(lib + ' ', '/a/node_modules/@xterm/xterm/lib/xterm.mjs'), /not the file of version/, 'any other text');
 	assert.throws(() => transform(lib, '/a/node_modules/@xterm/xterm/lib/xterm.js'), /only lib\/xterm\.mjs/);
 	assert.equal(transform('x', '/a/node_modules/@xterm/xterm/css/xterm.css'), undefined);
 	assert.equal(transform('x', '/a/src/lib/api.ts'), undefined);

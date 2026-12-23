@@ -55,7 +55,7 @@ web-types:
 	cd web && npm run types
 
 # Playwright + axe against bin/serverdock (run `make web build` first; first time:
-# cd web && npx playwright install chromium webkit).
+# cd web && npx playwright install chromium webkit firefox).
 e2e:
 	cd web && npx playwright test
 
