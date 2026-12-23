@@ -82,6 +82,11 @@ func allCovered(rules, by []edgepolicy.Rule) bool {
 func covered(r edgepolicy.Rule, by []edgepolicy.Rule) bool {
 	var cidrs []string
 	for _, w := range by {
+		// A check that names a path asks every request for a pass, one without only
+		// page views: it does not stand in for it.
+		if w.Action == edgepolicy.ActionCheck && r.Action == edgepolicy.ActionCheck && len(w.Match.Paths) == 0 && len(r.Match.Paths) > 0 {
+			continue
+		}
 		wide, narrow := w.Match, r.Match
 		wide.CIDRs, narrow.CIDRs = nil, nil
 		if !covers(wide, narrow) {

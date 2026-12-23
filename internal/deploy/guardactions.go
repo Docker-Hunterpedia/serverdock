@@ -291,7 +291,7 @@ func (g *GuardDeps) rulesSet(ctx context.Context, c actions.Call, in GuardRulesI
 				servers = append(servers, names...)
 			}
 			var err error
-			if warning, err = g.checkClocks(servers, ends); err != nil {
+			if warning, err = g.checkClocks(servers, ends, t.id != 0); err != nil {
 				return err
 			}
 		}
@@ -373,7 +373,7 @@ func (g *GuardDeps) attackSet(ctx context.Context, c actions.Call, in GuardAttac
 	warning := ""
 	if in.Hours > 0 {
 		end := g.now().Add(time.Duration(in.Hours) * time.Hour).Unix()
-		if warning, err = g.checkClocks([]string{t.server}, []int64{end}); err != nil {
+		if warning, err = g.checkClocks([]string{t.server}, []int64{end}, true); err != nil {
 			return GuardChangeOut{}, err
 		}
 		until = end

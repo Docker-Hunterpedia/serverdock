@@ -656,6 +656,12 @@ func TestGuardClockSkew(t *testing.T) {
 	if o, err := attack(2); err != nil || !strings.Contains(o.Notice, "3 minutes behind") {
 		t.Error(o.Notice, err)
 	}
+	// The rules for all apps are saved and the server is named.
+	off = time.Hour
+	out, err := r.invoke(r.admin(true), "guard.rules_set", GuardRulesIn{Version: r.rulesVersion(), Rules: []GuardRule{rule}})
+	if err != nil || !strings.Contains(out.(GuardChangeOut).Notice, "not kept there") {
+		t.Error("for all apps:", out, err)
+	}
 	off = time.Minute
 	if o, err := attack(1); err != nil || strings.Contains(o.Notice, "clock") {
 		t.Error(o.Notice, err)

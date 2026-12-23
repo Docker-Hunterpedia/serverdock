@@ -626,9 +626,12 @@ func (g *GuardDeps) skew(server string) time.Duration {
 const maxSkew = 2 * time.Minute
 
 // checkClocks looks at the ends (unix seconds) being set, against the clocks of the servers
-// that will keep them: under an hour away on a clock that is off is refused, else warned.
-func (g *GuardDeps) checkClocks(servers []string, ends []int64) (warning string, err error) {
+// that will keep them. On a clock that is off, an end under an hour away is refused when
+// refuse is set, and warned about otherwise: one wrong clock must not block the rules of
+// all apps.
+func (g *GuardDeps) checkClocks(servers []string, ends []int64, refuse bool) (warning string, err error) {
 	now := g.now().Unix()
+	var warnings []string
 	for _, server := range servers {
 		off := g.skew(server)
 		if off.Abs() <= maxSkew {
@@ -639,18 +642,26 @@ func (g *GuardDeps) checkClocks(servers []string, ends []int64) (warning string,
 		if off < 0 {
 			way = "behind"
 		}
+		said := ""
 		for _, end := range ends {
 			if end <= now {
 				continue
 			}
 			// A clock ahead reaches the end that much sooner.
-			if end-now-int64(max(off, 0)/time.Second) < 3600 {
+			switch soon := end-now-int64(max(off, 0)/time.Second) < 3600; {
+			case soon && refuse:
 				return "", actions.ConflictCode("guard_clock", "the clock of %s is %d minutes %s, so an end less than an hour away would not be kept: set the clock right, or choose a later end", name, minutes, way)
+			case soon:
+				said = fmt.Sprintf("The clock of %s is %d minutes %s: an end less than an hour away is not kept there.", name, minutes, way)
+			case said == "":
+				said = fmt.Sprintf("The clock of %s is %d minutes %s: end times are that much off there.", name, minutes, way)
 			}
-			warning = fmt.Sprintf("The clock of %s is %d minutes %s: end times are that much off there.", name, minutes, way)
+		}
+		if said != "" {
+			warnings = append(warnings, said)
 		}
 	}
-	return warning, nil
+	return strings.Join(warnings, " "), nil
 }
 
 // cleanCounters bounds what a server says about one app.

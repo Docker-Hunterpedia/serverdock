@@ -68,6 +68,18 @@ func ruleGuard(stored, proposed Settings) result {
 		add(was != 0 && (is == 0 || is > was), is != 0 && (was == 0 || is < was), ReasonAppLimit)
 	}
 
+	// And what applies: without a limit of its own, an app under attack or with the
+	// browser check has the default one.
+	applies := func(p *edgepolicy.Policy) (int, int) {
+		if p.VisitorPerMin == 0 && (p.BrowserCheck || stored.Guard.Now < p.AttackUntil) {
+			return 600, 100
+		}
+		return p.VisitorPerMin, p.VisitorBurst
+	}
+	wasRate, wasBurst := applies(o)
+	isRate, isBurst := applies(n)
+	add(wasRate != 0 && isRate != 0 && (isRate > wasRate || isBurst > wasBurst), false, ReasonAppLimit)
+
 	rank := func(f *edgepolicy.Phase) int {
 		switch {
 		case f == nil:
