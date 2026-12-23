@@ -607,9 +607,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 
 // holdCloudflare sets the hold of plan 0041 in the copy, before it is put in place: a restore
 // that stops at any point leaves either the old database or a held one. A copy passes every
-// ownership check of the live install, so it must not change that install's records. The hold
-// is always set; a database with no zone and no tunnel drops it at its first start. used says
-// that there is something to hold, for the console and the audit row.
+// ownership check of the live install, so it must not change that install's records. An
+// archive with no zone and no tunnel has nothing to change and gets no hold (a hold it carried
+// is dropped). used says whether the hold is set, for the console and the audit row.
 func holdCloudflare(ctx context.Context, tx *sql.Tx, now time.Time) (used bool, err error) {
 	has := func(table string) (bool, error) {
 		var there bool
@@ -617,9 +617,6 @@ func holdCloudflare(ctx context.Context, tx *sql.Tx, now time.Time) (used bool, 
 		return there, err
 	}
 	if ok, err := has("meta"); err != nil || !ok {
-		return false, err
-	}
-	if err := domainstore.SetHoldTx(ctx, tx, now); err != nil {
 		return false, err
 	}
 	for _, table := range []string{"dns_zones", "tunnels"} {
@@ -636,7 +633,10 @@ func holdCloudflare(ctx context.Context, tx *sql.Tx, now time.Time) (used bool, 
 		}
 		used = used || n > 0
 	}
-	return used, nil
+	if !used {
+		return false, domainstore.EndHoldTx(ctx, tx)
+	}
+	return true, domainstore.SetHoldTx(ctx, tx, now)
 }
 
 // raiseIDs raises every AUTOINCREMENT counter and returns what it set. Docker names

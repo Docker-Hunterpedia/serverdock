@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/caddyserver/caddy/v2"
@@ -127,6 +129,7 @@ func TestVisitorLocal(t *testing.T) {
 	for remote, want := range map[string]bool{
 		"127.0.0.1:1": true, "[::1]:1": true, "10.1.2.3:1": true, "172.17.0.2:1": true, "192.168.0.9:1": true, "[fd00::1]:1": true,
 		ownIP + ":1": true, "[::ffff:" + ownIP + "]:1": true, pubPeer: false, cfPeer: false,
+		"[2002:808:808::1]:1": false, "[2001:0:4136:e378::1]:1": false, "[2001:2::1]:1": true,
 	} {
 		if v := Visitor(visitReq(remote), ClientEdge{}); v.Local != want {
 			t.Errorf("%s: local %v", remote, v.Local)
@@ -201,6 +204,8 @@ func TestUpgradeKeepsHeaders(t *testing.T) {
 		{"this machine's public address", ownIP + ":1", true},
 		{"an unmarked Cloudflare", cfPeer, true},
 		{"anybody else", pubPeer, false},
+		{"6to4", "[2002:808:808::1]:1", false},
+		{"Teredo", "[2001:0:4136:e378::1]:1", false},
 		{"no address", "@", false},
 	} {
 		for _, way := range []struct {
@@ -311,6 +316,52 @@ func TestForwardedForTheApp(t *testing.T) {
 			t.Errorf("%s: a forged X-Forwarded-Host reached the app", c.name)
 		}
 	}
+}
+
+// An app server reads "_" and "." like "-", so such a name must never reach an app: Caddy drops
+// them before our handler, on every way in. This goes through Load, on a domain and a public
+// port, from a loopback peer (which keeps the dashed headers). It fails if a server of the
+// configuration sets expected_underscore_headers or expected_dot_headers for one of them.
+func TestAliasSpellingsNeverReachTheApp(t *testing.T) {
+	var got atomic.Pointer[http.Header]
+	app := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { h := r.Header.Clone(); got.Store(&h) }))
+	defer app.Close()
+	s := newSite(t, TLSPart{}, nil)
+	port := freePort(t)
+	s.apply(t, Desired{
+		TLS:    TLSPart{ACME: ACME{Issuer: IssuerInternal}, Domains: []Domain{{Host: "a.example.com", Upstream: hostPort(app)}}},
+		Routes: []AppRoute{{Port: port, Upstream: hostPort(app)}},
+	})
+	aliases := []string{"CF_Connecting_IP", "CF-Connecting_IP", "CF.Connecting.IP", "X_Forwarded_For", "True_Client_IP"}
+	check := func(way string) {
+		t.Helper()
+		h := got.Swap(nil)
+		if h == nil {
+			t.Fatalf("%s: the app got no request", way)
+		}
+		if h.Get("X-Own") != "kept" || h.Get("True-Client-IP") != "1.1.1.1" {
+			t.Errorf("%s: the ordinary headers are gone: %v", way, *h)
+		}
+		for _, a := range aliases {
+			if v := (*h)[http.CanonicalHeaderKey(a)]; v != nil {
+				t.Errorf("%s: %s reached the app: %q", way, a, v)
+			}
+		}
+	}
+	send := map[string]string{"X-Own": "kept", "True-Client-IP": "1.1.1.1"}
+	raw := "GET / HTTP/1.1\r\nHost: a.example.com\r\nConnection: close\r\nX-Own: kept\r\nTrue-Client-IP: 1.1.1.1\r\n"
+	for _, a := range aliases {
+		send[a] = "1.1.1.1"
+		raw += a + ": 1.1.1.1\r\n"
+	}
+	if resp, _ := s.tlsDo(t, "a.example.com", "a.example.com", "/", send); resp.StatusCode != 200 {
+		t.Fatalf("domain: %d", resp.StatusCode)
+	}
+	check("domain")
+	if status, _ := rawRequest(t, "127.0.0.1:"+strconv.Itoa(port), raw+"\r\n"); status != "200" {
+		t.Fatalf("public port: %s", status)
+	}
+	check("public port")
 }
 
 func TestVisitorCost(t *testing.T) {

@@ -74,10 +74,12 @@ func TestARestoreThatStopsAnywhereNeverLeavesARestoredDatabaseWithoutTheHold(t *
 	}
 }
 
-// Without a zone or a tunnel the hold is set all the same (the first start drops it), and the
-// restore does not speak of it.
+// Without a zone or a tunnel there is no hold, also when the archive carried one.
 func TestARestoreWithoutCloudflareDoesNotMentionTheHold(t *testing.T) {
 	dir, st := liveData(t)
+	if _, err := st.W.Exec(`INSERT INTO meta(key, value) VALUES ('cloudflare_hold', 'x')`); err != nil {
+		t.Fatal(err)
+	}
 	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -89,5 +91,8 @@ func TestARestoreWithoutCloudflareDoesNotMentionTheHold(t *testing.T) {
 	}
 	if res.Ended.CloudflareHold {
 		t.Error("mentioned")
+	}
+	if _, held, err := domainstore.Hold(context.Background(), reopen(t, dir).R); held || err != nil {
+		t.Error("held:", err)
 	}
 }

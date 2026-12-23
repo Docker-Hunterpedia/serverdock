@@ -231,3 +231,12 @@ func TestExpiryBatchTunnelsAndTXT(t *testing.T) {
 		t.Error(f.Log())
 	}
 }
+
+func TestAFailureAfterTheChangeLosesOnlyTheAnswer(t *testing.T) {
+	f, _, c := rig(t)
+	f.Fail(cftest.Failure{Method: "POST", Status: 502, After: true, Once: true})
+	_, err := c.CreateRecord(context.Background(), "z1", cloudflare.RecordSpec{Type: "A", Name: "a.example.com", Content: "192.0.2.1"})
+	if !errors.Is(err, cloudflare.ErrUnreachable) || len(f.Records("z1")) != 1 {
+		t.Fatal(err, f.Records("z1"))
+	}
+}

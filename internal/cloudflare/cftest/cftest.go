@@ -48,6 +48,8 @@ type Failure struct {
 	Location     string
 	Hang         bool
 	Once         bool
+	// After lets the fake do what was asked first: done, and the answer lost.
+	After bool
 }
 
 // Server is the fake.
@@ -245,6 +247,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if f != nil {
+		if f.After {
+			s.handle(httptest.NewRecorder(), r, path)
+		}
 		if f.Hang {
 			_, _ = io.Copy(io.Discard, r.Body)
 			select {
@@ -271,6 +276,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, f.Status, nil, nil, code)
 		return
 	}
+	s.handle(w, r, path)
+}
+
+// handle answers as the fake does when nothing fails.
+func (s *Server) handle(w http.ResponseWriter, r *http.Request, path string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tok, ok := s.tokens[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]

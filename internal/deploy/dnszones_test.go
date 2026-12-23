@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -414,6 +415,14 @@ func TestEveryWriteIsRefusedUnderTheHold(t *testing.T) {
 			t.Errorf("write %d: %v", i, err)
 		}
 	}
+	// A token that is not stored yet, or never will be (a tunnel's account token).
+	bare, err := x.dns.TokenClient(zoneToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bare.CreateTunnel(ctx, "acc1", "n", "s"); !errors.Is(err, actions.ErrConflict) {
+		t.Error("a new client writes under the hold:", err)
+	}
 	if x.cf.Writes() != writes {
 		t.Error("a write reached Cloudflare")
 	}
@@ -467,39 +476,147 @@ func TestConfirmingTheMachineEndsTheHold(t *testing.T) {
 	}
 }
 
-func TestAHoldWithNothingToProtectEndsAtStart(t *testing.T) {
+// The hold outlives its zones: removing them and restarting does not open the writes.
+func TestOnlyTheConfirmationEndsAHold(t *testing.T) {
 	x := newDNSRig(t)
 	ctx := context.Background()
-	hold := func() {
-		if err := x.st.WriteTx(ctx, func(tx *sql.Tx) error { return domainstore.SetHoldTx(ctx, tx, x.clock()) }); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := x.set("example.com", zoneToken); err != nil {
+		t.Fatal(err)
 	}
-	hold()
+	mustExec(t, x.st, `INSERT INTO meta(key, value) VALUES ('cloudflare_hold', 'x')`)
+	x.must(x.user(true), "dns.zone_remove", ZoneRemoveIn{Zone: "example.com", ForgetRecords: true})
 	if err := x.dns.AtStart(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if held, _ := x.dns.Held(ctx); held || x.alerted(alerts.KindDNSRestoreHold) != 0 {
-		t.Fatal("an empty database stays held")
+	if held, _ := x.dns.Held(ctx); !held || x.alerted(alerts.KindDNSRestoreHold) != 1 {
+		t.Fatal("the hold ended by itself")
 	}
-	for name, row := range map[string]string{
-		"a zone":   `INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES ('example.com', 'z1', 'acc1', 'refused', 'x', 'x')`,
-		"a tunnel": `INSERT INTO tunnels(cf_account_id, cf_tunnel_id, name, state, created_at, updated_at) VALUES ('acc1', 't1', 'n', 'lost', 'x', 'x')`,
-	} {
-		mustExec(t, x.st, row)
-		hold()
-		before := x.alerted(alerts.KindDNSRestoreHold)
-		if err := x.dns.AtStart(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if held, _ := x.dns.Held(ctx); !held || x.alerted(alerts.KindDNSRestoreHold) != before+1 {
-			t.Error(name, "does not keep the hold")
-		}
-		mustExec(t, x.st, `DELETE FROM dns_zones`)
-		mustExec(t, x.st, `DELETE FROM tunnels`)
+	if _, err := x.set("example.com", zoneToken); !errors.Is(err, actions.ErrConflict) {
+		t.Error("a zone can be set:", err)
 	}
 	var none *DNS
-	if held, err := none.Held(ctx); held || err != nil || none.RefuseUnderHold(ctx) != nil || none.DailyAlerts(ctx) != nil {
+	if held, err := none.Held(ctx); held || err != nil || none.RefuseUnderHold(ctx) != nil || none.AtStart(ctx) != nil || none.DailyAlerts(ctx) != nil {
 		t.Error("a nil DNS holds something")
+	}
+}
+
+func TestAClientDiesWithItsToken(t *testing.T) {
+	for name, gone := range map[string]func(x *dnsRig){
+		"replaced": func(x *dnsRig) {
+			x.cf.SetToken(otherToken, cftest.Token{Zones: []string{"z1"}})
+			if _, err := x.set("example.com", otherToken); err != nil {
+				x.t.Fatal(err)
+			}
+		},
+		"removed": func(x *dnsRig) { x.must(x.user(true), "dns.zone_remove", ZoneRemoveIn{Zone: "example.com"}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newDNSRig(t)
+			ctx := context.Background()
+			if _, err := x.set("example.com", zoneToken); err != nil {
+				t.Fatal(err)
+			}
+			z, _, _ := x.dns.ZoneFor(ctx, "example.com")
+			c, err := x.dns.Client(z)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone(x)
+			writes := x.cf.Writes()
+			_, err = c.CreateRecord(ctx, z.CFZoneID, cloudflare.RecordSpec{Type: "A", Name: "a.example.com", Content: "93.184.216.34"})
+			if !errors.Is(err, actions.ErrConflict) || x.cf.Writes() != writes {
+				t.Error("the old client still writes:", err)
+			}
+			// A late refusal of the old token says nothing about the new one.
+			x.cf.Revoke(zoneToken)
+			if _, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{}); !errors.Is(err, cloudflare.ErrRefused) {
+				t.Fatal(err)
+			}
+			if x.count(`SELECT count(*) FROM dns_zones WHERE state <> 'ok'`) != 0 || x.alerted(alerts.KindDNSTokenFailed) != 0 {
+				t.Error("the old token's refusal was recorded")
+			}
+		})
+	}
+}
+
+// A call made inside a write transaction, against the rule, ends all the same.
+func TestRecordingAStateNeverWaitsForEver(t *testing.T) {
+	x := newDNSRig(t)
+	ctx := context.Background()
+	if _, err := x.set("example.com", zoneToken); err != nil {
+		t.Fatal(err)
+	}
+	z, _, _ := x.dns.ZoneFor(ctx, "example.com")
+	c, err := x.dns.Client(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.cf.Revoke(zoneToken)
+	x.dns.dbTimeout = 100 * time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		done <- x.st.WriteTx(ctx, func(*sql.Tx) error {
+			_, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{})
+			return err
+		})
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, cloudflare.ErrRefused) {
+			t.Error(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waiting for the database")
+	}
+}
+
+// after calls f once a request of that method has been answered and before the answer is read.
+type after struct {
+	rt     http.RoundTripper
+	method string
+	f      func()
+}
+
+func (a after) RoundTrip(r *http.Request) (*http.Response, error) {
+	res, err := a.rt.RoundTrip(r)
+	if r.Method == a.method {
+		a.f()
+		// As a real connection does: the answer of a request that was given up is lost.
+		if err == nil && r.Context().Err() != nil {
+			res.Body.Close()
+			return nil, r.Context().Err()
+		}
+	}
+	return res, err
+}
+
+func TestTheTestRecordIsNeverLeftUnnamed(t *testing.T) {
+	x := newDNSRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	x.dns.API = &cloudflare.API{Transport: after{x.cf.Transport(), "POST", cancel}}
+	// The caller leaves during the create: the record is still deleted.
+	_, _, err := x.dns.verifyZone(ctx, "example.com", zoneToken)
+	if left := x.cf.Records("z1"); len(left) != 0 {
+		t.Error("left behind:", left[0].Name, err)
+	}
+	// Made, and the answer unreadable: the record is named.
+	x = newDNSRig(t)
+	x.cf.Fail(cftest.Failure{Method: "POST", Status: 200, Body: "garbled", After: true})
+	_, err = x.set("example.com", zoneToken)
+	left := x.cf.Records("z1")
+	if len(left) != 1 || err == nil || !strings.Contains(err.Error(), left[0].Name) {
+		t.Fatal(left, err)
+	}
+}
+
+func TestOnlyARefusalBlamesTheSettingsPermission(t *testing.T) {
+	x := newDNSRig(t)
+	x.cf.Fail(cftest.Failure{Path: "/settings/", Status: 503})
+	out, err := x.set("example.com", zoneToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(out.Warnings, "\n"); strings.Contains(all, "Zone Settings Read") || !strings.Contains(all, "SSL mode not checked: Cloudflare did not answer") {
+		t.Error(out.Warnings)
 	}
 }
