@@ -688,6 +688,45 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	}
 }
 
+// People and ids (plan 0039): somebody removed before the archive stays removed. A removal, a
+// revocation and an invitation made after the archive cannot be in it: the removed person's
+// account is back (the command says so and names everyone), but nothing they held works.
+func TestRestoreBringsNoRemovedPersonTokenOrInvitationBack(t *testing.T) {
+	dir, st := liveData(t)
+	addAccess(t, st.W) // alice, with a session and a token
+	insertID(t, st.W, `INSERT INTO users(username, removed_name, removed_at, scope, created_at) VALUES ('removed:2', 'gone', 5, 'write', 1)`)
+	bob := insertID(t, st.W, `INSERT INTO users(username, password_hash, totp_confirmed_at, scope, created_at) VALUES ('bob', 'x', 1, 'write', 1)`)
+	insertID(t, st.W, `INSERT INTO api_tokens(user_id, name, prefix, hash, scope, created_at, expires_at) VALUES (?, 'bobs', 'sd_', x'05', 'write', 1, 9999999999)`, bob)
+	insertID(t, st.W, `INSERT INTO member_invites(username, token_hash, expires_at, invited_by, created_at) VALUES ('carol', x'04', 9999999999, 1, 1)`)
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DELETE FROM member_invites`,
+		`UPDATE api_tokens SET revoked_at = 7`,
+		`UPDATE users SET removed_at = 7, removed_name = 'bob', username = 'removed:3', password_hash = NULL, totp_confirmed_at = NULL WHERE username = 'bob'`,
+	} {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Now())
+	db := reopen(t, dir).R
+	for q, want := range map[string]int{
+		`SELECT count(*) FROM users WHERE removed_name = 'gone' AND removed_at = 5 AND password_hash IS NULL`: 1,
+		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:                                            0,
+		`SELECT count(*) FROM sessions`:                                                                       0,
+		`SELECT count(*) FROM member_invites`:                                                                 0,
+		`SELECT count(*) FROM users WHERE username = 'bob' AND removed_at IS NULL`:                            1, // undone, as printed
+	} {
+		if n := count(t, db, q); n != want {
+			t.Errorf("%s = %d, want %d", q, n, want)
+		}
+	}
+}
+
 // An archive from an older ServerDock lacks tables; what it has is still prepared,
 // and it migrates afterwards. (Job ids are not asserted: before schema 7 a later
 // migration rebuilds jobs and drops its counter.)

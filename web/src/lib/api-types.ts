@@ -1917,7 +1917,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign a person out everywhere: every session and API token, and the jobs those queued. */
+        /** Sign a person out everywhere: every session and API token, the jobs those queued, and the invitations they made. */
         post: operations["members.sign_out"];
         delete?: never;
         options?: never;
@@ -3763,7 +3763,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;

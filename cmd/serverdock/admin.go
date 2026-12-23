@@ -182,7 +182,7 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		return 1
 	}
 	if len(people) > 0 {
-		fmt.Fprintf(stdout, "These people will be removed: %s.\nThese people have to be invited again.\n", peopleList(people))
+		fmt.Fprintf(stdout, "These people will be removed: %s.\nSet up the first administrator again with the new setup token, then invite the others.\n", peopleList(people))
 	}
 	if !*yes {
 		fmt.Fprint(stdout, "This clears the admin password, two-factor and recovery codes, removes everyone else, signs everyone out and revokes every API token.\nType reset to continue: ")

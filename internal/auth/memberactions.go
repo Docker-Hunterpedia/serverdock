@@ -115,7 +115,7 @@ func registerMemberActions(r *actions.Registry, s *Store, d ActionDeps) {
 	})
 
 	actions.Register(r, actions.Def[MemberIDIn, MemberChangedOut]{
-		Name: "members.sign_out", Summary: "Sign a person out everywhere: every session and API token, and the jobs those queued.",
+		Name: "members.sign_out", Summary: "Sign a person out everywhere: every session and API token, the jobs those queued, and the invitations they made.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
 		Target: func(i MemberIDIn) string { return person(i.ID) },
 		Execute: func(ctx context.Context, c actions.Call, in MemberIDIn) (MemberChangedOut, error) {
@@ -143,7 +143,7 @@ func registerMemberActions(r *actions.Registry, s *Store, d ActionDeps) {
 			}
 			name, err := s.SetRole(ctx, uid, public, in.ID, role, d.PersonJobs)
 			if err == nil && role == actions.RoleAdmin && d.OnPromoted != nil {
-				d.OnPromoted(name)
+				d.OnPromoted(in.ID, name)
 			}
 			return MemberChangedOut{ID: in.ID}, err
 		},
@@ -152,7 +152,8 @@ func registerMemberActions(r *actions.Registry, s *Store, d ActionDeps) {
 	actions.Register(r, actions.Def[MemberRemoveIn, MemberChangedOut]{
 		Name: "members.remove", Summary: "Remove a person: sessions, API tokens, passkeys, recovery codes and invitations go, and their jobs are cancelled.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
-		Target: func(i MemberRemoveIn) string { return i.Username },
+		Target:      func(i MemberRemoveIn) string { return i.Username },
+		AuditTarget: func(i MemberRemoveIn) string { return person(i.ID) + " " + i.Username },
 		Execute: func(ctx context.Context, c actions.Call, in MemberRemoveIn) (MemberChangedOut, error) {
 			uid, public, err := caller(c)
 			if err != nil {

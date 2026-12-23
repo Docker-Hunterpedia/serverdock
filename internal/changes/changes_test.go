@@ -564,3 +564,16 @@ func TestARequestEndsWhenTheTokensOwnerCanNotSignIn(t *testing.T) {
 		t.Error("the token could still ask")
 	}
 }
+
+// Whoever decides is told that the app reads or writes a folder of the server.
+func TestThePlanSaysThatTheAppUsesAFolderOfTheServer(t *testing.T) {
+	r := newRig(t)
+	id := r.ask("services.redeploy", m{"service": "shop/web"})
+	if got := fmt.Sprint(r.shown(id).Plan.Lines); strings.Contains(got, "folder of the server") {
+		t.Fatalf("without one: %s", got)
+	}
+	r.exec(`INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (1, 'bind', '/srv/data', '/data', 0, 'x')`)
+	if got := fmt.Sprint(r.shown(id).Plan.Lines); !strings.Contains(got, "Uses a folder of the server") || !strings.Contains(got, "/srv/data as /data") {
+		t.Errorf("%s", got)
+	}
+}

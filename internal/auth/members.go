@@ -290,7 +290,7 @@ func (s *Store) People(ctx context.Context) ([]Person, []Invitation, error) {
 		if err := rows.Scan(&p.ID, &p.Username, &scope, &joined, &seen, &p.Passkeys, &p.Sessions, &p.Tokens, &p.AutoUpdates); err != nil {
 			return nil, nil, err
 		}
-		p.Role, p.Joined = roleName(RoleOf(scope)), time.Unix(joined, 0).UTC()
+		p.Role, p.Joined = RoleName(RoleOf(scope)), time.Unix(joined, 0).UTC()
 		if seen > 0 {
 			t := time.Unix(seen, 0).UTC()
 			p.LastSeenAt = &t
@@ -319,7 +319,8 @@ func (s *Store) People(ctx context.Context) ([]Person, []Invitation, error) {
 	return people, invitations, inv.Err()
 }
 
-func roleName(r actions.Role) string {
+// RoleName is the word for a role: "admin" or "member".
+func RoleName(r actions.Role) string {
 	if r == actions.RoleAdmin {
 		return "admin"
 	}
@@ -404,9 +405,13 @@ func keepsAnAdmin(ctx context.Context, tx *sql.Tx, without int64) error {
 	return nil
 }
 
-// SignOutPerson ends every session and token of a person, and the jobs those queued.
+// SignOutPerson ends every session and token of a person, the jobs those queued, and the
+// invitations they made: somebody who had their session may hold the links.
 func (s *Store) SignOutPerson(ctx context.Context, uid int64, publicID string, id int64, jc PersonJobCanceller) error {
-	_, err := s.personTx(ctx, uid, publicID, id, jc, true, signedOutJobReason, func(*sql.Tx, person) error { return nil })
+	_, err := s.personTx(ctx, uid, publicID, id, jc, true, signedOutJobReason, func(tx *sql.Tx, p person) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM member_invites WHERE invited_by = ?`, p.id)
+		return err
+	})
 	return err
 }
 
@@ -423,7 +428,7 @@ func (s *Store) SetRole(ctx context.Context, uid int64, publicID string, id int6
 	}
 	p, err := s.personTx(ctx, uid, publicID, id, jc, false, roleJobReason, func(tx *sql.Tx, p person) error {
 		if p.role == role {
-			return actions.Conflict("%s is already %s", p.username, roleName(role))
+			return actions.Conflict("%s is already %s", p.username, RoleName(role))
 		}
 		if role != actions.RoleAdmin {
 			if err := keepsAnAdmin(ctx, tx, id); err != nil {

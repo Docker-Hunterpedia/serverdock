@@ -61,7 +61,7 @@ func TestAdminResetNamesThePeopleItRemoves(t *testing.T) {
 
 	var out, errb bytes.Buffer
 	code := adminReset([]string{"reset", "--data", a.data}, strings.NewReader("no\n"), true, os.Geteuid(), &out, &errb)
-	list := "These people will be removed: admin (admin), mo (member).\nThese people have to be invited again."
+	list := "These people will be removed: admin (admin), mo (member).\nSet up the first administrator again with the new setup token, then invite the others."
 	if i := strings.Index(out.String(), list); code != 1 || i < 0 || i > strings.Index(out.String(), "Type reset") {
 		t.Fatalf("%d %s %s", code, out.String(), errb.String())
 	}

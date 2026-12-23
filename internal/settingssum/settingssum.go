@@ -168,8 +168,8 @@ func (d Deps) summary(ctx context.Context, c actions.Call) Out {
 	now := d.Now()
 	var o Out
 	d.run("security", &o.Security.Section, func() error { return d.security(ctx, c.Actor.ID(), &o.Security) })
-	d.run("sessions", &o.Sessions.Section, func() error { return d.sessions(ctx, now, c.Actor.SessionID() != "", &o.Sessions) })
-	d.run("tokens", &o.Tokens.Section, func() error { return d.tokens(ctx, now, &o.Tokens) })
+	d.run("sessions", &o.Sessions.Section, func() error { return d.sessions(ctx, now, c.Actor.ID(), c.Actor.SessionID() != "", &o.Sessions) })
+	d.run("tokens", &o.Tokens.Section, func() error { return d.tokens(ctx, now, c.Actor.ID(), &o.Tokens) })
 	d.run("panel", &o.Panel.Section, func() error { return d.panel(ctx, &o.Panel) })
 	d.run("https", &o.HTTPS.Section, func() error { return d.https(ctx, &o.HTTPS) })
 	d.run("certificates", &o.Certificates.Section, func() error { return d.certs(ctx, now, &o.Certificates) })
@@ -214,8 +214,8 @@ func (d Deps) security(ctx context.Context, user string, o *SecurityOut) error {
 	return d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM recovery_codes WHERE used_at IS NULL AND user_id = CAST(? AS INTEGER)`, user).Scan(&o.RecoveryCodesLeft)
 }
 
-func (d Deps) sessions(ctx context.Context, now time.Time, isSession bool, o *SessionsOut) error {
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE idle_expires_at > ? AND abs_expires_at > ?`, now.Unix(), now.Unix()).Scan(&o.Count); err != nil {
+func (d Deps) sessions(ctx context.Context, now time.Time, user string, isSession bool, o *SessionsOut) error {
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE user_id = CAST(? AS INTEGER) AND idle_expires_at > ? AND abs_expires_at > ?`, user, now.Unix(), now.Unix()).Scan(&o.Count); err != nil {
 		return err
 	}
 	o.Others = o.Count
@@ -225,11 +225,11 @@ func (d Deps) sessions(ctx context.Context, now time.Time, isSession bool, o *Se
 	return nil
 }
 
-func (d Deps) tokens(ctx context.Context, now time.Time, o *TokensOut) error {
+func (d Deps) tokens(ctx context.Context, now time.Time, user string, o *TokensOut) error {
 	soon := now.Add(14 * 24 * time.Hour).Unix()
 	var min sql.NullInt64
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(expires_at <= ?), 0), min(expires_at) FROM api_tokens WHERE revoked_at IS NULL AND expires_at > ?`,
-		soon, now.Unix()).Scan(&o.Active, &o.ExpiringSoon, &min); err != nil {
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(expires_at <= ?), 0), min(expires_at) FROM api_tokens WHERE user_id = CAST(? AS INTEGER) AND revoked_at IS NULL AND expires_at > ?`,
+		soon, user, now.Unix()).Scan(&o.Active, &o.ExpiringSoon, &min); err != nil {
 		return err
 	}
 	if min.Valid {

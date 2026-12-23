@@ -622,6 +622,7 @@ func TestUnknownUsernamesEachHaveTheirOwnBackoffOverHTTP(t *testing.T) {
 	f := newFlow(t)
 	f.setup()
 	try := func(name string, ip int) resp {
+		f.clk.Add(200 * time.Millisecond) // the bucket all strangers share refills
 		return f.client(fmt.Sprintf("192.0.2.%d", ip)).do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "x"})
 	}
 	for i := 0; i < 11; i++ {
@@ -641,6 +642,51 @@ func TestUnknownUsernamesEachHaveTheirOwnBackoffOverHTTP(t *testing.T) {
 	}
 	if r := f.client("192.0.2.201").do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": testPassword}); r.Code != 200 {
 		t.Fatalf("the real user: %d %s", r.Code, r.Raw)
+	}
+}
+
+// All addresses that are not known for the name share one bucket of password checks; a known
+// address does not.
+func TestPasswordChecksFromUnknownAddressesShareOneBucket(t *testing.T) {
+	for _, real := range []bool{true, false} {
+		f := newFlow(t)
+		f.setup()
+		login := func(ip, name string) resp {
+			return f.client(ip).do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "wrong"})
+		}
+		home := "198.51.100.7"
+		if _, r := f.signIn(home); r.Code != 200 {
+			t.Fatalf("sign-in: %d %s", r.Code, r.Raw)
+		}
+		f.clk.Add(time.Minute)
+		for i := 0; i < 20; i++ {
+			if r := login(fmt.Sprintf("192.0.2.%d", i+1), fmt.Sprintf("nobody%d", i)); r.Code != 401 {
+				t.Fatalf("attempt %d: %d %s", i, r.Code, r.Raw)
+			}
+		}
+		name := "admin"
+		if !real {
+			name = "nobody-new"
+		}
+		before := f.hasher.total()
+		if r := login("192.0.2.200", name); r.Code != 429 || r.Header.Get("Retry-After") == "" {
+			t.Fatalf("real=%v, the 21st check: %d %s", real, r.Code, r.Raw)
+		}
+		if f.hasher.total() != before {
+			t.Errorf("real=%v: a refused attempt was hashed", real)
+		}
+		if r := f.client(home).do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": testPassword}); r.Code != 200 {
+			t.Errorf("real=%v, the known address: %d %s", real, r.Code, r.Raw)
+		}
+		f.clk.Add(time.Second)
+		for i := 0; i < 5; i++ {
+			if r := login(fmt.Sprintf("192.0.2.%d", 100+i), name); r.Code != 401 {
+				t.Errorf("real=%v, refill %d: %d", real, i, r.Code)
+			}
+		}
+		if r := login("192.0.2.150", name); r.Code != 429 {
+			t.Errorf("real=%v, after five more: %d", real, r.Code)
+		}
 	}
 }
 
@@ -878,7 +924,7 @@ func TestInvalidCredentialsIdenticalAndWithoutBackticks(t *testing.T) {
 		if strings.Contains(r.Raw, "`") {
 			t.Errorf("%s: the message has a backtick: %s", name, r.Raw)
 		}
-		if !strings.Contains(r.Raw, "Ask the server's operator to run serverdock admin reset.") {
+		if !strings.Contains(r.Raw, "Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.") {
 			t.Errorf("%s: the message does not name the command: %s", name, r.Raw)
 		}
 	}
@@ -1030,6 +1076,7 @@ func TestManyUnknownNamesDoNotRevealWhetherANameExists(t *testing.T) {
 	f.setup()
 	for i := 0; i < 40; i++ {
 		f.client(fmt.Sprintf("192.0.2.%d", i+1)).do("POST", "/api/v1/auth/login", map[string]string{"username": fmt.Sprintf("random%d", i), "password": "x"})
+		f.clk.Add(200 * time.Millisecond) // the bucket all strangers share refills
 	}
 	probe := func(name, ip string) int {
 		return f.client(ip).do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "wrong password!!"}).Code
@@ -1124,5 +1171,17 @@ func TestPasswordChangeAndLoginShareTheAccountLimiter(t *testing.T) {
 		[]byte(fmt.Sprintf(`{"current_password":%q,"new_password":"a brand new passphrase"}`, testPassword)), actions.Options{})
 	if !errors.Is(err, auth.ErrRateLimited) {
 		t.Fatalf("password_change after wrong logins: %v", err)
+	}
+}
+
+// A join that fails for an unforeseen reason does not speak of setup.
+func TestAFailedJoinSaysJoining(t *testing.T) {
+	a := &authAPI{AuthDeps{Log: slog.New(slog.DiscardHandler)}}
+	for action, want := range map[string]string{"auth.join": "joining failed; nothing was changed", "auth.setup": "setup failed; nothing was changed"} {
+		rec := httptest.NewRecorder()
+		a.setupError(rec, httptest.NewRequest("POST", "/", nil), errors.New("boom"), action, "")
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %s", action, rec.Body.String())
+		}
 	}
 }

@@ -273,7 +273,7 @@ func TestPromotionIsAnnounced(t *testing.T) {
 	p := a.somebody("mo")
 	var told []string
 	reg := actions.New(a.sink, nil, actions.WithClock(a.clk.Now))
-	RegisterAuthActions(reg, a.s, ActionDeps{Hasher: a.s.hasher, OnPromoted: func(n string) { told = append(told, n) }})
+	RegisterAuthActions(reg, a.s, ActionDeps{Hasher: a.s.hasher, OnPromoted: func(_ int64, n string) { told = append(told, n) }})
 	for _, role := range []string{"admin", "member"} {
 		if _, err := reg.Invoke(ctx, a.user(), "members.set_role", fmt.Appendf(nil, `{"id":%d,"role":%q}`, p.id, role), actions.Options{}); err != nil {
 			t.Fatal(err)

@@ -124,6 +124,9 @@ type Def[In Validator, Out any] struct {
 	// WebhookAllowed lets a webhook actor run a mutate action on its bound target.
 	WebhookAllowed bool
 	Target         func(In) string
+	// AuditTarget, if set, is what the audit rows name instead of Target, where Target is only
+	// what the person types to confirm.
+	AuditTarget func(In) string
 	// AuditExtra, if set, adds public facts derived from the input to the recorded
 	// arguments (plan 0006: an uploaded certificate's SHA-256, issuer and SANs, while the
 	// chain and the key are sd:"secret" and never recorded). It must return nothing
@@ -188,11 +191,13 @@ type Sink interface {
 
 type prepared struct {
 	target string
-	input  any // the decoded input
-	args   string
-	rd     *redact.Redactor
-	exec   func(context.Context, Call) (any, error)
-	dry    func(context.Context, Call) (Plan, error) // nil when the action has none
+	// auditTarget is target unless the action names another.
+	auditTarget string
+	input       any // the decoded input
+	args        string
+	rd          *redact.Redactor
+	exec        func(context.Context, Call) (any, error)
+	dry         func(context.Context, Call) (Plan, error) // nil when the action has none
 }
 
 type action struct {
@@ -312,6 +317,9 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 	if fn := f("Target"); !fn.IsNil() {
 		e.target = func(in Validator) string { return fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].String() }
 	}
+	if fn := f("AuditTarget"); !fn.IsNil() {
+		e.auditTarget = func(in Validator) string { return fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].String() }
+	}
 	if fn := f("AuditExtra"); !fn.IsNil() {
 		e.auditExtra = func(in Validator) map[string]any {
 			m, _ := fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].Interface().(map[string]any)
@@ -341,6 +349,7 @@ type erased struct {
 	execute       func(context.Context, Call, Validator) (any, error)
 	dryRun        func(context.Context, Call, Validator) (Plan, error)
 	target        func(Validator) string
+	auditTarget   func(Validator) string
 	auditExtra    func(Validator) map[string]any
 }
 
@@ -434,6 +443,10 @@ func register(r *Registry, d *erased) {
 		p := &prepared{input: in, args: args, rd: redact.ForInput(in)}
 		if d.target != nil {
 			p.target = d.target(in)
+			p.auditTarget = p.target
+		}
+		if d.auditTarget != nil {
+			p.auditTarget = d.auditTarget(in)
 		}
 		p.exec = func(ctx context.Context, c Call) (any, error) { return d.execute(ctx, c, in) }
 		if d.dryRun != nil {
@@ -675,7 +688,7 @@ func (r *Registry) check(ctx context.Context, actor Actor, executor string, act 
 	if err == nil {
 		return nil
 	}
-	e := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.target,
+	e := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.auditTarget,
 		Risk: act.risk.String(), DryRun: opts.DryRun, ArgsJSON: p.args, RequestID: requestID(opts), Error: err.Error()}
 	if e.ActorKind == "" {
 		e.ActorKind, e.ActorID = "invalid", "invalid"
@@ -720,7 +733,7 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 		res, err := protect(ctx, run) // plain reads are not audited (Sensitive and AuditRead reads are)
 		return res, redactExec(p.rd, err)
 	}
-	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.target,
+	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.auditTarget,
 		Risk: act.risk.String(), DryRun: opts.DryRun, ArgsJSON: withActorFacts(p.args, act.auditActor, actor), RequestID: call.RequestID}
 	oc, err := audit.Execute(ctx, r.sink, r.log, p.rd, intent, run)
 	if act.removesAccess && errors.Is(err, audit.ErrAuditUnavailable) {

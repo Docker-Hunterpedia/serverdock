@@ -472,6 +472,24 @@ func (e *BuildEngine) DeployDone(j jobs.Job) {
 	}
 }
 
+// stillAdmin refuses what an administrator started and somebody who is no longer one would
+// finish: a build runs long, and a role change lets it run.
+func stillAdmin(ctx context.Context, tx *sql.Tx, a actions.Actor) error {
+	if a.Role() != actions.RoleAdmin {
+		return nil
+	}
+	var demoted bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE scope <> 'admin' AND id = CASE ?1
+		WHEN 'user' THEN CAST(?2 AS INTEGER) WHEN 'token' THEN (SELECT user_id FROM api_tokens WHERE id = CAST(?2 AS INTEGER)) END)`,
+		string(a.Kind()), a.ID()).Scan(&demoted); err != nil {
+		return err
+	}
+	if demoted {
+		return &actions.DeniedError{Reason: "the role of who started this build changed while it ran: build again"}
+	}
+	return nil
+}
+
 // queueBuilt queues a deploy of a built image: the service's settings now, pinned to
 // the image id (the "image present, not pulled" path), as c.Actor. The service's
 // image_ref becomes the tag in the same transaction.
@@ -500,6 +518,9 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		return DeployOut{}, 0, err
 	}
 	inTx := func(ctx context.Context, tx *sql.Tx) error {
+		if err := stillAdmin(ctx, tx, c.Actor); err != nil {
+			return err
+		}
 		if err := bindBuild(ctx, tx, c, r.id); err != nil {
 			return err
 		}

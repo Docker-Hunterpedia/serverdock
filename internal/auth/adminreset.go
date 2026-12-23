@@ -195,7 +195,7 @@ func resetPeople(ctx context.Context, q interface {
 		if err := rows.Scan(&p.Username, &scope); err != nil {
 			return nil, err
 		}
-		p.Role = roleName(RoleOf(scope))
+		p.Role = RoleName(RoleOf(scope))
 		out = append(out, p)
 	}
 	return out, rows.Err()
