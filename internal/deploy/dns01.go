@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -26,8 +25,11 @@ const (
 	challengeSweep = 20 // the most removed in one pass
 )
 
-// challengeValue is a DNS-01 key authorisation: the base64url SHA-256, 43 characters.
-var challengeValue = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+// challengeValue reports whether v is a DNS-01 key authorisation: the base64url SHA-256, 43
+// characters.
+func challengeValue(v string) bool {
+	return len(v) == 43 && strings.Trim(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == ""
+}
 
 // errNotOurCheck refuses a record that no domain of the server asks for.
 var errNotOurCheck = errors.New("no domain on this server is checked by that DNS record")
@@ -56,7 +58,7 @@ func (s *DNS) present(ctx context.Context, server, name, value string) error {
 		return err
 	}
 	base, ok := strings.CutPrefix(name, challengeLabel)
-	if !ok || !challengeValue.MatchString(value) {
+	if !ok || !challengeValue(value) {
 		return errNotOurCheck
 	}
 	zoneID, ok, err := domainstore.DNSNameZone(ctx, s.DB.R, server, base)
