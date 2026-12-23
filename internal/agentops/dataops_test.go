@@ -90,7 +90,7 @@ func newSecretValues() []any {
 		ConvertStartArgs{Env: env, Command: Hide([]string{"redis-server", "--requirepass", secretC})},
 		ConvertDumpArgs{DataKey: Hide(testDataKey), Dump: Hide(DumpSpec{Env: env.Get()})},
 		SCRAMSecret{Secret: Hide("SCRAM-SHA-256$" + secretC)},
-		TargetSecret{Kind: TargetSFTP, SecretKey: secretA, PrivateKey: secretB, Password: secretC},
+		TargetSecret{Kind: TargetSFTP, SecretKey: Hide(secretA), PrivateKey: Hide(secretB), Password: Hide(secretC)},
 	}
 }
 
@@ -113,9 +113,6 @@ func TestSecretsStayOutOfJSONAndUnexportedFields(t *testing.T) {
 		}
 	}
 	for _, v := range vals {
-		if _, ok := v.(TargetSecret); ok {
-			continue // it is JSON to be sealed
-		}
 		var js bytes.Buffer
 		slog.New(slog.NewJSONHandler(&js, nil)).Info("x", "wrapped", struct{ A any }{v})
 		b, err := json.Marshal(struct{ A any }{v})
@@ -236,7 +233,7 @@ func TestDataOpArgsBounds(t *testing.T) {
 		return a.Check()
 	}
 	start := func(f func(*ConvertStartArgs)) error {
-		a := ConvertStartArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql", Target: "/var/lib/mysql"}
+		a := ConvertStartArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql", Version: "8.4"}
 		f(&a)
 		return a.Check()
 	}
@@ -270,10 +267,10 @@ func TestDataOpArgsBounds(t *testing.T) {
 		start(func(a *ConvertStartArgs) { a.Command = Hide(make([]string, maxArgv+1)) }),
 		start(func(a *ConvertStartArgs) { a.Command = Hide([]string{strings.Repeat("a", maxArg+1)}) }),
 		DBScramSecretArgs{Container: strings.Repeat("c", 64), Service: 7, User: "a'b"}.Check(),
-		DBSetPasswordArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql", Target: "/var/lib/mysql"}.Check(),
-		start(func(a *ConvertStartArgs) { a.Target = "" }),
-		start(func(a *ConvertStartArgs) { a.Target = "/var/lib/postgresql" }),
-		start(func(a *ConvertStartArgs) { a.Target = "/var/lib/mysql/.." }),
+		DBSetPasswordArgs{Deploy: 1, Service: 7, Volume: vol, Image: testImage, Engine: "mysql", Version: "8.4"}.Check(),
+		start(func(a *ConvertStartArgs) { a.Version = "" }),
+		start(func(a *ConvertStartArgs) { a.Engine = "postgres" }),
+		start(func(a *ConvertStartArgs) { a.Version = "5.7" }),
 		DBCheckArgs{Container: strings.Repeat("c", 64), Service: 7, Engine: "mysql"}.Check(),
 		out(func(a *VolumeOutArgs) { a.Service = 1; a.Volume = policy.VolumeDockerName(testInstance, 2, "data") }),
 		VolumeInArgs{Service: 7, Volume: policy.VolumeDockerName(testInstance, 70, "data")}.Check(),
@@ -297,5 +294,21 @@ func TestDataOpsAreLocalOnly(t *testing.T) {
 		if !ok || sp.RemoteOK || sp.EnrolledOK || sp.Timeout <= 0 {
 			t.Errorf("%s: %+v %v", op, sp, ok)
 		}
+	}
+}
+
+// The sealed format of a target secret is fixed, and reading it back gives the values.
+func TestTargetSecretSealedFormat(t *testing.T) {
+	in := TargetSecret{Kind: TargetSFTP, SecretKey: Hide("a"), PrivateKey: Hide("b"), Password: Hide("c")}
+	b, err := in.Plaintext()
+	if err != nil || string(b) != `{"kind":"sftp","secret_key":"a","private_key":"b","password":"c"}` {
+		t.Fatal(string(b), err)
+	}
+	var out TargetSecret
+	if err := json.Unmarshal(b, &out); err != nil || out.SecretKey.Get() != "a" || out.PrivateKey.Get() != "b" || out.Password.Get() != "c" {
+		t.Fatal(out, err)
+	}
+	if b, _ = (TargetSecret{Kind: TargetS3}).Plaintext(); string(b) != `{"kind":"s3"}` {
+		t.Fatal(string(b))
 	}
 }

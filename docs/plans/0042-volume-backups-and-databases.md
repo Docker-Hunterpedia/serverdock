@@ -423,6 +423,7 @@ Postgres, MySQL and MongoDB read their password variables only when the folder i
 - **Every host entry of `app` and `root` is reset.** The MySQL image creates `root@localhost` and `root@'%'`; resetting only the first would leave the old password valid on the project network.
 - Values travel in the exec environment or on stdin and are quoted as SQL literals. MySQL's init file never lies in the volume.
 - **The new password is tried over TCP before the switch**, inside the helper. If anything fails, the switch stops and says which password is valid.
+- **Where a password is really checked** (tried with postgres 17.6-alpine, mysql 8.4.6, mongo 8.0.40 and redis 7.4.5-alpine). The postgres image trusts its socket and loopback, so any password passes there. `db_check` signs in to the container's own address on its network, never to the socket or loopback. The password helper has no network: its Postgres starts with a `hba_file` of its own (`local all all trust`, `host all all all scram-sha-256`), written in the container and never in the volume. MySQL checks on 127.0.0.1, MongoDB refuses a wrong password even without `--auth`, and `redis-cli` exits 0 when it is refused, so only `PONG` counts. MariaDB is not an engine of ServerDock. Conditions of tracks B, D and E: each op has a test against the real image that a wrong password fails, and a track that adds an engine (ClickHouse, B) proves the same for it.
 - **Other users in the old volume keep their old passwords.** Undo and switch say so before they start.
 
 The variables page says for those three: "Changing this does not change the password inside the database."
@@ -810,6 +811,11 @@ Conditions from the security and systems reviews of step 0a.
 | B | Buffer the tar writer: `FrameWriter` sends one frame per write |
 | C, D, E | Passwords reach a container by exec environment or stdin, never argv |
 | C, D, E | A handler answers `db_scram_secret` with `SCRAMSecret.Reply()` |
+| A | A sealed target secret is written with `TargetSecret.Plaintext()`; `json.Marshal` writes no value |
+| B, D, E | A wrong password fails against the real image for every op that checks one (see "Where a password is really checked"); `db_check` uses the container's own address |
+| D, E | The helper's Postgres starts with its own `hba_file` |
+| B, D, E | Args carry the engine version, never a mount path (`agentops.DataDir`) |
+| B, D | A `spare_volumes` row turned `failed` is removed with its Docker volume (`deploy.CleanSpares`, at every resync; B also calls it before a restore). So when Docker answers that a new volume's name already existed, the job deletes its row instead of failing it: a `failed` row always means a volume the job made |
 
 ## Steps
 

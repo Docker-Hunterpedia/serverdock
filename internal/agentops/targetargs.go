@@ -1,6 +1,7 @@
 package agentops
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -129,12 +130,23 @@ func (t SFTPTarget) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, t.Str
 func (t SFTPTarget) LogValue() slog.Value       { return slog.StringValue(t.String()) }
 
 // TargetSecret is what backup_targets.secret holds, as JSON, sealed with AAD
-// "backup_targets/<id>/secret". The support bundle reads it, so it is fixed here.
+// "backup_targets/<id>/secret". The support bundle reads it, so the format is fixed here. The
+// values are Hidden: json.Marshal writes null for them, and only Plaintext writes them.
 type TargetSecret struct {
-	Kind       string `json:"kind"`
-	SecretKey  string `json:"secret_key,omitempty"`  // s3
-	PrivateKey string `json:"private_key,omitempty"` // sftp
-	Password   string `json:"password,omitempty"`    // sftp
+	Kind       string         `json:"kind"`
+	SecretKey  Hidden[string] `json:"secret_key,omitzero"`  // s3
+	PrivateKey Hidden[string] `json:"private_key,omitzero"` // sftp
+	Password   Hidden[string] `json:"password,omitzero"`    // sftp
+}
+
+// Plaintext is the JSON to seal, and for nothing else.
+func (s TargetSecret) Plaintext() ([]byte, error) {
+	return json.Marshal(struct {
+		Kind       string `json:"kind"`
+		SecretKey  string `json:"secret_key,omitempty"`
+		PrivateKey string `json:"private_key,omitempty"`
+		Password   string `json:"password,omitempty"`
+	}{s.Kind, s.SecretKey.Get(), s.PrivateKey.Get(), s.Password.Get()})
 }
 
 // String, GoString, Format and LogValue keep the values out of logs and errors.

@@ -104,8 +104,8 @@ func targetSecrets(pt []byte) ([]string, error) {
 	if json.Unmarshal(pt, &doc) != nil {
 		return nil, errors.New("a sealed backup target secret was not understood")
 	}
-	out := redact.FileLines(doc.PrivateKey)
-	for _, v := range []string{doc.SecretKey, doc.Password} {
+	out := redact.FileLines(doc.PrivateKey.Get())
+	for _, v := range []string{doc.SecretKey.Get(), doc.Password.Get()} {
 		if v != "" {
 			out = append(out, v)
 		}

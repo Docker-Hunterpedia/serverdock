@@ -47,11 +47,11 @@ var (
 		return regexp.MustCompile(`^SCRAM-SHA-256\$[1-9][0-9]{0,6}:[A-Za-z0-9+/]{1,64}={0,2}\$[A-Za-z0-9+/]{43}=:[A-Za-z0-9+/]{43}=$`)
 	})
 	dbEngine = []string{"postgres", "mysql", "redis", "mongodb", "clickhouse"}
-	// dataDirs is where each engine's image keeps its data, so where its volume is mounted.
-	// Postgres 18 moved it. A test keeps this in step with databases.Versions.
-	dataDirs = map[string][]string{
-		"postgres": {"/var/lib/postgresql/data", "/var/lib/postgresql"}, "mysql": {"/var/lib/mysql"}, "redis": {"/data"},
-		"mongodb": {"/data/db"}, "clickhouse": {"/var/lib/clickhouse"},
+	// dataDirs is where each version of an engine's image keeps its data, so where its volume
+	// is mounted. "" is every version. A test keeps this in step with databases.Versions.
+	dataDirs = map[string]map[string]string{
+		"postgres": {"17": "/var/lib/postgresql/data", "18": "/var/lib/postgresql"}, "mysql": {"8.4": "/var/lib/mysql", "9.7": "/var/lib/mysql"},
+		"redis": {"7.4": "/data", "8.8": "/data"}, "mongodb": {"": "/data/db"}, "clickhouse": {"": "/var/lib/clickhouse"},
 	}
 )
 
@@ -81,9 +81,19 @@ func checkEngine(e string) error {
 	return nil
 }
 
-func checkTarget(engine, path string) error {
-	if !slices.Contains(dataDirs[engine], path) {
-		return fmt.Errorf("%w: mount path", errArgs)
+// DataDir is where the volume of an engine of this version is mounted. An op takes the
+// version, never a path, so a caller cannot mount 17's data where 18 looks.
+func DataDir(engine, version string) (string, bool) {
+	if d, ok := dataDirs[engine][version]; ok {
+		return d, true
+	}
+	d, ok := dataDirs[engine][""]
+	return d, ok
+}
+
+func checkDataDir(engine, version string) error {
+	if _, ok := DataDir(engine, version); !ok {
+		return fmt.Errorf("%w: engine version", errArgs)
 	}
 	return nil
 }
@@ -224,13 +234,18 @@ type DBReadyResult struct {
 }
 
 // DBSetPasswordArgs sets the passwords inside an old volume to today's variables before it goes
-// on the network, in a helper without network.
+// on the network, in a helper without network. The new password is then tried over TCP, on
+// 127.0.0.1, and a wrong one must be refused there. The postgres image trusts its socket and
+// loopback (any password passes), so the helper's server starts with a hba_file of its own,
+// written in the container and never in the volume: "local all all trust" and "host all all all
+// scram-sha-256". MySQL checks the password on 127.0.0.1; MongoDB refuses a wrong one even
+// without --auth; Redis and ClickHouse take the variable at every start.
 type DBSetPasswordArgs struct {
 	Deploy   int64            `json:"deploy"` // the switch's deploy: the helper's label
 	Service  int64            `json:"service"`
 	Volume   string           `json:"volume"`
 	Image    string           `json:"image"`
-	Target   string           `json:"target"` // where the image expects the volume
+	Version  string           `json:"version"` // databases.engine_version; the mount path is DataDir's
 	Engine   string           `json:"engine"`
 	MemoryMB int              `json:"memory_mb,omitempty"`
 	Env      Hidden[[]string] `json:"env"` // secret
@@ -249,7 +264,7 @@ func (a DBSetPasswordArgs) Check() error {
 	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 || len(a.Env.Get()) == 0 {
 		return fmt.Errorf("%w: deploy, memory or environment", errArgs)
 	}
-	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkTarget(a.Engine, a.Target), checkEnv(a.Env.Get()))
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkDataDir(a.Engine, a.Version), checkEnv(a.Env.Get()))
 }
 
 func (a DBSetPasswordArgs) String() string {
@@ -287,7 +302,12 @@ func (s SCRAMSecret) Reply() any {
 	}{s.Secret.Get()}
 }
 
-// DBCheckArgs signs in to a live database with the given password variables.
+// DBCheckArgs signs in to a live database with the given password variables. It signs in over
+// TCP to the container's own address on its network, as Docker reports it: never over the
+// socket, 127.0.0.1, ::1 or localhost, which the postgres image trusts (any password passes).
+// MySQL, MongoDB and Redis check the password everywhere, and the same way is used for them.
+// Success is the engine's answer to a query, not the client's exit code (redis-cli exits 0
+// when it is refused: only PONG counts).
 type DBCheckArgs struct {
 	Container string           `json:"container"`
 	Service   int64            `json:"service"`
@@ -355,7 +375,7 @@ type ConvertStartArgs struct {
 	Service  int64            `json:"service"`
 	Volume   string           `json:"volume"`
 	Image    string           `json:"image"`
-	Target   string           `json:"target"` // where the image expects the volume
+	Version  string           `json:"version"` // databases.engine_version; the mount path is DataDir's
 	Engine   string           `json:"engine"`
 	Command  Hidden[[]string] `json:"command,omitzero"` // secret: Redis takes its password here
 	Env      Hidden[[]string] `json:"env,omitzero"`     // secret
@@ -377,7 +397,7 @@ func (a ConvertStartArgs) Check() error {
 	if !policy.ValidObjectID(a.Deploy) || a.MemoryMB < 0 {
 		return fmt.Errorf("%w: deploy or memory", errArgs)
 	}
-	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkTarget(a.Engine, a.Target), checkEnv(a.Env.Get()), checkArgv(a.Command.Get()))
+	return errors.Join(checkDataVolume(a.Service, a.Volume), checkImage(a.Image), checkEngine(a.Engine), checkDataDir(a.Engine, a.Version), checkEnv(a.Env.Get()), checkArgv(a.Command.Get()))
 }
 
 func (a ConvertStartArgs) String() string {
