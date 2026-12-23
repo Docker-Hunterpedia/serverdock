@@ -24,6 +24,10 @@ const (
 	MaxLog = 256 << 10
 	// maxPending is the longest unterminated line buffered before it is redacted and cut.
 	maxPending = 16 << 10
+	// minKeep is the least that stays buffered when an unterminated line is cut.
+	minKeep = 512
+	// maxKeyLines is the most lines dropped after the BEGIN line of a private key.
+	maxKeyLines = 100
 )
 
 // LogBuffer is an io.Writer that keeps the redacted tail of a build's output. It is
@@ -39,6 +43,7 @@ type LogBuffer struct {
 	buf       []byte // the kept tail
 	base      int64  // the absolute offset of buf[0] (bytes dropped from the front)
 	truncated bool
+	keyLines  int      // lines still to drop of a private key's body
 	lines     []string // the last few lines, for a failure reason
 
 	// The commit BuildKit resolved the branch to (see WatchBranch).
@@ -94,7 +99,8 @@ func NewLogBuffer(secrets []string) *LogBuffer {
 	for _, s := range secrets {
 		keep = max(keep, 6*len(s)) // JSON or %q escapes at most multiply a byte by 6
 	}
-	return &LogBuffer{rd: bundle.NewRedactor(secrets), keep: min(keep, maxPending/2)}
+	// Never less than minKeep: a token that only its shape gives away must not be cut in two.
+	return &LogBuffer{rd: bundle.NewRedactor(secrets), keep: min(max(keep, minKeep), maxPending/2)}
 }
 
 // Write implements io.Writer. It never fails.
@@ -115,7 +121,7 @@ func (b *LogBuffer) Write(p []byte) (int, error) {
 		// last b.keep raw bytes for the next round, and emit the rest.
 		cut := len(b.pending) - b.keep
 		red := b.rd.Text(string(b.pending))
-		if b.keep == 0 || b.rd.Text(string(b.pending[:cut])) == string(b.pending[:cut]) && red == string(b.pending) {
+		if b.rd.Text(string(b.pending[:cut])) == string(b.pending[:cut]) && red == string(b.pending) {
 			b.addLocked(string(b.pending[:cut]))
 			b.pending = append(b.pending[:0], b.pending[cut:]...)
 		} else {
@@ -149,6 +155,12 @@ func (b *LogBuffer) Flush() {
 
 func (b *LogBuffer) addLocked(line string) {
 	line = strings.TrimRight(line, "\r")
+	// Terminal codes and control characters go BEFORE the redaction, or they would hide a
+	// key from it and be removed afterwards. The known secrets go first, as written.
+	line = agent.CleanLogText(bundle.StripANSI(b.rd.Exact(line)), 3*len(line))
+	if b.inKeyLocked(line) {
+		return
+	}
 	line = agent.CleanText(b.rd.Text(line), MaxLine)
 	b.watchLocked(line)
 	b.buf = append(b.buf, line...)
@@ -169,6 +181,25 @@ func (b *LogBuffer) addLocked(line string) {
 			b.lines = b.lines[len(b.lines)-20:]
 		}
 	}
+}
+
+// inKeyLocked drops the body of a private key. The redactor sees one line at a time, so it
+// replaces the BEGIN line and cannot know the lines below it. Certificates are not secret.
+func (b *LogBuffer) inKeyLocked(line string) bool {
+	if b.keyLines > 0 {
+		b.keyLines--
+		if strings.Contains(line, "-----END ") {
+			b.keyLines = 0
+		}
+		return true
+	}
+	if i := strings.LastIndex(line, "-----BEGIN "); i >= 0 {
+		head, rest, _ := strings.Cut(line[i+len("-----BEGIN "):], "-----")
+		if strings.Contains(head, "PRIVATE KEY") && !strings.Contains(rest, "-----END ") {
+			b.keyLines = maxKeyLines
+		}
+	}
+	return false
 }
 
 // Since returns the text after the absolute offset after (0 for everything kept),
