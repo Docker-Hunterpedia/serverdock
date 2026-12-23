@@ -12,9 +12,19 @@ const (
 	netPlaces     = 2048
 	strikePlaces  = 8192
 	ways          = 4
-	maxBurst      = 1<<16 - 1 // what a bucket can hold
 	locks         = 64
+	maxBurst      = 1<<16 - 1 // what a bucket can hold
+	// late, in seconds, is how far behind another's time a request may be counted; a time
+	// further back is a clock that was set back.
+	late = 10
 )
+
+// within reports whether now, in seconds, is in the window that began at start, a request
+// that is a little late included.
+func within(now, start, window uint32) bool {
+	d := int32(now - start)
+	return d < int32(window) && d > -late
+}
 
 // bucket is a token bucket, and for a visitor the country looked up for them. 32 bytes.
 type bucket struct {
@@ -71,6 +81,11 @@ func (t *bucketTable) at(key uint64, now int64, f func(b *bucket)) {
 // must be left after it, for those who come second.
 func (b *bucket) take(rate, burst int, keep float32, now int64) (wait time.Duration) {
 	burst = min(max(burst, 1), maxBurst)
+	// A request that reaches the lock after a later one counts at the later one's time, or
+	// that time would be earned again. Further back is a clock set back: go on from there.
+	if d := b.at - now; d > 0 && d < late*1000 {
+		now = b.at
+	}
 	level := float32(burst)
 	if b.burst != 0 {
 		level = min(level, b.tokens+b.since(now)*float32(rate)/60_000)
@@ -161,7 +176,7 @@ func (t *strikeTable) idle(now uint32) bool {
 		defer t.lock[i].Unlock()
 	}
 	for i := range t.e {
-		if t.e[i].key != 0 && now-t.e[i].last() < 24*3600 {
+		if t.e[i].key != 0 && within(now, t.e[i].last(), 24*3600) {
 			return false
 		}
 	}

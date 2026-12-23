@@ -71,12 +71,14 @@ func (r *Request) under(prefixes []string) bool {
 	return false
 }
 
-// afterScript is what follows a leading script: PHP apps answer /index.php/admin as /admin.
+// afterScript is the path without its script, "" when it has none: PHP apps answer
+// /sub/index.php/admin as /sub/admin.
 func afterScript(clean string) string {
-	if i := strings.Index(clean, ".php/"); i > 0 && strings.IndexByte(clean[1:i], '/') < 0 {
-		return clean[i+4:]
+	i := strings.Index(clean, ".php/")
+	if i < 0 {
+		return ""
 	}
-	return ""
+	return clean[:strings.LastIndexByte(clean[:i], '/')] + clean[i+4:]
 }
 
 // name keeps apart the apps that have no policy of their own, which all are service 0.
@@ -258,7 +260,7 @@ func (s *State) Before(all, own *Set, r *Request) Verdict {
 // asksForPasses says whether this app may ask a visitor for a pass at all, so that the
 // lookup for a search engine is only made then.
 func asksForPasses(all, own *Set, r *Request) bool {
-	if o := own.policy(); o.BrowserCheck || o.Attacked(r.Now.Unix()) || o.SigninDetect {
+	if o := own.policy(); o.BrowserCheck || o.Attacked(r.Now) || o.SigninDetect {
 		return true
 	}
 	for c := range each(all, own) {
@@ -332,7 +334,7 @@ const (
 
 // limits takes the request from every limit that counts it; 0: none is reached.
 func (s *State) limits(sets [2]*Set, o *edgepolicy.Policy, r *Request, engine bool) (time.Duration, int64) {
-	attack := o.Attacked(r.Now.Unix())
+	attack := o.Attacked(r.Now)
 	rate, burst := o.VisitorPerMin, o.VisitorBurst
 	if attack && rate == 0 {
 		rate, burst = defaultPerMin, defaultBurst
@@ -433,7 +435,7 @@ func (s *State) AppLimit(own *Set, r *Request, v Verdict) Verdict {
 	}
 	burst := min(max(o.AppPerMin/10, 20), maxBurst) // the reserve must fit in the bucket
 	var keep float32
-	if (o.BrowserCheck || o.Attacked(r.Now.Unix())) && !r.Passed {
+	if (o.BrowserCheck || o.Attacked(r.Now)) && !r.Passed {
 		keep = float32(burst / 4)
 	}
 	if d := s.app(r.Service).total(totalKey{kind: totalApp}, o.AppPerMin, burst, keep, r.Now.UnixMilli()); d > 0 {
@@ -639,10 +641,10 @@ func (s *State) Observe(all, own *Set, r *Request, status int) {
 	now := uint32(r.Now.Unix())
 	reason, n := "", 0
 	s.strikeTable().at(s.strikeKey(r), func(x *strike) {
-		if now-x.hourT >= missWindow {
+		if !within(now, x.hourT, missWindow) {
 			x.hourT, x.hour = now, [2]uint64{}
 		}
-		if now-x.dayT >= slowWindow {
+		if !within(now, x.dayT, slowWindow) {
 			x.dayT, x.day = now, [2]uint64{}
 		}
 		x.hour[bit/64] |= 1 << (bit % 64)
@@ -669,7 +671,7 @@ func (s *State) strikeProbe(all, own *Set, r *Request, index int) {
 	now := uint32(r.Now.Unix())
 	n := 0
 	s.strikeTable().at(s.strikeKey(r), func(x *strike) {
-		if now-x.probeT >= probeWindow {
+		if !within(now, x.probeT, probeWindow) {
 			x.probeT, x.probes = now, 0
 		}
 		x.probes |= 1 << (index % 64)
@@ -784,13 +786,14 @@ func (s *State) signinSeen(own *Set, r *Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	x := &a.signin[i]
-	if now-x.start >= signinWindow {
+	if !within(now, x.start, signinWindow) {
 		x.start, x.n, x.nets, x.proven = now, 0, [2]uint64{}, [2]uint64{}
 	}
 	x.n++
 	x.nets[bit/64] |= 1 << (bit % 64)
-	// Claimed addresses are anybody's to make up: some networks must have proven theirs.
-	if r.Class == Proven && !r.Local {
+	// Claimed addresses are anybody's to make up: some networks must have proven theirs. The
+	// tunnel's come from Cloudflare to this server alone.
+	if (r.Class == Proven || r.Tunnel) && !r.Local {
 		x.proven[bit/64] |= 1 << (bit % 64)
 	}
 	if x.n >= signinAnswers && bits.OnesCount64(x.nets[0])+bits.OnesCount64(x.nets[1]) >= signinNets &&
@@ -815,4 +818,4 @@ func (s *State) signinActive(own *Set, r *Request) bool {
 }
 
 // running: not over, and not further off than it can be unless the clock was set back.
-func running(until, now int64) bool { return until > now && until-now <= signinCheck }
+func running(until, now int64) bool { return until > now && until-now < signinCheck+late }

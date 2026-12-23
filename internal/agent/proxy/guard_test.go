@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -270,5 +271,19 @@ func TestClosedAndTooManyAttemptsPages(t *testing.T) {
 	isPage("too many attempts", w, 429)
 	if w := post(t, checkedHost, "t=x"); w.Code != 429 || w.Body.String() != "Too many attempts. Try again in a minute.\n" {
 		t.Errorf("as text: %d %q", w.Code, w.Body)
+	}
+}
+
+func TestALateRequestKeepsTheQuota(t *testing.T) {
+	q := quota{window: time.Minute, net: 2, net48: 10, noNet: 10}
+	now := time.Unix(1_900_000_000, 0)
+	v := Visit{Addr: netip.MustParseAddr("93.0.0.1"), Via: ViaDirect}
+	q.take(3, "h", v, now)
+	q.take(3, "h", v, now)
+	if q.take(3, "h", v, now.Add(-time.Second)) == 0 || q.take(3, "h", v, now) == 0 {
+		t.Error("a late request began the window again")
+	}
+	if q.take(3, "h", v, now.Add(-time.Hour)) != 0 {
+		t.Error("locked out by a clock set back")
 	}
 }

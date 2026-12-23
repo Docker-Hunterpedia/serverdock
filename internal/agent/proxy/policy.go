@@ -238,6 +238,9 @@ func (a *Applier) SetPolicy(service int64, p *edgepolicy.Policy) error {
 	if next == nil {
 		next = policySet{}
 	}
+	if p != nil {
+		p.MarkReceived(time.Now())
+	}
 	useNetData(a.base.DataDir)
 	state := compileGuard(service, p)
 	if p == nil {

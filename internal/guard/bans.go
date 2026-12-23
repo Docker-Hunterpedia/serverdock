@@ -50,7 +50,7 @@ type ban struct {
 // rebase moves a ban that begins in the future, which only a clock set back makes: it
 // lasts its length from now, not until the clock has caught up.
 func (b *ban) rebase(now int64) {
-	if d := b.since - now; d > 0 {
+	if d := b.since - now; d >= late {
 		b.first, b.since, b.until = min(b.first, now), now, b.until-d
 		b.last = min(b.last, now)
 	}
