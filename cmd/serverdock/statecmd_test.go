@@ -333,3 +333,32 @@ func TestStateRestoreWithARelativeDataDirectory(t *testing.T) {
 		}
 	}
 }
+
+// Plan 0041: the console and the audit row say that Cloudflare changes are on hold.
+func TestStateRestoreSaysThatCloudflareIsOnHold(t *testing.T) {
+	src := newData(t)
+	st, err := store.Open(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.W.Exec(`INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES ('example.com', 'z', 'a', 'refused', 'x', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	k, mac, err := statebackup.NewKey(testPass, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := statebackup.Create(context.Background(), statebackup.CreateConfig{Data: src, Pub: k, MACKey: mac, Version: "0.2.0", Snapshot: st.Snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := newData(t)
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", filepath.Join(src, statebackup.StateDir, c.Name))
+	if code != 0 || !strings.Contains(out, "Cloudflare changes are on hold") {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	if got := dbString(t, data, `SELECT args_json FROM audit_log WHERE action = 'state.restore_recorded' AND phase = 'intent'`); !strings.Contains(got, `"cloudflare_hold":true`) {
+		t.Error("the audit row:", got)
+	}
+}

@@ -81,6 +81,8 @@ const (
 	KindDNS01Refused       = "dns01_refused"
 	KindTunnelDown         = "tunnel_down"
 	KindServerCertsUnknown = "server_certs_unchecked"
+	// Plan 0041: the panel was restored from a backup and changes nothing at Cloudflare.
+	KindDNSRestoreHold = "dns_restore_hold"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -145,6 +147,39 @@ func ServerCertsUnchecked(server string, days int) Alert {
 	return Alert{Key: KindServerCertsUnknown + ":" + strings.ToLower(server), Kind: KindServerCertsUnknown,
 		Title:  "Certificates on " + server + " are not being checked",
 		Detail: server + " could not be asked about its certificates for " + strconv.Itoa(days) + " days. Connect it, or a renewal that fails there will go unnoticed."}
+}
+
+// DNSRestoreHoldKey is the alert of the hold after a restore.
+const DNSRestoreHoldKey = KindDNSRestoreHold
+
+// DNSRestoreHold says that the hold is on (plan 0041).
+func DNSRestoreHold() Alert {
+	return Alert{Key: DNSRestoreHoldKey, Kind: KindDNSRestoreHold,
+		Title:  "DNS changes are on hold after a restore",
+		Detail: "This panel was restored from a backup. If the old machine still runs, both would change the same DNS records. Confirm in Settings > DNS that this machine replaces the old one."}
+}
+
+// DNSTokenFailedKey and DNSTokenExpiringKey are the alerts of one zone's token.
+func DNSTokenFailedKey(zone string) string { return KindDNSTokenFailed + ":" + zone }
+
+// DNSTokenExpiringKey is the alert of a token close to its end.
+func DNSTokenExpiringKey(zone string) string { return KindDNSTokenFailed + ":expiring:" + zone }
+
+// DNSTokenFailed says that Cloudflare refuses a zone's token, or that it was removed.
+func DNSTokenFailed(zone string) Alert {
+	return Alert{Key: DNSTokenFailedKey(zone), Kind: KindDNSTokenFailed,
+		Title:  "Cloudflare token for " + zone + " does not work",
+		Detail: "DNS records and DNS checks of " + zone + " cannot be done. Replace the token in Settings > DNS. Existing certificates work until they expire."}
+}
+
+// DNSTokenExpiring says that a zone's token ends soon.
+func DNSTokenExpiring(zone string, ends, now time.Time) Alert {
+	title := fmt.Sprintf("Cloudflare token for %s ends in %d days", zone, int(ends.Sub(now).Hours()/24))
+	if !ends.After(now) {
+		title = "Cloudflare token for " + zone + " has ended"
+	}
+	return Alert{Key: DNSTokenExpiringKey(zone), Kind: KindDNSTokenFailed, Title: title,
+		Detail: "The token of " + zone + " ends on " + ends.UTC().Format("2006-01-02") + ". Make a new one at Cloudflare and replace it in Settings > DNS."}
 }
 
 // Sender is what delivers: *notify.Store.
@@ -1046,7 +1081,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`
