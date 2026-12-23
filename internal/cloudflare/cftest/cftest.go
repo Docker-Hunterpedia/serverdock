@@ -5,6 +5,7 @@ package cftest
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,8 @@ type Token struct {
 	ExpiresOn string
 	// AccountOwned answers only the account's verify endpoint.
 	AccountOwned bool
+	// NoTunnelEdit refuses the tunnel calls.
+	NoTunnelEdit bool
 }
 
 // Failure answers matching requests instead of the fake.
@@ -301,6 +304,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, path string) {
 		}
 		reply(w, http.StatusOK, out, nil, 0)
 	case len(parts) >= 3 && parts[0] == "accounts" && parts[2] == "cfd_tunnel":
+		if tok.NoTunnelEdit {
+			reply(w, http.StatusForbidden, nil, nil, 10000)
+			return
+		}
 		s.serveTunnel(w, r, parts)
 	case path == "/zones":
 		var out []map[string]any
@@ -345,7 +352,8 @@ func (s *Server) serveTunnel(w http.ResponseWriter, r *http.Request, parts []str
 			reply(w, http.StatusBadRequest, nil, nil, 1003)
 			return
 		}
-		id := s.id("tun")
+		s.next++
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012x", s.next) // the shape of Cloudflare's
 		s.tunnels[id] = in["name"]
 		reply(w, http.StatusOK, map[string]string{"id": id, "name": in["name"]}, nil, 0)
 	case r.Method == http.MethodDelete && len(parts) == 4:
