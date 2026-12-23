@@ -24,8 +24,23 @@ const (
 	maxPathOut = 768
 )
 
-// The prefixes after which everything is a secret.
-var hiddenPrefixes = []string{"/hooks", "/webhook", "/reset", "/invite", "/verify", "/confirm", "/magic", "/token", "/share", "/unsubscribe"}
+// prefixParts are the prefixes after which everything is a secret, as segments.
+var prefixParts = [][]string{{"hooks"}, {"webhook"}, {"reset"}, {"invite"}, {"verify"}, {"confirm"}, {"magic"}, {"token"}, {"share"}, {"unsubscribe"}}
+
+// Clean is edgepolicy.VisitorText's cleaning with another bound: control and format
+// characters out, cut at max bytes. Text that is plain already is returned as it is.
+func Clean(s string, max int) string {
+	if len(s) <= max {
+		i := 0
+		for i < len(s) && s[i] >= 0x20 && s[i] < 0x7f {
+			i++
+		}
+		if i == len(s) {
+			return s
+		}
+	}
+	return agent.CleanText(s, max)
+}
 
 // HidePath turns a path as it came (url.URL.EscapedPath: never with a query) into what may
 // be written: decoded, without control or bidi characters, secrets replaced. extra are the
@@ -36,55 +51,72 @@ func HidePath(escaped string, extra []string, showUUIDs bool) string {
 		i := strings.LastIndexByte(escaped[:maxPathIn], '/')
 		escaped, cut = escaped[:i+1], true
 	}
-	segs := strings.Split(escaped, "/")
-	for i, s := range segs {
-		if d, err := url.PathUnescape(s); err == nil {
-			segs[i] = d
+	var segBuf, cleanBuf, writtenBuf [12]string
+	segs, changed := segBuf[:0], false
+	for s := range strings.SplitSeq(escaped, "/") {
+		if strings.IndexByte(s, '%') >= 0 {
+			if d, err := url.PathUnescape(s); err == nil {
+				s, changed = d, true
+			}
+		}
+		segs = append(segs, s)
+	}
+	whole := escaped
+	if changed {
+		whole = strings.Join(segs, "/")
+	}
+	cleaned := pathParts(cleanBuf[:0], whole, true)
+	asWritten := cleaned
+	if strings.ContainsAny(whole, `;.\`) {
+		asWritten = pathParts(writtenBuf[:0], whole, false)
+	}
+	hidden := func(p []string) (string, bool) {
+		for _, form := range [2][]string{cleaned, asWritten} {
+			if len(p) > 0 && len(form) >= len(p) && slices.Equal(form[:len(p)], p) {
+				out := "/" + strings.Join(p, "/")
+				if len(form) > len(p) || cut {
+					out += "/" + Hidden
+				}
+				return Clean(out, maxPathOut), true
+			}
+		}
+		return "", false
+	}
+	for _, p := range prefixParts {
+		if out, ok := hidden(p); ok {
+			return out
 		}
 	}
-	whole := strings.Join(segs, "/")
-	asWritten := pathParts(whole, false)
-	cleaned := pathParts(whole, true)
-	for _, list := range [2][]string{hiddenPrefixes, extra} {
-		for _, prefix := range list {
-			p := pathParts(prefix, true)
-			if len(p) == 0 {
-				continue
-			}
-			for _, form := range [2][]string{cleaned, asWritten} {
-				if len(form) >= len(p) && slices.Equal(form[:len(p)], p) {
-					out := "/" + strings.Join(p, "/")
-					if len(form) > len(p) || cut {
-						out += "/" + Hidden
-					}
-					return agent.CleanText(out, maxPathOut)
-				}
-			}
+	for _, prefix := range extra {
+		if out, ok := hidden(pathParts(nil, prefix, true)); ok {
+			return out
 		}
 	}
 	for i, s := range segs {
 		switch q := strings.IndexAny(s, "?#"); {
 		case secretSegment(s, showUUIDs):
-			segs[i] = Hidden
+			segs[i], changed = Hidden, true
 		case q >= 0: // an encoded "?" in the path: what follows reads as a query
-			segs[i] = s[:q+1] + Hidden
+			segs[i], changed = s[:q+1]+Hidden, true
 		}
 	}
-	out := strings.Join(segs, "/")
+	out := whole
+	if changed {
+		out = strings.Join(segs, "/")
+	}
 	if cut {
 		out += "…"
 	}
-	return agent.CleanText(out, maxPathOut)
+	return Clean(out, maxPathOut)
 }
 
-// pathParts are the lower-case segments of a path without empty ones; cleaned also reads
-// "\" as "/", cuts each segment at ";" and resolves "." and "..".
-func pathParts(p string, cleaned bool) []string {
+// pathParts appends to out the lower-case segments of a path without empty ones; cleaned
+// also reads "\" as "/", cuts each segment at ";" and resolves "." and "..".
+func pathParts(out []string, p string, cleaned bool) []string {
 	p = strings.ToLower(p)
-	if cleaned {
+	if cleaned && strings.IndexByte(p, '\\') >= 0 {
 		p = strings.ReplaceAll(p, `\`, "/")
 	}
-	var out []string
 	for s := range strings.SplitSeq(p, "/") {
 		if cleaned {
 			s, _, _ = strings.Cut(s, ";")

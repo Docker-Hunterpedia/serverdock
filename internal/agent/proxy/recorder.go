@@ -11,7 +11,6 @@ import (
 
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
@@ -211,11 +210,11 @@ func (rec *requestRecord) after(err error, finished bool) {
 	}
 	now := time.Now()
 	e := reqlog.Entry{
-		Time: now.UnixMilli(), ID: rec.id, Method: agent.CleanText(rec.r.Method, 16), Domain: rec.host, Port: rec.port,
+		Time: now.UnixMilli(), ID: rec.id, Method: reqlog.Clean(rec.r.Method, 16), Domain: rec.host, Port: rec.port,
 		Status: status, Aborted: !finished, Millis: now.Sub(rec.start).Milliseconds(), Bytes: rec.bytes,
 		Address: logAddress(rec.visit.Addr, l.Address), Via: viaName(rec.visit.Via),
 		Decision: rec.decision, Rule: rec.rule,
-		Agent: edgepolicy.VisitorText(rec.r.Header.Get("User-Agent")),
+		Agent: reqlog.Clean(rec.r.Header.Get("User-Agent"), 200), // as edgepolicy.VisitorText
 		Ray:   rec.visit.Facts.Ray,
 		Path:  reqlog.HidePath(rec.r.URL.EscapedPath(), l.Hide, l.ShowUUIDs),
 	}

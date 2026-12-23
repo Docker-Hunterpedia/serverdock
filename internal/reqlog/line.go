@@ -17,6 +17,7 @@ const (
 	maxDomain = 256
 	maxAgent  = 300
 	maxShort  = 48
+	pathRoom  = 64 // what the user agent leaves at least
 )
 
 // Entry is one line. The keys are short because every byte is kept for days.
@@ -74,7 +75,7 @@ func (e *Entry) AppendLine(b []byte) []byte {
 		b = strconv.AppendInt(append(b, `,"r":`...), e.Rule, 10)
 	}
 	if e.Agent != "" {
-		b = appendText(append(b, `,"ua":`...), e.Agent, maxAgent)
+		b = appendText(append(b, `,"ua":`...), e.Agent, min(maxAgent, MaxLine-(len(b)-start)-pathRoom))
 	}
 	b = append(b, `,"p":`...)
 	b = appendText(b, e.Path, MaxLine-(len(b)-start)-len("}\n"))
