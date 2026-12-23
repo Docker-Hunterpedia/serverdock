@@ -269,6 +269,24 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 
 **Accessible:** a real heading, a live region with the state, no movement, zoom and high contrast, focus never moved.
 
+### The tokens (design of track 40-D, for the security review)
+
+**Key.** One key per process (server or edge agent), not per app: 32 bytes of `crypto/rand`, made at the first token and held in memory only. Service and host are inside every MAC, so a token of one app or name is worthless at another. There is no rotation while the process runs: the short life below bounds a token, and a restart or an update makes a new key. All seeds, form tokens and passes then stop being valid, and visitors are checked again. A change of policy, a proxy reload and a route switch keep the key.
+
+**MAC.** HMAC-SHA-256, full 32 bytes, over a label and then each field, every one of them length-prefixed (2 bytes). The labels are `sd seed v1`, `sd form v1` and `sd pass v1`. The fields every token binds: **service** (8 bytes, 0 for an app that only has rules for all apps), **host** (the requested name, normalised; the cookie is per name anyway) and **visitor**: one class byte, then the network. Class 1 is an address that proved itself (Direct, Proxy, `Local`), class 2 a claimed one (Cloudflare, Tunnel), both with the /32 or /64; class 3 is Undeclared and Unknown, with no address. So a claim never yields a pass for the direct way.
+
+**Seed and form token** are `base64url(version | issued (4 bytes, unix seconds) | pass number (16 random bytes) | return path | MAC)`. Both are made for one page, with the same number, time and path. They are valid for 1 hour (more than 60 seconds in the future is refused). The form token is not accepted until 8 seconds after `issued`. The return path is the request's escaped path and query, at most 1,024 bytes, else `/`. It is checked when the token is made **and** when it is redeemed: it starts with one `/` not followed by `/` or `\`, and has no control character, space or `\`.
+
+**Proof of work.** The puzzle `c` is the first 16 bytes of the seed's MAC in base64url, so it cannot be computed before the page was served. The answer `n` is 1 to 16 decimal digits such that SHA-256 of `c + ":" + n` starts with 16 zero bits. Checking it costs two HMACs and one hash.
+
+**Pass.** `base64url(version | day (4 bytes, days since 1970 UTC) | pass number | MAC)`, 71 characters. `day` is that of the token's `issued`; today and yesterday are accepted, so a pass lives 24 to 48 hours. Its limit is counted on the pass number.
+
+**Replay and sharing.** Nothing is stored per visitor, and a used token is not remembered. A replay gains nothing, because the pass number comes from the token: the same solved seed or the same form token always yields the same pass, with the same number and so the same limit. One served page is at most one pass number. A pass that is copied works only from the same /32 or /64 (claimed and classless visitors: see above), for the same name, and shares one limit. The POST body is at most 2 KiB. Passes by the form are also counted against its quota.
+
+**Cookie.** `__Host-sd_pass=<pass>; Path=/; Max-Age=<to the end of tomorrow, UTC>; Secure; HttpOnly; SameSite=Lax`. It is removed from the request before the app sees it, also while the check is off. Every MAC is compared with `hmac.Equal`. No token or cookie value is logged or put in an error.
+
+**What it does not stop.** A script can solve the puzzle faster than a phone, so a pass is a price per limit bucket, not a proof of a person. With claimed addresses a forger can get passes without end, since each claimed network is new; the whole-app limit is what holds then.
+
 ## E. Network data
 
 | Data | Source | In the release? | Update |
