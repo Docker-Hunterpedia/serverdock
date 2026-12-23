@@ -234,6 +234,7 @@ func TestStrikes(t *testing.T) {
 		banned bool
 	}{
 		"a scanner":                   {func(r *Request) {}, true},
+		"a sibling subdomain's fetch": {func(r *Request) { r.FetchSite, r.FetchDest = "same-site", "empty" }, false},
 		"a hostile page's images":     {func(r *Request) { r.FetchSite, r.FetchDest = "cross-site", "image" }, false},
 		"a hostile page's navigation": {func(r *Request) { r.FetchSite, r.FetchDest = "cross-site", "document" }, false},
 		"a broken page's images":      {func(r *Request) { r.FetchSite, r.FetchDest = "same-origin", "image" }, false},
@@ -587,6 +588,16 @@ func TestRangeSuggestions(t *testing.T) {
 func TestSigninAbuse(t *testing.T) {
 	p := edgepolicy.Policy{SigninDetect: true, Bans: on(), Sensitive: &edgepolicy.Sensitive{Paths: []string{"/login"}}}
 	s, own := setup(p)
+	func() {
+		s, own := setup(p)
+		// One forger's claimed addresses switch nothing on, however many.
+		for i := range 3 * signinAnswers {
+			s.Observe(nil, own, visitor(fmt.Sprintf("94.%d.0.1", i%100), "/login", claimed), 401)
+		}
+		if v := s.Before(nil, own, visitor("95.0.0.1", "/login")); v.Check {
+			t.Error("claimed addresses switched it on")
+		}
+	}()
 	answer := func(n, nets int) {
 		for i := range n {
 			s.Observe(nil, own, visitor(fmt.Sprintf("93.0.%d.1", i%nets), "/login"), 401)
@@ -597,6 +608,10 @@ func TestSigninAbuse(t *testing.T) {
 		t.Error("from few networks")
 	}
 	answer(signinAnswers, 4*signinNets)
+	// Nor does it stay on when the clock is set back.
+	if v := s.Before(nil, own, visitor("95.0.0.1", "/login", after(-24*time.Hour))); v.Check {
+		t.Error("on for ever after a clock set back")
+	}
 	if v := s.Before(nil, own, visitor("95.0.0.1", "/login")); !v.Check || !v.Every {
 		t.Errorf("%+v", v)
 	}
@@ -642,4 +657,125 @@ func TestManyAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestMethodsAndScriptPaths(t *testing.T) {
+	s, own := setup(rules(
+		rl(edgepolicy.ActionBlock, edgepolicy.Match{Methods: []string{"POST"}, Paths: []string{"/login"}}),
+		rl(edgepolicy.ActionBlock, edgepolicy.Match{Paths: []string{"/admin"}}),
+		rl(edgepolicy.ActionAllow, edgepolicy.Match{Methods: []string{"GET"}, Paths: []string{"/open"}}),
+	))
+	for _, m := range []string{"POST", "post", "Post"} {
+		want(t, s, nil, own, visitor("93.0.0.1", "/login", func(r *Request) { r.Method = m }), 403, edgepolicy.ReasonBlock)
+	}
+	// What lets through is not made wider by it.
+	for m, allowed := range map[string]bool{"GET": true, "get": false} {
+		if got := s.Before(nil, own, visitor("93.0.0.1", "/open", func(r *Request) { r.Method = m })).Allowed; got != allowed {
+			t.Errorf("%s: allowed %v", m, got)
+		}
+	}
+	for path, status := range map[string]int{"/index.php/admin": 403, "/App.PHP/admin/x": 403, "/index.html/admin": 0, "/a/index.php/admin": 0} {
+		if got := s.Before(nil, own, visitor("93.0.0.1", path)).Status; got != status {
+			t.Errorf("%s: %d", path, got)
+		}
+	}
+	if s.Before(nil, own, visitor("93.0.0.1", "/index.php/open")).Allowed {
+		t.Error("allowed past a script")
+	}
+}
+
+// A clock set back locks nobody out and makes nothing last for ever.
+func TestAClockSetBack(t *testing.T) {
+	p := banPolicy()
+	p.VisitorPerMin, p.VisitorBurst, p.AppPerMin = 10, 10, 600
+	s, own := setup(p)
+	back := after(-10 * time.Minute)
+	want(t, s, nil, own, visitor("93.0.0.1", "/"), 0, "")
+	want(t, s, nil, own, visitor("93.0.0.1", "/", back), 0, "")
+	for range 40 {
+		s.AppLimit(own, visitor("93.0.0.2", "/"), Verdict{})
+	}
+	if v := s.AppLimit(own, visitor("93.0.0.2", "/", back), Verdict{}); v.Status != 0 {
+		t.Errorf("the app's limit: %d for %s", v.Status, v.Retry)
+	}
+	// A ban lasts its length from the new time.
+	probes(s, own, "94.0.0.1", probeStrikes)
+	day := -24 * time.Hour
+	want(t, s, nil, own, visitor("94.0.0.1", "/", after(day)), 403, edgepolicy.ReasonBanned)
+	want(t, s, nil, own, visitor("94.0.0.1", "/", after(day+firstBan)), 0, "")
+
+	born := start
+	if !over(born.Unix()+60, born.Add(-time.Hour), born, time.Minute) || over(born.Unix()+60, born.Add(-time.Hour), born, time.Second) {
+		t.Error("a rule's end depends on the wall clock alone")
+	}
+	// "Under attack" ends at most 25 hours ahead.
+	s, own = setup(edgepolicy.Policy{AttackUntil: start.Unix() + 3600})
+	for i := range 100 {
+		if v := s.Before(nil, own, visitor("93.0.0.1", "/", after(-48*time.Hour))); v.Status != 0 {
+			t.Fatalf("under attack after a clock set back: %d at %d", v.Status, i)
+		}
+	}
+}
+
+// Apps with only the rules for all apps are all service 0, and still count apart.
+func TestRulesForAllKeepAppsApart(t *testing.T) {
+	s := New()
+	all := Compile(&edgepolicy.Policy{Version: 1, Rules: []edgepolicy.Rule{{ID: 1, Action: edgepolicy.ActionLimit, PerMin: 2}}})
+	s.Changed(0, all)
+	for name, how := range map[string]func(*Request){"direct": func(*Request) {}, "claimed": claimed, "no address": func(r *Request) { r.Class = NoAddr },
+		"a pass": func(r *Request) { claimed(r); r.Passed, r.ByPass, r.Pass = true, true, [16]byte{1} }} {
+		ip := fmt.Sprintf("93.0.0.%d", len(name))
+		on := func(app string) int {
+			return s.Before(all, nil, visitor(ip, "/", how, func(r *Request) { r.Service, r.Name, r.Domain = 0, app+name, "" })).Status
+		}
+		limit := 0
+		for limit < 1000 && on("a.example.com/") == 0 {
+			limit++
+		}
+		if got := on("b.example.com/"); got != 0 || limit == 1000 {
+			t.Errorf("%s: %d after %d on the other app", name, got, limit)
+		}
+	}
+}
+
+// A huge app limit still keeps only what a bucket holds for pass holders.
+func TestAHugeAppLimit(t *testing.T) {
+	s, own := setup(edgepolicy.Policy{AppPerMin: 5_000_000, BrowserCheck: true})
+	if v := s.AppLimit(own, visitor("93.0.0.1", "/"), Verdict{}); v.Status != 0 {
+		t.Errorf("without a pass: %d", v.Status)
+	}
+}
+
+// What was missing or full is not said for ever.
+func TestWordsClearAgain(t *testing.T) {
+	s, own := setup(rules(rl(edgepolicy.ActionBlock, edgepolicy.Match{Countries: []string{"DE"}})))
+	s.SetData(netdata.Fake{})
+	s.Before(nil, own, visitor("93.0.0.1", "/"))
+	s.app(shop).full.Store(start.Unix())
+	if g := s.Apps(start); len(g) != 1 || len(g[0].Missing) != 1 || !g[0].BansFull {
+		t.Fatalf("%+v", g)
+	}
+	if g := s.Apps(start.Add(partlyFor * time.Second)); len(g) != 0 {
+		t.Errorf("still said: %+v", g)
+	}
+}
+
+// Room is found when only one of a full table's bans is not being tried.
+func TestOneBanNotTried(t *testing.T) {
+	var table banTable
+	now := start.Unix()
+	key := func(i int) banKey {
+		return banKey{service: int64(1 + i%2), net: banNet(netip.AddrFrom4([4]byte{93, byte(i >> 8), byte(i), 1}))}
+	}
+	for i := range maxBans {
+		table.add(key(i), edgepolicy.BanProbes, 0, 10, now)
+	}
+	for k, b := range table.m {
+		if k != key(7) {
+			b.hits, b.last = 1, now
+		}
+	}
+	if !table.add(banKey{service: key(7).service, net: banNet(netip.MustParseAddr("94.0.0.1"))}, edgepolicy.BanProbes, 0, 10, now) || table.m[key(7)] != nil {
+		t.Error("no room found")
+	}
 }

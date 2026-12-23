@@ -175,6 +175,12 @@ func (p *Policy) Restricts() bool {
 	return false
 }
 
+// Attacked reports whether "Under attack" is on. An end further off than it can be set (24
+// hours, and an hour between the clocks of hub and agent) is a clock set back: off.
+func (p *Policy) Attacked(now int64) bool {
+	return p != nil && now < p.AttackUntil && p.AttackUntil-now <= 25*3600
+}
+
 // Empty reports whether the policy asks for nothing.
 func (p *Policy) Empty() bool {
 	return p == nil || !p.CloudflareOnly && p.Proxy == nil && p.RequestID == "" && p.Log == nil && p.VisitorPerMin == 0 &&

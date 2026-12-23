@@ -24,6 +24,10 @@ func (s *server) read(_ context.Context, raw json.RawMessage, _ *agent.Out) (any
 		return nil, invalid(err.Error())
 	}
 	out := s.proxy.GuardReport(after, a.Cursor == "")
+	// Reading the files comes before the lock: a hung disk must not keep a policy out.
+	if a.Cursor == "" && s.data != "" {
+		out.Data = netHashes(s.data)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out.Policies = s.proxy.Policies()
@@ -31,11 +35,13 @@ func (s *server) read(_ context.Context, raw json.RawMessage, _ *agent.Out) (any
 		out.Policies[i].Hash = s.hashes[out.Policies[i].Service]
 	}
 	out.Unreadable = s.unreadableList()
-	if a.Cursor == "" && s.data != "" {
-		files := netdata.Shared(netdata.Dir(s.data))
-		out.Data = &edgepolicy.NetData{Country: files.Hash(netdata.Country), Tor: files.Hash(netdata.Tor), Hosting: files.Hash(netdata.Hosting)}
-	}
 	return out, nil
+}
+
+// netHashes names what the server has of the network data. A test replaces it.
+var netHashes = func(data string) *edgepolicy.NetData {
+	files := netdata.Shared(netdata.Dir(data))
+	return &edgepolicy.NetData{Country: files.Hash(netdata.Country), Tor: files.Hash(netdata.Tor), Hosting: files.Hash(netdata.Hosting)}
 }
 
 func (s *server) unban(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {

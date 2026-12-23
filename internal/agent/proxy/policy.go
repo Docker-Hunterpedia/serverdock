@@ -54,7 +54,8 @@ func (p *appPolicy) before(w http.ResponseWriter, r *http.Request, visit Visit) 
 		w = w2
 	}
 	if p.refuse {
-		writePage(w, http.StatusServiceUnavailable, []byte(bodyClosed), "30")
+		w.Header().Set("Retry-After", "30")
+		smallPage(w, r, http.StatusServiceUnavailable, "Temporarily unavailable", "This app is temporarily unavailable. Try again later.", bodyClosed)
 		return w2, true
 	}
 	return w2, p.guard(w, r, visit)

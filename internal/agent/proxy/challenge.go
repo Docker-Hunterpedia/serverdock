@@ -287,7 +287,7 @@ func visitorClass(v Visit) byte {
 // attack is the end of "Under attack", 0 while it is off. It is part of every MAC, so that
 // switching it on ends every token made before.
 func (p *appPolicy) attack() int64 {
-	if o := p.own; o != nil && o.AttackUntil != 0 && challengeNow().Unix() < o.AttackUntil {
+	if o := p.own; o != nil && o.Attacked(challengeNow().Unix()) {
 		return o.AttackUntil
 	}
 	return 0
@@ -623,7 +623,8 @@ func (p *appPolicy) redeem(w http.ResponseWriter, r *http.Request, v Visit) {
 	now := challengeNow()
 	if wait := postLimit.take(p.service, host, v, now); wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
-		writePage(w, http.StatusTooManyRequests, []byte("Too many attempts. Try again in a minute.\n"), "")
+		smallPage(w, r, http.StatusTooManyRequests, "Too many attempts", "Your connection tried too often. Wait a minute, then try again.",
+			"Too many attempts. Try again in a minute.\n")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxForm)

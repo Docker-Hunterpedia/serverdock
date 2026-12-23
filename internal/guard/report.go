@@ -38,6 +38,12 @@ func counters(m *sync.Map) map[string]int64 {
 	return out
 }
 
+// recent: what was last seen then still holds.
+func recent(at *atomic.Int64, now time.Time) bool {
+	t := at.Load()
+	return t != 0 && now.Unix()-t < partlyFor
+}
+
 // Apps are the counters and words of the apps.
 func (s *State) Apps(now time.Time) []edgepolicy.AppGuard {
 	found := map[int64]*app{}
@@ -50,12 +56,12 @@ func (s *State) Apps(now time.Time) []edgepolicy.AppGuard {
 	for _, id := range slices.Sorted(maps.Keys(found)) {
 		a := found[id]
 		g := edgepolicy.AppGuard{Service: id, Refused: counters(&a.refused), Watched: counters(&a.watched),
-			Partly: now.Unix()-a.partly.Load() < partlyFor, BansFull: a.bansFull.Load()}
+			Partly: recent(&a.partly, now), BansFull: recent(&a.full, now)}
 		if until := a.signinUntil.Load(); until > now.Unix() {
 			g.SigninUntil = until
 		}
 		for _, k := range []netdata.Kind{netdata.Country, netdata.Tor, netdata.Hosting} {
-			if a.missing.Load()&(1<<k) != 0 {
+			if recent(&a.missing[k], now) {
 				g.Missing = append(g.Missing, k.Name())
 			}
 		}

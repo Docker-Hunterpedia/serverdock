@@ -549,7 +549,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
   | Benchmark | Time | Allocations |
   |---|---|---|
   | `BenchmarkGuardOff` | one nil check, one comparison | 0 |
-  | `BenchmarkRequestIDOnly` | ≤ 1 µs | ≤ 3 |
+  | `BenchmarkRequestIDOnly`, over the base path (`BenchmarkGuardOff/domain`) | ≤ 1 µs | ≤ 2 |
   | `BenchmarkGuardOn` (core) | ≤ 5 µs | ≤ 1 |
   | `BenchmarkGuardFull`, with 64 rules and 1,500 CIDRs | ≤ 6 µs | ≤ 2 |
 

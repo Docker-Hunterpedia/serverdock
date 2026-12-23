@@ -77,6 +77,13 @@ func (p *appPolicy) guardRequest(r *http.Request, v Visit, now time.Time) guard.
 	if !q.Port {
 		q.Domain, _ = configuredName(r, p.service)
 	}
+	if p.service == 0 { // apps with only the rules for all apps: keep them apart
+		if host, port := configuredName(r, 0); port != 0 {
+			q.Name = ":" + strconv.Itoa(port)
+		} else {
+			q.Name = host
+		}
+	}
 	return q
 }
 
@@ -180,12 +187,18 @@ func refusal(w http.ResponseWriter, r *http.Request, status int, retry time.Dura
 		h.Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
 	}
 	text := refusals[status]
+	smallPage(w, r, status, text[0], text[1], text[1]+"\n")
+}
+
+// smallPage is one heading and one sentence for a browser, plain text for other clients.
+func smallPage(w http.ResponseWriter, r *http.Request, status int, title, sentence, plain string) {
+	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(text[1] + "\n"))
+		_, _ = w.Write([]byte(plain))
 		return
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
@@ -193,7 +206,7 @@ func refusal(w http.ResponseWriter, r *http.Request, status int, retry time.Dura
 	h.Set("X-Robots-Tag", "noindex")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>` +
-		text[0] + `</title></head><body><main><h1>` + text[0] + `</h1><p>` + text[1] + `</p></main></body></html>`))
+		title + `</title></head><body><main><h1>` + title + `</h1><p>` + sentence + `</p></main></body></html>`))
 }
 
 // ---- for guard_read and guard_unban ----

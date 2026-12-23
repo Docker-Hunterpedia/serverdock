@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 )
@@ -29,6 +30,7 @@ type rule struct {
 	action string
 	watch  bool
 	until  int64
+	born   time.Time // when until was read, with the monotonic clock
 	perMin int
 	// Conditions; an empty one holds for everyone.
 	cidrs     ranges
@@ -64,7 +66,7 @@ func Compile(p *edgepolicy.Policy) *Set {
 	}
 	for _, r := range p.Rules {
 		m := r.Match
-		c := rule{id: r.ID, action: r.Action, watch: r.State == edgepolicy.ModeWatch, until: r.Until, perMin: r.PerMin,
+		c := rule{id: r.ID, action: r.Action, watch: r.State == edgepolicy.ModeWatch, until: r.Until, born: time.Now(), perMin: r.PerMin,
 			not: m.CountriesNot, methods: m.Methods, written: m.Paths, paths: cleanPrefixes(m.Paths),
 			cidrs: newRanges(m.CIDRs), hasCIDRs: len(m.CIDRs) > 0}
 		for _, cc := range m.Countries {
