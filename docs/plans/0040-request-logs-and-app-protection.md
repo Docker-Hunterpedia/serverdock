@@ -262,7 +262,7 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 **Under attack** is one button with an end: 1 hour by default, 24 at most, compared on each request. It switches on, whatever is configured: the check for the whole app, the default limits for everyone, excluded prefixes and pass holders included, and 60 requests a minute for visitors without a pass. A `Local` address without a pass gets ten times that, 600, since a whole site may stand behind it.
 
 - **For the whole app, only page views see the check:** GET and HEAD with `Sec-Fetch-Mode: navigate` or `text/html` in `Accept`, over HTTPS or the tunnel. API calls, webhooks, `Authorization`, WebSockets and the excluded prefixes (`/api/`, `/webhook`, `/hooks/`) do not see the page, **but the limits always count them**, because a visitor chooses these headers.
-- **For one path** (a rule, or the sign-in detection), **every method** without a pass is refused: 403 with a link to the page. Otherwise password stuffing, which is a POST, would never meet it.
+- **For one path** (a rule, or the sign-in detection), **every method** without a pass is refused: 403 with a link to the page. (As built: a page view gets the check page itself with that 403, so a person needs no extra click.) Otherwise password stuffing, which is a POST, would never meet it.
 - **Never asked:** Always allow, verified search engines. On the Cloudflare path the latter only within their one shared bucket (C).
 - **The public port:** a pass needs HTTPS. While the check or Under attack is on for an app that has a domain, its public port answers 403, and the form says so before saving. An app with only a port cannot have the check; Under attack then means the strict limits.
 
