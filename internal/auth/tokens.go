@@ -119,9 +119,11 @@ func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, s
 			}
 		}
 		// Lazy cleanup, no timer: drop up to 100 tokens that were revoked or have
-		// been expired for more than 30 days.
+		// been expired for more than 30 days. Never the row with the highest id: the column is
+		// not AUTOINCREMENT, so that id would be given again and records would name another
+		// token (plan 0039).
 		cutoff := now.Add(-30 * 24 * time.Hour).Unix()
-		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE (revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ? LIMIT 100)`, cutoff, cutoff); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE ((revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?) AND id < (SELECT MAX(id) FROM api_tokens) LIMIT 100)`, cutoff, cutoff); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

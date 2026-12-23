@@ -138,7 +138,39 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 	return rep, nr.Err()
 }
 
-// ResetResult says what `serverdock admin reset` changed (counts only, never a secret).
+// RemovedPerson is somebody a reset removes.
+type RemovedPerson struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+// ResetPeople lists who a reset removes: everyone who can sign in.
+func (s *Store) ResetPeople(ctx context.Context) ([]RemovedPerson, error) {
+	return resetPeople(ctx, s.st.R)
+}
+
+func resetPeople(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) ([]RemovedPerson, error) {
+	rows, err := q.QueryContext(ctx, `SELECT username, scope FROM users WHERE removed_at IS NULL AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RemovedPerson
+	for rows.Next() {
+		var p RemovedPerson
+		var scope string
+		if err := rows.Scan(&p.Username, &scope); err != nil {
+			return nil, err
+		}
+		p.Role = roleName(RoleOf(scope))
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ResetResult says what `serverdock admin reset` changed (counts and names, never a secret).
 type ResetResult struct {
 	SessionsDeleted int64 `json:"sessions_deleted"`
 	PendingDeleted  int64 `json:"pending_deleted"`
@@ -146,6 +178,8 @@ type ResetResult struct {
 	// PasskeysDeleted: every passkey goes with the reset (plan 0013).
 	PasskeysDeleted int64 `json:"passkeys_deleted"`
 	KeyCreated      bool  `json:"key_created"`
+	// PeopleRemoved: everyone is removed and has to be invited again (plan 0039).
+	PeopleRemoved []RemovedPerson `json:"people_removed,omitempty"`
 	// AppSecretsKept: app ciphertexts exist and the key matched, so they were not touched.
 	AppSecretsKept bool `json:"app_secrets_kept,omitempty"`
 	// The next three are set only by --forget-app-secrets with a lost key.
@@ -178,7 +212,7 @@ const AdminResetSystemReason = "console recovery: the operator ran `serverdock a
 // or MCP client can reach it.
 func RegisterAdminReset(r *actions.Registry, s *Store) {
 	actions.Register(r, actions.Def[ResetArgs, ResetResult]{
-		Name: "auth.admin_reset", Summary: "Clear the admin password, two-factor and recovery codes, end every session and revoke every API token.",
+		Name: "auth.admin_reset", Summary: "Remove everyone (passwords, two-factor, recovery codes and invitations), end every session and revoke every API token.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: AdminResetSystemReason,
 		Target: func(ResetArgs) string { return "admin" },
 		Execute: func(ctx context.Context, _ actions.Call, in ResetArgs) (ResetResult, error) {
@@ -187,9 +221,10 @@ func RegisterAdminReset(r *actions.Registry, s *Store) {
 	})
 }
 
-// AdminReset clears, in ONE transaction: the user's password, TOTP seed, confirmed
-// time, pending enrolment, last accepted counter and failure counters (the row and
-// its id stay); every recovery code, session, pending sign-in and known IP; the
+// AdminReset removes everyone, in ONE transaction: every password, TOTP seed, confirmed
+// time, pending enrolment, last accepted counter and failure counters; the rows stay, marked
+// removed, so that no id in a record ever means somebody else (setup then makes a new row);
+// every invitation, recovery code, session, pending sign-in and known IP; the
 // setup state (so a pending seed is gone and the next start writes a new token);
 // every API token (revoked, not deleted); and meta.secretbox_key_id, which belongs
 // with the ciphertexts it describes. Afterwards it creates the master key if the
@@ -225,9 +260,16 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		now := s.now().Unix()
+		var err error
+		if res.PeopleRemoved, err = resetPeople(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = NULL, totp_seed = NULL, totp_confirmed_at = NULL,
 			totp_pending_seed = NULL, totp_pending_expires_at = NULL, totp_pending_enrollment_hash = NULL, totp_pending_tries = 0,
 			totp_last_counter = 0, totp_fail_since_login = 0, totp_fail_last_at = NULL, totp_fail_last_ip = NULL`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET removed_at = ?, removed_name = username, username = 'removed:' || id WHERE removed_at IS NULL`, now); err != nil {
 			return err
 		}
 		del := func(table string, out *int64) error {
@@ -243,7 +285,7 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 		for _, t := range []struct {
 			name string
 			out  *int64
-		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"passkeys", &res.PasskeysDeleted}} {
+		}{{"recovery_codes", nil}, {"sessions", &res.SessionsDeleted}, {"auth_pending", &res.PendingDeleted}, {"auth_known_ips", nil}, {"setup_state", nil}, {"member_invites", nil}, {"passkeys", &res.PasskeysDeleted}} {
 			if err := del(t.name, t.out); err != nil {
 				return err
 			}

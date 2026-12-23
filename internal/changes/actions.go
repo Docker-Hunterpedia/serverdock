@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
@@ -149,12 +150,16 @@ func (s *Service) list(ctx context.Context, actor actions.Actor, brief bool) (Li
 // owner is who a token belongs to, and what he is.
 func (s *Service) owner(ctx context.Context, token int64) (name, role string, err error) {
 	var userScope string
-	err = s.DB.R.QueryRowContext(ctx, `SELECT COALESCE(u.removed_name, u.username), u.scope FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, token).Scan(&name, &userScope)
+	var id int64
+	err = s.DB.R.QueryRowContext(ctx, `SELECT u.id, u.scope FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, token).Scan(&id, &userScope)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", "", nil
 	case err != nil:
 		return "", "", err
+	}
+	name = auth.ActorNames(ctx, s.DB.R)("user", strconv.FormatInt(id, 10))
+	switch {
 	case auth.RoleOf(userScope) == actions.RoleAdmin:
 		return name, "admin", nil
 	}

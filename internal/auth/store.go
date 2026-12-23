@@ -433,9 +433,10 @@ func (s *Store) SetupComplete(ctx context.Context, in SetupComplete) (SetupResul
 		if k, _ := del.RowsAffected(); k != 1 {
 			return ErrTokenConsumed
 		}
-		// After `admin reset` the user row is kept (and its id): reuse it.
+		// An install reset before plan 0039 kept the admin's row, without a password: reuse it.
+		// A removed person's row and a member's are never taken over.
 		var id int64
-		err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE password_hash IS NULL OR totp_confirmed_at IS NULL ORDER BY id LIMIT 1`).Scan(&id)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE (password_hash IS NULL OR totp_confirmed_at IS NULL) AND scope = 'admin' AND removed_at IS NULL ORDER BY id LIMIT 1`).Scan(&id)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

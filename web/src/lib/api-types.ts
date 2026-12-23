@@ -3670,13 +3670,15 @@ export interface components {
                 active_number?: number;
                 /** @description when, RFC 3339 UTC */
                 at: string;
-                /** @description you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record) */
+                /** @description you (your own), user (another person), api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record) */
                 by: string;
+                /** @description for user and api_token: who, for example alice, bob (removed) or alice, token ci */
+                by_name?: string;
                 /** @description sign_in_refused: at least this many refused sign-ins (rows past the denied limiter's cap are not counted); restart_checked: services that did not come back healthy */
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -5039,6 +5041,8 @@ export interface components {
                 active: boolean;
                 /** @description yes, no or unknown: did the previous version keep serving? */
                 app_safe?: string;
+                /** @description the person or token that queued it, for example alice or alice, token ci; only for a signed-in session, so no AI client gets a name */
+                by?: string;
                 created_at: string;
                 finished_at?: string;
                 image_id?: string;
@@ -5100,6 +5104,8 @@ export interface components {
                 active: boolean;
                 /** @description yes, no or unknown: did the previous version keep serving? */
                 app_safe?: string;
+                /** @description the person or token that queued it, for example alice or alice, token ci; only for a signed-in session, so no AI client gets a name */
+                by?: string;
                 created_at: string;
                 finished_at?: string;
                 image_id?: string;
