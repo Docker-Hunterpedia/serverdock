@@ -33,7 +33,7 @@
 		type DomainChange
 	} from '../../../../../../../lib/domains';
 	import { domainNotice, takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
-	import { getService, mutationMessage, servicePath, type Service } from '../../../../../../../lib/services';
+	import { getService, notDone, servicePath, type Service } from '../../../../../../../lib/services';
 
 	// A member reads the domain's state; everything that changes it is an administrator's.
 	const may = isAdmin();
@@ -85,7 +85,7 @@
 		if (e instanceof Cancelled) return say('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-		await alert(prefix + mutationMessage(e), l);
+		await alert(notDone(prefix, e), l);
 	}
 
 	/** A poll's line goes to the status region only: it never clears an alert that is standing. */
@@ -189,7 +189,7 @@
 		} catch (err) {
 			testOn = saved; // the switch never stays wrong after a refusal
 			if (err instanceof ApiError && err.status !== 401) {
-				await alert(`Test certificates were not turned ${want ? 'on' : 'off'}. ${mutationMessage(err)} The switch is back to ${saved ? 'On' : 'Off'}.`, [{ id: 'test-switch', text: 'Go to Use test certificates' }]);
+				await alert(`${notDone(`Test certificates were not turned ${want ? 'on' : 'off'}. `, err)} The switch is back to ${saved ? 'On' : 'Off'}.`, [{ id: 'test-switch', text: 'Go to Use test certificates' }]);
 			} else await fail(err);
 		} finally {
 			testApplying = false;

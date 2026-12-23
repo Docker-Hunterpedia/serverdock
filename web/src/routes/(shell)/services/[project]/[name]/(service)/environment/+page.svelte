@@ -36,7 +36,7 @@
 	} from '../../../../../../../lib/env';
 	import { can } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
-	import { loadErrorMessage, mutationMessage, strategyConsequence } from '../../../../../../../lib/services';
+	import { loadErrorMessage, notDone, strategyConsequence } from '../../../../../../../lib/services';
 
 	const ctx = useService();
 	// A member reads the names and the plain values; changing them, and showing a secret, is an administrator's (plan 0039).
@@ -246,7 +246,7 @@
 			}
 			return;
 		}
-		await ctx.alert(`Not saved: ${mutationMessage(err)}`);
+		await ctx.alert(notDone('Not saved: ', err));
 	}
 
 	// ---- 409: reload and copy -----------------------------------------------------------

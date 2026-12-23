@@ -11,7 +11,7 @@
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { loadErrorMessage, mutationMessage } from './services';
+	import { loadErrorMessage, notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 
 	type Files = components['schemas']['ServicesFilesGetOutput'];
@@ -93,7 +93,7 @@
 			const was = data!.version;
 			if (e.status === 409) await load();
 			const editing = dialog?.opened();
-			const text = data!.version === was ? `Not saved: ${mutationMessage(e)}` : `Not saved: somebody else changed the files. ${editing ? 'Saving again replaces their version of this file. To see it first, copy your text, then close this.' : 'The list is up to date now. Check it, then try again.'}`;
+			const text = e.code === 'network' || data!.version === was ? notDone('Not saved: ', e) : `Not saved: somebody else changed the files. ${editing ? 'Saving again replaces their version of this file. To see it first, copy your text, then close this.' : 'The list is up to date now. Check it, then try again.'}`;
 			if (!editing) {
 				await ctx.alert(text);
 				return false;

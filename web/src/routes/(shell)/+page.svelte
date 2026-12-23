@@ -40,6 +40,7 @@
 		type Top
 	} from '../../lib/overview';
 	import {
+		notDone,
 		DOCS_URL,
 		ackDocker,
 		checkTopic,
@@ -253,7 +254,7 @@
 				await loadErrorMessage(e);
 				return;
 			}
-			ackError = e.status === 409 ? 'The Docker engine is not the version that was shown: it changed again. Use Refresh, then acknowledge the new version.' : `Could not acknowledge the Docker version: ${e.message}`;
+			ackError = e.status === 409 ? 'The Docker engine is not the version that was shown: it changed again. Use Refresh, then acknowledge the new version.' : notDone('Could not acknowledge the Docker version: ', e);
 			await tick();
 			alerts?.focus();
 		} finally {
@@ -279,7 +280,7 @@
 			if (err instanceof ApiError && err.status === 401) await loadErrorMessage(err);
 			else {
 				status = '';
-				ackError = `Not dismissed: ${err instanceof ApiError ? err.message : 'could not reach the server.'} The notice is still shown; try again.`;
+				ackError = `${err instanceof ApiError ? notDone('Not dismissed: ', err) : 'Not dismissed.'} The notice is still shown; try again.`;
 				await tick();
 				alerts?.focus();
 			}
@@ -301,7 +302,7 @@
 			if (err instanceof ApiError && err.status === 401) await loadErrorMessage(err);
 			else {
 				status = '';
-				ackError = `Not hidden: ${err instanceof ApiError ? err.message : 'could not reach the server.'} The checklist is still shown; try again.`;
+				ackError = `${err instanceof ApiError ? notDone('Not hidden: ', err) : 'Not hidden.'} The checklist is still shown; try again.`;
 				await tick();
 				alerts?.focus();
 			}

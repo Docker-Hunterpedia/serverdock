@@ -107,6 +107,8 @@ export const kindLabel = (k: string | undefined) => own(KINDS, k);
 export const reasonLabel = (code: string | undefined) => own(REASONS, code);
 /** A name somebody else chose, without the characters that reorder the text around it. */
 export const plain = (s: string) => s.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+/** `prefix` says that something did not happen. A lost answer (`network`) leaves that unknown, so it is left out. */
+export const unlessLost = (code: string, prefix: string, message: string) => (code === 'network' ? message : prefix + message);
 /** Who did it: another person or a token is named (`by_name`, plan 0039); the rest is a fixed word. */
 export const byLabel = (by: string | undefined, name?: string) => (name && (by === 'user' || by === 'api_token') ? `by ${plain(name)}` : own(BY, by));
 export const statusWord = (s: string | undefined) => own(STATUS, s);

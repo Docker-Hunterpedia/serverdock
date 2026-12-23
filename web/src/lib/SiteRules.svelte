@@ -11,7 +11,7 @@
 	import Field from './Field.svelte';
 	import PasswordField from './PasswordField.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { loadErrorMessage, mutationMessage } from './services';
+	import { loadErrorMessage, notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { absolute } from './time';
 
@@ -49,7 +49,7 @@
 		} catch (e) {
 			if (inDialog && e instanceof ApiError && e.status !== 401) {
 				ctx.clearMessages();
-				inDialog(`Not saved: ${mutationMessage(e)}`);
+				inDialog(notDone('Not saved: ', e));
 			} else await ctx.fail(e);
 			return false;
 		} finally {

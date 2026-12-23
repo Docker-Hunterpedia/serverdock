@@ -1,6 +1,6 @@
 import { request, type Page } from '@playwright/test';
 import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test } from './fixtures';
-import { mockAction, mockActivity, seedService } from './seed';
+import { deployFixture, mockAction, mockActivity, mockServiceDetail, seedService, serviceFixture } from './seed';
 import { PASSWORD, totp, type Admin, type TestServer } from './server';
 
 // Plan 0039, E: Settings > People, the join page and what a member sees.
@@ -266,6 +266,7 @@ for (const [what, paths] of Object.entries(MEMBER_PAGES)) {
 		for (const path of paths) {
 			await page.goto(`${server.baseURL}${path}`);
 			await expect(page.locator('main h1').first(), path).toBeVisible();
+			await expect(h1(page, 'This page needs an administrator'), path).toHaveCount(0);
 			await page.waitForLoadState('networkidle');
 			expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(path);
 			await expect(page.locator('main').getByRole('button', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
@@ -455,6 +456,15 @@ test('A lost answer never says nothing changed; a list that cannot be read again
 	await expect(page.getByRole('region', { name: 'People', exact: true })).not.toContainText('bob');
 });
 
+test('A lost answer to an invitation: the dialog says what to do, and the list shows that it was made', async ({ page, server, admin }) => {
+	await asAdmin(page, server, admin);
+	await expect(h1(page, 'People')).toBeVisible();
+	await loseAnswer(page, '**/api/v1/actions/members.invite');
+	await startInvite(page, 'erin');
+	await expect(dlg(page).getByRole('alert')).toContainText(`${UNSURE}: close this, and if the name is under Open invitations, cancel it and invite again.`);
+	await expect(page.getByRole('region', { name: 'Open invitations' })).toContainText('erin');
+});
+
 test('Joining: a lost answer says the account may exist; Try again announces the step', async ({ page, server, admin, context }) => {
 	await asAdmin(page, server, admin);
 	const token = await invite(page, server, 'dana');
@@ -479,12 +489,17 @@ test('A token’s name cannot reorder the text of an activity line or of a chang
 	const name = 'ci\u202egnp';
 	await mockActivity(page, [{ at: new Date().toISOString(), kind: 'role_changed', subject: 'dave', by: 'api_token', by_name: name }]);
 	await mockAction(page, 'changes.list', {
-		requests: [{ id: 1, action: 'services.deploy', token: name, owner: 'bob', owner_role: 'member', status: 'pending', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Deploy shop/web', lines: [] } }]
+		requests: [{ id: 1, action: 'services.deploy', token: name, owner: 'bob', owner_role: 'member', status: 'pending', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Deploy shop/web', lines: [] } }, { id: 2, action: 'services.restart', token: `old ${name}`, owner: 'bob', owner_role: 'member', status: 'rejected', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Restart shop/web', lines: [] } }]
 	});
+	const at = new Date().toISOString();
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'web' }), [deployFixture({ number: 1, triggered_by: 'token', by: name })]);
 	await asAdmin(page, server, admin, '/');
 	await expect(page.locator('main')).toContainText('by cignp');
+	await page.goto(`${server.baseURL}/services/shop/web/deploys`);
+	await expect(page.locator('main [data-row="1"]:visible')).toContainText('by cignp');
+	expect(await page.locator('main').textContent()).not.toContain('\u202e');
 	await page.goto(`${server.baseURL}/changes`);
-	await expect(page.locator('main')).toContainText('cignp');
+	await expect(page.locator('main')).toContainText('old cignp');
 	expect(await page.locator('main').textContent()).not.toContain('\u202e');
 	await page.getByRole('button', { name: /Approve/ }).first().click();
 	await expect(dlg(page)).toContainText('Asked by API token “cignp” of bob, a member');

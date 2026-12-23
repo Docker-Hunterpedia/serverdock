@@ -34,7 +34,7 @@
 	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../../lib/me.svelte';
-	import { deployPath, loadErrorMessage, mutationMessage } from '../../../../../../../lib/services';
+	import { deployPath, loadErrorMessage, mutationMessage, notDone } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
@@ -159,7 +159,7 @@
 				if (ctx.ref === ref) await ctx.fail(e);
 				return undefined;
 			}
-			return `Not saved: ${mutationMessage(e)}`;
+			return notDone('Not saved: ', e);
 		} finally {
 			saving = false;
 			end();
@@ -241,7 +241,7 @@
 						return undefined;
 					}
 					const msg = mutationMessage(e);
-					if (closed && ctx.ref === ref) await ctx.alert(`Not switched: ${msg}`);
+					if (closed && ctx.ref === ref) await ctx.alert(notDone('Not switched: ', e));
 					return msg;
 				}
 			}

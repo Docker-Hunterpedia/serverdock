@@ -13,7 +13,7 @@
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
-	import { intField, loadErrorMessage, mutationMessage, type ServiceChange } from '../../../../../../../lib/services';
+	import { intField, loadErrorMessage, notDone, type ServiceChange } from '../../../../../../../lib/services';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DAYS, argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf, type CommandLine, type CronJob, type OneOff, type TaskRun } from '../../../../../../../lib/tasks';
@@ -163,7 +163,7 @@
 			if (err instanceof Cancelled) return; // the form is still open with what was typed
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) await ctx.fail(err);
-			else errs = { form: `Not saved: ${mutationMessage(err)}` };
+			else errs = { form: notDone('Not saved: ', err) };
 		} finally {
 			saving = false;
 		}

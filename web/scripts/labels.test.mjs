@@ -2,7 +2,7 @@
 // Object.prototype finds nothing and never throws.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { byLabel, checkState, deployWord, kindLabel, reasonLabel, statusWord } from '../src/lib/labels.ts';
+import { unlessLost, byLabel, checkState, deployWord, kindLabel, reasonLabel, statusWord } from '../src/lib/labels.ts';
 
 const HOSTILE = ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf'];
 
@@ -55,4 +55,9 @@ test('another person and a token are named; you and the system are fixed words',
 test('a name somebody else chose cannot reorder the text around it', () => {
 	assert.equal(byLabel('api_token', 'alice, token \u202egnp.exe\u2066'), 'by alice, token gnp.exe');
 	assert.equal(byLabel('user', '\u200f\u061cbob'), 'by bob');
+});
+
+test('a lost answer drops the words that say nothing happened', () => {
+	assert.equal(unlessLost('network', 'Not saved: ', 'Could not reach the server.'), 'Could not reach the server.');
+	assert.equal(unlessLost('conflict', 'Not saved: ', 'changed meanwhile'), 'Not saved: changed meanwhile');
 });

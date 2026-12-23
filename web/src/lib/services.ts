@@ -3,7 +3,7 @@
 // never colour alone), and the helpers the Services list, New service and Overview share.
 import { goto } from '$app/navigation';
 import { ApiError, NETWORK_MESSAGE, UNREACHABLE, runAction, signedOutReason } from './api';
-import { plain as plainName } from './labels';
+import { plain as plainName, unlessLost } from './labels';
 import type { components } from './api-types';
 import { absolute } from './time';
 import type { IconName, Mark } from './mark';
@@ -317,6 +317,9 @@ export function intField(v: string, lo: number, hi: number): number | 'bad' | un
 
 /** The shape of services.update's input that the Settings form sends. */
 export type UpdateInput = Schemas['ServicesUpdateInput'];
+
+/** A refused change under the words for it, such as "Not saved: ". */
+export const notDone = (prefix: string, e: ApiError) => unlessLost(e.code, prefix, mutationMessage(e));
 
 /** What a service-detail action failure says: a network failure is not a "nothing changed" claim. */
 export function mutationMessage(e: ApiError): string {

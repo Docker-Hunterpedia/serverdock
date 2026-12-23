@@ -18,6 +18,7 @@
 		appAddress,
 		healthText,
 		mutationMessage,
+		notDone,
 		pendingText,
 		repositoryOf,
 		servicePath,
@@ -216,7 +217,7 @@
 					const msg = mutationMessage(e);
 					if (!closed) ctx.status = ''; // the dialog shows the refusal; the page must not keep saying "waiting"
 					// With the dialog gone, the page's alert says it; with it open, it shows in the dialog and keeps the typed text.
-					if (closed && ctx.ref === ref) await ctx.alert(`The deploy was not queued: ${msg}`);
+					if (closed && ctx.ref === ref) await ctx.alert(notDone('The deploy was not queued: ', e));
 					return msg;
 				} finally {
 					end();
