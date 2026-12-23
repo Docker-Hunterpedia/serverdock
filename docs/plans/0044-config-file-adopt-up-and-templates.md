@@ -340,7 +340,7 @@ Deploy this folder to shop/web? [y/N]
 
 ### On the laptop
 
-- `serverdock up [FOLDER] --service shop/web`, with `--create`, `--port`, `--yes`, `--dry-run`, `--include-env` and `--include <path>`. **`--yes` needs `--service`.** It follows build and deploy with the exit codes of `serverdock app`.
+- `serverdock up [FOLDER] --service shop/web`, with `--create`, `--port`, `--yes`, `--dry-run`, `--include-env` and `--include <path>` (a file or a folder; it must exist). **`--yes` needs `--service`.** It follows build and deploy with the exit codes of `serverdock app`.
 - **The target is never read from the folder.** The first answer is kept in the person's own `cli.json` directory, by folder path.
 - **It never follows a link**: a link goes as a link. One that is absolute or leaves the folder stops the command, with its name.
 - Files are chosen as BuildKit chooses them: `<Dockerfile>.dockerignore` beside the Dockerfile, else `.dockerignore`, with Docker's matcher (`moby/patternmatcher`, Apache-2.0 [8]). The Dockerfile and the config file always go. `.git` never goes. Names that keys and passwords have (`.env` and its near forms, private keys, `.pem`, key stores, `.npmrc`, `.netrc`, copies ending in `.bak`, `.old`, `.orig`, `~`, …) do not go, are all listed by name first, and can be included one by one (`--include`); templates such as `.env.example` go.

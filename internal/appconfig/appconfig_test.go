@@ -344,12 +344,47 @@ func FuzzRead(f *testing.F) {
 	})
 }
 
-// A string of several lines that ends in a quote of its own does not hide what follows.
-func TestLongNameAfterQuotes(t *testing.T) {
+// What a string or a comment holds neither hides what follows nor counts, and no way of
+// writing a line hides a table's header.
+func TestWhatTheCheckSees(t *testing.T) {
 	long := strings.Repeat("K", maxName+1)
-	for _, in := range []string{"a=\"\"\"x\"\"\"\"\n" + long + "=1", "a='''x'''''\n" + long + "=1"} {
-		if got := longName(in); got != 2 {
-			t.Errorf("%q: line %d", in[:12], got)
+	header := "[" + strings.Repeat("a.", maxHeader/2) + "a]"
+	for _, in := range []string{
+		"a=\"\"\"x\"\"\"\"\n" + long + "=1", "a='''x'''''\n" + long + "=1", "a=\"\\\"\"\n" + long + "=1", "#\"\"\"\n" + long + "=1",
+		"a=1\n" + header, "a=1\r\n" + header, "a=1\n \t " + header, "a=\"\"\"\n[\"\"\"\n" + header, "a=[\n'''\n]''']\n" + header, "a=1 # [\n" + header,
+	} {
+		if err := tooCostly(in); err == nil {
+			t.Errorf("%.30q was let through", in)
 		}
 	}
+	for _, mark := range []string{"\ufeff", "\ufeff\ufeff"} {
+		var e *Error
+		if _, err := Read([]byte(mark+header+"\nx=1"), Options{}); !errors.As(err, &e) || e.Msg != "a table's name is too long" {
+			t.Errorf("%q: %v", mark, err)
+		}
+	}
+	json := strings.Repeat(`[{"a.b":{"c":[1]}},"x=y"]`+"\n", 150)
+	for _, in := range []string{
+		"A=\"\"\"\n" + json + "\"\"\"", "A='''\n" + json + "'''", "A='[" + strings.Repeat("{}", 400) + "]'", "A=\"x\" # " + strings.Repeat("[{.=", 500),
+	} {
+		if _, err := Read([]byte("version=1\n[env]\n"+in), Options{}); err != nil {
+			t.Errorf("%.30q: %v", in, err)
+		}
+	}
+}
+
+// No file within the size limit, however written, makes the reader hold much or take long.
+func FuzzReadIsBounded(f *testing.F) {
+	for _, in := range hostile() {
+		for _, before := range []string{"", "\ufeff", "\r\n \t", "a=\"\"\"\n\"\"\"\"\n", "#'''\n"} {
+			f.Add(before + in)
+		}
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		in = in[:min(len(in), MaxBytes)]
+		heap, d := measure(func() { _, _ = Read([]byte(in), Options{}) })
+		if heap > 64<<20 || d > 5*time.Second {
+			t.Errorf("%d MB, %v for %d bytes: %.200q", heap>>20, d, len(in), in)
+		}
+	})
 }

@@ -60,7 +60,8 @@ type Options struct {
 	// IncludeEnv keeps the .env files.
 	IncludeEnv bool
 	// Include names files and folders (relative, with "/") that are no secret, whatever
-	// their name says. It does not override .dockerignore, and never sends ".git".
+	// their name says; a folder covers all in it. Each must exist. It does not override
+	// .dockerignore, and never sends ".git".
 	Include []string
 	// Dockerfile is sent even when .dockerignore names it, as Docker does; "" is
 	// "Dockerfile". Relative, with "/".
@@ -86,6 +87,9 @@ type Report struct {
 	Packed   int64 // bytes written
 	// Secrets are all that stayed behind as secrets; show them first.
 	Secrets []LeftOut
+	// Included are the files sent although by name they may be secret, because Include
+	// names them or their folder; show them too.
+	Included []string
 	// LeftOut is .git and what .dockerignore names, up to 100; More counts the rest.
 	LeftOut []LeftOut
 	More    int
@@ -156,6 +160,11 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 	defer root.Close()
 	out := &counter{w: w, limit: opts.Packed}
 	gz := gzip.NewWriter(out)
+	for _, n := range opts.Include {
+		if _, err := root.Lstat(n); err != nil || n == "." {
+			return Report{}, fmt.Errorf("%s was asked to be included, but names no file or folder in the folder", quoted(n))
+		}
+	}
 	p := &packer{ctx: ctx, root: root, tw: tar.NewWriter(gz), opts: opts, dirs: map[string]bool{},
 		keep: []string{ignoreName, opts.Dockerfile, opts.Dockerfile + ignoreName, opts.Config}}
 	if err := p.readIgnore(); err != nil {
@@ -307,19 +316,22 @@ func secretName(base string, dir bool) bool {
 	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk"}, ext)
 }
 
-// never says why a name stays behind whatever .dockerignore says.
-func (p *packer) never(name, base string, dir bool) string {
+// never says why a name stays behind whatever .dockerignore says, unless Include covers it.
+func (p *packer) never(base string, dir bool) string {
 	switch {
 	case strings.EqualFold(base, ".git"):
 		return ReasonGit
-	case slices.Contains(p.opts.Include, name):
-		return ""
 	case !p.opts.IncludeEnv && envFile(base):
 		return ReasonEnv
 	case secretName(base, dir):
 		return ReasonSecret
 	}
 	return ""
+}
+
+// covered says whether Include names name, or a folder it is in.
+func (p *packer) covered(name string) bool {
+	return slices.ContainsFunc(p.opts.Include, func(n string) bool { return name == n || strings.HasPrefix(name, n+"/") })
 }
 
 // under says whether one of the kept paths is below dir.
@@ -366,12 +378,12 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 		}
 		name := path.Join(dir, e.Name())
 		isDir := e.IsDir() // of the entry itself: a link to a folder is a link
-		reason := p.never(name, e.Name(), isDir)
-		if reason == "" && secret && !slices.Contains(p.opts.Include, name) {
+		reason := p.never(e.Name(), isDir)
+		if reason == "" && secret {
 			reason = ReasonSecret
 		}
 		into := false // a secret folder with a file that is asked for
-		if reason != "" {
+		if reason != "" && (reason == ReasonGit || !p.covered(name)) {
 			into = isDir && reason != ReasonGit && slices.ContainsFunc(p.opts.Include, func(n string) bool { return strings.HasPrefix(n, name+"/") })
 			if !into {
 				if err := p.leaveOut(name, reason); err != nil {
@@ -399,6 +411,9 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 		if !utf8.ValidString(name) {
 			return fmt.Errorf("the name %s is not UTF-8", quoted(name))
 		}
+		if reason != "" && !isDir {
+			p.report.Included = append(p.report.Included, shown(name))
+		}
 		switch t := e.Type(); {
 		case t.IsDir():
 			if !ignored && !into { // else it is written only if something below is
@@ -406,7 +421,7 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 					return err
 				}
 			}
-			if err := p.walk(name, info, into || secret && !slices.Contains(p.opts.Include, name)); err != nil {
+			if err := p.walk(name, info, reason != ""); err != nil {
 				return err
 			}
 		case t&fs.ModeSymlink != 0:

@@ -438,3 +438,26 @@ func BenchmarkMostPatterns(b *testing.B) {
 		}
 	}
 }
+
+// A folder that is included covers the secret names in it, and they are named.
+func TestIncludeAFolder(t *testing.T) {
+	files := map[string]string{"certs/rds-ca.pem": "c", "certs/deep/x.key": "e", "certs/.git/x": canary, "certs/readme": "r", ".ssh/config": "c", "other.pem": "o"}
+	got, r := put(t, Options{Include: []string{"certs/", ".ssh"}}, files)
+	want := []string{".ssh", ".ssh/config", "certs", "certs/deep", "certs/deep/x.key", "certs/rds-ca.pem", "certs/readme"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if !slices.Equal(r.Included, []string{".ssh/config", "certs/deep/x.key", "certs/rds-ca.pem"}) {
+		t.Errorf("%q", r.Included)
+	}
+}
+
+func TestAnIncludeThatNamesNothing(t *testing.T) {
+	root := tree(t, map[string]string{"certs/a.pem": "a"})
+	for _, n := range []string{"cert", "certs/b.pem", ".", "..", "/etc"} {
+		var b bytes.Buffer
+		if _, err := Write(context.Background(), &b, root, Options{Include: []string{n}}); err == nil || !strings.Contains(err.Error(), n) || b.Len() > 0 {
+			t.Errorf("%s: %v", n, err)
+		}
+	}
+}

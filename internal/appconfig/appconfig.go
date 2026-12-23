@@ -198,6 +198,11 @@ func Read(data []byte, opts Options) (File, error) {
 		return none, &Error{Msg: "the file is not valid UTF-8"}
 	}
 	text := string(data)
+	// The checks and the parser must see the same bytes, and the parser skips a byte order
+	// mark itself: all of them go first.
+	for strings.HasPrefix(text, "\ufeff") {
+		text = text[len("\ufeff"):]
+	}
 	if err := tooCostly(text); err != nil {
 		return none, err
 	}
@@ -240,71 +245,91 @@ func knownKey(k toml.Key) bool {
 }
 
 // tooCostly refuses, before the parser sees it, a file that would make the parser hold far
-// more than the file.
+// more than the file. It reads just enough of TOML to tell strings and comments, which cost
+// little, from the rest, where it counts what does cost: brackets, dots, keys, and the
+// length of a key and of a table's header. Where it and the parser could differ, the file is
+// not TOML and the parser stops there.
 func tooCostly(text string) error {
-	opens, dots, keys := strings.Count(text, "[")+strings.Count(text, "{"), strings.Count(text, "."), strings.Count(text, "=")
-	if opens > maxOpens || dots > maxDots || keys > maxKeys || (opens+dots)*keys > maxProduct {
-		return &Error{Msg: "the file has too many keys, brackets or dots"}
-	}
-	if line := longName(text); line > 0 {
-		return &Error{Line: line, Msg: "a key is too long"}
-	}
-	n := 0
-	for line := range strings.Lines(text) {
-		n++
-		if len(line) > maxHeader && strings.HasPrefix(strings.TrimLeft(line, " \t"), "[") {
-			return &Error{Line: n, Msg: "a line that starts a table is too long"}
-		}
-	}
-	return nil
-}
-
-// longName returns the line of the first key that is longer than maxName bytes, quotes
-// included, or 0. It reads just enough of TOML to tell keys from strings and comments: a key
-// is what stands between a line's start, "{" or "," and the "=".
-func longName(text string) int {
-	line, size := 1, 0
+	var (
+		line              = 1
+		size              = 0    // of the key being read
+		depth             = 0    // of arrays and inline tables
+		header            = -1   // where the table's header being read starts
+		first             = true // nothing but spaces on this line so far
+		opens, dots, keys int
+	)
 	for i := 0; i < len(text); i++ {
-		switch c := text[i]; c {
+		c := text[i]
+		switch c {
 		case '\n':
-			line, size = line+1, 0
-		case '{', ',', '[', ']':
-			size = 0
-		case '=':
-			if size > maxName {
-				return line
-			}
-			size = 0
+			line, size, header, first = line+1, 0, -1, true
+			continue
+		case ' ', '\t', '\r':
+			continue
 		case '#':
 			for i+1 < len(text) && text[i+1] != '\n' {
 				i++
 			}
+			continue
 		case '"', '\'':
-			q := text[i : i+1]
-			if triple := strings.Repeat(q, 3); strings.HasPrefix(text[i:], triple) {
-				q = triple
+			end := stringEnd(text, i)
+			size += end - i
+			line += strings.Count(text[i:end], "\n")
+			i, first = end-1, false
+			continue
+		case '[', '{':
+			if c == '[' && first && depth == 0 {
+				header = i
 			}
-			j := i + len(q)
-			for j < len(text) && !strings.HasPrefix(text[j:], q) {
-				if c == '"' && text[j] == '\\' {
-					j++
+			opens, depth, size = opens+1, depth+1, 0
+		case ']', '}':
+			depth, size = depth-1, 0
+			if header >= 0 && depth == 0 {
+				if i-header > maxHeader {
+					return &Error{Line: line, Msg: "a table's name is too long"}
 				}
-				j++
+				header = -1
 			}
-			// A string of several lines may end in one or two quotes of its own.
-			for len(q) == 3 && j+len(q) < len(text) && text[j+len(q)] == c {
-				j++
+		case ',':
+			size = 0
+		case '=':
+			if size > maxName {
+				return &Error{Line: line, Msg: "a key is too long"}
 			}
-			j = min(j, len(text))
-			size += j - i
-			line += strings.Count(text[i:j], "\n")
-			i = j + len(q) - 1
-		case ' ', '\t', '\r':
+			keys, size = keys+1, 0
+		case '.':
+			dots, size = dots+1, size+1
 		default:
 			size++
 		}
+		first = false
 	}
-	return 0
+	if opens > maxOpens || dots > maxDots || keys > maxKeys || (opens+dots)*keys > maxProduct {
+		return &Error{Msg: "the file has too many keys, brackets or dots"}
+	}
+	return nil
+}
+
+// stringEnd returns where the string that starts at i ends: after its closing quotes, or at
+// the end of the text.
+func stringEnd(text string, i int) int {
+	c := text[i]
+	q := text[i : i+1]
+	if triple := strings.Repeat(q, 3); strings.HasPrefix(text[i:], triple) {
+		q = triple
+	}
+	j := i + len(q)
+	for j < len(text) && !strings.HasPrefix(text[j:], q) {
+		if c == '"' && text[j] == '\\' {
+			j++
+		}
+		j++
+	}
+	// A string of several lines may end in one or two quotes of its own.
+	for len(q) == 3 && j+len(q) < len(text) && text[j+len(q)] == c {
+		j++
+	}
+	return min(j+len(q), len(text))
 }
 
 // parseError keeps the line of the parser's error and drops its words, which can quote the
