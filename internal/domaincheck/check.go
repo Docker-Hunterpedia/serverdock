@@ -31,6 +31,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -76,7 +77,12 @@ const (
 var Codes = []string{
 	"byo_origin_not_proxied",
 	"caa_blocks",
+	"cf_deep_name",
+	"cf_origin_visible",
+	"cf_ssl_flexible",
+	"cf_ssl_not_strict",
 	"dns_aaaa_elsewhere",
+	"dns_changed_outside",
 	"dns_cloudflare",
 	"dns_elsewhere",
 	"dns_none",
@@ -110,6 +116,11 @@ type UploadInfo struct {
 type Input struct {
 	Name   string
 	Upload *UploadInfo // nil for a name that is not added or has no upload
+	// Remote, for an app on another server: DNS is compared with that server's entered
+	// address, and nothing is probed or served from here.
+	Remote *Remote
+	// Cloudflare is what the control plane knows about the name there (nil: nothing).
+	Cloudflare *CloudflareFacts
 }
 
 // AddrResult is one resolved address.
@@ -224,7 +235,7 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 
 	env := Env{}
 	var envDone chan struct{}
-	if c.Env != nil {
+	if c.Env != nil && in.Remote == nil {
 		envDone = make(chan struct{})
 		go func() { // read concurrently with the lookups, under its own short deadline
 			defer close(envDone)
@@ -258,6 +269,9 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		own[netpolicy.Normalise(a)] = true
 	}
 	res.ServerAddrs = serverAddrs(pol.Own)
+	if in.Remote != nil {
+		res.ServerAddrs = in.Remote.addrs()
+	}
 
 	args := domains.Args{"name": name, "ipv4": hint(res.ServerAddrs, false), "ipv6": hint(res.ServerAddrs, true)}
 	var findings []finding
@@ -303,6 +317,12 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 			ar.Family = "ipv6"
 		}
 		switch {
+		case in.Remote != nil && slices.Contains(res.ServerAddrs, a.String()):
+			ar.Verdict = VerdictThisServer
+		case in.Remote != nil && IsCloudflare(a):
+			ar.Verdict = VerdictCloudflare
+		case in.Remote != nil:
+			ar.Verdict, ar.why = VerdictNotTested, "a server's sites are not tested from here"
 		case own[a] && netpolicy.Public(a):
 			ar.Verdict = VerdictThisServer
 		case own[a]:
@@ -361,7 +381,12 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 	wg.Wait()
 	res.Addrs, res.CAA, res.Served = results, caaRes, served
 
-	c.decide(&res, pol, results, add, in)
+	if in.Remote != nil {
+		decideRemote(in.Remote, results, add)
+	} else {
+		c.decide(&res, pol, results, add, in)
+	}
+	cloudflareFindings(in.Cloudflare, results, add)
 	if caaRes != nil && caaRes.Blocked {
 		cas := strings.Join(caaRes.CAs, ", ")
 		if cas == "" {
@@ -488,6 +513,74 @@ func (c *Checker) decide(res *Result, pol netpolicy.Policy, results []AddrResult
 	// Cloudflare's proxy.
 	if in.Upload != nil && in.Upload.HasCert && in.Upload.CloudflareOrigin && len(cf) == 0 {
 		add(rankProblem+3, "byo_origin_not_proxied", nil)
+	}
+}
+
+// decideRemote is the DNS half for an app on another server: no probe, so an address is right
+// only when it is the entered one.
+func decideRemote(r *Remote, results []AddrResult, add func(int, string, domains.Args)) {
+	var cf, good, v4Good, v4Other, v6Other int
+	var addr, other4, other6 string
+	for _, a := range results {
+		switch a.Verdict {
+		case VerdictCloudflare:
+			cf++
+		case VerdictThisServer:
+			good++
+			addr = a.Addr
+			if a.Family == "ipv4" {
+				v4Good++
+			}
+		default:
+			if a.Family == "ipv4" {
+				v4Other, other4 = v4Other+1, a.Addr
+			} else {
+				v6Other, other6 = v6Other+1, a.Addr
+			}
+		}
+	}
+	if cf > 0 {
+		add(rankNote, "dns_cloudflare", nil)
+	}
+	switch {
+	case len(results) == 0 || cf == len(results):
+	case r.IPv4 == "" && r.IPv6 == "":
+		add(rankUnknown, "reach_unknown", domains.Args{"addr": results[0].Addr, "notsent": "no address is entered for that server"})
+	case v4Other > 0:
+		add(rankProblem, "dns_elsewhere", domains.Args{"addr": other4})
+	case v6Other > 0 && v4Good > 0:
+		add(rankProblem, "dns_aaaa_elsewhere", domains.Args{"addr6": other6})
+	case v6Other > 0:
+		add(rankProblem, "dns_elsewhere", domains.Args{"addr": other6})
+	case good > 0:
+		add(rankOK, "dns_ok", domains.Args{"addr": addr})
+	}
+}
+
+// cloudflareFindings adds what Cloudflare's side says about the name. The SSL findings are for
+// a name that is proxied: marked so, or answering with Cloudflare's addresses.
+func cloudflareFindings(f *CloudflareFacts, results []AddrResult, add func(int, string, domains.Args)) {
+	if f == nil {
+		return
+	}
+	proxied := f.Proxied || slices.ContainsFunc(results, func(a AddrResult) bool { return a.Verdict == VerdictCloudflare })
+	if f.ChangedOutside {
+		add(rankProblem+4, "dns_changed_outside", nil)
+	}
+	if !proxied {
+		return
+	}
+	switch f.SSLMode {
+	case "flexible", "off":
+		add(rankProblem-1, "cf_ssl_flexible", domains.Args{"check": f.SSLMode})
+	case "full":
+		add(rankNote+1, "cf_ssl_not_strict", nil)
+	}
+	if f.DeepName {
+		add(rankNote+2, "cf_deep_name", nil)
+	}
+	if f.OriginVisibleBy != "" {
+		add(rankNote+3, "cf_origin_visible", domains.Args{"zone": f.OriginVisibleBy})
 	}
 }
 
