@@ -483,3 +483,20 @@ func TestRollbackToTheServicesOwnBuild(t *testing.T) {
 		}
 	}
 }
+
+// Once the service runs a pulled image, its own old builds are another program: with another
+// Dockerfile saved since, nothing says that the old one may still run.
+func TestAnOwnBuildIsNoWayBackFromAPulledImage(t *testing.T) {
+	for who, a := range notAdmins() {
+		r := newProgRig(t)
+		old := r.run("p", r.build("p"))
+		r.run("p", "nginx:1")
+		mustExec(t, r.st, `UPDATE services SET image_ref = 'nginx:1' WHERE id = ?`, r.web["p"])
+		r.source(r.web["p"], "https://example.com/acme/app.git", "Dockerfile.new", "", later)
+		_, err := r.back(a, "p", old)
+		needsAdmin(t, who, err)
+		if _, err := r.back(adminTok, "p", old); err != nil {
+			t.Errorf("an administrator: %v", err)
+		}
+	}
+}
