@@ -244,9 +244,11 @@
 					return;
 				}
 				dlgError = err.code === 'network' ? unknownOutcome('close this, and if the name is under Open invitations, cancel it and invite again') : err.message;
-				if (err.code === 'network') await load(true);
+				// the message says to close: that works from now on, not only once the list is read
+				busy = false;
 				await tick();
 				dlgAlerts?.focus();
+				if (err.code === 'network') void load(true);
 			} else {
 				dlg?.close();
 				await fail(err);
