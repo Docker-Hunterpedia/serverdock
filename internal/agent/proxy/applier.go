@@ -201,12 +201,24 @@ func (a *Applier) swapHosts(d Desired) {
 		want[x.Host] = x
 	}
 	ds := make([]Domain, 0, len(c.Domains))
+	served := make(map[string]bool, len(c.Domains))
 	for _, cd := range c.Domains {
-		nd := Domain{Host: cd.Host, Test: cd.Test}
+		if cd.Block {
+			continue // block rows come from the wanted state only, below
+		}
+		nd := Domain{Host: cd.Host, Test: cd.Test, Via: cd.Via}
 		if dd, ok := want[cd.Host]; ok {
-			nd.Upstream, nd.Static, nd.Rules, nd.Redirect = dd.Upstream, dd.Static, dd.Rules, dd.Redirect
+			nd.Upstream, nd.Static, nd.Rules, nd.Redirect, nd.Proxied = dd.Upstream, dd.Static, dd.Rules, dd.Redirect, dd.Proxied
 		}
 		ds = append(ds, nd)
+		served[cd.Host] = true
+	}
+	// A block row is not configuration (it is in no hash), so it needs no load: it can only
+	// answer "not running" where a wildcard would have answered.
+	for _, x := range d.TLS.Domains {
+		if x.Block && !served[x.Host] {
+			ds = append(ds, Domain{Host: x.Host, Block: true})
+		}
 	}
 	t := newHostTable(ds, c.PanelDomain, d.KeepIP)
 	t.failedAt = d.PanelFailedAt

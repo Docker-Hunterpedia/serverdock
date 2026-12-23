@@ -91,6 +91,21 @@ const (
 	// MinTail and MaxTail bound the log tail.
 	MinTail = 1
 	MaxTail = 5000
+
+	// Plan 0041. dns01_next is the hub's one open question for DNS-01 checks to answer
+	// (capability dns01/1); tunnel_apply and tunnel_status run a tunnel there (tunnel/1).
+	OpDNS01Next    = "dns01_next"
+	OpTunnelApply  = "tunnel_apply"
+	OpTunnelStatus = "tunnel_status"
+
+	// Plan 0040 (capability guard/1): the protection of this server's apps, their request
+	// logs and the network data files.
+	OpGuardPut      = "guard_put"
+	OpGuardRead     = "guard_read"
+	OpGuardUnban    = "guard_unban"
+	OpRequestsRead  = "requests_read"
+	OpRequestsPrune = "requests_prune"
+	OpNetdataPut    = "netdata_put"
 )
 
 // OpSpec describes one stream op. The zero value is local-only: the hub refuses
@@ -178,6 +193,15 @@ var opSpecs = []OpSpec{
 	{Name: OpTLSCertDrop, Timeout: certOpTimeout},
 	{Name: OpTLSCertList, MaxResult: 128 << 10, Timeout: certOpTimeout},
 	{Name: OpCertStatus, EnrolledOK: true, MaxResult: 192 << 10, Timeout: certOpTimeout},
+	{Name: OpDNS01Next, EnrolledOK: true, MaxResult: MaxDNS01Result, Timeout: MaxDNS01Wait + 2*shortOpTimeout},
+	{Name: OpTunnelApply, EnrolledOK: true, MaxResult: MaxTunnelResult, Timeout: tunnelApplyTimeout},
+	{Name: OpTunnelStatus, EnrolledOK: true, MaxResult: MaxTunnelResult, Timeout: shortOpTimeout},
+	{Name: OpGuardPut, EnrolledOK: true, MaxResult: MaxGuardAck, Timeout: shortOpTimeout},
+	{Name: OpGuardRead, EnrolledOK: true, MaxResult: MaxGuardRead, Timeout: shortOpTimeout},
+	{Name: OpGuardUnban, EnrolledOK: true, MaxResult: MaxGuardAck, Timeout: shortOpTimeout},
+	{Name: OpRequestsRead, EnrolledOK: true, MaxResult: MaxRequestsRead, Timeout: shortOpTimeout},
+	{Name: OpRequestsPrune, EnrolledOK: true, MaxResult: MaxGuardAck, Timeout: shortOpTimeout},
+	{Name: OpNetdataPut, EnrolledOK: true, MaxResult: MaxGuardAck, Timeout: shortOpTimeout},
 	// Plan 0008. A dump, its upload and its verification are bounded by BackupOpTimeout.
 	{Name: OpBackupRun, Timeout: BackupOpTimeout},
 	{Name: OpBackupVerify, Timeout: BackupOpTimeout},
@@ -237,6 +261,18 @@ const (
 	// stopOpTimeout covers a stop or restart: the longest grace (300 s), the
 	// Docker client's margin (15 s) and the inspect before it.
 	stopOpTimeout = 390 * time.Second
+	// MaxDNS01Wait is how long one dns01_next stays open with nothing to do.
+	MaxDNS01Wait   = 10 * time.Minute
+	MaxDNS01Result = 1 << 10
+	// MaxTunnelResult bounds the tunnel ops' answers; applying may pull an image and waits for
+	// the new container to report ready.
+	MaxTunnelResult    = 1 << 10
+	tunnelApplyTimeout = 10 * time.Minute
+	// The answers of the guard's ops (plan 0040): a state or a page of the log, or a
+	// short acknowledgement.
+	MaxGuardRead    = 256 << 10
+	MaxRequestsRead = 256 << 10
+	MaxGuardAck     = 1 << 10
 )
 
 // Specs returns a copy of the op table.

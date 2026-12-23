@@ -419,6 +419,9 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	if err != nil {
 		return err
 	}
+	if err := newAppGuard(ctx, tx, id, d.Now()); err != nil {
+		return err
+	}
 	unix := d.Now().Unix()
 	for _, q := range []struct {
 		sql  string

@@ -84,6 +84,9 @@ func registerAppHandler() { registerApp.Do(func() { caddy.RegisterModule(Handler
 // Host (route B of the HTTPS server, plan 0006 D2).
 type Handler struct {
 	Mode string `json:"mode,omitempty"`
+	// Tunnel marks the handler of the tunnel socket's server (plan 0041): it comes from the
+	// configuration, never from a request.
+	Tunnel bool `json:"tunnel,omitempty"`
 }
 
 // CaddyModule implements caddy.Module.
@@ -97,10 +100,11 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 // and Caddy would fail the dial by accident, which this code does not rely on.
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	if h.Mode == modeHost {
-		return serveHost(w, r, next)
+		return serveHost(w, r, next, h.Tunnel)
 	}
 	e := lookup(table.Load(), localPort(r)) // the table is loaded once per request
-	if e.rules.answer(w, r) {
+	visit := Visitor(r, ClientEdge{})       // once per request; a public port is never marked
+	if e.rules.answer(w, r, visit) {
 		return nil
 	}
 	if e.upstream == "" {
@@ -108,6 +112,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhtt
 		return nil
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
+	StripForged(r, visit)
 	return next.ServeHTTP(w, r)
 }
 

@@ -239,6 +239,10 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		if edge != nil {
 			// Before the first dial: the last saved route list, so the apps are served
 			// whether or not the hub is reachable (plan 0031 D7).
+			// Plan 0040: the saved policies first, so no app is served without its own.
+			if edge.Guard != nil {
+				edge.Guard.Load(ctx)
+			}
 			agentops.RestoreProxyState(ctx, edge.Store, ops[agent.OpProxyApply], log)
 		}
 		cc.Reload = func() (*tls.Certificate, string, error) {
@@ -262,6 +266,11 @@ type Edge struct {
 	Applier     agentops.RouteApplier
 	HTTP, HTTPS string
 	Store       *agentops.ProxyStateStore
+	// NewTunnel makes what runs this server's tunnel (plan 0041). The full binary sets it, so
+	// the worker agent does not carry that code.
+	NewTunnel func(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.TunnelRunner
+	// Guard protects the apps (plan 0040). The full binary sets it, for the same reason.
+	Guard agentops.Guard
 }
 
 // RemoteOps builds the handlers an enrolled agent serves (plan 0031 D2). The agent serves
@@ -282,6 +291,10 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 	}
 	if edge != nil {
 		d.Proxy = edge.Applier
+		if edge.NewTunnel != nil { // only beside the proxy (plan 0041)
+			d.Tunnel = edge.NewTunnel(docker, instance, data, log)
+		}
+		d.Guard = edge.Guard
 		d.ProxyFacts = agentops.ProxyFacts{On: true, HTTP: edge.HTTP, HTTPS: edge.HTTPS}
 		d.ProxyStore = edge.Store
 	}

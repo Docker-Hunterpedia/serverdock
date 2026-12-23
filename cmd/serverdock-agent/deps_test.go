@@ -25,6 +25,9 @@ func TestSlimAgentDeps(t *testing.T) {
 		mod + "internal/agent/proxy", mod + "internal/store", mod + "internal/deploy", mod + "internal/actions",
 		mod + "internal/api", mod + "internal/servers", mod + "internal/jobs", mod + "internal/auth",
 		mod + "web",
+		// Plan 0040: the guard is for the edge proxy.
+		mod + "internal/guardops", mod + "internal/guard", mod + "internal/reqlog", mod + "internal/netdata",
+		mod + "internal/cfanalytics",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		for _, p := range prefixes {

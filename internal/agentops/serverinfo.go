@@ -51,6 +51,15 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	}
 	if h.ProxyFacts.On {
 		r.Caps = append(r.Caps, agent.CapProxy, agent.CapRules)
+		if _, ok := h.Proxy.(DNS01Source); ok {
+			r.Caps = append(r.Caps, agent.CapDNS01)
+		}
+		if h.Tunnel != nil {
+			r.Caps = append(r.Caps, agent.CapTunnel)
+		}
+		if h.Guard != nil {
+			r.Caps = append(r.Caps, agent.CapGuard)
+		}
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS
 	}
 	if n, err := h.Docker.NetworkInspect(ctx, h.network); err == nil && n.Labels[LabelInstance] == h.Instance {

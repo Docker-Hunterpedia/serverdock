@@ -101,6 +101,8 @@ type ServiceDeps struct {
 	Check DomainChecker
 	// DomainStore turns the domain actions on (plan 0006). Routes must have its domain
 	// part set (Routes.SetDomains); with either missing they answer "not available".
+	// DNS is the DNS provider side of the domain actions (plan 0041); nil does nothing.
+	DNS         *DNS
 	DomainStore *domainstore.Store
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
@@ -437,6 +439,9 @@ func (in ServiceCreateIn) Validate() error {
 	if in.Domain != "" {
 		if in.ContainerPort == nil {
 			return errors.New("domain: a domain needs a container port")
+		}
+		if strings.HasPrefix(strings.TrimSpace(in.Domain), "*.") {
+			return errors.New("domain: a wildcard cannot be given here; create the service, then add the name on its Domains page")
 		}
 		if _, err := domains.ParseName(in.Domain); err != nil {
 			return errors.New("domain: the domain name isn't valid")
@@ -1383,6 +1388,9 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			}
 			id, err = res.LastInsertId()
 			if err != nil {
+				return err
+			}
+			if err := newAppGuard(ctx, tx, id, d.Now()); err != nil {
 				return err
 			}
 			if in.Git != nil {

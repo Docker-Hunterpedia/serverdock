@@ -98,6 +98,14 @@ type Deps struct {
 	// server_info lists no identity/1.
 	Identity IdentityRenewer
 
+	// Tunnel runs this server's tunnel (plan 0041). Nil: the tunnel ops are not served, a
+	// tunnel name is refused and server_info lists no tunnel/1.
+	Tunnel TunnelRunner
+
+	// Guard is the protection of this server's apps (plan 0040). Nil: its ops are not served
+	// and server_info lists no guard/1.
+	Guard Guard
+
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
 	diskEvery     time.Duration // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
@@ -249,6 +257,22 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	if d.Remote && d.Identity != nil {
 		table[agent.OpIdentityCSR] = h.identityCSR
 		table[agent.OpIdentityInstall] = h.identityInstall
+	}
+	// Plan 0041, each only with what answers it.
+	if _, ok := d.Proxy.(DNS01Source); ok && d.Remote {
+		table[agent.OpDNS01Next] = h.dns01Next
+	}
+	if d.Tunnel != nil { // this server's own agent serves them too
+		table[agent.OpTunnelApply] = h.tunnelApply
+		table[agent.OpTunnelStatus] = h.tunnelStatus
+	}
+	if d.Guard != nil && d.Proxy != nil { // plan 0040: only beside the proxy
+		own := d.Guard.Handlers()
+		for _, op := range guardOps {
+			if fn := own[op]; fn != nil {
+				table[op] = fn
+			}
+		}
 	}
 	if d.Remote {
 		for op, fn := range table {

@@ -51,6 +51,11 @@ const (
 	// ServerOfflineDelay is how long after a disconnect the check runs.
 	ServerOfflineDelay = 5 * time.Minute
 
+	// Plan 0040: network data is downloaded, or sent to a server that lacks the file. At
+	// most one row is queued; it is a long kind.
+	KindNetdataRefresh = "netdata_refresh"
+	NetdataLockKey     = "install:netdata"
+
 	// systemActor is what the actor columns say: no user, token or session.
 	systemActor = "system"
 )
@@ -63,7 +68,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindServerOffline:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindServerOffline, KindNetdataRefresh:
 		return true
 	}
 	return false
@@ -84,6 +89,8 @@ func systemLockKey(kind string) string {
 		return HostUpdateLockKey
 	case KindServerOffline:
 		return ServerOfflineLockKey
+	case KindNetdataRefresh:
+		return NetdataLockKey
 	}
 	return SystemLockKey
 }
@@ -104,6 +111,8 @@ func systemTimeout(kind string) int {
 		return HostUpdateTimeoutS
 	case KindServerOffline:
 		return 60
+	case KindNetdataRefresh:
+		return 3600
 	}
 	return 300
 }

@@ -26,6 +26,8 @@ type hostEntry struct {
 	test       bool   // the domain asks for test certificates
 	rules      *siteRules
 	redirect   *HostRedirect
+	proxied    bool   // the name is marked as behind Cloudflare
+	via        string // "" direct, "tunnel" or "moving" (plan 0041)
 }
 
 // hostTable is never modified after it is stored.
@@ -47,7 +49,7 @@ var hosts atomic.Pointer[hostTable]
 func newHostTable(ds []Domain, panelDomain string, keepIP bool) *hostTable {
 	t := &hostTable{apps: make(map[string]hostEntry, len(ds)), panelDomain: panelDomain, keepIP: keepIP}
 	for _, d := range ds {
-		e := hostEntry{test: d.Test, rules: newSiteRules(d.Rules), redirect: d.Redirect}
+		e := hostEntry{test: d.Test, rules: newSiteRules(d.Rules), redirect: d.Redirect, proxied: d.Proxied, via: d.Via}
 		switch {
 		case d.Upstream != "":
 			e.upstream = d.Upstream
@@ -68,7 +70,7 @@ func newHostTable(ds []Domain, panelDomain string, keepIP bool) *hostTable {
 // serveHost is the serverdock_app handler in host mode (route B on :443): a
 // known name gets its upstream or page, anything else gets 421 and never reaches
 // the control plane.
-func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
+func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, tunnel bool) error {
 	key, ok := domains.NormaliseHost(r.Host)
 	var e hostEntry
 	found := false
@@ -79,11 +81,12 @@ func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) e
 		misdirected(w)
 		return nil
 	}
+	visit := Visitor(r, ClientEdge{Proxied: e.proxied, Tunnel: tunnel}) // once per request
 	if e.redirect != nil {
 		redirectTo(w, r, e.redirect.Host, askedPort(r.Host), redirectCode(e.redirect.Permanent))
 		return nil
 	}
-	if e.rules.answer(w, r) {
+	if e.rules.answer(w, r, visit) {
 		return nil
 	}
 	if e.upstream == "" {
@@ -91,6 +94,7 @@ func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) e
 		return nil
 	}
 	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
+	StripForged(r, visit)
 	return next.ServeHTTP(w, r)
 }
 
