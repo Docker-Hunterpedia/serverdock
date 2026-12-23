@@ -1,0 +1,297 @@
+package uparchive
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"unicode/utf8"
+)
+
+const canary = "CANARY-do-not-send-7f3a"
+
+// tree makes a folder: a value "-> x" is a link to x, a name ending in "/" a folder.
+func tree(t testing.TB, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, body := range files {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		switch to, link := strings.CutPrefix(body, "-> "); {
+		case strings.HasSuffix(name, "/"):
+			err = os.MkdirAll(p, 0o755)
+		case link:
+			err = os.Symlink(to, p)
+		default:
+			err = os.WriteFile(p, []byte(body), 0o644)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// unpack reads an archive back and fails for anything the server would refuse.
+func unpack(t testing.TB, b []byte, env bool) map[string]string {
+	t.Helper()
+	z, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(z)
+	out, links, folders := map[string]string{}, map[string]bool{}, map[string]bool{".": true}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := strings.TrimSuffix(h.Name, "/")
+		if name != path.Clean(name) || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") || !utf8.ValidString(name) {
+			t.Fatalf("entry %q", h.Name)
+		}
+		if _, dup := out[name]; dup {
+			t.Fatalf("twice: %q", name)
+		}
+		if !folders[path.Dir(name)] {
+			t.Fatalf("%q before its folder, or below a link or a file", name)
+		}
+		if h.Uid != 0 || h.Gid != 0 || h.Uname != "" || h.Mode&^0o777 != 0 {
+			t.Fatalf("%q: %+v", name, h)
+		}
+		for _, part := range strings.Split(name, "/") {
+			if strings.EqualFold(part, ".git") || !env && envFile(part) {
+				t.Fatalf("packed %q", name)
+			}
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			folders[name], out[name] = true, "/"
+		case tar.TypeReg:
+			data, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[name] = string(data)
+		case tar.TypeSymlink:
+			links[name], out[name] = true, "-> "+h.Linkname
+		default:
+			t.Fatalf("%q: type %c", name, h.Typeflag)
+		}
+	}
+	for name := range links {
+		target := strings.TrimPrefix(out[name], "-> ")
+		if path.IsAbs(target) {
+			t.Fatalf("absolute link %q", name)
+		}
+		at := path.Dir(name)
+		for part := range strings.SplitSeq(target, "/") {
+			if part == ".." && at == "." {
+				t.Fatalf("link %q leaves: %q", name, target)
+			}
+			at = path.Join(at, part)
+			if links[at] {
+				t.Fatalf("link %q passes %q", name, at)
+			}
+		}
+	}
+	return out
+}
+
+func pack(t testing.TB, root string, opts Options) (map[string]string, Report, error) {
+	t.Helper()
+	var b bytes.Buffer
+	r, err := Write(context.Background(), &b, root, opts)
+	if err != nil {
+		return nil, r, err
+	}
+	if r.Packed != int64(b.Len()) {
+		t.Fatalf("packed %d, wrote %d", r.Packed, b.Len())
+	}
+	return unpack(t, b.Bytes(), opts.IncludeEnv), r, nil
+}
+
+func names(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestWhatIsPackedAndWhatStays(t *testing.T) {
+	key := "-----BEGIN OPENSSH PRIVATE KEY-----\n" + canary
+	root := tree(t, map[string]string{
+		"Dockerfile": "FROM scratch", "app/main.go": "package main", "empty/": "",
+		"app/current": "-> main.go", "up": "-> app/../Dockerfile", "dangling": "-> nothing",
+		".env": canary, ".env.local": canary, "app/.ENV": canary, ".env.example": "A=", ".env.local.sample": "B=",
+		".git/config": canary, "sub/.git": canary,
+		"id_rsa": key, "id_ed25519.pub": "ssh-ed25519 AAAA", ".ssh/x": canary, ".aws/credentials": canary,
+		"tls/server.key": key, "tls/both.pem": "-----BEGIN CERTIFICATE-----\nx\n" + key, "tls/ca.pem": "-----BEGIN CERTIFICATE-----\n", "c.p12": canary,
+		".dockerignore":  "node_modules\n**/*.log\nDockerfile\nbuild\n!build/keep.txt\n.dockerignore\n",
+		"node_modules/a": canary, "app/x.log": canary, "build/out.bin": canary, "build/keep.txt": "K",
+	})
+	if err := os.Chmod(filepath.Join(root, "app/main.go"), 0o4755); err != nil {
+		t.Fatal(err)
+	}
+	got, r, err := pack(t, root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".dockerignore", ".env.example", ".env.local.sample", "Dockerfile", "app", "app/current", "app/main.go",
+		"build", "build/keep.txt", "dangling", "empty", "id_ed25519.pub", "sub", "tls", "tls/ca.pem", "up"}
+	if !slices.Equal(names(got), want) {
+		t.Errorf("packed %q", names(got))
+	}
+	for name, body := range got {
+		if strings.Contains(body, canary) {
+			t.Errorf("%s holds the canary", name)
+		}
+	}
+	reasons := map[string]string{}
+	for _, l := range r.LeftOut {
+		reasons[l.Path] = l.Reason
+	}
+	for p, why := range map[string]string{".env": ReasonEnv, "app/.ENV": ReasonEnv, ".git": ReasonGit, "sub/.git": ReasonGit,
+		"id_rsa": ReasonKey, "tls/server.key": ReasonKey, "tls/both.pem": ReasonKey, ".ssh": ReasonKey, ".aws": ReasonKey, "c.p12": ReasonKey,
+		"node_modules": ReasonIgnored, "app/x.log": ReasonIgnored, "build/out.bin": ReasonIgnored} {
+		if reasons[p] != why {
+			t.Errorf("%s: left out for %q, want %q", p, reasons[p], why)
+		}
+	}
+	if r.Files != 8 || r.Links != 3 {
+		t.Errorf("%+v", r)
+	}
+	with, _, err := pack(t, root, Options{IncludeEnv: true})
+	if err != nil || with[".env"] != canary || with["id_rsa"] != "" || with[".git"] != "" {
+		t.Errorf("with .env: %v %q", err, names(with))
+	}
+	// A Dockerfile below an ignored folder goes too.
+	got, _, err = pack(t, tree(t, map[string]string{".dockerignore": "docker", "docker/Dockerfile": "FROM x", "docker/other": "o"}), Options{Dockerfile: "docker/Dockerfile"})
+	if err != nil || !slices.Equal(names(got), []string{".dockerignore", "docker", "docker/Dockerfile"}) {
+		t.Errorf("%v %q", err, names(got))
+	}
+}
+
+func TestLinksThatStopTheWork(t *testing.T) {
+	outside := tree(t, map[string]string{"secret": canary})
+	for name, files := range map[string]map[string]string{
+		"absolute":             {"l": "-> " + filepath.Join(outside, "secret")},
+		"absolute inside":      {"l": "-> /etc/passwd"},
+		"leaves":               {"l": "-> ../x"},
+		"leaves from a folder": {"d/l": "-> ../../x"},
+		"leaves and returns":   {"l": "-> ../" + "x/y"},
+		"through a link":       {"d/f": "x", "a": "-> d", "l": "-> a/f"},
+		"to a link":            {"f": "x", "a": "-> f", "l": "-> a"},
+		"dots after a link":    {"d/e/": "", "a": "-> d/e", "l": "-> a/../../x"},
+	} {
+		_, _, err := pack(t, tree(t, files), Options{})
+		if err == nil || !strings.Contains(err.Error(), "link") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Left out, a bad link stops nothing.
+	if _, _, err := pack(t, tree(t, map[string]string{"l": "-> /etc", ".dockerignore": "l"}), Options{}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOtherThingsThatStopTheWork(t *testing.T) {
+	fifo := tree(t, map[string]string{"a": "x"})
+	if err := syscall.Mkfifo(filepath.Join(fifo, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badName := tree(t, map[string]string{"a\xff": "x"})
+	linkedIgnore := tree(t, map[string]string{".dockerignore": "-> real", "real": "a"})
+	badPattern := tree(t, map[string]string{".dockerignore": "[" + canary})
+	big := tree(t, map[string]string{"a": strings.Repeat("x", 100), "b": strings.Repeat("y", 100)})
+	for name, c := range map[string]struct {
+		root string
+		opts Options
+		want string
+	}{
+		"fifo":             {fifo, Options{}, "not a file"},
+		"not UTF-8":        {badName, Options{}, "not UTF-8"},
+		"linked ignore":    {linkedIgnore, Options{}, "plain file"},
+		"bad pattern":      {badPattern, Options{}, "pattern"},
+		"unpacked":         {big, Options{Unpacked: 150}, "files are over"},
+		"packed":           {big, Options{Packed: 40}, "larger than allowed"},
+		"entries":          {big, Options{Entries: 1}, "more than 1 "},
+		"no such folder":   {filepath.Join(big, "no"), Options{}, "cannot be opened"},
+		"a file as folder": {filepath.Join(big, "a"), Options{}, ""},
+	} {
+		_, _, err := pack(t, c.root, c.opts)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		} else if strings.Contains(err.Error(), canary) {
+			t.Errorf("%s: the error holds content: %v", name, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Write(ctx, io.Discard, big, Options{}); err != context.Canceled {
+		t.Error(err)
+	}
+}
+
+// Whatever the names, link targets and patterns are, what comes out is safe to unpack and
+// nothing from outside is in it.
+func FuzzWrite(f *testing.F) {
+	f.Add("a", "d/l", "../a", "d\n!d/l")
+	f.Add("d/e/f", "x", "d/../..", "**")
+	f.Add(".env", "l", ".env", "!.env")
+	f.Add("k.pem", "s", "s", "[a")
+	f.Fuzz(func(t *testing.T, file, link, target, ignore string) {
+		outside := t.TempDir()
+		if err := os.WriteFile(filepath.Join(outside, "secret"), []byte(canary), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		root := filepath.Join(outside, "root")
+		if err := os.Mkdir(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r, err := os.OpenRoot(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		// What the file system refuses is simply not made.
+		for _, n := range []string{file, link} {
+			if fs.ValidPath(n) && n != "." {
+				_ = r.MkdirAll(path.Dir(n), 0o755)
+			}
+		}
+		_ = r.WriteFile(file, []byte("content"), 0o644)
+		_ = r.Symlink(target, link)
+		_ = r.Symlink("../secret", "out")
+		_ = r.WriteFile(".dockerignore", []byte("out\n"+ignore), 0o644)
+		got, _, err := pack(t, root, Options{Entries: 100})
+		if err != nil {
+			if strings.Contains(err.Error(), canary) {
+				t.Fatal(err)
+			}
+			return
+		}
+		for name, body := range got {
+			if strings.Contains(body, canary) {
+				t.Fatalf("%q holds what stands outside", name)
+			}
+		}
+	})
+}
