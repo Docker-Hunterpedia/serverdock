@@ -1138,7 +1138,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	changes.Register(reg, asked)
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
-		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain}),
+		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),

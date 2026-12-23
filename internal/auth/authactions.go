@@ -461,6 +461,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 	})
 
 	registerPasskeyActions(r, s, d)
+	registerMemberActions(r, s, d)
 
 	actions.Register(r, actions.Def[TokenCreateIn, TokenCreateOut]{
 		Name: "tokens.create", Summary: "Create an API token. The token is shown once.",

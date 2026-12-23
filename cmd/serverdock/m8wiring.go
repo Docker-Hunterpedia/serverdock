@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
@@ -109,6 +110,14 @@ func noticeHook(eng *alerts.Engine) func(kind, key, title, detail string) {
 	return func(kind, key, title, detail string) {
 		// An image update is information, not a problem to act on at once: quiet.
 		eng.Notice(alerts.Alert{Key: key, Kind: kind, Title: title, Detail: detail, Quiet: kind == alerts.KindUpdateAvailable})
+	}
+}
+
+// joinedAlert tells every channel that an invited person became a member (plan 0039).
+func joinedAlert(eng *alerts.Engine) func(string) {
+	return func(name string) {
+		eng.Notice(alerts.Alert{Key: "person_joined:" + strings.ToLower(name), Kind: alerts.KindPersonJoined, Event: true,
+			Title: "Someone joined this ServerDock", Detail: name + " accepted an invitation and is now a member."})
 	}
 }
 

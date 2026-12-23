@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -69,8 +68,6 @@ func (f *fixture) memberToken(m testMember, name, scope string) string {
 	}
 	return secret
 }
-
-func actorID(id int64) string { return strconv.FormatInt(id, 10) }
 
 // GET auth/session tells the panel the role and what to show; tokens.create gives a member read or
 // write and never admin; and a role that is neither is refused everything.
@@ -148,5 +145,26 @@ func TestMemberOverREST(t *testing.T) {
 		if r := f.rest("POST", actionPath(name), `{}`, restCred{token: tok}); r.Code != 403 {
 			t.Errorf("no role, %s by token: %d %s", name, r.Code, r.Raw)
 		}
+	}
+}
+
+func init() { validInputs["members.invite"] = `{"username":"new-person"}` }
+
+// The link is returned once, to the address the administrator uses, with the token after the #.
+func TestInviteLink(t *testing.T) {
+	f := newFixture(t, true)
+	r := f.rest("POST", actionPath("members.invite"), `{"username":"mo"}`, restCred{session: f.freshSession()})
+	data, _ := r.Body["data"].(map[string]any)
+	link, _ := data["link"].(string)
+	token, ok := strings.CutPrefix(link, "https://127.0.0.1:8443/join#")
+	if r.Code != 200 || !ok || len(token) != 43 {
+		t.Fatalf("%d %s", r.Code, r.Raw)
+	}
+	var audit string
+	if err := f.st.R.QueryRow(`SELECT group_concat(args_json || target || error) FROM audit_log`).Scan(&audit); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(audit, token) {
+		t.Error("the token is in the audit log")
 	}
 }

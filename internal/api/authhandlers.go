@@ -68,6 +68,8 @@ type AuthDeps struct {
 	// SignInFailed, when set, hears every failed sign-in, 2FA or setup-token attempt
 	// (the ShieldDock sign-in surge alert, plan 0015 D11). It must not block.
 	SignInFailed func(ctx context.Context)
+	// Joined, when set, hears that an invited person became a member (an alert). It must not block.
+	Joined func(username string)
 	// PanelDomain is the committed panel domain ("" when none): the passkey RP ID
 	// (plan 0013). Nil means passkeys are never offered.
 	PanelDomain func() string
@@ -90,6 +92,7 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 		SetupStatus: http.HandlerFunc(a.setupStatus), SetupEnroll: http.HandlerFunc(a.setupEnroll), SetupComplete: http.HandlerFunc(a.setupComplete),
 		Login: http.HandlerFunc(a.login), TwoFA: http.HandlerFunc(a.twoFA), SessionInfo: http.HandlerFunc(a.sessionInfo),
 		Reauth: http.HandlerFunc(a.reauth), Logout: http.HandlerFunc(a.logout),
+		JoinBegin: http.HandlerFunc(a.joinBegin), JoinComplete: http.HandlerFunc(a.joinComplete),
 		PasskeyBegin: http.HandlerFunc(a.passkeyBegin), PasskeyLogin: http.HandlerFunc(a.passkeyLogin), TwoFAPasskeyBegin: http.HandlerFunc(a.twoFAPasskeyBegin),
 	}
 }
