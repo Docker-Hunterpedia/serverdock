@@ -27,14 +27,14 @@ func DomainFromSpec(d DomainSpec, rules *proxyspec.SiteRules) (proxyspec.Domain,
 }
 
 // needsNewNames reports whether a holds a name that an older agent must not serve from its
-// saved state: DNS-01, a wildcard or the tunnel. The version of proxy-state.json asks it
+// saved state: DNS-01, a wildcard, the tunnel or a blocked name. The version of proxy-state.json asks it
 // (plan 0040, step 40-A).
 func (a ApplyArgs) needsNewNames() bool {
 	if a.Tunnel {
 		return true
 	}
 	for _, d := range a.Domains {
-		if d.Challenge != "" || d.Via != "" || strings.HasPrefix(d.Host, "*.") {
+		if d.Challenge != "" || d.Via != "" || d.Block || strings.HasPrefix(d.Host, "*.") {
 			return true
 		}
 	}

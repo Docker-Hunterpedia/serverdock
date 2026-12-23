@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -186,7 +188,7 @@ func TestGuardOrderAndRoutes(t *testing.T) {
 	g.send()
 	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 0, version = 3 WHERE service_id = ?`, g.svc)
 	g.routes.ForgetApplied(context.Background())
-	want(t, g.send(), "read", "put 0 v1", "apply", "put "+svc+" v3")
+	want(t, g.send(), "read", "apply", "put "+svc+" v3")
 
 	// Removed: the route first.
 	mustExec(t, g.st, `DELETE FROM app_guard WHERE service_id = ?`, g.svc)
@@ -223,12 +225,12 @@ func TestGuardFailureAndLeftovers(t *testing.T) {
 	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || s.Reason != "" {
 		t.Errorf("%+v", s)
 	}
-	// Docker came back: everything is read and sent again.
+	// Docker came back: everything is read again, and what differs is sent.
 	g.px.take()
 	if err := g.routes.Load(context.Background(), g.routes.state.snapshot(), false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := g.px.take(); len(got) < 4 || got[0] != "read" || got[1] != "put 0 v1" {
+	if got := g.px.take(); len(got) == 0 || got[0] != "read" || slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "put") }) {
 		t.Errorf("%q", got)
 	}
 }
@@ -265,7 +267,7 @@ func TestLoadGuards(t *testing.T) {
 	ctx, now := context.Background(), time.Unix(1000, 0)
 	load := func() guardSet {
 		t.Helper()
-		s, err := loadGuards(ctx, g.st.R, "", now)
+		s, err := loadGuards(ctx, g.st.R, "", g.routes.ProjectPool, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,6 +306,15 @@ func TestLoadGuards(t *testing.T) {
 	if a := load().apps[g.svc]; a.policy == nil || a.policy.Proxy != nil || !strings.Contains(a.problem, "overlaps") {
 		t.Errorf("%+v", a)
 	}
+	// Nor one in a project's network, or in the pool new ones come from.
+	mustExec(t, g.st, `UPDATE projects SET subnet = '172.30.1.0/25' WHERE id = (SELECT project_id FROM services WHERE id = ?)`, g.svc)
+	g.routes.ProjectPool = netip.MustParsePrefix("192.168.200.0/24")
+	for cidr, refused := range map[string]bool{"172.30.1.0/24": true, "192.168.200.8/29": true, "172.30.2.0/24": false} {
+		mustExec(t, g.st, `UPDATE app_guard SET proxy_cidrs_json = ? WHERE service_id = ?`, `["`+cidr+`"]`, g.svc)
+		if a := load().apps[g.svc]; (a.policy.Proxy == nil) != refused {
+			t.Error(cidr, a.problem)
+		}
+	}
 	// Unreadable conditions never open an app: it is closed, and no policy takes the old one's place.
 	mustExec(t, g.st, `UPDATE app_guard SET enabled = 1 WHERE service_id = ?`, g.svc2)
 	mustExec(t, g.st, `UPDATE guard_rules SET match_json = '{"nope":1}' WHERE name = 'office'`)
@@ -328,7 +339,7 @@ func TestNewAppsGetARequestID(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := loadGuards(context.Background(), g.st.R, "", time.Now())
+	s, err := loadGuards(context.Background(), g.st.R, "", netip.Prefix{}, time.Now())
 	if err != nil || s.apps[g.svc].policy.RequestID != edgepolicy.RequestIDSeparate || s.apps[g.svc].closed {
 		t.Errorf("%+v %v", s.apps, err)
 	}
@@ -374,4 +385,69 @@ func TestGuardOnAnEnrolledServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A policy the agent took is not "confirmed" while the route that names it was refused.
+func TestNothingIsConfirmedWhileTheRouteIsRefused(t *testing.T) {
+	g := newGuardRig(t)
+	ctx := context.Background()
+	confirmed := func(v int64) {
+		t.Helper()
+		if s, _ := g.routes.GuardState(g.svc); s.Confirmed != v || (s.Reason == "") != (v != 0) {
+			t.Errorf("want %d: %+v", v, s)
+		}
+	}
+	mustExec(t, g.st, protect, g.svc)
+	g.px.failWith = errors.New("refused")
+	if err := g.routes.Refresh(ctx); err == nil {
+		t.Fatal("applied")
+	}
+	confirmed(0)
+	g.px.failWith = nil
+	g.px.take()
+	got := g.send()
+	for _, c := range got {
+		if strings.HasPrefix(c, fmt.Sprintf("put %d ", g.svc)) {
+			t.Errorf("sent again: %q", got)
+		}
+	}
+	confirmed(1)
+	// The list landed but its configuration did not: the same until a load works.
+	g.px.configErr = func(agentops.ApplyArgs) string { return "no certificate" }
+	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 1, version = 2 WHERE service_id = ?`, g.svc)
+	g.send()
+	confirmed(0)
+	g.send() // nothing to send: still so
+	confirmed(0)
+	g.px.configErr = nil
+	mustExec(t, g.st, `UPDATE app_guard SET cloudflare_only = 0, version = 3 WHERE service_id = ?`, g.svc)
+	g.send()
+	confirmed(3)
+}
+
+// After a restart of the hub, what the agent has saved is not sent again.
+func TestEqualPoliciesAreNotSentAgain(t *testing.T) {
+	g := newGuardRig(t)
+	ctx := context.Background()
+	mustExec(t, g.st, protect, g.svc)
+	mustExec(t, g.st, `UPDATE app_guard SET log_mode = 'errors', headers_json = '{"nosniff":true,"referrer":"","frame":"","permissions":"","hsts_days":0}' WHERE service_id = ?`, g.svc)
+	g.send()
+	g.routes.ForgetApplied(ctx)
+	g.routes.guardState = nil // a new hub
+	want(t, g.send(), "read", "apply")
+	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || s.Reason != "" || s.At.IsZero() {
+		t.Errorf("%+v", s)
+	}
+	// An agent that names no hash is sent everything.
+	old := g.px.ops[agent.OpGuardRead]
+	g.px.ops[agent.OpGuardRead] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		res, err := old(ctx, raw, out)
+		r := res.(edgepolicy.ReadResult)
+		for i := range r.Policies {
+			r.Policies[i].Hash = ""
+		}
+		return r, err
+	}
+	g.routes.ForgetApplied(ctx)
+	want(t, g.send(), "read", "put 0 v1", fmt.Sprintf("put %d v1", g.svc), "apply")
 }

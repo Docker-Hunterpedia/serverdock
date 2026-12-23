@@ -63,6 +63,7 @@ func (s *server) put(_ context.Context, raw json.RawMessage, _ *agent.Out) (any,
 		return nil, &agent.OpError{Code: agent.CodeConflict, Msg: "this server holds too many protection rules"}
 	}
 	delete(s.unreadable, a.Service)
+	delete(s.hashes, a.Service)
 	if a.Policy == nil {
 		if err := s.discard(s.file(a.Service)); err != nil {
 			return s.notSaved(a.Service, "the removed rules are still on disk and would come back at a restart", err), nil
@@ -77,6 +78,7 @@ func (s *server) put(_ context.Context, raw json.RawMessage, _ *agent.Out) (any,
 		}
 		return s.notSaved(a.Service, "the rules are in force but could not be saved; after a restart they are missing", err), nil
 	}
+	s.hashes[a.Service] = a.Policy.Hash()
 	return edgepolicy.PutResult{Saved: true}, nil
 }
 
@@ -202,7 +204,9 @@ func (s *server) load() {
 		}
 		if err := s.proxy.SetPolicy(service, p); err != nil {
 			s.note(service, "this server holds too many protection rules")
+			continue
 		}
+		s.hashes[service] = p.Hash()
 	}
 }
 
@@ -263,5 +267,9 @@ func (s *server) read(_ context.Context, raw json.RawMessage, _ *agent.Out) (any
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return edgepolicy.ReadResult{Policies: s.proxy.Policies(), Unreadable: s.unreadableList()}, nil
+	held := s.proxy.Policies()
+	for i := range held {
+		held[i].Hash = s.hashes[held[i].Service]
+	}
+	return edgepolicy.ReadResult{Policies: held, Unreadable: s.unreadableList()}, nil
 }

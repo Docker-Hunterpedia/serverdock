@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -349,6 +350,13 @@ type Routes struct {
 	reread     bool
 	noGuard    bool
 	guardState map[int64]GuardState
+	// The agent took the last list but not its configuration (route lock), and whether the
+	// routes it serves may not be the saved ones (statusMu): nothing is confirmed then.
+	configRefused bool
+	routeRefused  bool
+	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
+	// be in it. Set before the first apply.
+	ProjectPool netip.Prefix
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -595,6 +603,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	if err == nil {
 		after(ctx)
 	}
+	r.statusMu.Lock()
+	r.routeRefused = err != nil || r.configRefused
+	r.statusMu.Unlock()
 	return err
 }
 
@@ -616,7 +627,7 @@ func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 		r.lastHash = ""
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
-	r.lastHash = h
+	r.lastHash, r.configRefused = h, res.ConfigError != ""
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {
 		failed[p] = true

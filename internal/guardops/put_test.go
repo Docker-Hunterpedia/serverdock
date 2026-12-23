@@ -73,7 +73,7 @@ func TestPutSaveRestartRemove(t *testing.T) {
 		}
 	}
 	a = start(t, data) // a restart, the hub away
-	if got := a.doRead(t); len(got.Policies) != 2 || got.Policies[1] != (edgepolicy.Held{Service: 7, Version: 2}) || got.Unreadable != nil {
+	if got := a.doRead(t); len(got.Policies) != 2 || got.Policies[1] != (edgepolicy.Held{Service: 7, Version: 2, Hash: versioned(2).Hash()}) || got.Unreadable != nil {
 		t.Fatalf("%+v", got)
 	}
 	a.doPut(t, 7, versioned(1)) // a restored database has a lower version
@@ -221,5 +221,28 @@ func TestTheLargestPolicyFitsItsRequestLine(t *testing.T) {
 	}
 	if len(line) < edgepolicy.MaxBytes-2000 || len(line) > agent.MaxRequestLine {
 		t.Errorf("%d bytes", len(line))
+	}
+}
+
+// guard_read names the content of a policy only while it is on disk as it is in force.
+func TestOnlyASavedPolicyHasAHash(t *testing.T) {
+	data := t.TempDir()
+	a := start(t, data)
+	a.doPut(t, 3, versioned(1))
+	want := versioned(1).Hash()
+	if got := a.doRead(t).Policies; len(got) != 1 || got[0].Hash != want {
+		t.Fatalf("%+v", got)
+	}
+	if got := start(t, data).doRead(t).Policies; len(got) != 1 || got[0].Hash != want {
+		t.Fatalf("after a restart: %+v", got)
+	}
+	if err := errors.Join(os.RemoveAll(filepath.Join(data, "guard")), os.WriteFile(filepath.Join(data, "guard"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if a.doPut(t, 3, versioned(2)).Saved {
+		t.Fatal("saved")
+	}
+	if got := a.doRead(t).Policies; len(got) != 1 || got[0].Hash != "" {
+		t.Errorf("%+v", got)
 	}
 }

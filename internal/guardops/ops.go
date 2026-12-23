@@ -23,6 +23,7 @@ type server struct {
 
 	mu         sync.Mutex // one change of the policies and their files at a time
 	unreadable map[int64]string
+	hashes     map[int64]string // of the policies that are saved as they are in force
 	remove     func(path string) error // os.Remove; a test makes it fail
 }
 
@@ -48,7 +49,7 @@ func newServer(data string, applier *proxy.Applier, log *slog.Logger) *server {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &server{data: data, proxy: applier, log: log, euid: os.Geteuid(), unreadable: map[int64]string{}, remove: os.Remove}
+	return &server{data: data, proxy: applier, log: log, euid: os.Geteuid(), unreadable: map[int64]string{}, hashes: map[int64]string{}, remove: os.Remove}
 }
 
 // Handlers implements agentops.Guard.

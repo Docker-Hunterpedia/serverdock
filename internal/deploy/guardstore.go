@@ -2,7 +2,6 @@ package deploy
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -75,7 +74,7 @@ func (g guardSet) of(service int64) (guard int64, closed bool) {
 }
 
 // loadGuards reads the policies of the apps of one server ("" is this one).
-func loadGuards(ctx context.Context, q queryer, server string, now time.Time) (guardSet, error) {
+func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix, now time.Time) (guardSet, error) {
 	out := guardSet{apps: map[int64]guardApp{}, all: &edgepolicy.Policy{}}
 	var enabled int
 	err := queryEach(ctx, q, `SELECT version, enabled, log_mb FROM guard_settings WHERE id = 1`, nil, func(rows *sql.Rows) error {
@@ -221,10 +220,13 @@ func loadGuards(ctx context.Context, q queryer, server string, now time.Time) (g
 		if err != nil {
 			return guardSet{}, err
 		}
+		if pool.IsValid() {
+			nets = append(nets, pool)
+		}
 		for _, id := range withProxy {
 			if p := policies[id]; p.Proxy != nil && p.Proxy.CheckProxyNetworks(nets) != nil {
 				p.Proxy = nil
-				problems[id] = "its trusted proxy overlaps ServerDock's container networks or is too wide, so it is not used"
+				problems[id] = "its trusted proxy overlaps Cloudflare's or ServerDock's container networks or is too wide, so it is not used"
 			}
 		}
 	}
@@ -261,7 +263,7 @@ func queryEach(ctx context.Context, q queryer, query string, args []any, scan fu
 }
 
 // containerNetworks are the ranges ServerDock's containers can have on a server: the pool
-// its networks come from and the recorded app subnet.
+// its networks come from, the recorded app subnet and the networks of its projects.
 func containerNetworks(ctx context.Context, q queryer, server string) ([]netip.Prefix, error) {
 	out := []netip.Prefix{netip.MustParsePrefix(netpolicy.DefaultPool)}
 	query, args := `SELECT value FROM meta WHERE key = ?`, []any{metaAppSubnet}
@@ -269,6 +271,19 @@ func containerNetworks(ctx context.Context, q queryer, server string) ([]netip.P
 		query, args = `SELECT ifnull(app_subnet, '') FROM servers WHERE name = ? COLLATE NOCASE`, []any{server}
 	}
 	err := queryEach(ctx, q, query, args, func(rows *sql.Rows) error {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return err
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	err = queryEach(ctx, q, `SELECT subnet FROM projects WHERE subnet IS NOT NULL AND ifnull(server_name, '') = ? COLLATE NOCASE`, []any{server}, func(rows *sql.Rows) error {
 		var s string
 		if err := rows.Scan(&s); err != nil {
 			return err
@@ -309,12 +324,20 @@ func (r *Routes) GuardState(service int64) (GuardState, bool) {
 	r.statusMu.Lock()
 	defer r.statusMu.Unlock()
 	s, ok := r.guardState[service]
+	// The agent may hold the policy and still serve the app by a route that does not name it.
+	// A policy is not sent twice, so what is stored comes back with the next good apply.
+	if ok && r.routeRefused && !s.Unsupported {
+		s.Confirmed, s.At = 0, time.Time{}
+		if s.Reason == "" {
+			s.Reason = "the last change of the routes was not applied"
+		}
+	}
 	return s, ok
 }
 
 // sentPolicy is what the agent is known to hold of one service (route lock).
 type sentPolicy struct {
-	key       [32]byte // of the policy's JSON; zero: send it again
+	key       string // the policy's Hash; "": send it again
 	restricts bool
 }
 
@@ -339,7 +362,7 @@ func (r *Routes) forgetGuards() { r.sent, r.reread, r.noGuard = nil, true, false
 // failed guard_put is recorded and tried again at the next send; it never stops the routes.
 // The caller holds the route lock.
 func (r *Routes) pushGuards(ctx context.Context) (after func(context.Context), err error) {
-	g, err := loadGuards(ctx, r.db.R, r.server, time.Now())
+	g, err := loadGuards(ctx, r.db.R, r.server, r.ProjectPool, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("reading the app protection: %w", err)
 	}
@@ -442,7 +465,7 @@ func (p *guardPush) call(ctx context.Context, op string, args, dst any) (reason 
 	return reason, false
 }
 
-// read learns what the agent holds. What it says about a service that is not this server's
+// read learns what the agent holds: a saved policy with the same hash is not sent again. What it says about a service that is not this server's
 // is dropped; a policy of such a service is only removed.
 func (p *guardPush) read(ctx context.Context) {
 	var out edgepolicy.ReadResult
@@ -453,7 +476,7 @@ func (p *guardPush) read(ctx context.Context) {
 	p.r.sent = map[int64]sentPolicy{}
 	for _, h := range out.Policies {
 		if h.Service >= 0 && h.Service <= edgepolicy.MaxService {
-			p.r.sent[h.Service] = sentPolicy{restricts: h.Restricts}
+			p.r.sent[h.Service] = sentPolicy{key: h.Hash, restricts: h.Restricts}
 		}
 	}
 	for _, u := range out.Unreadable {
@@ -468,12 +491,9 @@ func (p *guardPush) put(ctx context.Context, service int64, policy *edgepolicy.P
 	if policy == nil {
 		return
 	}
-	b, err := json.Marshal(policy)
-	if err != nil {
-		return
-	}
-	key := sha256.Sum256(b)
-	if p.r.sent[service].key == key {
+	key := policy.Hash()
+	if key != "" && p.r.sent[service].key == key {
+		p.confirm(service, policy.Version, "")
 		return
 	}
 	var out edgepolicy.PutResult
@@ -485,17 +505,27 @@ func (p *guardPush) put(ctx context.Context, service int64, policy *edgepolicy.P
 		s := sentPolicy{key: key, restricts: policy.Restricts()}
 		if !out.Saved {
 			reason = "on, but lost at the next restart: " + agent.CleanText(out.Reason, 200)
-			s.key = [32]byte{} // sent again, so that it is saved when it can be
+			s.key = "" // sent again, so that it is saved when it can be
 		}
 		p.r.sent[service] = s
 	}
-	if _, app := p.r.guards.apps[service]; !app || p.r.noGuard {
+	version := policy.Version
+	if !ok {
+		version = 0
+	}
+	p.confirm(service, version, reason)
+}
+
+// confirm records what the agent said about one policy: that it holds version (0: not said),
+// and why it is not enforced or not saved.
+func (p *guardPush) confirm(service, version int64, reason string) {
+	if _, app := p.r.guards.apps[service]; !app && service != 0 || p.r.noGuard {
 		return
 	}
 	p.r.setGuardState(service, func(s *GuardState) {
 		s.Reason, s.Unsupported = reason, false
-		if ok {
-			s.Confirmed, s.At = policy.Version, time.Now()
+		if version != 0 && s.Confirmed != version {
+			s.Confirmed, s.At = version, time.Now()
 		}
 	})
 }
