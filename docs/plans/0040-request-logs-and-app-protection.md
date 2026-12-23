@@ -93,7 +93,7 @@ The lines are ticked when A to G are in. The lookup half of the Cloudflare line 
 9. Pages of bans continue after a key, not a position; text a visitor chose is cleaned (`edgepolicy.VisitorText`).
 10. A rollback to an older agent: see "Upgrade and rollback".
 
-Until track 40-C enforces "Only these" and "Only through Cloudflare" (`restrictionsEnforced` in `internal/agent/proxy/policy.go`), an app whose policy restricts stays closed.
+Track 40-C enforces "Only these" and "Only through Cloudflare" (`restrictionsEnforced` in `internal/agent/proxy/policy.go`); an app marked as restricted whose policy has not arrived stays closed.
 
 ## The visitor's address (the contract of plan 0041, track 41-D)
 
@@ -259,6 +259,8 @@ Caddy cleans a path only inside its matchers and rewrites. `reverse_proxy` copie
 ### Security headers (0015 P2-4)
 
 Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (or `frame-ancestors`), `Permissions-Policy` from a few presets, and HSTS **only on HTTPS**, with a warning before a long time. A header the app sets itself is never changed.
+
+**As built (40-C):** HSTS is added only where this server ends TLS itself, so not behind the tunnel or an own proxy that does. The detections (C4) were built with the track, before the load test. `make guard-load` hands the requests to the handler in one process (no connections) and has a country rule and the log, but no blocked disk.
 
 ### Detections (C4, built last, after the load test)
 
