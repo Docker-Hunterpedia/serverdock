@@ -569,3 +569,66 @@ func TestIntegrationRenewHubRestored(t *testing.T) {
 	r.startAgent(a)
 	r.waitSynced("web-1", 60*time.Second)
 }
+
+// ---- E4 ----
+
+// TestIntegrationTwoAgentsOneIdentity: a copy of the key that is live beside the real agent is named and
+// pauses renewal; one agent that only changes its address is not.
+func TestIntegrationTwoAgentsOneIdentity(t *testing.T) {
+	const takeover, oldCert = "server_session_takeover:web-1", "server_old_cert_in_use:web-1"
+
+	t.Run("a copy of the key", func(t *testing.T) {
+		r := newRenewRig(t, false)
+		a := r.addAgent("web-1", false)
+		r.waitSynced("web-1", 60*time.Second)
+		saved := filepath.Join(r.dir, "saved-web-1")
+		r.copyData(a.data, saved)
+		rl := startRelay(t, r.agentListen)
+		c := &rigAgent{name: "web-1-copy", data: saved, url: rl.url()}
+		r.agents = append(r.agents, c)
+		r.startAgent(c)
+
+		eventually(t, 60*time.Second, "the takeover alert", func() bool { return r.alertCount(takeover) == 1 })
+		if state, reason, _ := r.renewal("web-1"); state != "paused" {
+			t.Errorf("renewal is %q (%s), want paused", state, reason)
+		}
+		r.killAgent(c)
+		// The real agent may be waiting out its back-off after the copy took its place.
+		r.waitSynced("web-1", 3*time.Minute)
+		r.refusedRenew("web-1", "a second connection for web-1")
+		if n := r.alertCount(takeover); n != 1 {
+			t.Errorf("%d takeover alerts, want 1", n)
+		}
+	})
+
+	t.Run("one agent that changes its address", func(t *testing.T) {
+		r := newRenewRig(t, false)
+		rl := startRelay(t, r.agentListen)
+		r.via = rl.url()
+		a := r.addAgent("web-1", false)
+		r.waitSynced("web-1", 60*time.Second)
+		if at, _ := r.serverGet("web-1")["address_changed_at"].(string); at != "" {
+			t.Fatalf("address_changed_at is already set: %s", at)
+		}
+
+		rl.freeze() // the hub's side stays open and nothing answers on it
+		r.killAgent(a)
+		a.url = ""
+		start := time.Now()
+		r.startAgent(a)
+		if err := r.hub.WaitLog("the old one did not answer", 30*time.Second); err != nil {
+			t.Fatalf("the hub did not find the old connection dead:\n%s", r.redact(r.hub.Logs()))
+		}
+		r.waitSynced("web-1", max(time.Until(start.Add(30*time.Second)), time.Second))
+		d := r.serverGet("web-1")
+		if at, _ := d["address_changed_at"].(string); at == "" {
+			t.Error("address_changed_at is not set")
+		}
+		if n := r.alertCount(takeover) + r.alertCount(oldCert); n != 0 {
+			t.Errorf("%d alerts for a changed address, want none", n)
+		}
+		if state, reason, _ := r.renewal("web-1"); state != "none" {
+			t.Errorf("renewal is %q (%s), want none", state, reason)
+		}
+	})
+}

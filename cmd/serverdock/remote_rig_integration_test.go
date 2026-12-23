@@ -109,6 +109,7 @@ type remoteRig struct {
 	hookDir     string
 	armed       []string
 	agents      []*rigAgent
+	via         string // the url of the agents added from now on (a relay); enrollment stays direct
 	secMu       sync.Mutex
 	secrets     map[string]string
 }
@@ -283,7 +284,7 @@ func (r *remoteRig) addAgent(name string, proxy bool, env ...string) *rigAgent {
 		r.t.Fatalf("servers.add gave no token or fingerprint (keys: %v)", keysOf(data))
 	}
 	r.addSecret("enrollment token "+name, tok)
-	a := &rigAgent{name: name, data: filepath.Join(r.dir, "agent-"+name), proxy: proxy, env: env}
+	a := &rigAgent{name: name, data: filepath.Join(r.dir, "agent-"+name), proxy: proxy, env: env, url: r.via}
 	tokFile := filepath.Join(r.dir, "token-"+name)
 	f, err := os.OpenFile(tokFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
