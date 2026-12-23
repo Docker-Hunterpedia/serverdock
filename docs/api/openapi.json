@@ -8000,6 +8000,144 @@
         ],
         "type": "object"
       },
+      "EnvironmentsCreateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "the name of the environment to copy (default production)",
+            "type": "string"
+          },
+          "name": {
+            "description": "the new environment's name, such as staging: 1 to 20 characters",
+            "type": "string"
+          },
+          "project": {
+            "description": "the production project",
+            "type": "string"
+          },
+          "project_name": {
+            "description": "the name of the new project (default \u003cproject\u003e-\u003cname\u003e)",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "copy: the secret variables and files too; names: leave them out and list them",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "name",
+          "secrets"
+        ],
+        "type": "object"
+      },
+      "EnvironmentsCreateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "environment_of": {
+            "type": "string"
+          },
+          "notes": {
+            "description": "what was not copied or was changed, and which alert channels cover the new project",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "service": {
+                  "description": "\u003cproject\u003e/\u003cservice\u003e of the new project",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "what was not copied, or was changed",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "project": {
+            "description": "the new project",
+            "type": "string"
+          },
+          "services": {
+            "description": "the new services, as \u003cproject\u003e/\u003cservice\u003e; none is deployed",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "environment",
+          "environment_of",
+          "services",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "EnvironmentsSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the environment's name; empty when of is empty",
+            "type": "string"
+          },
+          "of": {
+            "description": "the production project it becomes an environment of; empty: it stands alone again",
+            "type": "string"
+          },
+          "project": {
+            "description": "the project to change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "of",
+          "name"
+        ],
+        "type": "object"
+      },
+      "EnvironmentsSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "type": "string"
+          },
+          "environment_of": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "services": {
+            "description": "the services of the project, as \u003cproject\u003e/\u003cservice\u003e: redeploy them to apply the new SD_ENV",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "environment",
+          "environment_of",
+          "services",
+          "notice"
+        ],
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "error": {
@@ -40417,6 +40555,367 @@
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/environments.create": {
+      "post": {
+        "operationId": "environments.create",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentsCreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EnvironmentsCreateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Add an environment, such as staging, to a project: a new project with the same services, variables, files and empty volumes and databases. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "tags": [
+          "environments"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/environments.set": {
+      "post": {
+        "operationId": "environments.set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentsSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/EnvironmentsSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Make an existing project an environment of another one, or (with an empty of) let it stand alone again. Its apps see the new SD_ENV at their next deploy.",
+        "tags": [
+          "environments"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
     },

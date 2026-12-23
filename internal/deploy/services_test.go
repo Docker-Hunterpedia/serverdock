@@ -915,6 +915,8 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"investigate.overview":  {actions.RiskRead, actions.ScopeRead}, "investigate.deploy": {actions.RiskRead, actions.ScopeRead}, "investigate.changes": {actions.RiskRead, actions.ScopeRead},
 		"services.promote": {actions.RiskMutate, actions.ScopeWrite}, // another repository needs admin: TestPromoteOfAnotherImageNeedsAnAdminWhoSaysSo
 		"projects.clone":   {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0039: making an environment is as sensitive as a clone; adopting one is admin.
+		"environments.create": {actions.RiskMutate, actions.ScopeAdmin}, "environments.set": {actions.RiskMutate, actions.ScopeAdmin},
 		// What a finished delete did to each volume (read by the Storage screen).
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
@@ -935,7 +937,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"cron.create": {actions.RiskMutate, actions.ScopeAdmin}, "cron.update": {actions.RiskMutate, actions.ScopeAdmin}, "cron.remove": {actions.RiskMutate, actions.ScopeAdmin},
 		"cron.run": {actions.RiskMutate, actions.ScopeWrite}, "cron.stop": {actions.RiskMutate, actions.ScopeWrite},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly || info.System != "" {

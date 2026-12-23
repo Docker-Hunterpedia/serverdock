@@ -254,8 +254,24 @@ func (d *svcDeps) clone(ctx context.Context, c actions.Call, in CloneIn) (CloneO
 	if d.Box == nil {
 		return CloneOut{}, errEnvUnreadable()
 	}
-	out := CloneOut{Project: in.To, Services: []string{}, Notes: []CloneNote{}}
+	var out CloneOut
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if out, err = d.cloneProject(ctx, tx, c, in); err != nil {
+			return err
+		}
+		return noteNoAlerts(ctx, tx, &out)
+	})
+	if err != nil {
+		return CloneOut{}, err
+	}
+	return out, nil
+}
+
+// cloneProject makes project in.To as a copy of in.From, in the caller's transaction.
+func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, in CloneIn) (CloneOut, error) {
+	out := CloneOut{Project: in.To, Services: []string{}, Notes: []CloneNote{}}
+	err := func() error {
 		var pid int64
 		var project string
 		var server sql.NullString
@@ -306,19 +322,21 @@ func (d *svcDeps) clone(ctx context.Context, c actions.Call, in CloneIn) (CloneO
 			}
 			out.Services = append(out.Services, ref)
 		}
-		var narrowed bool // every channel is for chosen projects, so none hears of this one
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 AND ifnull(SUM(projects_json IS NULL), 0) = 0 FROM notify_channels WHERE enabled = 1`).Scan(&narrowed); err != nil {
-			return err
-		}
-		if narrowed {
-			out.Notes = append(out.Notes, CloneNote{Service: in.To, Text: "no alert channel covers this project: add it to one in Settings › Notifications"})
-		}
 		return nil
-	})
-	if err != nil {
-		return CloneOut{}, err
+	}()
+	return out, err
+}
+
+// noteNoAlerts says so when every alert channel is for chosen projects, so none hears of this one.
+func noteNoAlerts(ctx context.Context, tx *sql.Tx, out *CloneOut) error {
+	var narrowed bool
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 AND ifnull(SUM(projects_json IS NULL), 0) = 0 FROM notify_channels WHERE enabled = 1`).Scan(&narrowed); err != nil {
+		return err
 	}
-	return out, nil
+	if narrowed {
+		out.Notes = append(out.Notes, CloneNote{Service: out.Project, Text: "no alert channel covers this project: add it to one in Settings › Notifications"})
+	}
+	return nil
 }
 
 // cloneSources reads and decrypts the services of the project, and makes a new password for every
@@ -520,6 +538,8 @@ func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clo
 		{`SELECT branch FROM git_sources WHERE service_id = ?1 AND auto_deploy = 1`, "automatic deploys of branch %s are off"},
 		{`SELECT level FROM auto_update_policies WHERE service_id = ?1 AND enabled = 1`, "automatic updates (%s) are off"},
 		{`SELECT schedule_cron FROM databases WHERE service_id = ?1 AND schedule_cron IS NOT NULL`, "the backup schedule (%s) is not copied"},
+		{`SELECT restore_test_days FROM databases WHERE service_id = ?1 AND restore_test_days > 0`, "the restore test (every %s days) is not copied"},
+		{`SELECT c.name FROM git_sources g JOIN git_credentials c ON c.id = g.status_credential_id WHERE g.service_id = ?1`, "commit statuses are not sent: choose the token %s again"},
 	} {
 		rows, err := tx.QueryContext(ctx, q.sql, s.id, clone)
 		if err != nil {

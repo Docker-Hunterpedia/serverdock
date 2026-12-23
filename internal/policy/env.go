@@ -36,6 +36,18 @@ const (
 // EnvProduction is the value of SD_ENV.
 const EnvProduction = "production"
 
+// MaxEnvironmentName bounds the name of an environment (plan 0039).
+const MaxEnvironmentName = 20
+
+// ValidateEnvironmentName checks a name that SD_ENV may hold: the rules of a project name, at
+// most MaxEnvironmentName characters.
+func ValidateEnvironmentName(s string) error {
+	if len(s) > MaxEnvironmentName {
+		return fmt.Errorf("an environment name is at most %d characters", MaxEnvironmentName)
+	}
+	return ValidateName(s)
+}
+
 // Longest values the context variables can take, used to measure the cap
 // before the deploy id and the commit are known.
 const (
