@@ -48,12 +48,14 @@ const usageText = `usage: serverdock app <command>
   redeploy APP                                     run the live version again in a new container
   rollback APP --to N                              run an earlier version again
   restart APP                                      restart its container (a short outage)
+  envs PROJECT                                     its environments, side by side
+  promote APP [--to APP]                           the version it runs, on another app (default: production's)
   logs APP [--tail N] [--grep PATTERN]             its newest output
   run APP [--timeout 1h] -- COMMAND [ARG...]       run a command once in its live version
   jobs APP                                         its scheduled jobs
   call ACTION [JSON | -]                           any action of the API
 
-APP is PROJECT/NAME. deploy, redeploy and rollback wait for the end; --no-wait returns at once.
+APP is PROJECT/NAME. deploy, redeploy, rollback and promote wait for the end; --no-wait returns at once.
 --json prints the panel's answer as it is.
 `
 
@@ -126,7 +128,7 @@ func (c *cli) run(args []string) int {
 	}
 	cmds := map[string]func(context.Context, []string) error{
 		"login": c.login, "logout": c.logout, "list": c.list, "info": c.info, "deploy": c.deploy, "redeploy": c.redeploy, "rollback": c.rollback,
-		"restart": c.restart, "logs": c.logs, "run": c.command, "jobs": c.jobs, "call": c.call,
+		"restart": c.restart, "envs": c.envs, "promote": c.promote, "logs": c.logs, "run": c.command, "jobs": c.jobs, "call": c.call,
 	}
 	switch args[0] {
 	case "help", "-h", "--help":

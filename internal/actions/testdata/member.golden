@@ -14,6 +14,8 @@ app deploys.get
 app deploys.list
 app deploys.log
 app domains.list
+app environments.diff
+app environments.get
 app investigate.changes
 app investigate.deploy
 app investigate.overview

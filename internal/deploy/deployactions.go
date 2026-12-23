@@ -453,38 +453,55 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
 	// The rules services.deploy and services.update enforce for a write token apply
-	// to what a rollback would run: an earlier version may come from a repository an
-	// admin has since retired, or listen on another port than the exposed service's
-	// now, or run with other variables (including secrets an admin has replaced since).
-	// All are "what runs / where it is exposed" decisions: admin only.
-	admin := c.Actor.Scope() >= actions.ScopeAdmin
-	tokenRules := func(imageRef string, publicPort, containerPort sql.NullInt64, now frozen) error {
-		if admin {
+	// to what a rollback would run: an earlier version may be another program than the
+	// service's now (a repository an admin has since retired), or listen on another port
+	// than the one traffic is sent to, or run with other variables (including secrets an
+	// admin has replaced since). All are "what runs / where it is exposed" decisions:
+	// administrators only.
+	tokenRules := func(q queryer, imageRef string, publicPort, containerPort sql.NullInt64, now frozen) error {
+		if isAdmin(c.Actor) {
 			return nil
 		}
-		if !policy.SameRepository(snap.ImageRef, imageRef) {
-			return &actions.DeniedError{Reason: "that version is from another image repository than the service's current one: rolling back to it needs an admin token or a signed-in session"}
+		refusal, err := d.rollbackRefusal(ctx, q, r.id, imageRef, snap.ImageRef, snap.ImageID)
+		if err != nil {
+			return err
 		}
-		if publicPort.Valid && (!containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort)) {
-			return &actions.DeniedError{Reason: "that version listens on another container port than the exposed service's current one: rolling back to it needs an admin token or a signed-in session"}
+		if refusal != "" {
+			return &actions.DeniedError{Reason: refusal + ": rolling back to it needs an administrator"}
+		}
+		if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
+			// A domain's route follows the container port of the live version, as a public port does.
+			exposed := publicPort.Valid
+			if !exposed {
+				if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE service_id = ?)`, r.id).Scan(&exposed); err != nil {
+					return err
+				}
+			}
+			if exposed {
+				return &actions.DeniedError{Reason: "that version listens on another container port than the exposed service's current one: rolling back to it needs an administrator"}
+			}
 		}
 		if snap.EnvVersionID != now.envID {
-			return &actions.DeniedError{Reason: "that version ran with other environment variables than the service's current ones: rolling back to it needs an admin token or a signed-in session"}
+			return &actions.DeniedError{Reason: "that version ran with other environment variables than the service's current ones: rolling back to it needs an administrator"}
 		}
 		if snap.FileVersionID != now.fileID {
-			return &actions.DeniedError{Reason: "that version ran with other config files than the service's current ones: rolling back to it needs an admin token or a signed-in session"}
+			return &actions.DeniedError{Reason: "that version ran with other config files than the service's current ones: rolling back to it needs an administrator"}
 		}
 		return nil
 	}
-	if err := tokenRules(r.imageRef, r.publicPort, r.containerPort, f); err != nil {
+	if err := tokenRules(d.DB.R, r.imageRef, r.publicPort, r.containerPort, f); err != nil {
 		return DeployOut{}, err
 	}
-	// QM3b-11: a rollback to another repository is an image swap; for a service with a
-	// bind mount it needs fresh two-factor confirmation and no token.
-	if !policy.SameRepository(snap.ImageRef, r.imageRef) {
-		if err := d.bindGate(ctx, d.DB.R, c, r.id); err != nil {
-			return DeployOut{}, err
+	// QM3b-11: a rollback to another repository is an image swap, also when it is the same
+	// program; for a service with a bind mount it needs fresh two-factor confirmation and no token.
+	swapGate := func(q queryer, imageRef string) error {
+		if policy.SameRepository(snap.ImageRef, imageRef) {
+			return nil
 		}
+		return d.bindGate(ctx, q, c, r.id)
+	}
+	if err := swapGate(d.DB.R, r.imageRef); err != nil {
+		return DeployOut{}, err
 	}
 	// The variables and files of the target must still exist (only the newest versions are kept).
 	kept := func(ctx context.Context, q rowQuerier) error {
@@ -534,7 +551,10 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 			}
 			return err
 		}
-		return tokenRules(imageRef, publicPort, containerPort, cur)
+		if err := tokenRules(tx, imageRef, publicPort, containerPort, cur); err != nil {
+			return err
+		}
+		return swapGate(tx, imageRef)
 	})
 }
 

@@ -1,4 +1,4 @@
--- 0023: environments and members (docs/plans/0039). Never edited once merged: later
+-- 0023: environments and members (docs/plans/0039), images per server and the source of a build (end of file). Never edited once merged: later
 -- changes are 0024 and up (the runner checks this file's checksum).
 --
 -- An environment is a project row. environment_of holds the production project's NAME, not
@@ -29,3 +29,38 @@ CREATE TABLE member_invites (
 	invited_by      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	created_at      INTEGER NOT NULL
 ) STRICT;
+
+-- managed_images is what this server's Docker holds: disk cleanup removes unused images
+-- it lists. The triggers of 0011 and 0014 also took the images of enrolled servers, so
+-- cleanup could remove an image here that ServerDock never pulled, and marked the enrolled
+-- app's images as gone. Images are now recorded and compared per server.
+DROP TRIGGER deploys_image_managed;
+CREATE TRIGGER deploys_image_managed AFTER UPDATE OF image_id ON deploys
+	WHEN NEW.server_name IS NULL AND NEW.image_id IS NOT NULL AND NEW.image_id LIKE 'sha256:%'
+BEGIN
+	INSERT OR IGNORE INTO managed_images (image_id, ref, first_seen)
+		VALUES (NEW.image_id, COALESCE(json_extract(NEW.snapshot_json, '$.image_ref'), ''), CAST(strftime('%s', 'now') AS INTEGER));
+END;
+DROP TRIGGER deploys_image_back;
+CREATE TRIGGER deploys_image_back AFTER UPDATE OF image_id ON deploys
+	WHEN NEW.image_id IS NOT NULL
+BEGIN
+	UPDATE deploys SET image_removed_at = NULL WHERE image_id = NEW.image_id AND image_removed_at IS NOT NULL
+		AND ifnull(server_name, '') = ifnull(NEW.server_name, '') COLLATE NOCASE;
+END;
+-- Once an install had another server, a row without a deploy here can be an image that only
+-- an app there used, also one that is deleted by now: it is no longer this server's to
+-- remove. Images built here carry a name nobody else can have. At worst an unused image
+-- stays on the disk.
+DELETE FROM managed_images WHERE EXISTS (SELECT 1 FROM servers)
+	AND ref NOT LIKE 'serverdock.invalid/%'
+	AND image_id NOT IN (SELECT image_id FROM deploys WHERE server_name IS NULL AND image_id IS NOT NULL);
+-- Cleanup never removed anything there.
+UPDATE deploys SET image_removed_at = NULL WHERE server_name IS NOT NULL AND image_removed_at IS NOT NULL;
+
+-- The git source a build was built from, written when the build reads it. NULL: a build from
+-- before this migration. An image built here may run on another environment without an
+-- administrator only when these match that service's source (internal/deploy/sameprogram.go).
+ALTER TABLE builds ADD COLUMN source_repo TEXT;
+ALTER TABLE builds ADD COLUMN source_dockerfile TEXT;
+ALTER TABLE builds ADD COLUMN source_dir TEXT;

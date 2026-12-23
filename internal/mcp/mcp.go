@@ -53,7 +53,7 @@ const RemoteNote = "Some fields below come from a remote server, not from Server
 // remoteTextActions are the actions whose output can carry text from a remote agent.
 var remoteTextActions = map[string]bool{
 	"servers.list": true, "servers.get": true, "servers.sync": true,
-	"services.get": true, "services.list": true, "services.runtime": true, "domains.list": true,
+	"services.get": true, "services.list": true, "environments.get": true, "services.runtime": true, "domains.list": true,
 	// A remote service's deploys and output are read through its server's agent.
 	"deploys.get": true, "deploys.list": true, "deploys.log": true, "logs.search": true,
 	"cron.list": true, "cron.runs": true, "services.command_output": true,

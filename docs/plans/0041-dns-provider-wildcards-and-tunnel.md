@@ -645,7 +645,7 @@ After that each file has **one owner**. If a step of this plan after 40-A needs 
 
 **41-A and 41-B can run beside any step after 40-S**, because they touch no proxy file; 40-F's client starts after 41-A1. 41-E1 only measures and can start earlier. 41-F follows the types.
 
-**Plan 0042:** its first step lands after 40-S; its other tracks run beside.
+**Plan 0042:** its step 0a lands after 40-S; steps 0b and 0c wait for 0039's tracks B and C and for 41-A and 41-B; its other tracks follow those.
 
 ## Screens
 

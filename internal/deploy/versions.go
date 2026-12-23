@@ -116,6 +116,7 @@ type svcVersions struct {
 	sizes   map[string]int64
 	busy    bool
 	ps      planState
+	server  string // the enrolled server the service runs on; "" is this one
 }
 
 // versions reads one service's versions: indexed queries, keepSet and one image list.
@@ -130,14 +131,21 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	}
 	var svcID int64
 	var keep int
-	var live sql.NullString
-	err = h.DB.R.QueryRowContext(ctx, `SELECT s.id, s.keep_versions, (SELECT image_id FROM deploys WHERE id = s.active_deploy_id)
-		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&svcID, &keep, &live)
+	var live, server sql.NullString
+	err = h.DB.R.QueryRowContext(ctx, `SELECT s.id, s.keep_versions, (SELECT image_id FROM deploys WHERE id = s.active_deploy_id), p.server_name
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&svcID, &keep, &live, &server)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sv, actions.NotFound("no service %s", ref)
 	}
 	if err != nil {
 		return sv, err
+	}
+	if server.String != "" {
+		// Everything below reads this server's Docker, which does not hold the app's images.
+		sv.server = server.String
+		sv.out = VersionsOut{Service: ref, KeepVersions: keep, LiveImageID: live.String, Versions: []VersionOut{},
+			Note: "This app runs on " + sv.server + ". The images kept there are not listed here, and cannot be deleted from here."}
+		return sv, nil
 	}
 	busyN, err := busyJobs(ctx, h.DB.R)
 	if err != nil {
@@ -191,7 +199,7 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	shared := map[string][]string{}
 	srows, err := h.DB.R.QueryContext(ctx, `SELECT DISTINCT d.image_id, p.name || '/' || s.name FROM deploys d
 		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
-		WHERE d.service_id <> ? AND d.committed_at IS NOT NULL AND d.image_removed_at IS NULL
+		WHERE d.service_id <> ? AND d.committed_at IS NOT NULL AND d.image_removed_at IS NULL AND d.server_name IS NULL
 		AND d.image_id IN (SELECT image_id FROM deploys WHERE service_id = ? AND image_id IS NOT NULL) ORDER BY 1, 2`, svcID, svcID)
 	if err != nil {
 		return sv, err
@@ -308,6 +316,9 @@ func containsID(ids []int64, id int64) bool {
 // every deletable version; an id the service does not have is NotFound, one that cannot
 // be deleted is a Conflict (nothing is removed either way).
 func (sv svcVersions) chosen(in RemoveVersionsIn) ([]VersionOut, error) {
+	if sv.server != "" {
+		return nil, actions.Conflict("%s runs on %s: its images there cannot be deleted from here", in.Service, sv.server)
+	}
 	if sv.busy {
 		return nil, actions.Conflict("%s", BusyVersionsMessage)
 	}

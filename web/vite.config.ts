@@ -3,6 +3,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
+import { xtermWithoutInlineStyle } from './vite-xterm-csp.ts';
 
 // SvelteKit 3 reads its configuration from here (there is no svelte.config.js).
 //
@@ -68,6 +69,8 @@ function announcerWithoutInlineStyle(): Plugin {
 // covers them). For the same files, gzip on the CI's x64 machines gives about 1 KB more than on an arm64 Mac: leave that much room
 // under the limit.
 //
+// src/lib/terminal and @xterm/ stay out of both groups (plan 0047): xterm.js loads only where a terminal is used.
+//
 // includeDependenciesRecursively
 // needs preserveEntrySignatures other than SvelteKit's 'strict'; 'allow-extension' lets a route
 // chunk export more than SvelteKit reads, which SvelteKit ignores. The client build only.
@@ -76,15 +79,15 @@ const clientChunks = {
 	output: {
 		codeSplitting: {
 			groups: [
-				{ name: 'lib', test: /\/src\/lib\//, minShareCount: 2, includeDependenciesRecursively: false },
-				{ name: 'vendor', test: /\/node_modules\/(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
+				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/)/, minShareCount: 2, includeDependenciesRecursively: false },
+				{ name: 'vendor', test: /\/node_modules\/(?!@xterm\/)(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
 			]
 		}
 	}
 };
 
 export default defineConfig({
-	plugins: [announcerWithoutInlineStyle(), sveltekit(config)],
+	plugins: [announcerWithoutInlineStyle(), xtermWithoutInlineStyle(), sveltekit(config)],
 	environments: { client: { build: { rolldownOptions: clientChunks } } },
 	server: {
 		https: key && cert ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined,

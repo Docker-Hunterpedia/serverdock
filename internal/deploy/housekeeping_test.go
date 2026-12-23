@@ -962,3 +962,83 @@ func (f *failInvoker) Invoke(_ context.Context, name string, _ json.RawMessage, 
 	}
 	return actions.Result{Out: UpdatesOut{}}, nil
 }
+
+// An enrolled server has a Docker of its own. Cleanup here must not remove an image only
+// because an app there uses it (the owner of this server may have pulled it), and must not
+// record that app's images as gone because this server does not list them.
+func TestCleanupLeavesTheImagesOfEnrolledServersAlone(t *testing.T) {
+	g := newHKRig(t)
+	g.seed()
+	ts := "2026-12-10T12:00:00.000Z"
+	mustExec(t, g.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	mustExec(t, g.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (2, 'edge', 'web1', ?)`, ts)
+	mustExec(t, g.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (2, 2, 'web', 'postgres:16', 'running', 60, 3, 'stop_first', 10, 10, ?, ?)`, ts, ts)
+	remote := func(id, number int, image string) {
+		mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, server_name) VALUES (?, 2, ?, 'deploy', '{"image_ref":"postgres:16"}', 'succeeded', ?, 'user', '1', ?, 'web1')`,
+			id, number, ts, ts)
+		mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = ?`, image, id)
+	}
+	// Image 1 runs here and there and is gone from this server; 2 is only there; 3 is only
+	// used there, and somebody pulled it here too; 4 is live here.
+	g.deployRow(1, 1, img(1), true, "succeeded")
+	g.deployRow(2, 2, img(4), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	remote(11, 1, img(1))
+	remote(12, 2, img(2))
+	remote(13, 3, img(3))
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 12 WHERE id = 2`)
+	g.listImages(img(3), img(4))
+
+	// Deleting versions of the app there must not delete this server's image of that id.
+	vs, err := callAs[VersionsOut](g.svcRig, adminActor(), "services.versions", m{"service": "edge/web"})
+	if err != nil || len(vs.Versions) != 0 || !strings.Contains(vs.Note, "web1") {
+		t.Errorf("versions of an app on web1: %+v %v", vs, err)
+	}
+	for _, in := range []RemoveVersionsIn{{Service: "edge/web", AllButLive: true}, {Service: "edge/web", ImageIDs: []string{img(3)}}} {
+		if _, err := g.hk.removeVersions(context.Background(), in); err == nil || !strings.Contains(err.Error(), "web1") {
+			t.Errorf("remove_versions of an app on web1: %v", err)
+		}
+	}
+
+	if _, err := g.hk.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.ops.removed) != 0 {
+		t.Errorf("cleanup removed %v, an image it never pulled here", g.ops.removed)
+	}
+	marks := func() (out string) {
+		if err := g.st.R.QueryRow(`SELECT ifnull(group_concat(id), '') FROM (SELECT id FROM deploys WHERE image_removed_at IS NOT NULL ORDER BY id)`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := marks(); got != "1" {
+		t.Errorf("marked as removed: deploys %q, want only 1 (this server's)", got)
+	}
+	// The image comes back there: this server's mark stays.
+	remote(14, 4, img(1))
+	if got := marks(); got != "1" {
+		t.Errorf("after a pull on web1: marked %q, want 1", got)
+	}
+}
+
+// An app on another server has its own copy of an image: it does not hold back a delete here.
+func TestVersionsAreNotSharedAcrossServers(t *testing.T) {
+	g := newHKRig(t)
+	g.seed()
+	mustExec(t, g.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	mustExec(t, g.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (2, 'edge', 'web1', 'x')`)
+	mustExec(t, g.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (2, 2, 'web', 'shop/api:v1', 'running', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
+	g.deployRow(1, 1, img(1), true, "succeeded")
+	g.deployRow(2, 2, img(2), true, "succeeded")
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
+	mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, committed_at, actor_kind, actor_id, created_at, server_name) VALUES (3, 2, 1, 'deploy', '{}', 'succeeded', 'x', 'user', '1', 'x', 'web1')`)
+	mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = 3`, img(1))
+	g.listImages(img(1), img(2))
+	out, err := g.hk.removeVersions(context.Background(), RemoveVersionsIn{Service: "shop/api", ImageIDs: []string{img(1)}})
+	if err != nil || len(g.ops.removed) != 1 || g.ops.removed[0] != img(1) {
+		t.Fatalf("%+v %v, removed %v", out, err, g.ops.removed)
+	}
+}

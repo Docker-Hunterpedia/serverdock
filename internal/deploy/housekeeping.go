@@ -527,8 +527,9 @@ func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) 
 	return out, ps, nil
 }
 
-// markRemoved records that ServerDock removed an image (or found it gone): every deploy
-// row of the image gets image_removed_at, and its managed_images row goes, in one
+// markRemoved records that ServerDock removed an image (or found it gone) on this server:
+// every deploy row of the image here (not on an enrolled server, whose Docker is another
+// one) gets image_removed_at, and its managed_images row goes, in one
 // transaction. It runs on a detached context with a 5 s bound, so a request that was
 // cancelled after Docker removed the image still records it (plan 0019 R3). The error is
 // returned: a caller must never drop it.
@@ -537,7 +538,7 @@ func (h *Housekeeping) markRemoved(ctx context.Context, imageID string) error {
 	defer cancel()
 	at := h.now().Unix()
 	return h.DB.WriteTx(wctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL`, at, imageID); err != nil {
+		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL AND server_name IS NULL`, at, imageID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ?`, imageID)
@@ -592,14 +593,14 @@ func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID str
 		if n > 0 {
 			return errRepairBusy
 		}
-		res, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM deploys d2 WHERE d2.image_id = ? AND d2.created_at >= ?)`, h.now().Unix(), imageID, imageID, ps.listedAt)
+		res, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL AND server_name IS NULL
+			AND NOT EXISTS (SELECT 1 FROM deploys d2 WHERE d2.image_id = ? AND d2.server_name IS NULL AND d2.created_at >= ?)`, h.now().Unix(), imageID, imageID, ps.listedAt)
 		if err != nil {
 			return err
 		}
 		c, _ := res.RowsAffected()
 		changed = c > 0
-		_, err = tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ? AND NOT EXISTS (SELECT 1 FROM deploys WHERE image_id = ?)`, imageID, imageID)
+		_, err = tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ? AND NOT EXISTS (SELECT 1 FROM deploys WHERE image_id = ? AND server_name IS NULL)`, imageID, imageID)
 		return err
 	})
 	return changed, err

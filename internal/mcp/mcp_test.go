@@ -280,7 +280,7 @@ func TestMCPMarksRemoteServerStrings(t *testing.T) {
 	if m := result["_meta"].(map[string]any); m["serverdock/remote_server_text"] != true || m["serverdock/untrusted"] != true {
 		t.Errorf("meta %v", m)
 	}
-	for _, n := range []string{"servers.list", "servers.get", "servers.sync", "deploys.get", "deploys.list", "deploys.log", "logs.search"} {
+	for _, n := range []string{"servers.list", "servers.get", "servers.sync", "deploys.get", "deploys.list", "deploys.log", "logs.search", "environments.get"} {
 		if !remoteTextActions[n] {
 			t.Errorf("%s is not marked", n)
 		}
