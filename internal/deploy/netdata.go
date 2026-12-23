@@ -1258,6 +1258,14 @@ func (g *GuardDeps) QueueNetdata(ctx context.Context) error {
 	return nil
 }
 
+// AfterSync is SyncConfig.QueueNetdata: a server that was just synced may need a file. The
+// job looks at every server itself.
+func (g *GuardDeps) AfterSync(ctx context.Context, server string) {
+	if err := g.QueueNetdata(ctx); err != nil {
+		g.Log.Warn("the network data job was not queued", "server", server, "err", agent.CleanText(err.Error(), 200))
+	}
+}
+
 // NetdataOnServer says whether a server has the current data of a kind ("tor", "country" or
 // "hosting"); "" is this server. ok is false when nothing was downloaded.
 func (g *GuardDeps) NetdataOnServer(ctx context.Context, server, kind string) (state NetdataServer, ok bool, err error) {
