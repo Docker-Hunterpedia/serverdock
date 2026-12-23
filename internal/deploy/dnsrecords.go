@@ -936,7 +936,7 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 				return actions.Conflict("the record of %s for another server still waits to be deleted; try again", row.Name)
 			}
 		}
-		r.DomainID, r.Server, r.State, r.Proxied = row.ID, server, domainstore.RecordCreating, ask.Proxied
+		r.DomainID, r.Server, r.State, r.Proxied, r.Detail = row.ID, server, domainstore.RecordCreating, ask.Proxied, ""
 		if err := domainstore.SaveDNSRecordTx(ctx, tx, &r, s.now()); err != nil {
 			return err
 		}
@@ -956,7 +956,8 @@ func (s *DNS) AfterAdd(ctx context.Context, name string, out *DomainChangeOut) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	defer cancel()
-	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ? AND state = 'creating'`, name)
+	// A record taken back with an old address waits for Fix it: an add changes only what it asks.
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ? AND state = 'creating' AND detail <> ?`, name, domainstore.StaleDetail)
 	if err != nil || len(rows) == 0 {
 		return
 	}

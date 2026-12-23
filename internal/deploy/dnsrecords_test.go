@@ -1286,3 +1286,57 @@ func TestAddressSetStops(t *testing.T) {
 		})
 	}
 }
+
+// Forgetting the service does not end the alert while a changed record still names the revoked
+// server's address, and the answer says so.
+func TestForgetKeepsTheRevokedAlert(t *testing.T) {
+	x := farRecord(t)
+	x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Comment = "mine now" })
+	if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+		t.Fatal(err)
+	}
+	var svc int64
+	if err := x.st.R.QueryRow(`SELECT service_id FROM domains WHERE name = ?`, name1).Scan(&svc); err != nil {
+		t.Fatal(err)
+	}
+	x.resolved = nil
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: x.st, DNS: x.dns}}
+	out, err := d.forget(context.Background(), svcRow{id: svc}, "far/app", ErrServerRevoked, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Status, "still point to the revoked server's address") || !strings.Contains(out.Status, "A "+name1+" 93.184.216.50") {
+		t.Error(out.Status)
+	}
+	x.sweepNow()
+	x.want("A shop.example.com changed_outside 93.184.216.50", "A shop.example.com 93.184.216.50")
+	if slices.Contains(x.resolved, revokedRecordsKey("web1")) {
+		t.Error("the alert ended")
+	}
+}
+
+// The address changed while the deletion was pending: a plain add takes the record back, does
+// not call it ok and changes nothing; Fix it brings it up to date.
+func TestReAddAfterTheAddressChanged(t *testing.T) {
+	for _, create := range []bool{false, true} {
+		x := newRecordRig(t)
+		x.addWith(name1, DNSAddIn{Create: true})
+		x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 500, Once: true})
+		x.remove(name1, false)
+		x.address("", "93.184.216.35", "")
+		n := x.cf.Writes()
+		if create {
+			x.addWith(name1, DNSAddIn{Create: true})
+		} else {
+			x.add(name1)
+			if x.cf.Writes() != n {
+				t.Error("a plain add wrote:", x.writes(0))
+			}
+			x.want("A shop.example.com creating 93.184.216.34", "A shop.example.com 93.184.216.34")
+			if out, err := x.fix(name1); err != nil || !out.RecordResult.Done {
+				t.Fatal(out, err)
+			}
+		}
+		x.want("A shop.example.com ok 93.184.216.35", "A shop.example.com 93.184.216.35")
+	}
+}

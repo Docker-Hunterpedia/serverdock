@@ -98,13 +98,21 @@ func DeleteDNSRecordTx(ctx context.Context, tx *sql.Tx, id int64) error {
 	return err
 }
 
+// StaleDetail marks a record taken back with an address that is not the server's any more.
+const StaleDetail = "This record holds an address that is no longer entered for the server: press Fix it"
+
 // RetakeDNSRecordsTx takes the rows of name that wait to be deleted back for a domain that has
 // the name again on the same server, so nothing deletes a record the site needs. A row of
 // another server stays and is deleted: its address may be a stranger's by now.
 func RetakeDNSRecordsTx(ctx context.Context, tx *sql.Tx, name string, domainID int64, server string, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE dns_records SET state = CASE WHEN cf_record_id IS NULL OR content LIKE '% %' THEN 'creating' ELSE 'ok' END,
-		domain_id = ?, detail = '', updated_at = ? WHERE name = ? AND ifnull(server_name, '') = ? COLLATE NOCASE AND state = 'delete_pending' AND kind <> 'challenge'`,
-		domainID, fmtT(now), name, server)
+	// A record that holds an address no longer entered for the server is not said to be ok.
+	const stale = `(kind = 'address' AND content IS NOT (SELECT CASE dns_records.type WHEN 'A' THEN a.ipv4 ELSE a.ipv6 END
+		FROM server_addresses a WHERE ifnull(a.server_name, '') = ifnull(dns_records.server_name, '') COLLATE NOCASE))`
+	_, err := tx.ExecContext(ctx, `UPDATE dns_records SET
+		state = CASE WHEN cf_record_id IS NULL OR content LIKE '% %' OR `+stale+` THEN 'creating' ELSE 'ok' END,
+		detail = CASE WHEN cf_record_id IS NOT NULL AND `+stale+` THEN ? ELSE '' END,
+		domain_id = ?, updated_at = ? WHERE name = ? AND ifnull(server_name, '') = ? COLLATE NOCASE AND state = 'delete_pending' AND kind <> 'challenge'`,
+		StaleDetail, domainID, fmtT(now), name, server)
 	return err
 }
 
