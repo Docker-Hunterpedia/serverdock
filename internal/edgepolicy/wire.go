@@ -25,7 +25,15 @@ type ReadArgs struct {
 // ReadResult answers guard_read. Track 40-A needs the policies the agent holds; track 40-C
 // adds the state of the apps and the bans.
 type ReadResult struct {
-	Policies []Held `json:"policies"`
+	Policies   []Held       `json:"policies"`
+	Unreadable []Unreadable `json:"unreadable,omitempty"`
+}
+
+// Unreadable is a saved policy that is not in force. Service -1: not one app's (the
+// directory). Reason is ServerDock's own words and never quotes the file.
+type Unreadable struct {
+	Service int64  `json:"service"`
+	Reason  string `json:"reason"`
 }
 
 // Held is one policy in force on a server.

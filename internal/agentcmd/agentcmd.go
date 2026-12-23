@@ -387,9 +387,21 @@ func (a Agent) enrollMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, a.Prog+" enroll:", err)
 		return 1
 	}
+	if err := clearPolicies(*data); err != nil {
+		fmt.Fprintln(stderr, a.Prog+" enroll: warning:", err)
+	}
 	fmt.Fprintf(stderr, "Enrolled as %s. The identity is in %s; the token is used up (delete its file).\nStart the agent: %s --server %s --ca-fingerprint %s --data %s\n",
 		name, *data+"/"+agent.IdentityDir, a.Prog, shellQuote(*server), shellQuote(*fp), shellQuote(*data))
 	return 0
+}
+
+// clearPolicies removes the protection policies saved for another hub (plan 0040): its
+// service numbers name other apps than the new one's.
+func clearPolicies(data string) error {
+	if err := os.RemoveAll(filepath.Join(data, agentops.GuardDir)); err != nil {
+		return fmt.Errorf("the protection rules saved for the hub before could not be removed: delete %s by hand", filepath.Join(data, agentops.GuardDir))
+	}
+	return nil
 }
 
 // enrollTokenRE is the shape of an enrollment token (servers.ValidTokenFormat; a test keeps the

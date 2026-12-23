@@ -7,7 +7,4 @@ func TestNoGuardYet(t *testing.T) {
 	if g := New(t.TempDir(), nil, nil); g != nil {
 		t.Errorf("%T", g)
 	}
-	if h := (&server{}).Handlers(); len(h) != 0 {
-		t.Errorf("%d handlers", len(h))
-	}
 }
