@@ -33,6 +33,9 @@ var copyColumns = map[string]map[string]string{
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
 		"keep": copied, "created_at": reset, "restore_test_days": noted,
+		// Plan 0042. A copy takes the default target. engine_version is to be copied: clone.go
+		// learns it in step 0b, until then a copy's version is unknown.
+		"target_id": reset, "engine_version": reset,
 	},
 	"cron_jobs": {
 		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,
@@ -42,6 +45,7 @@ var copyColumns = map[string]map[string]string{
 	"service_volumes": {
 		"id": reset, "service_id": reset, "kind": copied, "name": copied, "host_path": noted, "target": copied, "read_only": copied,
 		"created_at": reset, "detached_at": reset,
+		"part": reset, // plan 0042: a copy starts on new, empty volumes
 	},
 }
 
@@ -54,6 +58,10 @@ var copyTables = map[string]string{
 	"alerts": reset, "change_requests": reset, "image_updates": reset, "metrics_10m": reset,
 	// Plan 0040: a copy starts unprotected (its note comes with that plan's actions).
 	"app_guard": reset, "guard_rules": reset,
+	// Plan 0042. The copies, spare volumes and switches belong to the original's data. Still to
+	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b), and
+	// the copy of db_poolers (track E).
+	"volume_schedules": reset, "volume_backups": reset, "spare_volumes": reset, "volume_switches": reset, "db_poolers": reset,
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {
