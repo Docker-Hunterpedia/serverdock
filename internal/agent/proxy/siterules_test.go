@@ -34,7 +34,7 @@ func ask(t *testing.T, target string, change func(r *http.Request)) (*httptest.R
 	w := httptest.NewRecorder()
 	var seen *http.Request
 	r = r.WithContext(context.WithValue(r.Context(), caddyhttp.VarsCtxKey, map[string]any{}))
-	err := serveHost(w, r, caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error { seen = r; return nil }))
+	err := serveHost(w, r, caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error { seen = r; return nil }), false)
 	if err != nil {
 		t.Fatal(err)
 	}

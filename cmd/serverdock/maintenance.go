@@ -140,7 +140,11 @@ func (m *maintenance) tasks() []housekeeping.Task {
 			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
 			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
 			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask},
-			housekeeping.Task{Name: housekeeping.TaskAutoUpdate, Run: m.daily.AutoUpdateTask})
+			housekeeping.Task{Name: housekeeping.TaskAutoUpdate, Run: m.daily.AutoUpdateTask},
+			// Plan 0041: each is skipped while nothing uses it.
+			housekeeping.Task{Name: housekeeping.TaskDNSRecords, Run: m.daily.DNSRecordsTask},
+			housekeeping.Task{Name: housekeeping.TaskSiteCerts, Run: m.daily.SiteCertsTask},
+			housekeeping.Task{Name: housekeeping.TaskTunnels, Run: m.daily.TunnelsTask})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})

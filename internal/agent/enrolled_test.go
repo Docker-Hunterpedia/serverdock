@@ -25,7 +25,8 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	for _, n := range []string{OpServerInfo, OpImagePull, OpImageInspect, OpNetworkEnsure, OpNetworkInspect, OpProjectNetworkEnsure, OpNetworkRemove,
 		OpContainerCreate, OpContainerStart, OpContainerStop, OpContainerRestart, OpContainerRemove, OpContainerInspect, OpContainerList,
 		OpHealthCheck, OpVolumeEnsure, OpVolumeRemove, OpProxyApply, OpCertStatus, OpAgentUpgrade, OpIdentityCSR, OpIdentityInstall,
-		OpTaskStart, OpTaskWait, OpTaskEnd, OpTaskList, OpFilesPut, OpTaskCreate, OpTaskBegin} {
+		OpTaskStart, OpTaskWait, OpTaskEnd, OpTaskList, OpFilesPut, OpTaskCreate, OpTaskBegin,
+		OpDNS01Next, OpTunnelApply, OpTunnelStatus} {
 		want[n] = true
 	}
 	got := map[string]bool{}
@@ -61,6 +62,15 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	if s, _ := SpecFor(OpIdentityInstall); s.MaxResult <= 0 || s.MaxResult > 1<<10 || s.Timeout != 10*time.Second || !s.EnrolledOK || s.RemoteOK {
 		t.Errorf("identity_install spec: %+v", s)
+	}
+	// Plan 0041: small answers; dns01_next stays open for ten minutes.
+	if s, _ := SpecFor(OpDNS01Next); s.MaxResult != 1<<10 || s.Timeout != MaxDNS01Wait+90*time.Second || !s.EnrolledOK || s.RemoteOK {
+		t.Errorf("dns01_next spec: %+v", s)
+	}
+	for _, op := range []string{OpTunnelApply, OpTunnelStatus} {
+		if s, _ := SpecFor(op); s.MaxResult != 1<<10 || s.Timeout > 10*time.Minute || !s.EnrolledOK || s.RemoteOK {
+			t.Errorf("%s spec: %+v", op, s)
+		}
 	}
 	// D2's timeouts: network_ensure is 135 s (it was 45 s), and stays within the pull's 30 minutes.
 	for op, d := range map[string]time.Duration{OpNetworkEnsure: 135 * time.Second, OpProjectNetworkEnsure: 135 * time.Second, OpNetworkRemove: 135 * time.Second,

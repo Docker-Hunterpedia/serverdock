@@ -231,6 +231,7 @@ func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyAr
 	if !l.HasCap(agent.CapRules) {
 		args = withoutRules(args)
 	}
+	args = withoutNewNames(args, l.HasCap)
 	return l.Ops.ProxyApplyArgs(ctx, args)
 }
 
@@ -344,6 +345,10 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 		}
 	}
 	err = ss.sync(ctx, s, lease, st)
+	if err == nil {
+		ss.syncDNS01(s.ID, lease)
+		ss.ensureTunnel(ctx, s.ID, lease)
+	}
 	st.Synced = err == nil
 	if err != nil {
 		st.Err = agent.CleanText(err.Error(), 200)

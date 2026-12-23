@@ -100,6 +100,14 @@ func ParseName(raw string) (Name, error) {
 	return Name{ASCII: ascii, Unicode: uni}, nil
 }
 
+// ParseDomainName reads a name an app domain may be stored or served under. It is ParseName
+// until plan 0041 step 41-C1 lets it take one star as the first label.
+func ParseDomainName(raw string) (Name, error) { return ParseName(raw) }
+
+// LookupName is the name to look up in DNS for a stored name: the name itself until step
+// 41-C1 gives a wildcard a label to ask for.
+func LookupName(name string) string { return name }
+
 // CheckAppDomain is ParseName plus the rule that an app domain is never one of the
 // current --panel-host names (D16, D4). Panel hosts are compared after
 // NormaliseHost, so a differently written panel host still matches.

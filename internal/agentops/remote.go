@@ -41,6 +41,16 @@ func checkRemoteDeps(d Deps) error {
 // decode has none (the handler refuses it before it could echo anything).
 func opSecrets(op string, raw json.RawMessage) []string {
 	switch op {
+	case agent.OpTunnelApply:
+		var a struct {
+			Wanted struct {
+				Secret string `json:"secret"`
+			} `json:"wanted"`
+		}
+		if json.Unmarshal(raw, &a) != nil || a.Wanted.Secret == "" {
+			return nil
+		}
+		return []string{a.Wanted.Secret}
 	case agent.OpFilesPut:
 		var a FilePutArgs
 		if json.Unmarshal(raw, &a) != nil || a.Content == "" {

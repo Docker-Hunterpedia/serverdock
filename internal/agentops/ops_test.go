@@ -64,6 +64,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("the local agent has a %s handler", sp.Name)
 			}
+		case sp.Name == agent.OpDNS01Next || sp.Name == agent.OpTunnelApply || sp.Name == agent.OpTunnelStatus:
+			// Only with the DNS-01 queue or the tunnel runner that answers them (plan 0041).
+			if has {
+				t.Errorf("%s is served with nothing to answer it", sp.Name)
+			}
 		case sp.RemoteOK && has:
 			t.Errorf("RemoteOK op %s has a local handler", sp.Name)
 		case !sp.RemoteOK && sp.Name != "logs" && !has:

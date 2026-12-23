@@ -376,6 +376,9 @@ func BuildConfig(c Config) ([]byte, error) {
 			cfg["apps"].(m)["pki"] = m{"certificate_authorities": m{"local": m{"install_trust": false}}}
 		}
 	}
+	if s := c.tunnelServer(limits); s != nil {
+		httpApp["servers"].(m)["tunnel"] = s
+	}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err

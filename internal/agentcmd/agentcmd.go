@@ -262,6 +262,9 @@ type Edge struct {
 	Applier     agentops.RouteApplier
 	HTTP, HTTPS string
 	Store       *agentops.ProxyStateStore
+	// NewTunnel makes what runs this server's tunnel (plan 0041). The full binary sets it, so
+	// the worker agent does not carry that code.
+	NewTunnel func(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.TunnelRunner
 }
 
 // RemoteOps builds the handlers an enrolled agent serves (plan 0031 D2). The agent serves
@@ -282,6 +285,9 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 	}
 	if edge != nil {
 		d.Proxy = edge.Applier
+		if edge.NewTunnel != nil { // only beside the proxy (plan 0041)
+			d.Tunnel = edge.NewTunnel(docker, instance, data, log)
+		}
 		d.ProxyFacts = agentops.ProxyFacts{On: true, HTTP: edge.HTTP, HTTPS: edge.HTTPS}
 		d.ProxyStore = edge.Store
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
 
 // fullAgent is `serverdock agent`: the shared agent command (internal/agentcmd) with the edge
@@ -33,5 +34,5 @@ func startEdgeProxy(cfg agentcmd.Config, log *slog.Logger) (*agentcmd.Edge, func
 			log.Error("proxy stop", "err", err)
 		}
 	}
-	return &agentcmd.Edge{Applier: applier, HTTP: cfg.HTTPListen, HTTPS: cfg.HTTPSListen, Store: agentops.NewProxyStateStore(cfg.Data)}, stop, nil
+	return &agentcmd.Edge{Applier: applier, HTTP: cfg.HTTPListen, HTTPS: cfg.HTTPSListen, Store: agentops.NewProxyStateStore(cfg.Data), NewTunnel: tunnel.New}, stop, nil
 }
