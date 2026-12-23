@@ -160,9 +160,9 @@ func TestSetCommandGoesThroughTheBindGate(t *testing.T) {
 	if err := set(adminActor(), "serve"); err != nil {
 		t.Fatalf("with fresh two-factor: %v", err)
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, g.clk.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, g.clk.Now().Add(-time.Minute))
 	for _, argv := range [][]string{{"cat", "/a/key"}, {}} {
-		for who, a := range map[string]actions.Actor{"admin token": adminTok, "mcp": actions.MCPActor("1"), "stale session": stale} {
+		for who, a := range map[string]actions.Actor{"admin token": adminTok, "mcp": actions.MCPActor("1", actions.RoleAdmin), "stale session": stale} {
 			err := set(a, argv...)
 			var de *actions.DeniedError
 			if !errors.As(err, &de) || (de.Code == "mfa_required") != (who == "stale session") {
