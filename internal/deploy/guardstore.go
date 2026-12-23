@@ -54,14 +54,26 @@ func newAppGuard(ctx context.Context, tx *sql.Tx, service int64, now time.Time) 
 type guardSet struct {
 	apps map[int64]guardApp
 	all  *edgepolicy.Policy // policy 0: the rules for all apps and the log size
+	// allProblem says why policy 0 cannot be made; all is then nil.
+	allProblem string
 }
 
 // guardApp is one protected service. policy is nil when the stored settings cannot be made
-// into one; closed is then still right, so the app is never opened by that.
+// into one (problem says why); closed is then still right, so the app is never opened by that.
+// warning is a setting that is left out of a policy that is sent.
 type guardApp struct {
 	policy  *edgepolicy.Policy
 	closed  bool
 	problem string
+	warning string
+}
+
+// why is what keeps the app's settings from being enforced as saved, "" for nothing.
+func (a guardApp) why() string {
+	if a.problem != "" {
+		return a.problem
+	}
+	return a.warning
 }
 
 // of is the guard and closed of a route or domain of the service.
@@ -90,6 +102,7 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 	policies := map[int64]*edgepolicy.Policy{}
 	off := map[int64]bool{} // `shield off`: the settings stay, nothing is refused
 	problems := map[int64]string{}
+	warnings := map[int64]string{} // apart: a warning never takes a problem's place
 	var withProxy []int64
 	err = queryEach(ctx, q, `SELECT x.service_id, x.version, x.enabled, x.cloudflare_only, x.proxy_header, x.proxy_cidrs_json,
 		x.request_id, x.log_mode, x.log_sample, x.log_days, x.log_address, x.log_country, x.log_show_uuids, x.log_hide_json,
@@ -174,6 +187,9 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 
 	// The rules: for all apps (no service) and of this server's apps.
 	restricting := map[int64]bool{} // decided from the columns, so unreadable conditions never open an app
+	// An "only these" rule with an end would open its app to everyone when it ends, unless
+	// another one has none.
+	endingOnly, lastingOnly := map[int64]bool{}, map[int64]bool{}
 	err = queryEach(ctx, q, `SELECT x.service_id, x.id, x.name, x.action, x.state, x.match_json, x.limit_per_min, x.until FROM guard_rules x
 		LEFT JOIN services s ON s.id = x.service_id LEFT JOIN projects p ON p.id = s.project_id
 		WHERE x.state <> 'off' AND (x.service_id IS NULL OR ifnull(p.server_name, '') = ? COLLATE NOCASE) ORDER BY x.id`, []any{server}, func(rows *sql.Rows) error {
@@ -185,7 +201,17 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 		if err := rows.Scan(&service, &r.ID, &r.Name, &r.Action, &state, &match, &perMin, &until); err != nil {
 			return err
 		}
-		if until.Valid && until.Int64 <= now.Unix() || !service.Valid && enabled == 0 || off[service.Int64] {
+		if !service.Valid && enabled == 0 || off[service.Int64] {
+			return nil
+		}
+		if service.Valid && r.Action == edgepolicy.ActionOnly && state == "on" {
+			if until.Valid {
+				endingOnly[service.Int64] = true
+			} else {
+				lastingOnly[service.Int64] = true
+			}
+		}
+		if until.Valid && until.Int64 <= now.Unix() {
 			return nil
 		}
 		if state != "on" {
@@ -215,6 +241,16 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 		return guardSet{}, err
 	}
 
+	for id := range endingOnly {
+		if !lastingOnly[id] {
+			restricting[id] = true
+			problems[id] = "its only \"only these\" rule has an end time, so the app is closed: save the rule without one"
+			if policies[id] == nil {
+				policies[id] = &edgepolicy.Policy{Version: 1}
+			}
+		}
+	}
+
 	if len(withProxy) > 0 {
 		nets, err := containerNetworks(ctx, q, server)
 		if err != nil {
@@ -226,21 +262,26 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 		for _, id := range withProxy {
 			if p := policies[id]; p.Proxy != nil && p.Proxy.CheckProxyNetworks(nets) != nil {
 				p.Proxy = nil
-				problems[id] = "its trusted proxy overlaps Cloudflare's or ServerDock's container networks or is too wide, so it is not used"
+				warnings[id] = "its trusted proxy overlaps Cloudflare's or ServerDock's container networks or is too wide, so it is not used"
 			}
 		}
 	}
 
-	if problems[0] != "" || out.all.ValidateFor(0) != nil { // never send less in its place: the agent keeps the last one
+	out.allProblem = problems[0]
+	if err := out.all.ValidateFor(0); err != nil && out.allProblem == "" {
+		out.allProblem = "the rules for all apps cannot be applied: " + agent.CleanText(err.Error(), 120)
+	}
+	if out.allProblem != "" { // never send less in its place: the agent keeps the last one
 		out.all = nil
 	}
 	for id, p := range policies {
-		a := guardApp{closed: p.Restricts() || restricting[id], problem: problems[id], policy: p}
-		if a.problem != "" && (a.closed || !strings.HasPrefix(a.problem, "its trusted proxy")) {
+		a := guardApp{closed: p.Restricts() || restricting[id], problem: problems[id], warning: warnings[id], policy: p}
+		// A closed app without its proxy would be judged on the proxy's address: not sent.
+		if a.problem != "" || a.closed && a.warning != "" {
 			a.policy = nil
 		} else if err := p.ValidateFor(id); err != nil {
 			a.policy, a.problem = nil, "its protection settings cannot be applied: "+agent.CleanText(err.Error(), 120)
-		} else if p.Empty() && a.problem == "" {
+		} else if p.Empty() && a.warning == "" {
 			continue
 		}
 		out.apps[id] = a
@@ -368,13 +409,17 @@ func (r *Routes) pushGuards(ctx context.Context) (after func(context.Context), e
 	}
 	r.guards = g
 	r.statusMu.Lock()
-	maps.DeleteFunc(r.guardState, func(id int64, _ GuardState) bool { _, ok := g.apps[id]; return !ok })
+	maps.DeleteFunc(r.guardState, func(id int64, _ GuardState) bool { _, ok := g.apps[id]; return !ok && id != 0 })
 	r.statusMu.Unlock()
+	if g.allProblem != "" {
+		r.log.Warn("the rules for all apps are not sent", "server", r.server, "reason", g.allProblem)
+		r.setGuardState(0, func(s *GuardState) { s.Reason = g.allProblem })
+	}
 	for id, a := range g.apps {
 		r.setGuardState(id, func(s *GuardState) {
 			s.Closed = a.closed
-			if a.problem != "" {
-				s.Reason = a.problem
+			if why := a.why(); why != "" {
+				s.Reason = why
 			}
 		})
 	}
@@ -480,8 +525,14 @@ func (p *guardPush) read(ctx context.Context) {
 		}
 	}
 	for _, u := range out.Unreadable {
-		if _, ours := p.r.guards.apps[u.Service]; ours {
-			reason := agent.CleanText(u.Reason, 200)
+		// A damaged file of an app that is not protected here any more goes with the policies
+		// nobody wants.
+		if _, held := p.r.sent[u.Service]; !held && u.Service > 0 && u.Service <= edgepolicy.MaxService {
+			p.r.sent[u.Service] = sentPolicy{}
+		}
+		reason := agent.CleanText(u.Reason, 200)
+		p.r.log.Warn("a server's saved protection rules are not in force", "server", p.r.server, "service", u.Service, "reason", reason)
+		if _, ours := p.r.guards.apps[u.Service]; ours || u.Service == 0 {
 			p.r.setGuardState(u.Service, func(s *GuardState) { s.Reason = reason })
 		}
 	}
@@ -519,8 +570,12 @@ func (p *guardPush) put(ctx context.Context, service int64, policy *edgepolicy.P
 // confirm records what the agent said about one policy: that it holds version (0: not said),
 // and why it is not enforced or not saved.
 func (p *guardPush) confirm(service, version int64, reason string) {
-	if _, app := p.r.guards.apps[service]; !app && service != 0 || p.r.noGuard {
+	a, app := p.r.guards.apps[service]
+	if !app && service != 0 || p.r.noGuard {
 		return
+	}
+	if reason == "" {
+		reason = a.warning
 	}
 	p.r.setGuardState(service, func(s *GuardState) {
 		s.Reason, s.Unsupported = reason, false

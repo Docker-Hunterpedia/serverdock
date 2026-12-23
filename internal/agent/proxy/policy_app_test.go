@@ -251,3 +251,33 @@ func TestAPolicyIsCompiledOnceAndReleased(t *testing.T) {
 		t.Errorf("calls %v, want %v", calls, want)
 	}
 }
+
+// Taking a table away waits for tableMu like storing one does: a policy being bound to the old
+// table would otherwise put it back.
+func TestATableIsDroppedUnderItsLock(t *testing.T) {
+	a := testApplier(t)
+	a.stop = func() error { return nil }
+	for name, drop := range map[string]struct {
+		do   func()
+		gone func() bool
+	}{
+		"swap":   {func() { a.swapHosts(Desired{}) }, func() bool { return hosts.Load() == nil }},
+		"stop":   {func() { _ = a.Stop() }, func() bool { return hosts.Load() == nil }},
+		"commit": {func() { a.commit(nil, nil) }, func() bool { return table.Load() == nil }},
+	} {
+		hosts.Store(&hostTable{})
+		table.Store(&appTable{})
+		tableMu.Lock()
+		done := make(chan struct{})
+		go func() { defer close(done); drop.do() }()
+		time.Sleep(50 * time.Millisecond)
+		if drop.gone() {
+			t.Error(name, "did not wait")
+		}
+		tableMu.Unlock()
+		<-done
+		if !drop.gone() {
+			t.Error(name, "kept the table")
+		}
+	}
+}

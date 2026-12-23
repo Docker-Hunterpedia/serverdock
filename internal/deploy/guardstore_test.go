@@ -1,10 +1,12 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -303,7 +305,7 @@ func TestLoadGuards(t *testing.T) {
 	}
 	// A proxy inside the container networks is not used.
 	mustExec(t, g.st, `UPDATE app_guard SET proxy_cidrs_json = '["10.250.3.0/24"]' WHERE service_id = ?`, g.svc)
-	if a := load().apps[g.svc]; a.policy == nil || a.policy.Proxy != nil || !strings.Contains(a.problem, "overlaps") {
+	if a := load().apps[g.svc]; a.policy == nil || a.policy.Proxy != nil || !strings.Contains(a.warning, "overlaps") {
 		t.Errorf("%+v", a)
 	}
 	// Nor one in a project's network, or in the pool new ones come from.
@@ -450,4 +452,95 @@ func TestEqualPoliciesAreNotSentAgain(t *testing.T) {
 	}
 	g.routes.ForgetApplied(ctx)
 	want(t, g.send(), "read", "put 0 v1", fmt.Sprintf("put %d v1", g.svc), "apply")
+}
+
+// The rules for all apps (policy 0) have a state of their own, and what goes wrong with them
+// is logged.
+func TestTheRulesForAllAppsHaveAState(t *testing.T) {
+	g := newGuardRig(t)
+	var log bytes.Buffer
+	g.routes.log = slog.New(slog.NewTextHandler(&log, nil))
+	g.routes.ForgetApplied(context.Background())
+	g.px.fail[0] = &agent.OpError{Code: agent.CodeConflict, Msg: "no room"}
+	g.send()
+	if s, _ := g.routes.GuardState(0); s.Confirmed != 0 || !strings.Contains(s.Reason, "no room") {
+		t.Errorf("%+v", s)
+	}
+	delete(g.px.fail, 0)
+	g.send()
+	if s, ok := g.routes.GuardState(0); !ok || s.Confirmed != 1 || s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	// A stored rule that cannot be read: the last policy stays, and it says why.
+	mustExec(t, g.st, `INSERT INTO guard_rules(name, action, match_json, created_at, updated_at) VALUES ('all', 'block', '{"nope":1}', 1, 1)`)
+	log.Reset()
+	want(t, g.send())
+	if s, _ := g.routes.GuardState(0); !strings.Contains(s.Reason, "cannot be read") || !strings.Contains(log.String(), "rules for all apps") {
+		t.Errorf("%+v %s", s, log.String())
+	}
+}
+
+// A setting left out stays said after the policy is confirmed, and never stands in for a rule
+// that cannot be read.
+func TestAWarningIsNotAProblem(t *testing.T) {
+	g := newGuardRig(t)
+	mustExec(t, g.st, protect, g.svc)
+	mustExec(t, g.st, `UPDATE app_guard SET proxy_header = 'X-Real-IP', proxy_cidrs_json = '["10.250.3.0/24"]' WHERE service_id = ?`, g.svc)
+	g.routes.ForgetApplied(context.Background())
+	for range 2 { // sent, then skipped as equal
+		g.send()
+		if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || !strings.Contains(s.Reason, "not used") {
+			t.Fatalf("%+v", s)
+		}
+	}
+	mustExec(t, g.st, `INSERT INTO guard_rules(service_id, name, action, match_json, created_at, updated_at) VALUES (?, 'b', 'block', '{"nope":1}', 1, 1)`, g.svc)
+	mustExec(t, g.st, `UPDATE app_guard SET version = 2 WHERE service_id = ?`, g.svc)
+	for _, c := range g.send() {
+		if strings.HasPrefix(c, fmt.Sprintf("put %d ", g.svc)) {
+			t.Errorf("sent without its block rule: %s", c)
+		}
+	}
+	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || !strings.Contains(s.Reason, "cannot be read") {
+		t.Errorf("%+v", s)
+	}
+}
+
+// An end time on the only "only these" rule never opens the app to everyone.
+func TestAnOnlyRuleThatEndsKeepsTheAppClosed(t *testing.T) {
+	g := newGuardRig(t)
+	only := `INSERT INTO guard_rules(service_id, name, action, match_json, until, created_at, updated_at) VALUES (?, ?, 'only', '{"cidrs":["192.0.2.0/24"]}', ?, 1, 1)`
+	load := func() (guardApp, bool) {
+		t.Helper()
+		s, err := loadGuards(context.Background(), g.st.R, "", netip.Prefix{}, time.Unix(1000, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, ok := s.apps[g.svc]
+		return a, ok
+	}
+	for name, until := range map[string]int{"running": 2000, "ended": 500} {
+		mustExec(t, g.st, `DELETE FROM guard_rules`)
+		mustExec(t, g.st, only, g.svc, name, until)
+		if a, ok := load(); !ok || !a.closed || a.policy != nil || !strings.Contains(a.problem, "end time") {
+			t.Errorf("%s: %v %+v", name, ok, a)
+		}
+	}
+	mustExec(t, g.st, only, g.svc, "lasting", nil)
+	if a, _ := load(); a.problem != "" || a.policy == nil || !a.closed || len(a.policy.Rules) != 1 {
+		t.Errorf("%+v", a)
+	}
+}
+
+// A damaged file of an app that is gone is removed.
+func TestADamagedFileOfAGoneAppIsRemoved(t *testing.T) {
+	g := newGuardRig(t)
+	read := g.px.ops[agent.OpGuardRead]
+	g.px.ops[agent.OpGuardRead] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		res, err := read(ctx, raw, out)
+		r := res.(edgepolicy.ReadResult)
+		r.Unreadable = []edgepolicy.Unreadable{{Service: -1, Reason: "x"}, {Service: 999, Reason: "x"}}
+		return r, err
+	}
+	g.routes.ForgetApplied(context.Background())
+	want(t, g.send(), "read", "put 0 v1", "apply", "remove 999 v0")
 }
