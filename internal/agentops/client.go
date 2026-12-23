@@ -564,10 +564,25 @@ func (c *Client) DNS01Next(ctx context.Context, args DNS01NextArgs) (proxyspec.D
 		return r, nil
 	}
 	if r.ID <= 0 || (r.Op != proxyspec.DNS01Present && r.Op != proxyspec.DNS01Cleanup) || len(r.Name) > 253 ||
-		!strings.HasPrefix(r.Name, "_acme-challenge.") || !isDNS01Value(r.Value) {
+		!isDNS01Name(r.Name) || !isDNS01Value(r.Value) {
 		return proxyspec.DNS01Request{}, bad(agent.OpDNS01Next, "request")
 	}
 	return r, nil
+}
+
+// isDNS01Name reports whether s is a challenge record's name: _acme-challenge. and then the
+// characters of a lowercase host name.
+func isDNS01Name(s string) bool {
+	rest, ok := strings.CutPrefix(s, "_acme-challenge.")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if c := rest[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // isDNS01Value reports whether s is 43 base64url characters: a SHA-256, unpadded.

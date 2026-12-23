@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,6 +107,8 @@ func TestDNS01NextAndTunnelOps(t *testing.T) {
 	for _, bad := range []proxyspec.DNS01Request{
 		{ID: 1, Op: "delete", Name: dns.next.Name, Value: value},
 		{ID: 1, Op: proxyspec.DNS01Present, Name: "www.example.com", Value: value},
+		{ID: 1, Op: proxyspec.DNS01Present, Name: "_acme-challenge.example.com\nx", Value: value},
+		{ID: 1, Op: proxyspec.DNS01Present, Name: "_acme-challenge.\x1b[31m", Value: value},
 		{ID: 1, Op: proxyspec.DNS01Present, Name: dns.next.Name, Value: "short"},
 		{Op: proxyspec.DNS01Present, Name: dns.next.Name, Value: value},
 	} {
@@ -161,4 +165,56 @@ func TestDomainFromSpecAndNeedsNewNames(t *testing.T) {
 			t.Errorf("needsNewNames(%s) = %v", b, !c.want)
 		}
 	}
+}
+
+// This server serves tunnel_apply too, and its log never holds the secret either.
+func TestTunnelSecretIsRedactedOnThisServer(t *testing.T) {
+	var log syncBuffer
+	tun := &fakeTunnel{}
+	rg := newRig(t, func(d *Deps) { d.Tunnel, d.Log = tun, slog.New(slog.NewTextHandler(&log, nil)) })
+	const secret = "tunnel-secret-sentinel"
+	err := rg.cl.TunnelApply(ctx5(t), &TunnelWanted{TunnelID: "t", Account: "a", Secret: secret})
+	if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(log.String(), secret) || !strings.Contains(log.String(), "failed with") {
+		t.Errorf("%v; log: %s", err, log.String())
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// The wildcard and the last failure of a name are sent only to a hub that asks.
+func TestCoveredByOnlyWhenAsked(t *testing.T) {
+	rg := remoteProxyRig(t, &fakeCoveredCerts{fakeApplier: &fakeApplier{}}, nil)
+	for _, asked := range []bool{false, true} {
+		raw, err := rg.rawCall(agent.OpCertStatus, CertStatusArgs{Hosts: []string{"a.example.com"}, Failures: asked})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "covered_by") != asked || strings.Contains(string(raw), "fail_code") != asked {
+			t.Errorf("failures=%v: %s", asked, raw)
+		}
+	}
+}
+
+type fakeCoveredCerts struct{ *fakeApplier }
+
+func (*fakeCoveredCerts) CertPut(string, []byte, []byte) (string, error) { return "", nil }
+func (*fakeCoveredCerts) CertDrop(string)                                {}
+func (*fakeCoveredCerts) CertList() []proxyspec.UploadedCert             { return nil }
+func (*fakeCoveredCerts) CertStatus(hosts []string) []proxyspec.HostStatus {
+	return []proxyspec.HostStatus{{Host: hosts[0], Source: proxyspec.SourceNone, CoveredBy: "*.example.com", FailCode: "dns", FailedAt: time.Unix(0, 0)}}
 }

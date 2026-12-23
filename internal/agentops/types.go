@@ -480,7 +480,7 @@ type CertListResult struct {
 // CertStatusArgs is the cert_status request (at most MaxDomains hosts).
 type CertStatusArgs struct {
 	Hosts []string `json:"hosts"`
-	// Failures asks for each name's last failure too (plan 0041). Sent only to an agent with
+	// Failures asks for each name's covering wildcard and last failure too (plan 0041). Sent only to an agent with
 	// agent.CapDNS01: an older one refuses the field.
 	Failures bool `json:"failures,omitempty"`
 }

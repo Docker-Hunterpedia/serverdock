@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -200,6 +201,7 @@ func (a *Applier) swapHosts(d Desired) {
 	for _, x := range d.TLS.Domains {
 		want[x.Host] = x
 	}
+	wildcard := false // the running config serves a wildcard
 	ds := make([]Domain, 0, len(c.Domains))
 	served := make(map[string]bool, len(c.Domains))
 	for _, cd := range c.Domains {
@@ -212,11 +214,14 @@ func (a *Applier) swapHosts(d Desired) {
 		}
 		ds = append(ds, nd)
 		served[cd.Host] = true
+		wildcard = wildcard || strings.HasPrefix(cd.Host, "*.")
 	}
 	// A block row is not configuration (it is in no hash), so it needs no load: it can only
-	// answer "not running" where a wildcard would have answered.
+	// answer "not running" where a wildcard would have answered. While a wildcard runs, every
+	// wanted name that is not served gets one, or a failed load would hand its requests to the
+	// wildcard's app; without one such a name is misdirected (421), as ever.
 	for _, x := range d.TLS.Domains {
-		if x.Block && !served[x.Host] {
+		if (x.Block || wildcard) && !served[x.Host] {
 			ds = append(ds, Domain{Host: x.Host, Block: true})
 		}
 	}

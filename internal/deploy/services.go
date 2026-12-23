@@ -101,9 +101,9 @@ type ServiceDeps struct {
 	Check DomainChecker
 	// DomainStore turns the domain actions on (plan 0006). Routes must have its domain
 	// part set (Routes.SetDomains); with either missing they answer "not available".
-	// DNS is the DNS provider side of the domain actions (plan 0041); nil does nothing.
-	DNS         *DNS
 	DomainStore *domainstore.Store
+	// DNS is the DNS provider side of the domain actions (plan 0041); nil does nothing.
+	DNS *DNS
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
 	PanelAddrs func() []netip.Addr
