@@ -793,3 +793,25 @@ func TestPutRecoversACompletePart(t *testing.T) {
 		}
 	}
 }
+
+func TestPutRefusesAFullDisk(t *testing.T) {
+	dir := t.TempDir()
+	f := newFiles(dir)
+	b := compile(t, madeUp)
+	free := uint64(2*len(b)) + freeReserve - 1
+	f.free = func(string) (uint64, bool) { return free, true }
+	a := PutArgs{Kind: "country", SHA256: sha(b), Size: int64(len(b)), Data: b}
+	if _, err := f.Put(a); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
+		t.Error("written:", left)
+	}
+	free++
+	if res, err := f.Put(a); err != nil || !res.Done {
+		t.Fatal(res, err)
+	}
+	if n, ok := freeSpace(dir); !ok || n == 0 {
+		t.Error("the real disk cannot be asked", n, ok)
+	}
+}

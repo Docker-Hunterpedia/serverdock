@@ -24,6 +24,9 @@ const (
 	lookupWait = 50 * time.Millisecond
 )
 
+// freeReserve stays free beyond twice the file, for the apps and the logs.
+const freeReserve = 64 << 20
+
 // PieceBytes is the size of one piece of a netdata_put.
 const PieceBytes = 32 << 10
 
@@ -90,8 +93,10 @@ type slot struct {
 // Files is the network data of one server: the embedded list and the downloaded files in one
 // directory. Nothing is read until the first lookup that needs it.
 type Files struct {
-	dir  string
-	now  func() time.Time
+	dir string
+	now func() time.Time
+	// free is the space left on a directory's disk, false when that cannot be asked.
+	free func(dir string) (uint64, bool)
 	busy chan struct{}
 
 	mu    sync.Mutex
@@ -115,7 +120,7 @@ func Shared(dir string) *Files {
 }
 
 func newFiles(dir string) *Files {
-	return &Files{dir: dir, now: time.Now, busy: make(chan struct{}, maxLookups)}
+	return &Files{dir: dir, now: time.Now, free: freeSpace, busy: make(chan struct{}, maxLookups)}
 }
 
 func (f *Files) slot(k Kind) *slot {
@@ -389,6 +394,12 @@ func (f *Files) Put(a PutArgs) (PutResult, error) {
 	}
 	if a.Offset != have || len(a.Data) == 0 {
 		return PutResult{Have: have}, nil
+	}
+	// Before the first piece: a full disk is refused at once, not filled again on every retry.
+	if have == 0 {
+		if free, ok := f.free(f.dir); ok && free < uint64(2*a.Size)+freeReserve {
+			return none, fmt.Errorf("netdata: too little free space: %w", syscall.ENOSPC)
+		}
 	}
 	file, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
