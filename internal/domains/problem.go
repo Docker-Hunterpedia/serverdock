@@ -20,6 +20,8 @@ const (
 	CodeContactDefault  = "acme_contact_default"
 	CodeIdentifierPause = "acme_identifier_paused"
 	CodeOther           = "acme_other"
+	// CodeDNSFailed is a DNS-01 check that failed before Let's Encrypt said anything (plan 0041).
+	CodeDNSFailed = "dns_failed"
 )
 
 // ACME problem types (RFC 8555 §6.7), the only ones the classifier knows.

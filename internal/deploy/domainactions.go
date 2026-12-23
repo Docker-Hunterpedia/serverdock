@@ -836,8 +836,13 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[DomainMoveIn, DomainChangeOut]{
 		Name: "domains.move", Summary: "Move a domain to another service. The proxy's table is swapped; nothing is reloaded and the certificate stays.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainMoveIn) string { return in.Name },
-		Execute: func(ctx context.Context, _ actions.Call, in DomainMoveIn) (DomainChangeOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in DomainMoveIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
+				return DomainChangeOut{}, err
+			}
+			// A wildcard decides who gets every name below it: moving one is as adding one. No
+			// source is given, so only who asks is checked here.
+			if _, _, err := d.wildcardGate(ctx, c, in.Name, "", ""); err != nil {
 				return DomainChangeOut{}, err
 			}
 			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {

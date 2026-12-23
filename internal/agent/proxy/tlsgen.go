@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
@@ -133,6 +134,10 @@ func (c Config) tlsApp() m {
 		}
 	}
 	var policies []m
+	manager := m{"via": managerVia}
+	if names := c.panelNames(); len(names) > 0 && slices.ContainsFunc(up, domains.IsWildcard) {
+		manager["panel"] = names
+	}
 	issue := func(names []string, keep func(string) bool, test, byDNS bool) {
 		var subjects []string
 		for _, n := range names {
@@ -160,7 +165,7 @@ func (c Config) tlsApp() m {
 			}
 		}
 		if len(subjects) > 0 {
-			policies = append(policies, m{"subjects": subjects, "get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
+			policies = append(policies, m{"subjects": subjects, "get_certificate": []m{manager}, "issuers": []m{c.acmeIssuer(false)}})
 		}
 	}
 	http01 := func(n string) bool { return !domains.IsWildcard(n) && !dns[n] }
@@ -181,7 +186,7 @@ func (c Config) tlsApp() m {
 	// lists. This last policy has NO subjects, runs in on-demand mode (it has a
 	// certificate manager, so maintenance skips it), uses the explicit issuer, and the
 	// global deny blocks any issuance; an unknown SNI still gets the panel leaf.
-	policies = append(policies, m{"get_certificate": []m{{"via": managerVia}}, "issuers": []m{c.acmeIssuer(false)}})
+	policies = append(policies, m{"get_certificate": []m{manager}, "issuers": []m{c.acmeIssuer(false)}})
 	app["automation"] = m{
 		"policies": policies,
 		// D1: every on-demand path is denied.
