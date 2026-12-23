@@ -1194,3 +1194,95 @@ func TestSweepRecordsLimits(t *testing.T) {
 		t.Errorf("cap: %+v", o)
 	}
 }
+
+// "created" only when every record was confirmed.
+func TestDoneOnlyWhenConfirmed(t *testing.T) {
+	x := newRecordRig(t)
+	x.addWith(name1, DNSAddIn{Create: true})
+	x.cf.Fail(cftest.Failure{Method: "DELETE", Status: 500, Once: true})
+	x.remove(name1, false)
+	x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Content = "93.184.216.99" })
+	out := x.addWith(name1, DNSAddIn{Create: true})
+	if out.RecordResult.Done || !strings.Contains(out.RecordResult.Message, "not created") {
+		t.Errorf("%+v", out.RecordResult)
+	}
+}
+
+// A record kept because its name is in use is counted and named, not counted as deleted.
+func TestKeptRecordsAreNamed(t *testing.T) {
+	x := newRecordRig(t)
+	x.addWith(name1, DNSAddIn{Create: true})
+	mustExec(t, x.st, `UPDATE dns_records SET state = 'delete_pending', domain_id = NULL`)
+	mustExec(t, x.st, `DELETE FROM domains`)
+	mustExec(t, x.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES (?, 'app', ?, 'acme', 'x')`, name1, x.svc)
+	o := x.sweepNow()
+	if o.Deleted != 0 || len(o.Kept) != 1 || o.Kept[0].Name != name1 {
+		t.Errorf("%+v", o)
+	}
+	got := sweepResult{Deleted: 1, Kept: o.Kept, Left: []RecordOut{{Type: "A", Name: "b.example.com"}}}.summary()
+	for _, want := range []string{"Records deleted: 1.", "Kept because a domain uses the name: 1 (A shop.example.com).", "1 (A b.example.com)"} {
+		if !strings.Contains(got, want) {
+			t.Error(got)
+		}
+	}
+	if (sweepResult{Deleted: 2}).summary() != "The records were deleted." {
+		t.Error("all deleted")
+	}
+}
+
+// The mark is on, but a record ServerDock cannot switch is not said to be proxied.
+func TestProxiedOnNotConfirmed(t *testing.T) {
+	dns01On(t)
+	x := newRecordRig(t)
+	x.addWith(name1, DNSAddIn{Create: true})
+	x.px.enterHook = func(agentops.ApplyArgs) {
+		x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Content = "93.184.216.99" })
+		x.px.enterHook = nil
+	}
+	out, err := x.dnsSet(name1, true)
+	if err != nil || out.RecordResult == nil || out.RecordResult.Done {
+		t.Fatalf("%+v %v", out.RecordResult, err)
+	}
+}
+
+// dns.address_set stops at the first answer that says Cloudflare is away, or when its time is
+// up, and says which records it did not try.
+func TestAddressSetStops(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		f    cftest.Failure
+	}{
+		{"500", cftest.Failure{Path: "/dns_records", Status: 500}},
+		{"429", cftest.Failure{Path: "/dns_records", Status: 429, RetryAfter: "0"}},
+		{"hang", cftest.Failure{Path: "/dns_records", Hang: true}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			x := newRecordRig(t)
+			for _, n := range []string{"a.example.com", "b.example.com", "c.example.com"} {
+				x.addWith(n, DNSAddIn{Create: true})
+			}
+			if c.f.Hang {
+				old := sweepBudget
+				sweepBudget = 200 * time.Millisecond
+				t.Cleanup(func() { sweepBudget = old })
+			}
+			x.cf.Fail(c.f)
+			n, start := len(x.cf.Log()), time.Now()
+			out := x.must(x.user(true), "dns.address_set", AddressSetIn{IPv4: "93.184.216.35", UpdateRecords: true}).(AddressSetOut)
+			if got := len(x.cf.Log()) - n; got != 1 || time.Since(start) > 5*time.Second {
+				t.Errorf("%d calls in %s", got, time.Since(start))
+			}
+			if len(out.Records) != 3 || out.Records[0].Updated || out.Records[1].Note != notTried || out.Records[2].Note != notTried {
+				t.Errorf("%+v", out.Records)
+			}
+			// Saving again goes on.
+			x.cf.Heal()
+			x.advance(10 * time.Minute)
+			x.dns.API = x.cf.API()
+			out = x.must(x.user(true), "dns.address_set", AddressSetIn{IPv4: "93.184.216.35", UpdateRecords: true}).(AddressSetOut)
+			if len(out.Records) != 3 || !out.Records[2].Updated {
+				t.Errorf("again: %+v", out.Records)
+			}
+		})
+	}
+}

@@ -218,7 +218,7 @@ func (s *DNS) readRecord(ctx context.Context, c *cloudflare.Client, z domainstor
 	case errors.Is(err, cloudflare.ErrNotFound):
 		row.State, row.Detail = domainstore.RecordMissing, "The record is gone from Cloudflare"
 	case err != nil:
-		return nil, cfError(err)
+		return nil, err // the client's own error: callers word it
 	case s.owns(got, *row):
 		row.State, row.Detail, row.Content, row.Proxied = domainstore.RecordOK, "", got.Content, got.Proxied
 		rec = &got
@@ -301,7 +301,7 @@ func (s *DNS) refreshName(ctx context.Context, name string) ([]domainstore.DNSRe
 			return rows, err
 		}
 		if _, err := s.readRecord(ctx, c, z, &rows[i]); err != nil {
-			return rows, err
+			return rows, callError(err)
 		}
 	}
 	return rows, nil
@@ -495,7 +495,7 @@ func (s *DNS) ensureOne(ctx context.Context, c *cloudflare.Client, q ensureReq, 
 		}
 		fresh, err := s.readRecord(ctx, c, q.Zone, &row)
 		if err != nil || fresh == nil {
-			return err
+			return callError(err)
 		}
 		return callError(s.update(ctx, c, q.Zone, &row, w.Content, q.Proxied))
 	}
@@ -573,7 +573,7 @@ func (s *DNS) setProxied(ctx context.Context, z domainstore.Zone, name string, o
 	for _, row := range rows {
 		rec, err := s.readRecord(ctx, c, z, &row)
 		if err != nil {
-			return err
+			return callError(err)
 		}
 		if rec == nil || rec.Proxied == on {
 			continue
@@ -652,8 +652,11 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 			}
 			taken = true
 			return domainstore.RetakeDNSRecordsTx(ctx, tx, row.Name, id, server, s.now())
-		}); err != nil || taken {
+		}); err != nil {
 			return nil, nil, err
+		}
+		if taken {
+			return nil, used(), nil
 		}
 	}
 	if err := c.DeleteRecord(ctx, z.CFZoneID, row.CFID); err != nil && !errors.Is(err, cloudflare.ErrNotFound) {
@@ -1703,6 +1706,11 @@ func (d *svcDeps) addressSet(ctx context.Context, in AddressSetIn) (AddressSetOu
 	if err != nil {
 		return out, err
 	}
+	// The calls end with a budget and at the first answer that says Cloudflare is away or asks
+	// to wait: the record slot is not held for one call after another that fails.
+	calls, cancel := context.WithTimeout(ctx, sweepBudget)
+	defer cancel()
+	stopped := false
 	for _, row := range rows {
 		content := v4
 		if row.Type == "AAAA" {
@@ -1716,20 +1724,32 @@ func (d *svcDeps) addressSet(ctx context.Context, in AddressSetIn) (AddressSetOu
 			return out, err
 		}
 		o := StaleRecordOut{RecordOut: RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: shown(row.Type, row.Content), Server: row.Server}}
-		if in.UpdateRecords {
-			o.Updated, o.Note = s.readdress(ctx, z, row, content)
+		switch {
+		case !in.UpdateRecords:
+		case stopped || calls.Err() != nil:
+			o.Note = notTried
+		default:
+			var err error
+			o.Updated, o.Note, err = s.readdress(calls, z, row, content)
+			stopped = errors.Is(err, cloudflare.ErrUnreachable) || errors.Is(err, cloudflare.ErrRateLimited)
 		}
 		out.Records = append(out.Records, o)
 	}
 	return out, nil
 }
 
+// notTried is the note of a record dns.address_set did not get to.
+const notTried = "Not tried: Cloudflare did not answer or asked to wait. Save the address again with update_records to go on."
+
 // readdress moves one own record to a new address, or deletes it when content is empty. The
 // caller holds the record slot.
-func (s *DNS) readdress(ctx context.Context, z domainstore.Zone, row domainstore.DNSRecord, content string) (bool, string) {
-	fail := func(err error) (bool, string) { return false, agent.CleanText(err.Error(), 300) }
+func (s *DNS) readdress(ctx context.Context, z domainstore.Zone, row domainstore.DNSRecord, content string) (bool, string, error) {
+	// The error is the client's own, so the caller can tell whether to go on.
+	fail := func(err error) (bool, string, error) {
+		return false, agent.CleanText(callError(err).Error(), 300), err
+	}
 	if row.CFID == "" {
-		return false, "Cloudflare has not confirmed this record: use Fix it on the name"
+		return false, "Cloudflare has not confirmed this record: use Fix it on the name", nil
 	}
 	c, err := s.Client(z)
 	if err != nil {
@@ -1738,24 +1758,24 @@ func (s *DNS) readdress(ctx context.Context, z domainstore.Zone, row domainstore
 	if content == "" {
 		left, _, err := s.deleteLocked(ctx, c, z, row, false)
 		if err != nil {
-			return fail(callError(err))
+			return fail(err)
 		}
 		if left != nil {
-			return false, changedOutside
+			return false, changedOutside, nil
 		}
-		return true, "Deleted: the server has no address of this kind now"
+		return true, "Deleted: the server has no address of this kind now", nil
 	}
 	rec, err := s.readRecord(ctx, c, z, &row)
 	if err != nil {
 		return fail(err)
 	}
 	if rec == nil {
-		return false, row.Detail
+		return false, row.Detail, nil
 	}
 	if err := s.update(ctx, c, z, &row, content, rec.Proxied); err != nil {
-		return fail(callError(err))
+		return fail(err)
 	}
-	return true, ""
+	return true, "", nil
 }
 
 // SweepRecordsOut is the answer of dns.sweep_records.
