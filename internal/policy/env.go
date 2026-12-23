@@ -33,7 +33,7 @@ const (
 	EnvCommit   = "SD_COMMIT"
 )
 
-// EnvProduction is the value of SD_ENV.
+// EnvProduction is SD_ENV of a project that is no other environment (plan 0039).
 const EnvProduction = "production"
 
 // MaxEnvironmentName bounds the name of an environment (plan 0039).
@@ -179,7 +179,7 @@ func ValidateEnvSet(vars []EnvVar) error {
 // checkEnvList judges the Env array of a create body (the agent's shape rules):
 // strings NAME=value; valid names; each name once; the four context variables
 // exactly once and no other SD_ name; valid values; SD_DEPLOY_ID equal to the
-// deploy label and SD_ENV equal to "production"; at most MaxEnvVars user
+// deploy label and SD_ENV an environment's name; at most MaxEnvVars user
 // variables; and the encoded size within MaxEnvBytes. It returns the list.
 func checkEnvList(v any, deployLabel string) ([]string, error) {
 	arr, ok := v.([]any)
@@ -210,8 +210,8 @@ func checkEnvList(v any, deployLabel string) ([]string, error) {
 		seen[name] = true
 		switch {
 		case isContextEnv(name):
-			if name == EnvEnv && val != EnvProduction {
-				return nil, errors.New("Env: SD_ENV must be production")
+			if name == EnvEnv && ValidateEnvironmentName(val) != nil {
+				return nil, errors.New("Env: SD_ENV must be an environment's name")
 			}
 			if name == EnvDeployID && deployLabel != "" && val != deployLabel {
 				return nil, errors.New("Env: SD_DEPLOY_ID must be the deploy id")

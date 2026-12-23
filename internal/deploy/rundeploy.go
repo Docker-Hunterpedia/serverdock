@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -443,6 +444,9 @@ func (rn *run) execute(ctx context.Context) *failure {
 		return f
 	}
 	if f := rn.needFiles(sctx); f != nil {
+		return f
+	}
+	if f := rn.needEnvironment(sctx); f != nil {
 		return f
 	}
 
@@ -1023,6 +1027,11 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
+	environment, f := rn.environment(ctx) // SD_ENV: the project's, as it is when the container is made
+	if f != nil {
+		return f
+	}
+
 	// The address, under the allocator's lock, from a fresh container_list plus the DB.
 	addr, f := rn.allocate(ctx)
 	if f != nil {
@@ -1036,7 +1045,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Network: agentops.NetworkName(rn.r.cfg.Instance), Subnet: rn.subnet,
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
-		Command: rn.snap.Command, Files: files,
+		Command: rn.snap.Command, Files: files, Environment: environment,
 	}
 	args, err := BuildCreate(rn.input)
 	if err != nil {
@@ -1048,6 +1057,33 @@ func (rn *run) check(ctx context.Context) *failure {
 		detail += "; " + rep.Warnings[0]
 	}
 	return rn.leave(ctx, StageCheck, detail)
+}
+
+// environment is the name of the environment the service's project is.
+func (rn *run) environment(ctx context.Context) (string, *failure) {
+	var name string
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT environment FROM projects WHERE id = ?`, rn.svc.projectID).Scan(&name); err != nil {
+		if ctx.Err() != nil {
+			return "", rn.ctxFailure(ctx)
+		}
+		return "", &failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"}
+	}
+	return name, nil
+}
+
+// needEnvironment refuses, before anything is pulled, an environment whose containers the server's
+// agent would refuse.
+func (rn *run) needEnvironment(ctx context.Context) *failure {
+	name, f := rn.environment(ctx)
+	if f != nil || rn.r.canRunEnvironment(name) {
+		return f
+	}
+	return &failure{code: CodeAgentTooOld, msg: "this app is in the " + name + " environment, and the agent on " + rn.r.server.String() + " is too old to run one: upgrade it on the Servers page"}
+}
+
+// canRunEnvironment: every agent accepts production; another name needs one that lists it.
+func (r *Runner) canRunEnvironment(name string) bool {
+	return cmp.Or(name, policy.EnvProduction) == policy.EnvProduction || !r.bundled || r.server.Local || r.lease == nil || r.lease.HasCap(agent.CapEnvironments)
 }
 
 // fqdn is SD_FQDN: the service's oldest app domain that serves the app itself (one that sends
