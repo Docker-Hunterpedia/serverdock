@@ -83,6 +83,7 @@ type DNSResultOut struct {
 	Message string            `json:"message,omitempty"`
 	Records []DomainRecordOut `json:"records,omitempty" doc:"ServerDock's records of the name now"`
 	Left    []RecordOut       `json:"left,omitempty" doc:"records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand"`
+	Kept    []RecordOut       `json:"kept,omitempty" doc:"records that stay because a domain uses the name again"`
 }
 
 // DNSAddIn is what domains.add may ask about DNS.
@@ -390,7 +391,7 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 		return err
 	}
 	for _, r := range waiting {
-		if _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
+		if _, _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
 			return callError(err)
 		}
 	}
@@ -445,7 +446,7 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 		if r.Kind != domainstore.RecordAddress || slices.ContainsFunc(q.Want, func(w wantRecord) bool { return w.Type == r.Type }) {
 			continue
 		}
-		if _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
+		if _, _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
 			return callError(err)
 		}
 	}
@@ -588,9 +589,12 @@ func (s *DNS) setProxied(ctx context.Context, z domainstore.Zone, name string, o
 
 // deleteLocked deletes a row's record if it is still ServerDock's, and forgets the row. A
 // record that somebody changed is returned in left and stays. With sweep, a name that a domain
-// uses again keeps its record, asked in one transaction right before the delete. An error
+// uses again keeps its record, returned in kept, asked in one transaction right before the delete. An error
 // keeps the row. The caller holds the record slot and has refused the hold.
-func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainstore.Zone, row domainstore.DNSRecord, sweep bool) (left *RecordOut, err error) {
+func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainstore.Zone, row domainstore.DNSRecord, sweep bool) (left, kept *RecordOut, err error) {
+	used := func() *RecordOut {
+		return &RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: shown(row.Type, row.Content), Server: row.Server}
+	}
 	var stays func() (*RecordOut, error)
 	// A changed record of a revoked server that still names its address keeps its row, and so
 	// the alert.
@@ -612,31 +616,32 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 		// A crash after the call: look for it. A list that failed or is partial keeps the row.
 		list, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{Name: row.Name, Type: row.Type})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		held, err := domainstore.DNSRecords(ctx, s.DB.R, `cf_record_id IS NOT NULL AND zone_id = ?`, z.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		i := slices.IndexFunc(list, func(rec cloudflare.Record) bool {
 			return s.matches(rec, row.Type, row.Name, row.Content) && !slices.ContainsFunc(held, func(h domainstore.DNSRecord) bool { return h.CFID == rec.ID })
 		})
 		if i < 0 {
-			return nil, s.forget(ctx, row.ID)
+			return nil, nil, s.forget(ctx, row.ID)
 		}
 		row.CFID = list[i].ID
 		if err := s.save(ctx, &row); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	rec, err := c.Record(ctx, z.CFZoneID, row.CFID)
 	switch {
 	case errors.Is(err, cloudflare.ErrNotFound):
-		return nil, s.forget(ctx, row.ID)
+		return nil, nil, s.forget(ctx, row.ID)
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case !s.owns(rec, row):
-		return keeps(rec)
+		left, err = keeps(rec)
+		return left, nil, err
 	}
 	if sweep {
 		taken := false
@@ -648,33 +653,58 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 			taken = true
 			return domainstore.RetakeDNSRecordsTx(ctx, tx, row.Name, id, server, s.now())
 		}); err != nil || taken {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err := c.DeleteRecord(ctx, z.CFZoneID, row.CFID); err != nil && !errors.Is(err, cloudflare.ErrNotFound) {
 		row.Detail = "Still in Cloudflare; ServerDock tries again once a day"
 		if serr := s.save(ctx, &row); serr != nil {
-			return nil, serr
+			return nil, nil, serr
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	now, err := domainstore.DNSRecords(ctx, s.DB.R, `id = ?`, row.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if sweep && len(now) == 1 && now[0].State != domainstore.RecordDeletePending {
 		// The name was added again between the question and the delete: make it again.
-		return nil, s.createLocked(ctx, c, z, now[0], cloudflare.RecordSpec{Type: row.Type, Name: row.Name, Content: row.Content, Proxied: row.Proxied, Comment: s.RecordComment()})
+		return nil, used(), s.createLocked(ctx, c, z, now[0], cloudflare.RecordSpec{Type: row.Type, Name: row.Name, Content: row.Content, Proxied: row.Proxied, Comment: s.RecordComment()})
 	}
-	return nil, s.forget(ctx, row.ID)
+	return nil, nil, s.forget(ctx, row.ID)
 }
 
 // sweepResult is what one pass over the pending deletions did.
 type sweepResult struct {
 	Deleted, Pending int
-	Left             []RecordOut
+	Left, Kept       []RecordOut // changed by somebody; in use again
 	Held             bool
 	Err              error // the first thing that stopped a deletion
+}
+
+// summary says what one pass did, counting what was deleted and naming what stays.
+func (r sweepResult) summary() string {
+	if r.Pending == 0 && len(r.Left) == 0 && len(r.Kept) == 0 {
+		return "The records were deleted."
+	}
+	named := func(rs []RecordOut) string {
+		var out []string
+		for _, x := range rs {
+			out = append(out, x.Type+" "+x.Name)
+		}
+		return strings.Join(out, ", ")
+	}
+	parts := []string{fmt.Sprintf("Records deleted: %d.", r.Deleted)}
+	if r.Pending > 0 {
+		parts = append(parts, fmt.Sprintf("%d of the records are still in Cloudflare; ServerDock tries again once a day.", r.Pending))
+	}
+	if len(r.Kept) > 0 {
+		parts = append(parts, fmt.Sprintf("Kept because a domain uses the name: %d (%s).", len(r.Kept), named(r.Kept)))
+	}
+	if len(r.Left) > 0 {
+		parts = append(parts, fmt.Sprintf("Somebody changed these in Cloudflare, so they stay: %d (%s). Delete them by hand.", len(r.Left), named(r.Left)))
+	}
+	return strings.Join(parts, " ")
 }
 
 // sweep deletes the records that wait for it; where narrows them ("" all).
@@ -707,11 +737,14 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 		if err == nil {
 			var c *cloudflare.Client
 			if c, err = s.Client(z); err == nil {
-				var left *RecordOut
-				if left, err = s.deleteLocked(ctx, c, z, row, true); err == nil {
-					if left != nil {
+				var left, kept *RecordOut
+				if left, kept, err = s.deleteLocked(ctx, c, z, row, true); err == nil {
+					switch {
+					case left != nil:
 						res.Left = append(res.Left, *left)
-					} else {
+					case kept != nil:
+						res.Kept = append(res.Kept, *kept)
+					default:
 						res.Deleted++
 					}
 					continue
@@ -805,14 +838,7 @@ func (s *DNS) RevokedRecords(ctx context.Context, server string, del bool) (reco
 		if err != nil {
 			return records, "", err
 		}
-		switch {
-		case res.Pending > 0:
-			notice = fmt.Sprintf("%d of the records are still in Cloudflare; ServerDock tries again once a day.", res.Pending)
-		case len(res.Left) > 0:
-			notice = "Records that somebody changed in Cloudflare stay there: delete them by hand."
-		default:
-			notice = "The records were deleted."
-		}
+		notice = res.summary()
 	}
 	return records, notice, s.syncRevokedAlerts(ctx)
 }
@@ -923,13 +949,24 @@ func (s *DNS) AfterAdd(ctx context.Context, name string, out *DomainChangeOut) {
 	default:
 		if err := s.createFor(ctx, rows[0], way.Proxied); err != nil {
 			res.Message = recordFailure(err)
+		} else if res.Done = s.confirmed(ctx, name, way.Proxied); res.Done {
+			res.Message = "The DNS record was created."
 		} else {
-			res.Done, res.Message = true, "The DNS record was created."
+			res.Message = "The record was not created: somebody changed a record of this name in Cloudflare, or it could not be confirmed."
 		}
 	}
 	if now, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ?`, name); err == nil {
 		res.Records = domainRecordOuts(now)
 	}
+}
+
+// confirmed reports whether every record of name that is not waiting to be deleted is one
+// Cloudflare confirmed, with that proxy setting.
+func (s *DNS) confirmed(ctx context.Context, name string, proxied bool) bool {
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ? AND state <> 'delete_pending'`, name)
+	return err == nil && len(rows) > 0 && !slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool {
+		return r.State != domainstore.RecordOK || r.Proxied != proxied
+	})
 }
 
 // createFor makes or corrects the records of the name of a queued row.
@@ -1000,7 +1037,7 @@ func (s *DNS) removedName(ctx context.Context, name string) *DNSResultOut {
 	if !ok && sw.Deleted+sw.Pending+len(sw.Left) == 0 {
 		return nil
 	}
-	res := &DNSResultOut{Done: sw.Pending == 0, Left: sw.Left}
+	res := &DNSResultOut{Done: sw.Pending == 0, Left: sw.Left, Kept: sw.Kept}
 	switch {
 	case sw.Held:
 		res.Message = "The records are still in Cloudflare: " + HoldMessage
@@ -1008,6 +1045,9 @@ func (s *DNS) removedName(ctx context.Context, name string) *DNSResultOut {
 		res.Message = "Some records are still in Cloudflare; ServerDock tries again once a day, or use Fix it on this name to delete them now."
 	case sw.Deleted > 0:
 		res.Message = "ServerDock's DNS records were deleted."
+	}
+	if len(sw.Kept) > 0 {
+		res.Message += " Records that a domain uses again were kept."
 	}
 	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ?`, name)
 	if err == nil {
@@ -1420,13 +1460,18 @@ func (d *svcDeps) dnsSet(ctx context.Context, in DNSSetIn) (DomainChangeOut, err
 			res.Message = "The record was not switched, because the proxy does not have the mark yet. Switch it again once it has."
 		} else if err := s.setProxied(ctx, zone, name, true); err != nil {
 			res.Message = "The record was not switched: " + agent.CleanText(err.Error(), 300) + ". Switch it again."
+		} else if res.Done = s.confirmed(ctx, name, true); res.Done {
+			res.Message = "The record is proxied now."
 		} else {
-			res.Done, res.Message = true, "The record is proxied now."
+			res.Message = "Not every record is proxied: somebody changed one in Cloudflare, or it is gone."
 		}
 	case in.Proxied:
 		out.Warnings = append(out.Warnings, "ServerDock changed no record and checked nothing about it with Cloudflare.")
 	case len(own) > 0:
-		out.RecordResult = &DNSResultOut{Done: true, Message: "The record is DNS only now."}
+		out.RecordResult = &DNSResultOut{Done: s.confirmed(ctx, name, false), Message: "The record is DNS only now."}
+		if !out.RecordResult.Done {
+			out.RecordResult.Message = "Not every record is DNS only: somebody changed one in Cloudflare, or it is gone. Check it there."
+		}
 	default:
 		out.Warnings = append(out.Warnings, "ServerDock changed no record: turn the proxy off in Cloudflare as well.")
 	}
@@ -1483,6 +1528,8 @@ func (d *svcDeps) fixRecords(ctx context.Context, row domainstore.Domain, server
 		return res, err
 	case slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool { return r.State == domainstore.RecordChangedOutside }):
 		res.Message = "Somebody changed a record of this name in Cloudflare. ServerDock leaves it alone: change it there by hand."
+	case slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool { return r.State != domainstore.RecordOK }):
+		res.Message = "Cloudflare has not confirmed the record. Try again."
 	default:
 		res.Done, res.Message = true, "The DNS record is as ServerDock wants it."
 	}
@@ -1667,7 +1714,7 @@ func (s *DNS) readdress(ctx context.Context, z domainstore.Zone, row domainstore
 		return fail(err)
 	}
 	if content == "" {
-		left, err := s.deleteLocked(ctx, c, z, row, false)
+		left, _, err := s.deleteLocked(ctx, c, z, row, false)
 		if err != nil {
 			return fail(callError(err))
 		}
@@ -1694,6 +1741,7 @@ type SweepRecordsOut struct {
 	Deleted int         `json:"deleted"`
 	Pending int         `json:"pending" doc:"deletions that wait for another try"`
 	Left    []RecordOut `json:"left"`
+	Kept    []RecordOut `json:"kept" doc:"records that stay because a domain uses the name again"`
 }
 
 func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
@@ -1744,7 +1792,7 @@ func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, Target: func(actions.None) string { return "dns records" },
 		System: "delete the DNS records that ServerDock made for names that were removed, each only if it is still as ServerDock wrote it and no domain uses the name (plan 0041, section B)",
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (SweepRecordsOut, error) {
-			out := SweepRecordsOut{Left: []RecordOut{}}
+			out := SweepRecordsOut{Left: []RecordOut{}, Kept: []RecordOut{}}
 			s, err := d.dnsSide()
 			if err != nil {
 				return out, err
@@ -1754,7 +1802,7 @@ func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
 				return out, err
 			}
 			out.Deleted, out.Pending = res.Deleted, res.Pending
-			out.Left = append(out.Left, res.Left...)
+			out.Left, out.Kept = append(out.Left, res.Left...), append(out.Kept, res.Kept...)
 			if err := s.syncRevokedAlerts(ctx); err != nil {
 				return out, err
 			}

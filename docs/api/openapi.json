@@ -6707,6 +6707,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -7205,6 +7237,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -7550,6 +7614,38 @@
               "done": {
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
@@ -8156,6 +8252,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -8502,6 +8630,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -8843,6 +9003,38 @@
               "done": {
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
@@ -9196,6 +9388,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -9542,6 +9766,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -9883,6 +10139,38 @@
               "done": {
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
@@ -10230,6 +10518,38 @@
               "done": {
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
@@ -12957,6 +13277,38 @@
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
               },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
                 "items": {
@@ -13077,6 +13429,38 @@
               "done": {
                 "description": "everything that was asked about the records is done and confirmed by Cloudflare",
                 "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               },
               "left": {
                 "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",

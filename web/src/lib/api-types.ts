@@ -5855,6 +5855,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -5983,6 +5992,15 @@ export interface components {
             record_result: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6098,6 +6116,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6297,6 +6324,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6409,6 +6445,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6519,6 +6564,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6634,6 +6688,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6745,6 +6808,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6855,6 +6927,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -6967,6 +7048,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -7809,6 +7899,15 @@ export interface components {
             record_result: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
@@ -7847,6 +7946,15 @@ export interface components {
             record_result?: {
                 /** @description everything that was asked about the records is done and confirmed by Cloudflare */
                 done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
                 /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
                 left?: {
                     content: string;
