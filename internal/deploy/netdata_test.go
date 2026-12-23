@@ -750,3 +750,35 @@ func TestNetdataStopDuringADownload(t *testing.T) {
 		t.Fatalf("%+v", it)
 	}
 }
+
+// Data removed while a server was away is removed there after its next sync.
+func TestNetdataRemovedWhileAServerWasAway(t *testing.T) {
+	sr := newSyncRig(t)
+	g := newNetRig(t, sr.DB, sr.ss)
+	g.src.country[g.now.UTC().Format("2006-01")] = countryCSV(10, "DE")
+	svc := sr.service(t, "web1", "shop", "web")
+	mustExec(t, sr.DB, `INSERT INTO app_guard(service_id, log_country, created_at, updated_at) VALUES (?, 1, 1, 1)`, svc)
+	// web1 holds the file from before; the data is removed while it is away.
+	a := &netAgent{files: netdata.Shared(t.TempDir())}
+	g.press("netdata.refresh", m{"kind": "country"})
+	r := g.row(netdata.Country)
+	b, err := os.ReadFile(netdata.Path(g.h.dir(), netdata.Country))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := a.files.Put(netdata.PutArgs{Kind: "country", SHA256: r.sha, Size: int64(len(b)), Data: b}); err != nil || !res.Done {
+		t.Fatal(res, err)
+	}
+	g.press("netdata.remove", m{"kind": "country"})
+	sr.box.extra = map[string]agent.Handler{agent.OpNetdataPut: a.handler}
+	sr.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapGuard}
+	sr.start(t, "web1")
+	mustExec(t, sr.DB, `DELETE FROM jobs`)
+	if err := g.h.g.QueueNetdata(context.Background()); err != nil || g.queued().IsZero() {
+		t.Fatal("not queued after the sync", err)
+	}
+	g.run()
+	if a.files.Hash(netdata.Country) != "" {
+		t.Error("the file stays on the server")
+	}
+}

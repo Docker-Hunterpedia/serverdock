@@ -1131,18 +1131,28 @@ func (h *netdataHub) status(ctx context.Context) (NetdataStatus, error) {
 	return out, nil
 }
 
-// QueueNetdata queues the job when there is a file to send: call it after a server's sync,
-// and when an app or a rule that needs the data reaches a server.
+// QueueNetdata queues the job when there is something a server may have to hear: a file to
+// send, or, for data that was removed, an enrolled server that uses it and may still hold it.
+// Call it after a server's sync, and when an app or a rule that needs the data reaches one.
 func (g *GuardDeps) QueueNetdata(ctx context.Context) error {
 	if g.Jobs == nil {
 		return nil
 	}
+	h := newNetdataHub(g)
 	for _, k := range netdataKinds {
-		r, err := readNetdataRow(ctx, g.DB.R, k)
+		r, err := h.row(ctx, k)
 		if err != nil {
 			return err
 		}
-		if r.sha != "" {
+		send := r.sha != ""
+		if !send {
+			servers, err := h.needs(ctx, k)
+			if err != nil {
+				return err
+			}
+			send = len(servers) > 1 // more than this server, which lost the file at the removal
+		}
+		if send {
 			_, _, err = g.Jobs.EnqueueSystem(ctx, jobs.KindNetdataRefresh, time.Now())
 			return err
 		}
