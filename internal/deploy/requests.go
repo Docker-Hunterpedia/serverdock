@@ -127,6 +127,9 @@ func (g *GuardDeps) requestApp(ctx context.Context, ref string) (requestApp, err
 // lease.
 func (g *GuardDeps) guardOn(ctx context.Context, server string) (guardCaller, func(), error) {
 	if server == "" {
+		if g.local != nil {
+			return g.local, func() {}, nil
+		}
 		if g.Ops == nil {
 			return nil, nil, actions.Unavailable("request logs are not available on this server")
 		}

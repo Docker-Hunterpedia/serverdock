@@ -53,6 +53,7 @@ type GuardDeps struct {
 	fileMu  sync.Mutex // restricted-apps.json
 	reading sync.Mutex // one guard_read round at a time
 	dropped map[int64]uint64
+	local   guardCaller // stands for Ops in tests
 }
 
 // newAppGuard gives a new service the settings a new app starts with, in the transaction

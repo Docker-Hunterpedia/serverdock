@@ -465,7 +465,7 @@ func watching(p *edgepolicy.Policy, now int64) bool {
 	phase := func(f *edgepolicy.Phase) bool {
 		return f == nil || f.Mode == edgepolicy.ModeWatch || f.WatchUntil > now
 	}
-	if p.CloudflareOnly || p.VisitorPerMin > 0 || p.AppPerMin > 0 || p.Sensitive != nil || p.BrowserCheck || p.AttackUntil > now || p.Headers != nil {
+	if p.CloudflareOnly || p.Proxy != nil || p.SigninDetect || p.VisitorPerMin > 0 || p.AppPerMin > 0 || p.Sensitive != nil || p.BrowserCheck || p.AttackUntil > now || p.Headers != nil {
 		return false
 	}
 	return phase(p.Probes) && phase(p.Bans) && !slices.ContainsFunc(p.Rules, func(r edgepolicy.Rule) bool { return r.State != edgepolicy.ModeWatch })
