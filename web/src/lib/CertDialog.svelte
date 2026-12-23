@@ -182,7 +182,7 @@
 			if (err.status === 401) return void onsignedout?.(err);
 			keyError = 'Add the private key again.';
 			const again = { id: 'c-key', text: 'Private key: add the private key again. The box was emptied for safety.' };
-			if (err.code === 'network') return void (await stop('Not saved: could not reach the server. Nothing was changed.', [again]));
+			if (err.code === 'network') return void (await stop(mutationMessage(err), [again]));
 			if (err.status === 400 || err.status === 409) {
 				const l: { id: string; text: string }[] = [];
 				if (aboutKey(err.message)) {

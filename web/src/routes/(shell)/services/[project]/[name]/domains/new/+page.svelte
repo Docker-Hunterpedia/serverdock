@@ -14,7 +14,7 @@
 	import { ApiError, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
-	import { mutationMessage, servicePath } from '../../../../../../../lib/services';
+	import { notDone, servicePath } from '../../../../../../../lib/services';
 
 	const project = $derived(page.params.project ?? '');
 	const svcName = $derived(page.params.name ?? '');
@@ -149,7 +149,7 @@
 				// The server's words go to the field once; the summary says where to look.
 				nameError = err.message.replace(/^[a-z_.]+:\s*/i, '');
 				await fail('The domain was not added.', [{ id: 'f-name', text: `Domain name: ${nameError}` }]);
-			} else await fail(`The domain was not added: ${mutationMessage(err)}`);
+			} else await fail(notDone('The domain was not added: ', err));
 		} finally {
 			busy = false;
 		}

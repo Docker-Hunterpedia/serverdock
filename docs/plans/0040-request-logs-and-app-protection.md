@@ -159,7 +159,14 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 - **At most 20 error lines and 10 refused lines a second per app.** The rest are counted, so a flood of 404s cannot push an attack out of the log. Lines dropped because the disk is slow are counted too, and the page shows both numbers.
 - **One JSON line,** at most 1 KiB: time, ID, method, domain as configured (never the `Host` header as sent), path, status or `aborted`, duration, bytes, visitor address and `Via`, country, user agent (200 characters), Ray ID, the guard's decision and rule.
 - **Never:** query strings, any other header, `Referer`, cookies, bodies, logins, panel hosts.
-- **Secrets in paths.** Written as `[hidden]`: a segment of 20 characters or more that mixes letters and digits, **a random (version 4) UUID**, and everything after these prefixes: `/hooks`, `/webhook`, `/reset`, `/invite`, `/verify`, `/confirm`, `/magic`, `/token`, `/share`, `/unsubscribe`. Up to 16 more prefixes per app; UUIDs can be shown again per app. A short code elsewhere can still get in, and the page says so.
+- **Secrets in paths** (changed after the security review of 40-B: the words matched only at the start, and long runs of one kind were written). Written as `[hidden]`:
+  - everything after a segment `hooks`, `webhook`, `webhooks`, `reset`, `invite`, `invites`, `invitations`, `activate`, `verify`, `confirm`, `confirmation`, `magic`, `token`, `share` or `unsubscribe`, **at any depth** (`/api/v1/reset/[hidden]`), alone or between `-` and `_` in the segment (`/password-reset/[hidden]`), whatever the case, `;` part or encoding. So a readable page below such a word (`/blog/share/…`, or below the slug `how-to-reset-your-router`) is hidden too, though the slug itself is shown;
+  - everything after the app's own prefixes (up to 16, matched at the start of the path);
+  - **a random (version 4) UUID** (UUIDs can be shown again per app);
+  - a segment with 20 digits in a row, or 20 letters in a row in both cases;
+  - a segment of 20 characters or more that mixes letters and digits, **unless it reads as ordinary words**: pieces between `-`, `_`, `.` or spaces, at least two of them words (lower case, or one capital first), the others numbers, and at most one other piece of 8 characters or fewer (a build hash). So slugs, dates and file names with a build hash stay readable.
+
+  A short code elsewhere, or a token made of words, can still get in, and the page says so.
 - **Visitor addresses are personal data.** Per app: full, shortened (/24, /48) or none.
 
 ### The recorder
@@ -171,14 +178,14 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 ### Files and writing
 
 - `DATA/requests/<service id>/`, 0600, on the server that serves the app. Two segments of 5 MB, so 10 MB per app; **200 MB per server** (50 to 2,000), beyond which the oldest segment of the largest app goes. Kept at most 7 days (1 to 30). **Busy apps keep less:** the page shows "goes back to 14:02", not a promise of days.
-- **At most 40 logged apps per server.** Each has two 4 KiB buffers, made at its first request. The request that fills one writes it while others use the second; if both are full, the line is dropped and counted. No goroutine, no timer. **B2 tests a stalled disk at 1,000 requests a second before the buffer size is fixed.**
+- **At most 40 logged apps per server.** Each has two 4 KiB buffers, made at its first request. A full one is written by a goroutine of its own, so no request waits for the disk, while the second fills; if both are full, the line is dropped and counted. At most one such goroutine per app and 40 in all; no lasting goroutine, no timer (changed after the systems review of 40-B: the request that filled a buffer waited on a stalled disk). **B2 tests a stalled disk at 1,000 requests a second before the buffer size is fixed.**
 - One lock per app for write, rotate and flush; one per server for the total. Free disk (1 GiB, below which nothing is written) and the total are looked at only when a buffer is written or a segment rotates.
 - A normal stop writes the buffers out, for at most 2 seconds, so a hung disk cannot block it. A crash loses up to 8 KiB per app.
 - **Age is enforced on the server itself:** at start and at rotation. The daily housekeeping job sends `requests_prune` with the **full list of what to keep** (service and days), and everything else is deleted, so an app deleted while its server was offline leaves nothing behind. This joins the list of unattended destructive actions (`docs/security.md:346`) as `requests.prune`.
 
 ### Reading
 
-- `requests_read` returns pages of at most 200 lines, newest first, through one fixed 64 KiB buffer, with a cursor of segment and offset ("that part of the log is gone" when it was rotated away). One read at a time per server.
+- `requests_read` returns pages of at most 200 lines, newest first, through one fixed 64 KiB buffer, with a cursor of segment and offset ("that part of the log is gone" when it was rotated away). One read at a time per server, and the next waits its turn; one search at a time per user in the hub.
 - **The agent gets only filters on time, status, method, address and ID.** Pattern, text, path, decision and Ray ID are applied by the hub **after** it has removed the app's secret values, as `logs.search` does (`internal/deploy/livelogs.go:380-385`). The cursor counts lines read, not lines found, so nothing tells whether a secret was there. A search stops after 5,000 lines or 20 seconds and says how far it got.
 - `logs.search` gets `sources: ["output", "requests"]`; left out, it means `output`, as today.
 - **Members and API tokens see no visitor addresses,** and cannot filter by one, unless an admin switches it on for the installation. The switch names who will see them.
@@ -312,6 +319,12 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 - **Limits:** 20 lookups a minute here, against Cloudflare's 300 per 5 minutes [16]; after a 429, 5 minutes of quiet. An answer with HTTP 200 can still hold errors, so they are always read.
 - **Honest wording:** "sampled by Cloudflare". Nothing found reads "Cloudflare has no security event for this Ray ID. That does not prove that the request reached your server", with a link to the request log.
 - **The client** uses 41-A's transport in `internal/cloudflare` (fixed host, public addresses, **no redirect**, 10 seconds, 1 MiB) and never passes on Cloudflare's error text. Only when a person presses the button.
+- **Unconfirmed until a real account is tried** (40-F is built from the documentation and a fake):
+  - the field names (`rayName`, `ruleId`, `clientRequestHTTPMethodName`, and the filters on Ray ID, address, host and action) and the action names (`managedchallenge` or `managed_challenge`; both are asked for);
+  - the format of `availableFields`;
+  - how `clientRequestPath` is escaped;
+  - that the token's permission is enough;
+  - how sampling looks in an answer.
 
 ## G. Screens, step-up, alerts, console
 

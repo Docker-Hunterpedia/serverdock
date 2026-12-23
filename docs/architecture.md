@@ -71,7 +71,8 @@ flowchart LR
 ## Core concepts (data model sketch)
 
 - **Server** — a host running an agent (local or remote); roles: `app`, `builder`, `edge`.
-- **Project** → **Environment** → **Service** (app from image/git, Compose stack, or database).
+- **Project** → **Service** (app from image/git, Compose stack, or database). An **environment** is a project row of its own that names its production project ([Environments and members](#environments-and-members-plan-0039)).
+- **User** — a role (administrator or member). **Invitation** — a one-time link that makes a member.
 - **Deploy** — immutable record: source revision, built image digest, resolved env (encrypted), compose, routes, health result, actor. Rollback = redeploy an earlier Deploy.
 - **Domain** — host name → service port, TLS state, diagnostics.
 - **Backup** / **BackupRun** — schedule, target, result, restore-test result.
@@ -186,6 +187,16 @@ Site rules travel with the route list and are answered from the port and host ta
 
 None of these adds a timer, a poller or a goroutine at idle.
 
+## Environments and members (plan 0039)
+
+[ADR 0037](decisions/0037-environments-and-members.md). Guides: [environments](guides/environments.md), [people](guides/people.md).
+
+- **Environments.** `projects.environment` is the environment's name (`production` by default) and `projects.environment_of` the production project's name. There is one level. A new environment is a clone with these two columns set: nothing is deployed and nothing is inherited. `SD_ENV` carries the name; a value other than `production` needs the agent capability `environments/1`.
+- **Promote** deploys the exact image of one service's live version on another, with the target's settings. Without an administrator, the image must be shown to be the target's program (`internal/deploy/sameprogram.go`); rollback asks the same.
+- **Roles.** `users.scope` is `admin` or `write` (a member). `authorize` checks a member's session, token or MCP client against one list, `internal/actions/member.go`, before the other rules.
+- **People.** An invitation (`member_invites`) becomes a `users` row only when the person has set a password and confirmed an authenticator. A removed person keeps the row (`removed_at`, `removed_name`), so an id is never used twice.
+- **Cost.** No new goroutine, timer, container or module. An invitation's expiry is checked when it is read.
+
 ## Volumes and bind mounts (M3b)
 
 A service's storage is a list of at most 10 mounts (`services.set_volumes`, admin scope, fresh two-factor confirmation, no tokens). The list is saved as rows; **a deploy records the list in its snapshot when it is queued**, so a later change applies at the next deploy and never changes a queued one.
@@ -285,7 +296,7 @@ Every load restarts certmagic's attempts for each failing automatic name, which 
 
 ### Storage and backup
 
-`DATA/caddy` holds the ACME account key, every managed certificate and **its private key unsealed**, locks, and, with the hidden `--tls-issuer internal`, the `pki` root key. It is in `datadir.SecretPaths`; every directory is 0700 and every file outside `locks/` is 0600 (certmagic writes `locks/*.lock` 0644, in a 0700 directory, holding no secret). Uploaded private keys are not in it: they are sealed in the database (`domain_certificates`, AAD bound to the domain name) and put into the agent's memory only. The state backup (plan 0010) puts `DATA/caddy` inside its encrypted part and restores it with the database: **a restore without `DATA/caddy` re-issues every certificate** at the next start, which counts against Let's Encrypt's 50 certificates per registered domain per week and makes the mass-issuance peak. `doctor --bundle` (plan 0009) excludes it.
+`DATA/caddy` holds the ACME account key, every managed certificate and **its private key unsealed**, locks, and, with the hidden `--tls-issuer internal`, the `pki` root key. It is in `datadir.SecretPaths`; every directory is 0700 and every file outside `locks/` is 0600 (certmagic writes `locks/*.lock` 0644, in a 0700 directory, holding no secret). Uploaded private keys are not in it: they are sealed in the database (`domain_certificates`, AAD bound to the domain name) and put into the agent's memory only. The state backup (plan 0010) holds the database, `DATA/keys` and `DATA/pki`, **not `DATA/caddy`**: a restore on a new machine, or without the old `DATA/caddy`, **re-issues every certificate** at the next start, which counts against Let's Encrypt's 50 certificates per registered domain per week and makes the mass-issuance peak. `doctor --bundle` (plan 0009) excludes it.
 
 ### Caddy upgrade checklist
 
@@ -388,7 +399,7 @@ Plan 0010; [ADR 0018](decisions/0018-self-update-handover.md).
 
 **The candidate** reads `update.json` before it opens the database. When the file is addressed to it, it counts the attempt with an atomic write first. In its trial it migrates (with `EXTEND_TIMEOUT_USEC`; the rollback snapshot replaces the pre-migrate backup) and serves only the panel: the scheduler, the reconciler and the boot run (network, routes) start only after the health check passed, `READY=1` was sent and `done` was written. A crash or start timeout counts as an attempt; at attempt 3 it rolls back: `rolling_back`, restore the snapshot (close, delete `-wal`/`-shm`, rename, fsync; safe to repeat), `rolled_back`, swap `.prev` back, exit 75. The old binary then writes one `system` audit row for the discarded window, settles the job `failed ("rolled back")` and archives the file to `DATA/backups/update-<time>.json`. A file not addressed to the running binary is never acted on and shows as stale in `serverdock status`.
 
-**State archives** (`internal/statebackup`) are written by the daily housekeeping job once a passphrase is set: argon2id (64 MiB, t 3) turns the passphrase into an X25519 key pair and the server keeps only the public key; each archive uses an ephemeral X25519 key, ECDH, HKDF-SHA256 and 64 KiB AES-256-GCM chunks authenticated with the header hash and a final-chunk flag. Contents: a `VACUUM INTO` snapshot, `DATA/keys`, `DATA/pki` and the schema, version and audit head. Written `.tmp`, fsynced, renamed, verified with the in-memory key; the newest 7 are kept in `DATA/backups/state/` (0700, files 0600) and older ones are removed only after a new one verified. **They are stored only on the server until M6 adds a remote target.** Restore and rehearsal are console commands (`serverdock state restore [--rehearse]`); restore caps the header's argon2id parameters (memory 256 MiB, t 10, p 4) before deriving anything.
+**State archives** (`internal/statebackup`) are written by the daily housekeeping job once a passphrase is set: argon2id (64 MiB, t 3) turns the passphrase into an X25519 key pair and the server keeps only the public key; each archive uses an ephemeral X25519 key, ECDH, HKDF-SHA256 and 64 KiB AES-256-GCM chunks authenticated with the header hash and a final-chunk flag. Contents: a `VACUUM INTO` snapshot, `DATA/keys`, `DATA/pki` and the schema, version and audit head. Written `.tmp`, fsynced, renamed, verified with the in-memory key; the newest 7 are kept in `DATA/backups/state/` (0700, files 0600) and older ones are removed only after a new one verified. **They are stored only on the server until M6 adds a remote target.** Restore and rehearsal are console commands (`serverdock state restore [--rehearse]`); restore caps the header's argon2id parameters (memory 256 MiB, t 10, p 4) before deriving anything. Before the restored database is put in place, its id counters are raised, so that a new app never gets an old app's volume, and its sessions, pending sign-ins, invitations, API tokens and queued jobs are ended (plan 0039).
 
 ## Footprint budget
 
@@ -491,6 +502,7 @@ Full threat model: [security.md](security.md).
 - The panel is served over HTTPS by the embedded proxy (a self-signed leaf of its own, never from the hub CA; the Host allowlist answers 421, `:80` redirects and, since M4a, answers challenges) and reaches the control plane over a private unix socket; first run needs the console setup token (`DATA/setup-token`, 0600).
 - Secrets encrypted with a key kept outside the DB file; the key/data pair is shown to the user to back up.
 - Auth (built in M2): argon2id passwords behind a one-at-a-time hasher, TOTP with recovery codes, opaque `__Host-` session cookies (12 h idle, 7 d absolute) with a CSRF header and an exact `Origin` check, scoped API tokens that can never run sensitive or destructive actions, fresh 2FA for sensitive and destructive actions, sessions revoked on password or 2FA change, `serverdock admin reset` for recovery. Passkeys come later (M4b, plan 0013).
+- Two roles: an administrator, and a member who may only run what `internal/actions/member.go` names. Tokens have their owner's role (plan 0039).
 - WebSocket/terminal/MCP routes will use the same authz as REST (none exist yet); the route-matrix test (every route, 24 credential cases, also a subset through the real Caddy) runs in CI.
 - Signed releases; SBOM; private vulnerability reporting.
 

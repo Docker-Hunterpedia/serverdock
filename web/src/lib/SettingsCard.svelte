@@ -4,7 +4,7 @@
 	import Icon, { type NavIcon } from './Icon.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Status } from './settings';
-	let { title, href, blurb, icon, status }: { title: string; href: string; blurb: string; icon: NavIcon; status: Status } = $props();
+	let { title, href, blurb, icon, status }: { title: string; href: string; blurb: string; icon: NavIcon; status?: Status } = $props();
 </script>
 
 <a {href} class="scard">
@@ -14,7 +14,7 @@
 	<b class="sc-title">{title}</b>
 	<svg class="sc-chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6" /></svg>
 	<span class="sc-desc">{blurb}</span>
-	<span class="sc-status"><span class="ic"><StatusIcon name={status.icon} /></span><span>{status.text}</span></span>
+	{#if status}<span class="sc-status"><span class="ic"><StatusIcon name={status.icon} /></span><span>{status.text}</span></span>{/if}
 </a>
 
 <style>

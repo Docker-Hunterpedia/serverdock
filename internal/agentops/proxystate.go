@@ -116,12 +116,14 @@ func (s *ProxyStateStore) MarkStale(a ApplyArgs) (saved bool, reason string) {
 	return s.saved, s.reason
 }
 
-// shields says whether a protects or hides an app: a login, a guard, a closed app or the
-// tunnel. A wildcard or a block row alone does not: block keeps the older file safe for those.
+// shields says whether an older file could open an app that a closes: a login, a closed app or
+// the tunnel. A guard that closes nothing does not count: without the file every app here would
+// wait for the hub. A wildcard or a block row does not either: block keeps the file safe for
+// those.
 func (a ApplyArgs) shields() bool {
 	return a.protects() || a.Tunnel ||
-		slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Guard != 0 || r.Closed }) ||
-		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Guard != 0 || d.Closed || d.Via != "" })
+		slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Closed }) ||
+		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Closed || d.Via != "" })
 }
 
 // dropOlder removes the saved file, or empties it, when a, which did not take its place,

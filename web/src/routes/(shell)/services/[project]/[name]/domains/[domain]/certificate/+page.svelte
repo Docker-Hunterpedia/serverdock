@@ -13,7 +13,7 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../../lib/api';
 	import { dateOnly, stepCtx, type Cert, type CertSaved } from '../../../../../../../../lib/certs';
 	import { domainPath, domainsPath, listDomains, type Domain, type DomainChange } from '../../../../../../../../lib/domains';
-	import { mutationMessage, servicePath } from '../../../../../../../../lib/services';
+	import { notDone, servicePath } from '../../../../../../../../lib/services';
 
 	const project = $derived(page.params.project ?? '');
 	const svcName = $derived(page.params.name ?? '');
@@ -110,7 +110,7 @@
 			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was changed.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return signedOut(err);
-			await stop(`Not changed: ${mutationMessage(err)}`);
+			await stop(notDone('Not changed: ', err));
 		} finally {
 			busy = false;
 		}

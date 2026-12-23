@@ -460,6 +460,9 @@ func (r *Routes) pushGuards(ctx context.Context) (after func(context.Context), e
 // unsupported records that nothing on this server can be protected.
 func (r *Routes) unsupported() {
 	r.noGuard, r.sent = true, nil
+	if r.guards.all != nil {
+		r.setGuardState(0, func(s *GuardState) { s.Unsupported, s.Confirmed, s.Reason = true, 0, errNoGuard.Error() })
+	}
 	for id, a := range r.guards.apps {
 		r.setGuardState(id, func(s *GuardState) {
 			s.Unsupported, s.Confirmed, s.Reason = true, 0, errNoGuard.Error()

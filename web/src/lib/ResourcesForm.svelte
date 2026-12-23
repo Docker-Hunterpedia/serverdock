@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { unlessLost } from './labels';
 	import StatusIcon from './StatusIcon.svelte';
 	// Service > Settings > Resources (plan 0005 step 14): the memory and CPU limits and the no-new-privileges switch.
 	// The host's totals come from system.docker; they are a convenience, and the server checks the limits again at
@@ -86,7 +87,7 @@
 			const msg = mutationMessage(err).replace(/^[a-z_.]+:\s*/i, '');
 			if (err.status === 400 && /memory/i.test(msg)) await fail('The limits were not saved. Fix the field below and try again.', { mem: msg });
 			else if (err.status === 400 && /cpu/i.test(msg)) await fail('The limits were not saved. Fix the field below and try again.', { cpu: msg });
-			else await fail(`Nothing was saved: ${msg}`, {});
+			else await fail(unlessLost(err.code, 'Nothing was saved: ', msg), {});
 		} finally {
 			busy = false;
 		}

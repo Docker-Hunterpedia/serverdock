@@ -92,7 +92,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(row(7)).toContainText('○ Replaced');
 		await expect(row(8)).toContainText('● Live');
 		await expect(row(9)).toContainText('○ Queued');
-		await expect(row(7)).toContainText('API token');
+		await expect(row(7)).toContainText('a deleted token');
 		await expect(row(8)).toContainText('ServerDock itself');
 		await expect(row(1)).toContainText('2026-11-11 09:00 UTC');
 		// Roll back only where a deploy was once live and is not live now.
@@ -109,6 +109,8 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
+		// The kept versions are asked for on load, and can be the last to arrive.
+		await expect(page.getByTestId('kv-summary')).toBeVisible();
 		const reqs = countApiRequests(page);
 		await page.waitForTimeout(3000);
 		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);
@@ -181,7 +183,7 @@ test.describe('Service detail: seeded history', () => {
 		await expect(table.getByRole('columnheader')).toHaveText(['Deploy', 'Result', 'Image', 'When', 'Actions']);
 		await expect(row(2)).toContainText('Stopped at: health check');
 		await expect(row(8)).toContainText('All stages done');
-		await expect(row(7)).toContainText('by API token');
+		await expect(row(7)).toContainText('by a deleted token');
 		await expect(row(1).getByRole('button', { name: 'Roll back to #1', exact: true })).toBeVisible();
 		await expectNoAxeViolations(page, 'service detail, deploys table at 1600 px');
 		await page.setViewportSize({ width: 900, height: 900 });

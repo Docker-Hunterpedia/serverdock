@@ -73,6 +73,8 @@ const (
 
 // Visitor says who sent r.
 func Visitor(r *http.Request, edge ClientEdge) Visit {
+	// Our request ID header is never a visitor's to send, with IDs off too (plan 0040).
+	delete(r.Header, requestIDHeader)
 	var v Visit
 	if !edge.Tunnel { // the tunnel's socket has no peer address
 		ap, err := netip.ParseAddrPort(r.RemoteAddr)

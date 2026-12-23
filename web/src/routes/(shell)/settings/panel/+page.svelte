@@ -16,7 +16,7 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { Poller } from '../../../../lib/domainwatch.svelte';
 	import { checkDomain, checkFailure, dnsAnnouncement, panelStatus, recordsHint, rememberAddrs, type DnsCheck, type KeepIPSet, type PanelSet, type PanelStatus } from '../../../../lib/domains';
-	import { mutationMessage } from '../../../../lib/services';
+	import { mutationMessage, notDone } from '../../../../lib/services';
 
 	let st: PanelStatus | undefined = $state();
 	let editing = $state(false);
@@ -70,7 +70,7 @@
 		if (e instanceof Cancelled) return say('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-		await stop(prefix + mutationMessage(e));
+		await stop(notDone(prefix, e));
 	}
 
 	/** A line for the status region that never clears a standing alert (polls use it). */
