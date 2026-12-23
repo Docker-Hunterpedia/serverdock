@@ -245,14 +245,27 @@ func TestNetdataTorDownloadRules(t *testing.T) {
 	}
 	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
 	var denied *actions.DeniedError
-	if _, err := g.call(stale, "netdata.tor_accept", m{}); !errors.As(err, &denied) || denied.Code != "mfa_required" {
+	seen := m{"sha256": tor.Refused.SHA256}
+	if _, err := g.call(stale, "netdata.tor_accept", seen); !errors.As(err, &denied) || denied.Code != "mfa_required" {
 		t.Fatal(err)
 	}
-	g.press("netdata.tor_accept", m{})
+	// Another list is refused meanwhile: the one the admin saw is not what would be installed.
+	g.src.tor = torText(30)
+	g.press("netdata.refresh", m{"kind": "tor"})
+	if _, err := g.call(adminActor(), "netdata.tor_accept", seen); !errors.Is(err, actions.ErrConflict) {
+		t.Fatal(err)
+	}
+	if r := g.row(netdata.Tor); r.sha != before.sha {
+		t.Fatal("installed")
+	}
+	g.src.tor = torText(40)
+	g.press("netdata.refresh", m{"kind": "tor"})
+	ref, _ := g.h.refused()
+	g.press("netdata.tor_accept", m{"sha256": ref.SHA256})
 	if r := g.row(netdata.Tor); r.entries != 40 || r.lastError != "" || r.sha == before.sha {
 		t.Fatalf("%+v", r)
 	}
-	if _, err := g.call(adminActor(), "netdata.tor_accept", m{}); !errors.Is(err, actions.ErrConflict) {
+	if _, err := g.call(adminActor(), "netdata.tor_accept", m{"sha256": ref.SHA256}); !errors.Is(err, actions.ErrConflict) {
 		t.Error(err)
 	}
 	// The minimum count.
@@ -346,7 +359,7 @@ func TestNetdataClientIsGuarded(t *testing.T) {
 func TestNetdataActionsAreForAdminSessions(t *testing.T) {
 	g := newNetRig(t, openStore(t), nil)
 	for name, in := range map[string]any{"netdata.status": m{}, "netdata.set": m{"kind": "tor", "auto": true},
-		"netdata.refresh": m{"kind": "tor"}, "netdata.remove": m{"kind": "tor"}, "netdata.tor_accept": m{}, "netdata.run_refresh": m{}} {
+		"netdata.refresh": m{"kind": "tor"}, "netdata.remove": m{"kind": "tor"}, "netdata.tor_accept": m{"sha256": strings.Repeat("a", 64)}, "netdata.run_refresh": m{}} {
 		member := actions.UserActor("2", actions.RoleMember, actions.ScopeWrite, time.Now().Add(time.Hour))
 		for _, a := range []actions.Actor{adminTok, readTok, actions.MCPActor("1", actions.RoleAdmin), member} {
 			if _, err := g.call(a, name, in); !errors.Is(err, actions.ErrDenied) {

@@ -6882,6 +6882,7 @@ export interface components {
                 refused?: {
                     entries: number;
                     fetched_at: number;
+                    sha256: string;
                 } | null;
                 servers: {
                     have?: number;
@@ -6897,7 +6898,10 @@ export interface components {
                 tried_at?: number;
             }[];
         };
-        NetdataTorAcceptInput: Record<string, never>;
+        NetdataTorAcceptInput: {
+            /** @description refused.sha256 of netdata.status */
+            sha256: string;
+        };
         NetdataTorAcceptOutput: {
             entries: number;
         };

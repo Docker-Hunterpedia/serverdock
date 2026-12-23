@@ -10191,11 +10191,15 @@
                     },
                     "fetched_at": {
                       "type": "integer"
+                    },
+                    "sha256": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "entries",
-                    "fetched_at"
+                    "fetched_at",
+                    "sha256"
                   ],
                   "type": [
                     "object",
@@ -10269,7 +10273,15 @@
       },
       "NetdataTorAcceptInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "sha256": {
+            "description": "refused.sha256 of netdata.status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
         "type": "object"
       },
       "NetdataTorAcceptOutput": {

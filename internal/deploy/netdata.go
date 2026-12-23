@@ -136,6 +136,21 @@ type NetdataServer struct {
 type NetdataRefused struct {
 	Entries   int   `json:"entries"`
 	FetchedAt int64 `json:"fetched_at"`
+	// SHA256 names the list; netdata.tor_accept is given it back.
+	SHA256 string `json:"sha256"`
+}
+
+// NetdataAcceptIn names the refused list the admin was shown.
+type NetdataAcceptIn struct {
+	SHA256 string `json:"sha256" doc:"refused.sha256 of netdata.status"`
+}
+
+// Validate implements actions.Validator.
+func (in NetdataAcceptIn) Validate() error {
+	if b, err := hex.DecodeString(in.SHA256); err != nil || len(b) != sha256.Size {
+		return errors.New("sha256 is 64 hex digits")
+	}
+	return nil
 }
 
 // NetdataPart is one source of "Hosting networks and Bing". An error leaves the list it gave
@@ -249,12 +264,12 @@ func (h *netdataHub) register(r *actions.Registry) {
 			return h.remove(ctx, in)
 		},
 	})
-	actions.Register(r, actions.Def[actions.None, NetdataAccepted]{
+	actions.Register(r, actions.Def[NetdataAcceptIn, NetdataAccepted]{
 		Name: "netdata.tor_accept", Summary: "Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a fresh second factor.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Sensitive: true,
-		Target: func(actions.None) string { return "tor" },
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (NetdataAccepted, error) {
-			return h.torAccept(ctx)
+		Target: func(NetdataAcceptIn) string { return "tor" },
+		Execute: func(ctx context.Context, _ actions.Call, in NetdataAcceptIn) (NetdataAccepted, error) {
+			return h.torAccept(ctx, in.SHA256)
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, NetdataRan]{
@@ -434,10 +449,11 @@ func (h *netdataHub) refused() (*NetdataRefused, []byte) {
 	if err != nil || h.now().Sub(at) > netdata.TorMaxAge {
 		return nil, nil
 	}
-	return &NetdataRefused{Entries: n, FetchedAt: at.Unix()}, b
+	sum := sha256.Sum256(b)
+	return &NetdataRefused{Entries: n, FetchedAt: at.Unix(), SHA256: hex.EncodeToString(sum[:])}, b
 }
 
-func (h *netdataHub) torAccept(ctx context.Context) (NetdataAccepted, error) {
+func (h *netdataHub) torAccept(ctx context.Context, seen string) (NetdataAccepted, error) {
 	if !h.mu.TryLock() {
 		return NetdataAccepted{}, actions.Conflict("a download is running; try again when it ended")
 	}
@@ -445,6 +461,9 @@ func (h *netdataHub) torAccept(ctx context.Context) (NetdataAccepted, error) {
 	ref, b := h.refused()
 	if ref == nil {
 		return NetdataAccepted{}, actions.Conflict("there is no refused Tor list to accept")
+	}
+	if !strings.EqualFold(ref.SHA256, seen) {
+		return NetdataAccepted{}, actions.Conflict("another Tor list was refused since you looked; look at it first")
 	}
 	if err := h.install(ctx, netdata.Tor, h.refusedPath(), time.Unix(ref.FetchedAt, 0).UTC().Format(time.DateOnly), int64(ref.Entries), ref.FetchedAt); err != nil {
 		return NetdataAccepted{}, err
