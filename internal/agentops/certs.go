@@ -67,7 +67,7 @@ func (h *handlers) certDrop(_ context.Context, raw json.RawMessage, _ *agent.Out
 	if err != nil {
 		return nil, err
 	}
-	if err := proxyspec.ValidName(a.Host); err != nil {
+	if err := proxyspec.ValidDomainName(a.Host); err != nil {
 		return nil, opErr(agent.CodeInvalid, "the name is not valid")
 	}
 	ca.CertDrop(a.Host)
@@ -103,7 +103,7 @@ func (h *handlers) certStatus(_ context.Context, raw json.RawMessage, _ *agent.O
 		return nil, opErr(agent.CodeInvalid, "at most %d hosts", proxyspec.MaxStatusHosts)
 	}
 	for _, host := range a.Hosts {
-		if err := proxyspec.ValidName(host); err != nil {
+		if err := proxyspec.ValidDomainName(host); err != nil {
 			return nil, opErr(agent.CodeInvalid, "a host is not a valid name")
 		}
 	}

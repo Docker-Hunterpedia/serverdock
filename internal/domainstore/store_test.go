@@ -88,7 +88,7 @@ func TestAddNormalisesValidatesAndStamps(t *testing.T) {
 func TestAddRefusesBadNamesAndPanelHosts(t *testing.T) {
 	s := newStore(t, 1)
 	ctx := context.Background()
-	for _, in := range []string{"", "localhost", "1.2.3.4", "*.example.com", "a.local", "exa mple.com", "{env.X}.com"} {
+	for _, in := range []string{"", "localhost", "1.2.3.4", "a.*.example.com", "*.com", "a.local", "exa mple.com", "{env.X}.com"} {
 		_, err := s.Add(ctx, AddIn{Raw: in, ServiceID: 1})
 		if !domains.IsNameError(err) {
 			t.Errorf("%q: %v", in, err)

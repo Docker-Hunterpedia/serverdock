@@ -128,7 +128,7 @@ func (in DomainAddIn) Validate() error {
 	if in.Source == "upload" && in.Test {
 		return errors.New("test certificates apply to automatic certificates only")
 	}
-	if _, err := domains.ParseName(in.Name); err != nil {
+	if _, err := domains.ParseDomainName(in.Name); err != nil {
 		return errors.New("the domain name isn't valid")
 	}
 	return in.validateDNS()
@@ -141,7 +141,7 @@ type DomainRefIn struct {
 
 // Validate implements actions.Validator.
 func (in DomainRefIn) Validate() error {
-	if _, err := domains.ParseName(in.Name); err != nil {
+	if _, err := domains.ParseDomainName(in.Name); err != nil {
 		return errors.New("the domain name isn't valid")
 	}
 	return nil
@@ -419,7 +419,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	primary := map[int64]string{}
 	for _, serving := range []bool{true, false} {
 		for _, r := range rows {
-			if _, ok := primary[r.ServiceID]; !ok && r.Kind == domainstore.KindApp && (away[r.Name].Host == "") == serving {
+			if _, ok := primary[r.ServiceID]; !ok && r.Kind == domainstore.KindApp && !domains.IsWildcard(r.Name) && (away[r.Name].Host == "") == serving {
 				primary[r.ServiceID] = r.Name
 			}
 		}
@@ -431,7 +431,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		o := DomainOut{Name: r.Name, Service: svc[r.ServiceID], Source: "automatic", Test: r.TestCerts, Detail: r.CertErrorDetail,
 			ObtainedAt: r.CertObtainedAt, RouteError: r.RouteError, Primary: primary[r.ServiceID] == r.Name,
 			RedirectTo: away[r.Name].Host, RedirectPermanent: away[r.Name].Permanent}
-		if n, err := domains.ParseName(r.Name); err == nil && n.Differs() {
+		if n, err := domains.ParseDomainName(r.Name); err == nil && n.Differs() {
 			o.Unicode = n.Unicode
 		}
 		f := domains.Facts{Now: now, Upload: r.CertSource == domainstore.SourceUpload, Test: r.TestCerts, StartedAt: r.StartedAt(), ErrCode: r.CertErrorCode, Untried: !hadFailures(r.CertFailTimes),
@@ -971,7 +971,7 @@ func (d *svcDeps) retry(ctx context.Context, in DomainRefIn) (DomainChangeOut, e
 	if err := d.needDomains(); err != nil {
 		return DomainChangeOut{}, err
 	}
-	n, err := domains.ParseName(in.Name)
+	n, err := domains.ParseDomainName(in.Name)
 	if err != nil {
 		return DomainChangeOut{}, actions.InvalidInput("the domain name isn't valid")
 	}
