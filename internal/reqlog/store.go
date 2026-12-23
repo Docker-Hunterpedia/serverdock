@@ -174,7 +174,8 @@ func (s *Store) Admit(service int64, kind Kind, sample, days int) bool {
 		a.ok++
 		return sample <= 1 || a.ok%uint64(sample) == 1
 	}
-	if now != a.second {
+	// A line that took its time just before the lock is of this second, not a new one.
+	if now > a.second || now < a.second-1 {
 		a.second, a.errs, a.refus = now, 0, 0
 	}
 	n, limit := &a.errs, ErrorsPerSecond

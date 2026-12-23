@@ -33,6 +33,14 @@ type ReadArgs struct {
 type ReadResult struct {
 	Policies   []Held       `json:"policies"`
 	Unreadable []Unreadable `json:"unreadable,omitempty"`
+
+	// The first page (no cursor) has the apps, the suggestions and the data.
+	Apps   []AppGuard        `json:"apps,omitempty"`
+	Ranges []RangeSuggestion `json:"ranges,omitempty"`
+	Data   *NetData          `json:"data,omitempty"`
+	// Bans in the order of their keys; Next continues the list, "" at its end.
+	Bans []Ban  `json:"bans,omitempty"`
+	Next string `json:"next,omitempty"`
 }
 
 // Unreadable is a saved policy that is not in force. Service -1: not one app's (the

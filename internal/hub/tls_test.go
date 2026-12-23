@@ -38,6 +38,10 @@ func TestAgentOverTLSStreamsAndReconnects(t *testing.T) {
 
 	s1.ys.Close() // force the session down: the agent reconnects over TLS
 	s2 := waitSession(t, e.hub, "t1", s1.Seq)
+	// The hub has the session a moment before the agent counts it.
+	for deadline := time.Now().Add(5 * time.Second); connects.Load() < 2 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if connects.Load() < 2 {
 		t.Fatalf("connects = %d", connects.Load())
 	}
