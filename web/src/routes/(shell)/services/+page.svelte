@@ -12,7 +12,7 @@
 	import StateBadge from '../../../lib/StateBadge.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute, relative } from '../../../lib/time';
-	import { COLLAPSED_KEY, matchesFilter, matchesQuery, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
+	import { COLLAPSED_KEY, matchesFilter, matchesQuery, environmentOrder, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
 	import { runAction } from '../../../lib/api';
 	import { DOCS_URL, appAddress, attentionOf, deployPath, deployStatusInfo, listServices, loadErrorMessage, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
@@ -125,7 +125,7 @@
 	const groups = $derived.by(() => {
 		const by = new Map<string, Service[]>();
 		for (const s of services ?? []) by.set(s.project, [...(by.get(s.project) ?? []), s]);
-		return [...by.entries()];
+		return environmentOrder([...by.entries()]);
 	});
 	const shown = $derived.by(() => {
 		const by = new Map<string, Service[]>();
@@ -259,6 +259,7 @@
 			<summary>
 				<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				<h2 class="pname"><span class="sr">Project </span>{project}</h2>
+				{#if all[0]?.environment_of}<span class="envof">{all[0].environment} of {all[0].environment_of}</span>{/if}
 				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}{#if all[0]?.server && all[0].server !== 'local'}{' · '}on {all[0].server}{/if}</span>
 				<span class="psum">
 					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
@@ -315,7 +316,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
-			<p class="pfoot"><a href="/services/clone?project={encodeURIComponent(project)}">Clone project<span class="sr">{' '}{project}</span></a></p>
+			<p class="pfoot"><a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
 		</details>
 	{/each}
 {/if}
@@ -440,6 +441,14 @@
 		margin: 0;
 		font-size: 1rem;
 		font-weight: 700;
+	}
+	.envof {
+		border: 1px solid var(--field);
+		border-radius: 0.375rem;
+		padding: 0 0.5rem;
+		font-size: 0.78rem;
+		font-weight: 600;
+		overflow-wrap: anywhere;
 	}
 	.pcount {
 		color: var(--muted);

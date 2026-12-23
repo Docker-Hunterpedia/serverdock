@@ -25,10 +25,11 @@ export const MAX_ENV_BYTES = 24 << 10;
 // The four context variables at their longest (policy.ContextEnvMax) as the server encodes them: the cap includes them.
 const CONTEXT_MAX = ['SD_DEPLOY_ID=' + '9'.repeat(18), 'SD_ENV=production', 'SD_FQDN=' + 'a'.repeat(253), 'SD_COMMIT=' + 'f'.repeat(64)];
 
-/** The context variables the server adds to every container (the page lists them read-only). */
-export const CONTEXT_VARS: { name: string; value: string }[] = [
+/** The context variables the server adds to every container (the page lists them read-only). SD_ENV is the environment of
+ *  the service's project (plan 0039). */
+export const contextVars = (environment = 'production'): { name: string; value: string; note?: string }[] => [
 	{ name: 'SD_DEPLOY_ID', value: "The deploy's number, set at each deploy" },
-	{ name: 'SD_ENV', value: 'production' },
+	{ name: 'SD_ENV', value: environment, note: 'Running containers keep the old value until their next deploy.' },
 	{ name: 'SD_FQDN', value: 'Empty until domains arrive (M4a)' },
 	{ name: 'SD_COMMIT', value: 'Empty until git builds arrive (M5)' }
 ];

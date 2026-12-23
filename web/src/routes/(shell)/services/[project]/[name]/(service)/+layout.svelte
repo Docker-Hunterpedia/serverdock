@@ -268,7 +268,7 @@
 	<nav aria-label="Breadcrumb">
 		<ol class="crumbs" role="list">
 			<li><a href="/services">Services</a></li>
-			<li>{ctx.project}</li>
+			<li><span>{ctx.project}{#if svc?.environment_of}{' '}({svc.environment} of {svc.environment_of}){/if}</span></li>
 			<li><span aria-current="page">{ctx.name}</span></li>
 		</ol>
 	</nav>
