@@ -1,0 +1,242 @@
+package backup
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+)
+
+// Taking one backup of a database: what the run needs, the dump command and the upload.
+
+func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut, error) {
+	p, err := r.payload(ctx, job)
+	if err != nil {
+		return runOut{}, err
+	}
+	unlock, err := r.lock(ctx, p.Service)
+	if err != nil {
+		return runOut{}, err
+	}
+	defer unlock()
+	id, err := r.backup(ctx, p.Service, kind, job)
+	if err != nil {
+		return runOut{Backup: id, State: "failed"}, err
+	}
+	r.checkMissing(ctx, p.Service, id) // before retention, so it keeps N copies that really exist
+	r.prune(ctx, p.Service)
+	if kind == "scheduled" {
+		r.queueDueTest(ctx, p.Service, id)
+	}
+	return runOut{Backup: id, State: "verified"}, nil
+}
+
+// PreUpdate takes and verifies a backup of one database before an automatic app update
+// (plan 0021 D6). It is the same backup as a manual one, with kind pre_update, under the
+// service's lock, and WITHOUT the retention pass that runBackup makes (so an update never
+// deletes an older backup). It reports no backup_failed alert: the caller says what
+// happened. The returned id is the backup's row, also on failure.
+func (r *Runner) PreUpdate(ctx context.Context, service int64) (int64, error) {
+	unlock, err := r.lock(ctx, service)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	return r.backup(ctx, service, "pre_update", 0)
+}
+
+// prepared is what a run needs about the database right now.
+type prepared struct {
+	info      databases.Info
+	target    target
+	container string
+	env       map[string]string
+	rd        *redact.Redactor
+}
+
+func (r *Runner) prepare(ctx context.Context, service int64) (prepared, error) {
+	d := r.d
+	var p prepared
+	info, err := databases.Lookup(ctx, d.DB.R, service)
+	if err != nil {
+		return p, errors.New("the database no longer exists")
+	}
+	p.info = info
+	t, ok, err := d.loadTarget(ctx)
+	if err != nil {
+		return p, err
+	}
+	if !ok {
+		return p, errors.New("no S3 target is saved")
+	}
+	p.target = t
+	live, err := deploy.Live(ctx, d.DB, d.Box, service)
+	if errors.Is(err, deploy.ErrNotLive) {
+		return p, errors.New("the database has no live version: deploy it first")
+	}
+	if err != nil {
+		return p, errors.New("the database's variables cannot be read")
+	}
+	p.env = live.Env
+	secrets := []string{t.SecretKey}
+	for _, v := range live.Env {
+		if len(v) >= 8 {
+			secrets = append(secrets, v)
+		}
+	}
+	p.rd = redact.New(secrets...)
+	if d.Ops == nil {
+		return p, errors.New("the local agent is not available")
+	}
+	list, err := d.Ops.ContainerList(ctx)
+	if err != nil {
+		return p, errors.New("Docker could not list the containers")
+	}
+	svc, dep := strconv.FormatInt(service, 10), strconv.FormatInt(live.Deploy, 10)
+	for _, c := range list.Containers {
+		if c.Unowned || c.Labels.Service != svc || c.Labels.Deploy != dep {
+			continue
+		}
+		st, err := d.Ops.ContainerInspect(ctx, c.ID)
+		if err == nil && st.Owned && st.Running && st.ID == c.ID {
+			p.container = c.ID
+			break
+		}
+	}
+	if p.container == "" {
+		return p, errors.New("the database's live container is not running")
+	}
+	return p, nil
+}
+
+// dumpSpec is the argv and environment of a dump (restore false) or a restore.
+func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
+	t, _ := databases.TemplateFor(p.info.Engine)
+	s := agentops.DumpSpec{Engine: p.info.Engine}
+	switch p.info.Engine {
+	case databases.Postgres:
+		if pw := p.env[t.PassVar]; pw != "" {
+			s.Env = []string{"PGPASSWORD=" + pw}
+		}
+		if restore {
+			// The dump arrives on stdin; one transaction, stopped at the first error, so
+			// a failed or cut-short restore commits nothing.
+			s.Cmd = []string{"pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", p.info.User, "-d", p.info.DBName}
+		} else {
+			s.Cmd = []string{"pg_dump", "-Fc", "-U", p.info.User, "-d", p.info.DBName}
+		}
+	case databases.MySQL:
+		root := p.env[t.RootVar]
+		if root == "" {
+			return s, errors.New("the database's root password variable is missing")
+		}
+		s.Env = []string{"MYSQL_PWD=" + root}
+		if restore {
+			// The dump arrives on stdin (mysqldump output is not one transaction: a
+			// failure leaves it part-restored, and the service is flagged).
+			s.Cmd = []string{"mysql", "-uroot", p.info.DBName}
+		} else {
+			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
+		}
+	case databases.Redis:
+		if pw := p.env[t.PassVar]; pw != "" {
+			s.Env = []string{"REDISCLI_AUTH=" + pw}
+		}
+		if !restore {
+			s.Cmd = []string{"redis-cli", "--no-auth-warning", "--rdb", "-"}
+		}
+	default:
+		return s, errors.New("unknown engine")
+	}
+	return s, nil
+}
+
+func objectKey(p prepared, kind string, now time.Time) string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	ref := strings.ReplaceAll(p.info.Ref, "/", "-")
+	return fmt.Sprintf("%sserverdock/%s/%s-%s-%s.sdbk", p.target.Prefix, ref, now.UTC().Format("20060102T150405Z"), kind, hex.EncodeToString(b[:]))
+}
+
+// backup takes one verified backup and records it. A failure leaves the row failed
+// with a cleaned, redacted reason, and deletes a partial object.
+func (r *Runner) backup(ctx context.Context, service int64, kind string, job int64) (int64, error) {
+	d := r.d
+	p, perr := r.prepare(ctx, service)
+	now := d.Now()
+	ref, engine := p.info.Ref, p.info.Engine
+	if ref == "" {
+		ref, engine = "unknown/unknown", "postgres"
+		if i, err := databases.Lookup(ctx, d.DB.R, service); err == nil {
+			ref, engine = i.Ref, i.Engine
+		}
+	}
+	key := objectKey(p, kind, now)
+	// Rows of failed and retention-deleted backups have no object; they are kept 90 days
+	// as history (a schedule that keeps failing must not grow the table without end).
+	// A row a restore points at is kept.
+	// A copy marked missing is dated by when it was found missing, so it stays visible 90 days.
+	_, _ = d.DB.W.ExecContext(ctx, `DELETE FROM backups WHERE service_id = ? AND state IN ('failed', 'deleted') AND COALESCE(missing_at, started_at) < ?
+		AND id NOT IN (SELECT backup_id FROM restores) AND id NOT IN (SELECT pre_backup_id FROM restores WHERE pre_backup_id IS NOT NULL)`,
+		service, now.Add(-90*24*time.Hour).UTC().Format(timeLayout))
+	var jobID any // a backup taken inside another system job (PreUpdate) has no job row of its own
+	if job > 0 {
+		jobID = job
+	}
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
+		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout))
+	if err != nil {
+		return 0, err
+	}
+	id, _ := res.LastInsertId()
+	fail := func(msg string) (int64, error) {
+		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE backups SET state = 'failed', error = ?, finished_at = ? WHERE id = ?`, agent.CleanText(msg, 500), d.Now().UTC().Format(timeLayout), id)
+		return id, errors.New(msg)
+	}
+	if perr != nil {
+		return fail(perr.Error())
+	}
+	spec, err := dumpSpec(p, false)
+	if err != nil {
+		return fail(err.Error())
+	}
+	var dataKey [32]byte
+	if _, err := rand.Read(dataKey[:]); err != nil {
+		return fail("no randomness for the data key")
+	}
+	if d.Box == nil {
+		return fail("the master key is not loaded")
+	}
+	wrapped, err := d.Box.Seal("backups/"+key, dataKey[:])
+	if err != nil {
+		return fail("the data key could not be sealed")
+	}
+	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.S3Target, Key: key,
+		DataKey: base64.StdEncoding.EncodeToString(dataKey[:]), Wrapped: base64.StdEncoding.EncodeToString(wrapped), Dump: spec}
+	out, err := d.Ops.BackupRun(ctx, args)
+	if err != nil {
+		return fail("the backup failed: " + r.clean(p, err))
+	}
+	args.DumpBytes, args.DumpSHA256, args.RawBytes = out.DumpBytes, out.DumpSHA256, out.RawBytes
+	args.Wrapped, args.Dump.Cmd, args.Dump.Env = "", nil, nil
+	if _, err := d.Ops.BackupVerify(ctx, args); err != nil {
+		r.deleteObject(context.WithoutCancel(ctx), p.target, key)
+		return fail("the backup was uploaded but did not verify, so it was deleted: " + r.clean(p, err))
+	}
+	if _, err := d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'verified', dump_bytes = ?, dump_sha256 = ?, raw_bytes = ?, stored_bytes = ?, finished_at = ? WHERE id = ?`,
+		out.DumpBytes, out.DumpSHA256, out.RawBytes, out.StoredBytes, d.Now().UTC().Format(timeLayout), id); err != nil {
+		return id, err
+	}
+	return id, nil
+}
