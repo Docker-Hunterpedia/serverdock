@@ -11,10 +11,13 @@
 	import DnsResult from '../../../../../../../lib/DnsResult.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import { ApiError, runAction, signedOutReason } from '../../../../../../../lib/api';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
+	import { DEEP_NAME, deepName, listZones, proxyWarnings, enrolled, zoneFor, type Zone } from '../../../../../../../lib/dns';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
-	import { notDone, servicePath } from '../../../../../../../lib/services';
+	import { getService, notDone, servicePath } from '../../../../../../../lib/services';
+	import { absolute } from '../../../../../../../lib/time';
 
 	const project = $derived(page.params.project ?? '');
 	const svcName = $derived(page.params.name ?? '');
@@ -34,19 +37,48 @@
 	let confirm: ConfirmDialog | undefined = $state();
 	let others: Domain[] = [];
 	let ctrl: AbortController | undefined;
+	let stepUp: StepUpDialog | undefined = $state();
+	let zones: Zone[] = $state([]);
+	/** The service's enrolled server; empty: this one. */
+	let server = $state('');
+	let createRecord = $state(false);
+	let proxied = $state(false);
+	let acceptDeep = $state(false);
 
 	onMount(() => {
+		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctrl = new AbortController();
 		// Only for the confirmation's note about another failing domain; the page works without it.
 		listDomains(undefined, ctrl.signal).then(
 			(l) => (others = l.domains),
 			() => {}
 		);
+		// Without these the page offers no DNS record; the domain can be added all the same.
+		listZones(ctrl.signal).then(
+			(z) => (zones = z.zones),
+			() => {}
+		);
+		getService(ref, ctrl.signal).then(
+			(s) => (server = enrolled(s.server)),
+			() => {}
+		);
 	});
-	onDestroy(() => ctrl?.abort());
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
 	beforeNavigate(() => confirm?.close());
 
 	const typed = $derived(name.trim().toLowerCase());
+	const wildcard = $derived(typed.startsWith('*.'));
+	const zone = $derived(wildcard ? undefined : zoneFor(typed, zones));
+	const behindCloudflare = $derived(result?.name === typed && result.code === 'dns_cloudflare');
+	const canProxy = $derived(!!zone || behindCloudflare);
+	const create = $derived(createRecord && !!zone);
+	const mark = $derived(proxied && canProxy);
+	const deep = $derived(mark && !!zone && deepName(typed, zone.zone));
+	const byDns = $derived(!!zone && !server && source === 'automatic');
+
 	const hint = $derived(`For example shop.example.com. At your DNS provider, point it at this server: ${recordsHint()}.`);
 
 	async function fail(msg: string, l: { id: string; text: string }[] = []) {
@@ -90,7 +122,7 @@
 	/** The notes the confirmation adds when they apply: DNS not ready, and another name still failing. */
 	function notes(): string[] {
 		const out: string[] = [];
-		if (source === 'automatic' && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
+		if (source === 'automatic' && !create && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
 			out.push(`DNS isn't ready: ${splitHeading(result.message.heading).word}. ${result.message.happened.trim()} The certificate request will fail until it does; ServerDock keeps retrying automatically.`);
 		}
 		const failing = others.find((d) => d.source === 'automatic' && (d.state === 'needs_action' || d.state === 'paused') && d.code !== 'proxy_config_failed');
@@ -113,6 +145,10 @@
 		summary = null;
 		links = [];
 		const upload = source === 'upload';
+		if (deep && !acceptDeep) {
+			await fail('The domain was not added. Accept the certificate warning, or leave the proxy off.', [{ id: 'f-deep', text: 'Accept the certificate warning' }]);
+			return;
+		}
 		const ok = await confirm?.ask({
 			title: `Add ${typed} to ${svcName}?`,
 			lines: upload
@@ -124,28 +160,42 @@
 						`ServerDock will add ${typed} to the service ${svcName} and start getting a free certificate from Let's Encrypt for it.${test ? ' It uses the test service, so browsers will warn.' : ` Visitors who open ${typed} will reach ${svcName}.`}`,
 						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.'
 					],
-			warnings: notes(),
+			warnings: [...notes(), ...(deep ? [DEEP_NAME] : [])],
 			confirm: `Add ${typed}`
 		});
 		if (!ok) return;
+		const dns = create || mark ? { dns: { ...(create ? { create: true } : {}), ...(mark ? { proxied: true } : {}), ...(deep ? { accept_deep_name: true } : {}) } } : {};
 		busy = true;
 		status = `Adding ${typed}…`;
 		try {
-			const out = await runAction<DomainChange>('domains.add', { service: ref, name: typed, source, ...(source === 'automatic' && test ? { test_certs: true } : {}) });
+			const input = { service: ref, name: typed, source, ...(source === 'automatic' && test ? { test_certs: true } : {}), ...dns };
+			const out = await withStepUp(() => runAction<DomainChange>('domains.add', input, 'dns' in dns ? giveUpAfter(90_000) : undefined), `to add ${typed} behind Cloudflare's proxy`, 'Add domain');
 			const added = out.domain.name;
 			status = '';
+			// What happened to the record and what Cloudflare's side still needs is said on the next page, and the records stay in view there.
+			const extra = [out.record_result?.message, ...(out.warnings ?? [])].filter(Boolean).join(' ');
+			const rr = out.record_result;
+			if (rr && (!rr.done || rr.left?.length || rr.kept?.length)) domainNotice.records = rr;
 			if (upload) {
 				domainNotice.message = out.applied ? `${added} was added. Upload its certificate and key now.` : `${added} was added. ${out.notice ?? ''} Upload its certificate and key now.`.replace(/\s+/g, ' ');
+				if (extra) domainNotice.message += ` ${extra}`;
 				await goto(`${domainPath(ref, added)}/certificate`);
 			} else {
 				domainNotice.message = out.applied ? `${added} was added. ServerDock is getting a certificate; it shows Setting up HTTPS until Let's Encrypt answers.` : `${added} was added. ${out.notice ?? ''}`.trim();
-				await goto(domainsPath(ref));
+				if (extra) domainNotice.message += ` ${extra}`;
+				// With a record or a proxy mark, the domain's own page shows what Cloudflare has.
+				await goto('dns' in dns ? domainPath(ref, added) : domainsPath(ref));
 			}
 		} catch (err) {
 			status = '';
+			if (err instanceof Cancelled) {
+				status = 'Cancelled. The domain was not added.';
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(err.code)}`));
-			if (err.status === 400 || err.status === 409) {
+			// With DNS choices a refusal is mostly about the zone, the address or the proxy, not about the name.
+			if ((err.status === 400 || err.status === 409) && !('dns' in dns)) {
 				// The server's words go to the field once; the summary says where to look.
 				nameError = err.message.replace(/^[a-z_.]+:\s*/i, '');
 				await fail('The domain was not added.', [{ id: 'f-name', text: `Domain name: ${nameError}` }]);
@@ -161,6 +211,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirm} />
+<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
@@ -196,6 +247,25 @@
 		</div>
 	</fieldset>
 
+	{#if zone}
+		<div class="field">
+			<label class="chk"><input type="checkbox" id="f-create" bind:checked={createRecord} aria-describedby="create-h" /><span>Create the DNS record for me</span></label>
+			<p class="hint indent" id="create-h">ServerDock makes the record in the Cloudflare zone {zone.zone}, with the address entered for {server || 'this server'} (<a href="/settings/dns">Settings › DNS</a>).</p>
+		</div>
+	{/if}
+	{#if canProxy}
+		<div class="field">
+			<label class="chk"><input type="checkbox" id="f-proxied" bind:checked={proxied} aria-describedby="proxied-h" /><span>Behind Cloudflare's proxy</span></label>
+			<p class="hint indent" id="proxied-h">{zone ? 'With the record, ServerDock turns the proxy on for it. Needs a fresh code.' : 'Only marks the name as proxied: ServerDock changes no record. Needs a fresh code.'}</p>
+			{#if proxied}
+				<ul class="indent hint" data-testid="proxy-warnings">{#each proxyWarnings(zone, byDns, absolute) as w (w)}<li>{w}</li>{/each}</ul>
+				{#if deep}
+					<label class="chk"><input type="checkbox" id="f-deep" bind:checked={acceptDeep} /><span>I accept: {DEEP_NAME}</span></label>
+				{/if}
+			{/if}
+		</div>
+	{/if}
+
 	{#if source === 'automatic'}
 		<div class="field">
 			<label class="chk"><input type="checkbox" id="f-test" bind:checked={test} aria-describedby="test-h" /><span>Use test certificates while I set this up (browsers will warn)</span></label>
@@ -217,8 +287,15 @@
 </form>
 
 <style>
+	/* A fieldset is otherwise as wide as its longest line: at twice the text size on a phone that is wider than the page. */
+	fieldset {
+		min-inline-size: 0;
+		overflow-wrap: anywhere;
+	}
 	.indent {
 		margin: 0 0 0 1.75rem;
+		/* The challenge path has no break point of its own. */
+		overflow-wrap: anywhere;
 	}
 	.dns-actions {
 		margin-top: 0;

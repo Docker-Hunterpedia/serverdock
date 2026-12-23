@@ -28,3 +28,51 @@ export const TOKEN_PERMISSIONS = [
 	{ permission: 'Zone · Zone · Read', use: "finding the zone's and the account's id" },
 	{ permission: 'Zone · Zone Settings · Read', use: 'the SSL mode warning; without it the page says "SSL mode not checked"' }
 ];
+
+/** The stored zone that holds a name, the longest one first; none for a name outside every zone. */
+export function zoneFor(name: string, zones: Zone[]): Zone | undefined {
+	return zones.filter((z) => name === z.zone || name.endsWith(`.${z.zone}`)).sort((a, b) => b.zone.length - a.zone.length)[0];
+}
+/** A service's enrolled server; empty for the one ServerDock runs on, which services call "local". */
+export const enrolled = (server: string | undefined) => (server && server !== 'local' ? server : '');
+/** More than one level below the zone: Cloudflare's free certificate does not cover it. */
+export const deepName = (name: string, zone: string) => name.endsWith(`.${zone}`) && name.slice(0, -zone.length - 1).includes('.');
+export const DEEP_NAME = "Cloudflare's free certificate does not cover names more than one level below the zone; visitors get a certificate error without an advanced certificate.";
+
+const RECORD_STATE: Record<string, string> = {
+	creating: 'Not confirmed by Cloudflare yet',
+	ok: 'In Cloudflare',
+	missing: 'Missing in Cloudflare',
+	changed_outside: 'Changed outside ServerDock, so left alone',
+	delete_pending: 'Waiting to be deleted'
+};
+export const recordState = (s: string) => RECORD_STATE[s] ?? s;
+/** The findings of a DNS check that "Fix it" answers. */
+export const FIXABLE = ['dns_none', 'dns_elsewhere', 'dns_aaaa_elsewhere'];
+
+/** What the confirmation of a removal says about a domain's records: which go and which stay. */
+export function removalLines(records: { type: string; name: string; content: string; state: string }[], keep = false): string[] {
+	const out: string[] = [];
+	const goes = records.filter((r) => r.state !== 'changed_outside');
+	const stays = records.filter((r) => r.state === 'changed_outside');
+	if (goes.length && !keep) out.push(`ServerDock also deletes its DNS records at Cloudflare: ${goes.map(recordText).join('; ')}.`);
+	if (stays.length) out.push(`These records were changed outside ServerDock, so they stay and you delete them by hand: ${stays.map(recordText).join('; ')}.`);
+	return out;
+}
+
+/**
+ * What to know before a name is put behind Cloudflare's proxy. `byDns`: the certificate comes by a DNS check, which the
+ * proxy cannot disturb.
+ */
+export function proxyWarnings(zone: Zone | undefined, byDns: boolean, readAt: (t: string) => string): string[] {
+	const out: string[] = [];
+	if (zone) out.push(`The zone's SSL/TLS mode, as last read${zone.checked_at ? ` on ${readAt(zone.checked_at)}` : ''}: ${sslMode(zone.ssl_mode)}. Flexible or Off is refused, because it gives visitors a redirect loop. Full (strict) is safest.`);
+	else out.push('ServerDock has no zone for this name, so it cannot read the SSL/TLS mode. Set it to Full (strict) in Cloudflare: Flexible or Off gives visitors a redirect loop.');
+	if (byDns) out.push('The certificate then comes by a DNS check in this zone.');
+	else {
+		out.push('The certificate is still checked over HTTP, through the proxy. "Always Use HTTPS" does not stop renewal, but it can stop the first certificate under Full (strict), because Cloudflare refuses this server until it has one.');
+		out.push('A challenge page or a firewall rule of Cloudflare on /.well-known/acme-challenge/ stops the certificate.');
+	}
+	out.push('Under Full (strict), visitors get error 526 until the first certificate is there.');
+	return out;
+}

@@ -6,13 +6,15 @@
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import RecordResult from '../../../../../../../lib/RecordResult.svelte';
+	import type { RecordResultOut } from '../../../../../../../lib/dns';
 	import DomainState from '../../../../../../../lib/DomainState.svelte';
 	import SiteRules from '../../../../../../../lib/SiteRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../../lib/api';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import { certificateText, domainPath, domainsPath, recordsHint, retryAvailable, stateSub, absoluteUTC, splitHeading, type Domain, type DomainChange } from '../../../../../../../lib/domains';
-	import { takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
+	import { takeDomainNotice, takeRecordResult } from '../../../../../../../lib/domainflow.svelte';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DOCS_URL, appAddress, breakable } from '../../../../../../../lib/services';
@@ -59,6 +61,8 @@
 	};
 	watch.onStopped = () => void speak('Not checking any more. A domain is still setting up. Use Refresh to check again.');
 	let rules: SiteRules | undefined = $state();
+	/** What removing a domain left at Cloudflare. */
+	let removed: RecordResultOut | undefined = $state();
 	ctx.extraRefresh = () => {
 		void watch.refresh(true);
 		void rules?.load();
@@ -77,6 +81,7 @@
 			// A message left by the page that sent us here (a domain was added), said once in the page's one status region.
 			const n = takeDomainNotice();
 			if (n) ctx.say(n);
+			removed = takeRecordResult();
 		});
 	});
 
@@ -99,6 +104,8 @@
 		}
 	}
 </script>
+
+{#if removed}<RecordResult result={removed} />{/if}
 
 <Card id="domains" title="Domains" subpage>
 	{#snippet actions()}{#if isAdmin()}<a class="button primary" href="{domainsPath(ref)}/new">Add domain</a>{/if}{/snippet}
