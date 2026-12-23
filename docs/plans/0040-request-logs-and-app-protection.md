@@ -226,6 +226,13 @@ Caddy cleans a path only inside its matchers and rewrites. `reverse_proxy` copie
 - **Per visitor** 600 a minute, burst 100, when switched on. **Per IPv6 /48** ten times that, since one person can hold 65,536 /64 networks. Up to 8 path limits, with presets for forms: sign-in 10 a minute, password reset 5, contact form 5, search 60.
 - **The whole app** (optional) comes last, counts only what passed everything before, and keeps a quarter for visitors with a pass, so a flood does not lock out people who are already in. 429 with `Retry-After`.
 
+**What a pass counts on** (for the builder of 40-C; from the security review of D's tokens). `appPolicy.passHolder(r, visit)` (`proxy/challenge.go`) says whether the request has a pass, its `class` (1 proven, 2 claimed, 3 none), its `number` and `byNumber`. It does not change the request; `check` removes the cookie, and `stripPass(r)` does so where `check` is not called.
+
+- **Direct and Proxy** (`byNumber` false): every limit counts **on the address**, never on the pass number. A pass changes only which limit applies (no "without a pass" limit, the quarter of the whole-app limit).
+- **`Local`, Cloudflare, Tunnel, Undeclared, Unknown** (`byNumber` true): counted on the pass number, **and** every such request of a pass holder counts in a **total per domain for pass holders**, at 100 times the limit's rate, kept in the app's own state. It is on whenever a per-visitor limit is, and **always under "Under attack"**, since a new pass is nearly free and the whole-app limit is optional.
+- `check(w, r, visit)` is called after Block, "Only these" and "Only through Cloudflare" (order steps 4, 5 and 2), at the latest at step 9. **Step 1 does not answer `/.well-known/serverdock/challenge`:** `check` does, also for a visitor who is always allowed or a verified search engine, and the path never reaches the app. Apart from that path, `check` is not called for those two.
+- A matched "browser check" rule, and the sign-in detection, call `checkRule(w, r, visit, every)`, `every` for a rule with a path.
+
 ### Probe pack, strikes and bans
 
 - **The pack:** literal paths scanners ask for (`/.env`, `/wp-login.php`, `/.git/config`…), 404 and one strike. Each path can be switched off. **Sensitive paths** (16 prefixes, presets for sign-in pages): Tor, hosting networks and known tool user agents get 403 there, without a strike.
@@ -257,11 +264,11 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 **Under attack** is one button with an end: 1 hour by default, 24 at most, compared on each request. It switches on, whatever is configured: the check for the whole app, the default limits for everyone, excluded prefixes and pass holders included, and 60 requests a minute for visitors without a pass. A `Local` address without a pass gets ten times that, 600, since a whole site may stand behind it.
 
 - **For the whole app, only page views see the check:** GET and HEAD with `Sec-Fetch-Mode: navigate` or `text/html` in `Accept`, over HTTPS or the tunnel. API calls, webhooks, `Authorization`, WebSockets and the excluded prefixes (`/api/`, `/webhook`, `/hooks/`) do not see the page, **but the limits always count them**, because a visitor chooses these headers.
-- **For one path** (a rule, or the sign-in detection), **every method** without a pass is refused: 403 with a link to the page. Otherwise password stuffing, which is a POST, would never meet it.
+- **For one path** (a rule, or the sign-in detection), **every method** without a pass is refused: 403 with a link to the page. (As built: a page view gets the check page itself with that 403, so a person needs no extra click.) Otherwise password stuffing, which is a POST, would never meet it.
 - **Never asked:** Always allow, verified search engines. On the Cloudflare path the latter only within their one shared bucket (C).
 - **The public port:** a pass needs HTTPS. While the check or Under attack is on for an app that has a domain, its public port answers 403, and the form says so before saving. An app with only a port cannot have the check; Under attack then means the strict limits.
 
-**The page** answers 503 with `Retry-After`, `noindex` and `Cache-Control: no-store`. About 3 KB, nothing from outside. CSP: `default-src 'none'`, the script by its hash, `form-action 'self'`, `frame-ancestors 'none'`. A short SHA-256 proof of work, at most 2 seconds on a cheap phone, posted to `/.well-known/serverdock/challenge`.
+**The page** answers 503 with `Retry-After`, `noindex` and `Cache-Control: no-store`. About 3 KB, nothing from outside. CSP: `default-src 'none'`, the script by its hash, `form-action 'self'`, `frame-ancestors 'none'`. A short SHA-256 proof of work, on average at most 2 seconds on a cheap phone (the time varies; some visitors wait several times that), posted to `/.well-known/serverdock/challenge`.
 
 **Without JavaScript:** a **Continue** button in a plain form that works 8 seconds after the page was made; pressed earlier, it says how long to wait. 5 passes per network and 20 per /48 in 10 minutes. Undeclared and Unknown visitors have no network of their own and share 60 per app in 10 minutes. One app may use at most half of the 1,024 places. No picture and no puzzle: the W3C describes how those shut people out [3]. A script can take this path too; the quota and the limits are the answer to that.
 
@@ -270,6 +277,28 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 **The pass:** `__Host-sd_pass`, Secure, HttpOnly, SameSite=Lax, today's and yesterday's day accepted, removed before the app sees the request.
 
 **Accessible:** a real heading, a live region with the state, no movement, zoom and high contrast, focus never moved.
+
+### The tokens (design of track 40-D, for the security review)
+
+**Key.** One key per process (server or edge agent), not per app: 32 bytes of `crypto/rand`, made at the first token and held in memory only. Service and host are inside every MAC, so a token of one app or name is worthless at another. There is no rotation while the process runs: the short life below bounds a token, and a restart or an update makes a new key. All seeds, form tokens and passes then stop being valid, and visitors are checked again. A change of policy, a proxy reload and a route switch keep the key.
+
+**MAC.** HMAC-SHA-256, full 32 bytes, over a label and then each field, every one of them length-prefixed (2 bytes). The labels are `sd seed v1`, `sd form v1` and `sd pass v1`. It covers **every field of the token** (version, time or day, pass number, return path) and, beside them: **service** (8 bytes, 0 for an app that only has rules for all apps), **host** (the requested name, normalised; the cookie is per name anyway), **`attack_until`** (8 bytes, 0 while "Under attack" is off) and **visitor**: one class byte, then the network. Class 1 is an address that proved itself (Direct, Proxy, `Local`), class 2 a claimed one (Cloudflare, Tunnel), both with the **/24** (IPv4) or /64 (IPv6); class 3 is Undeclared and Unknown, with no address. So a claim never yields a pass for the direct way. Because of `attack_until`, turning "Under attack" on (or changing its end) ends every pass, seed and form token that was stockpiled; a pass earned during it ends with it.
+
+**Seed and form token** are `base64url(version | issued (4 bytes, unix seconds) | pass number (16 random bytes) | return path | MAC)`. Both are made for one page, with the same number, time and path. They are valid for 1 hour (more than 60 seconds in the future is refused). The form token is not accepted until 8 seconds after `issued`. The return path is the request's escaped path and query, at most 1,024 bytes, else `/`. It is checked when the token is made **and** when it is redeemed: it starts with one `/` not followed by `/` or `\`, and has no control character, space or `\`.
+
+**Proof of work.** The puzzle `c` is the first 16 bytes of the seed's MAC in base64url, so it cannot be computed before the page was served. The answer `n` is 1 to 16 decimal digits such that SHA-256 of `c + ":" + n` starts with 16 zero bits. Checking it costs two HMACs and one hash.
+
+**Pass.** `base64url(version | day (4 bytes, days since 1970 UTC) | pass number | MAC)`, 71 characters. `day` is that of the token's `issued`; today and yesterday are accepted, so a pass lives 24 to 48 hours. Its limit is counted on the pass number.
+
+**Replay and sharing.** Nothing is stored per visitor before the check, and a used token is not remembered. A replay gains nothing, because the pass number comes from the token: the same solved seed or the same form token always yields the same pass, with the same number and so the same limit. One served page is at most one pass number. A pass that is copied works only from the same /24 or /64 (classless visitors: see above), for the same name. **A pass is cheap to make, so it never opens a fresh limit** (section C, "What a pass counts on"). Passes by the form are also counted against its quota, on the address (/32 or /64, and the /48), not the /24.
+
+**A changed address.** A pass cookie that is sent and not accepted, or an answer whose token does not match, gets a fresh page that says why (the address changed, or the site tightened its check). The script solves such a page by itself once; on the second one in a row (within 10 minutes, counted in the tab's `sessionStorage`; also when that cannot be read) it explains and waits for the button. So nothing loops.
+
+**The POST** (`/.well-known/serverdock/challenge`) is answered only **after Block, "Only these" and "Only through Cloudflare"**, and has its own limit: 30 a minute per /32 or /64, 300 per /48, 600 per app for visitors without an address. Its table has 1,024 places and, when full, lets the request through: verifying is cheap, and a full table must not shut people out. The body is at most 2 KiB.
+
+**Cookie.** `__Host-sd_pass=<pass>; Path=/; Max-Age=<to the end of tomorrow, UTC>; Secure; HttpOnly; SameSite=Lax`. A request with more than one of this name has none, and the length is checked before any HMAC. It is removed from the request before the app sees it, also while the check is off. Every MAC is compared with `hmac.Equal`. No token or cookie value is logged or put in an error.
+
+**What it does not stop.** The check **stops only simple scripts; a browser-driven bot passes**, and a script that solves the puzzle does so far faster than a phone. The screens and the guide say so in these words. With claimed addresses a forger can get passes without end, since each claimed network is new; the domain's total for pass holders is what holds then. The solving time is an average, not a maximum.
 
 ## E. Network data
 
