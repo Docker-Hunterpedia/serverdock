@@ -10,7 +10,7 @@
 	import GuardRules from '../../../../lib/GuardRules.svelte';
 	import GuardShell from '../../../../lib/GuardShell.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import { banReason, getGuard, guardChange, viewRequestsOf, type Guard } from '../../../../lib/guard';
+	import { banReason, focusStatus, getGuard, guardChange, viewRequestsOf, type Guard } from '../../../../lib/guard';
 	import { absolute } from '../../../../lib/time';
 
 	type S = components['schemas'];
@@ -42,6 +42,7 @@
 			bans = cursor ? [...bans, ...o.bans] : o.bans;
 			failed = false;
 			if (announce) await shell?.say(`${bans.length} ${bans.length === 1 ? 'ban' : 'bans'} shown.`);
+			if (cursor && !o.next) await focusStatus();
 			return true;
 		} catch (e) {
 			if (c !== ctrl) return false;

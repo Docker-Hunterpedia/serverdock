@@ -23,6 +23,9 @@
 	const EVERY: Record<string, string> = { country: 'monthly', tor: 'daily', hosting: 'weekly' };
 	const STATES: Record<string, string> = { ready: 'Has it', sending: 'Being sent', offline: 'Not connected', agent_old: 'Its agent is too old: update it', unknown: 'Unknown' };
 
+	/** Each card has the same buttons: the list is part of their names. */
+	const of = (i: Item) => `(${NAMES[i.kind] ?? i.kind})`;
+
 	async function load(announce = false): Promise<boolean> {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
@@ -92,7 +95,7 @@
 					{#if i.refused}
 						<div class="unknown-note" data-testid="refused-list">
 							<p>A new list of {i.refused.entries} entries from {absolute(i.refused.fetched_at)} was refused because it is much shorter than the one before.</p>
-							<button type="button" onclick={() => run(i, 'netdata.tor_accept', { sha256: i.refused!.sha256 }, 'Accepted the shorter list.')}>Accept the shorter list</button>
+							<button type="button" onclick={() => run(i, 'netdata.tor_accept', { sha256: i.refused!.sha256 }, 'Accepted the shorter list.')}>Accept the shorter list<span class="sr"> {of(i)}</span></button>
 						</div>
 					{/if}
 					{#if i.servers.length}
@@ -102,9 +105,9 @@
 					{/if}
 					<p class="small">{i.auto ? `Updates by itself, ${EVERY[i.kind]}.` : 'Does not update by itself.'}</p>
 					<p class="acts">
-						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, 'netdata.set', { kind: i.kind, auto: !i.auto }, i.auto ? 'Automatic download switched off.' : 'Automatic download switched on; a download was queued.')}>{i.auto ? 'Switch automatic download off' : `Download ${EVERY[i.kind]}`}</button>
-						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, 'netdata.refresh', { kind: i.kind }, 'A download was queued, not done yet. Use Refresh to see how it went.')}>Download now</button>
-						{#if i.present}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => remove(i)}>Delete</button>{/if}
+						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, 'netdata.set', { kind: i.kind, auto: !i.auto }, i.auto ? 'Automatic download switched off.' : 'Automatic download switched on; a download was queued.')}>{i.auto ? 'Switch automatic download off' : `Download ${EVERY[i.kind]}`}<span class="sr"> {of(i)}</span></button>
+						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, 'netdata.refresh', { kind: i.kind }, 'A download was queued, not done yet. Use Refresh to see how it went.')}>Download now<span class="sr"> {of(i)}</span></button>
+						{#if i.present}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => remove(i)}>Delete<span class="sr"> {of(i)}</span></button>{/if}
 					</p>
 				</Card>
 			{/each}

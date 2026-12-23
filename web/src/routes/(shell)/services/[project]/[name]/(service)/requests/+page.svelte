@@ -14,7 +14,7 @@
 	import GuardRules from '../../../../../../../lib/GuardRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { DECISIONS, FIELD_LABELS, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
+	import { DECISIONS, FIELD_LABELS, focusStatus, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
 	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -105,6 +105,8 @@
 			const next = out.lines.map((l) => ({ ...l, row: ++rows }));
 			lines = cursor ? [...lines, ...next] : next;
 			ctx.say(`${lines.length} ${lines.length === 1 ? 'request' : 'requests'} shown.`);
+			// the button that asked for more is gone with the last page
+			if (cursor && (out.done || !out.cursor)) await focusStatus();
 		} catch (e) {
 			if (c !== ctrl || (e instanceof DOMException && e.name === 'AbortError')) return;
 			if (!(e instanceof ApiError)) throw e;
@@ -239,7 +241,7 @@
 					{:else if key === 'status'}{status(l)}
 					{:else if key === 'visitor'}<bdi class="long">{l.address ?? 'not shown'}</bdi>{l.country ? ` ${l.country}` : ''} <span class="small">{l.via}</span>
 					{:else if key === 'decision'}{l.decision ? reasonWord(l.decision) : '—'}
-					{:else}<button type="button" onclick={() => open(l, l.id)}>Details<span class="sr"> of {l.method} at {absolute(l.time)}</span></button>{/if}
+					{:else}<button type="button" class="word" onclick={() => open(l, l.id)}>Details<span class="sr"> of {l.method} at {absolute(l.time)}</span></button>{/if}
 				{/snippet}
 			</ResponsiveTable>
 			{#if result.cursor && !result.done}<p class="actions"><button type="button" onclick={() => search(result!.cursor)} aria-disabled={searching ? 'true' : undefined}>Read older lines</button></p>{/if}
@@ -281,8 +283,8 @@
 						</select>
 					</div>
 					{#if g.form.log_mode !== 'off'}
-						<div class="field"><label for="g-log_sample">Keep 1 in N successful requests</label><input id="g-log_sample" inputmode="numeric" value={g.form.log_sample} oninput={(e) => set('log_sample', e.currentTarget.value)} aria-invalid={g.bad?.field === 'log_sample' ? 'true' : undefined} />{#if g.bad?.field === 'log_sample'}<p class="error">{g.bad.error}</p>{/if}</div>
-						<div class="field"><label for="g-log_days">Days kept (1 to 30)</label><input id="g-log_days" inputmode="numeric" value={g.form.log_days} oninput={(e) => set('log_days', e.currentTarget.value)} aria-invalid={g.bad?.field === 'log_days' ? 'true' : undefined} />{#if g.bad?.field === 'log_days'}<p class="error">{g.bad.error}</p>{/if}</div>
+						<div class="field"><label for="g-log_sample">Keep 1 in N successful requests</label><input id="g-log_sample" inputmode="numeric" value={g.form.log_sample} oninput={(e) => set('log_sample', e.currentTarget.value)} aria-invalid={g.bad?.field === 'log_sample' ? 'true' : undefined} aria-describedby={g.bad?.field === 'log_sample' ? 'g-log_sample-error' : undefined} />{#if g.bad?.field === 'log_sample'}<p id="g-log_sample-error" class="error">{g.bad.error}</p>{/if}</div>
+						<div class="field"><label for="g-log_days">Days kept (1 to 30)</label><input id="g-log_days" inputmode="numeric" value={g.form.log_days} oninput={(e) => set('log_days', e.currentTarget.value)} aria-invalid={g.bad?.field === 'log_days' ? 'true' : undefined} aria-describedby={g.bad?.field === 'log_days' ? 'g-log_days-error' : undefined} />{#if g.bad?.field === 'log_days'}<p id="g-log_days-error" class="error">{g.bad.error}</p>{/if}</div>
 						<div class="field">
 							<label for="g-log_address">Visitor addresses</label>
 							<select id="g-log_address" value={g.form.log_address} onchange={(e) => set('log_address', e.currentTarget.value)} aria-describedby="g-log_address-hint">
@@ -294,7 +296,7 @@
 						</div>
 						<label class="chk"><input type="checkbox" checked={g.form.log_country} onchange={(e) => set('log_country', e.currentTarget.checked)} /> Write the country</label>
 						<label class="chk"><input type="checkbox" checked={g.form.log_show_uuids} onchange={(e) => set('log_show_uuids', e.currentTarget.checked)} /> Show UUIDs in paths</label>
-						<div class="field"><label for="g-log_hide">Hide everything after these prefixes</label><textarea id="g-log_hide" rows="2" value={g.form.log_hide} oninput={(e) => set('log_hide', e.currentTarget.value)} autocapitalize="none" spellcheck="false" aria-invalid={g.bad?.field === 'log_hide' ? 'true' : undefined}></textarea>{#if g.bad?.field === 'log_hide'}<p class="error">{g.bad.error}</p>{/if}</div>
+						<div class="field"><label for="g-log_hide">Hide everything after these prefixes</label><textarea id="g-log_hide" rows="2" value={g.form.log_hide} oninput={(e) => set('log_hide', e.currentTarget.value)} autocapitalize="none" spellcheck="false" aria-invalid={g.bad?.field === 'log_hide' ? 'true' : undefined} aria-describedby={g.bad?.field === 'log_hide' ? 'g-log_hide-error' : undefined}></textarea>{#if g.bad?.field === 'log_hide'}<p id="g-log_hide-error" class="error">{g.bad.error}</p>{/if}</div>
 					{/if}
 					<p class="actions"><button type="submit" aria-disabled={g.busy ? 'true' : undefined}>Save log settings</button></p>
 				</form>
@@ -304,7 +306,7 @@
 	{/if}
 </div>
 
-<Dialog bind:this={detail} title={line ? 'Request' : 'Trace'} wide>
+<Dialog bind:this={detail} title={line ? 'Request' : 'Trace'} wide headingFirst>
 	{#if line}
 		<dl class="kv wide" data-testid="request-detail">
 			<dt>Time</dt><dd>{absolute(line.time)}</dd>
@@ -328,9 +330,8 @@
 			{/if}
 		</div>
 	{/if}
-	<div id="trace-out" role="status" tabindex="-1" data-testid="trace">
-		{#if tracing}<p>Following the request…</p>{/if}
-		{#if traceError}<p class="error">{traceError}</p>{/if}
+	<div data-testid="trace">
+		<p id="trace-out" role="status" tabindex="-1" class:error={!!traceError}>{tracing ? 'Following the request…' : traceError || (trace ? `Trace ready: ${trace.output.length} ${trace.output.length === 1 ? 'line' : 'lines'} of output.` : '')}</p>
 		{#if trace}
 			<h3>Trace of {trace.id}</h3>
 			<p>Came in at {absolute(trace.at)}.</p>
@@ -359,6 +360,10 @@
 	}
 	.chk {
 		display: flex;
+	}
+	.word {
+		white-space: nowrap;
+		overflow-wrap: normal;
 	}
 	.long,
 	dd {

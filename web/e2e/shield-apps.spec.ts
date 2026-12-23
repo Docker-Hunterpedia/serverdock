@@ -53,6 +53,10 @@ test('ShieldDock leads to the protection of the apps: attack, rules for all, log
 	await page.getByLabel('Size on each server, in MB').fill('10');
 	await page.getByRole('button', { name: 'Save log settings' }).click();
 	await expect(alert(page)).toContainText('50 to 2000 MB');
+	await expect(alert(page)).toBeFocused();
+	await expect(page.getByLabel('Size on each server, in MB')).toHaveAttribute('aria-invalid', 'true');
+	await alert(page).getByRole('link', { name: 'Size on each server' }).click();
+	await expect(page.getByLabel('Size on each server, in MB')).toBeFocused();
 	await expect(page.locator('main')).toContainText('Who would see them: no member at present');
 	await page.getByLabel('Size on each server, in MB').fill('300');
 	await page.getByRole('button', { name: 'Save log settings' }).click();
@@ -133,10 +137,10 @@ test('network data: not downloaded, a refused list, queued and not done', async 
 	await expect(page.getByTestId('net-hosting')).toContainText('Not included: Microsoft Azure.');
 	await expect(page.getByTestId('refused-list')).toContainText('much shorter');
 	await sound(page, 'the network data');
-	await page.getByTestId('net-tor').getByRole('button', { name: 'Download now' }).click();
+	await page.getByTestId('net-tor').getByRole('button', { name: 'Download now (Tor exit list)' }).click();
 	await expect(status(page)).toContainText('queued, not done yet');
 	await mockActionError(page, 'netdata.set', 409, 'conflict', 'not now');
-	await page.getByTestId('net-tor').getByRole('button', { name: 'Download daily' }).click();
+	await page.getByTestId('net-tor').getByRole('button', { name: 'Download daily (Tor exit list)' }).click();
 	await expect(alert(page)).toContainText('Nothing was changed. not now');
 });
 
@@ -149,6 +153,9 @@ test('Cloudflare zones: the token is never shown again, refusals keep the form',
 	await expect(page.locator('main')).toContainText('cannot see what else it may do');
 	await page.getByRole('button', { name: 'Save zone' }).click();
 	await expect(alert(page)).toContainText('Give a label');
+	for (const field of ['Label', 'Zone ID', 'API token']) await expect(page.getByLabel(field)).toHaveAttribute('aria-invalid', 'true');
+	await alert(page).getByRole('link', { name: 'Zone ID' }).click();
+	await expect(page.getByLabel('Zone ID')).toBeFocused();
 	await page.getByLabel('Label').fill('Shop');
 	await page.getByLabel('Zone ID').fill('a'.repeat(32));
 	await page.getByLabel('API token').fill('secret-token-value');
@@ -168,4 +175,15 @@ test('Cloudflare zones: the token is never shown again, refusals keep the form',
 	await page.getByRole('button', { name: 'Ask Cloudflare' }).click();
 	await expect(page.getByTestId('cf-result')).toContainText('wait 5 minutes');
 	await sound(page, 'the Cloudflare lookups');
+});
+
+test('the last page of bans takes its button with it: focus goes to what was said', async ({ page, server, admin }) => {
+	await page.route('**/api/v1/actions/guard.bans', (r) => {
+		const more = !!r.request().postDataJSON().cursor;
+		return r.fulfill({ json: { audit: 'not_audited', data: { bans: [{ ...BAN, address: more ? '198.51.100.7' : BAN.address }], ranges: [], next: more ? '' : 'n1' } } });
+	});
+	await open(page, server, admin, '/shield/bans');
+	await page.getByRole('button', { name: 'Show more bans' }).click();
+	await expect(status(page)).toContainText('2 bans shown.');
+	await expect(status(page)).toBeFocused();
 });

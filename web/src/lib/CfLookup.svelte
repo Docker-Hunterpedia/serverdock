@@ -16,6 +16,8 @@
 	let out: S['CfAnalyticsLookupOutput'] | undefined = $state();
 	let error = $state('');
 	let busy = $state(false);
+	/** The zone picked, or the first: the list never stands blank. */
+	const chosen = $derived(zones.some((z) => String(z.id) === zone) ? zone : String(zones[0]?.id ?? ''));
 	const id = $props.id();
 
 	$effect(() => {
@@ -30,8 +32,7 @@
 		error = '';
 		out = undefined;
 		try {
-			const z = Number(zone || zones[0].id);
-			out = await runAction<S['CfAnalyticsLookupOutput']>('cf_analytics.lookup', { zone: z, kind, value: value.trim(), from, to }, giveUpAfter(30_000));
+			out = await runAction<S['CfAnalyticsLookupOutput']>('cf_analytics.lookup', { zone: Number(chosen), kind, value: value.trim(), from, to }, giveUpAfter(30_000));
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			error = e.code === 'network' ? UNREACHABLE : e.message;
@@ -45,16 +46,15 @@
 
 <div class="field">
 	<label for="{id}-zone">Cloudflare zone</label>
-	<select id="{id}-zone" bind:value={zone}>
+	<select id="{id}-zone" value={chosen} onchange={(e) => (zone = e.currentTarget.value)}>
 		{#each zones as z (z.id)}<option value={String(z.id)}>{z.label}</option>{/each}
 	</select>
 </div>
 <p class="actions"><button type="button" onclick={ask} aria-disabled={busy ? 'true' : undefined}>Ask Cloudflare</button></p>
-<div role="status" id="{id}-result" tabindex="-1" data-testid="cf-result">
-	{#if busy}<p>Asking Cloudflare…</p>{/if}
-	{#if error}<p class="error">{error}</p>{/if}
+<div data-testid="cf-result">
+	<p role="status" id="{id}-result" tabindex="-1" class:error={!!error}>{busy ? 'Asking Cloudflare…' : error || (out ? `Cloudflare answered: ${out.events.length} ${out.events.length === 1 ? 'event' : 'events'}.` : '')}</p>
 	{#if out}
-		<p>{out.events.length} {out.events.length === 1 ? 'event' : 'events'}, from {absolute(out.from)} to {absolute(out.to)}. {out.sampled} {out.scope}</p>
+		<p>From {absolute(out.from)} to {absolute(out.to)}. {out.sampled} {out.scope}</p>
 		{#if out.cut}<p class="unknown-note">The time range was cut to what this zone allows: from {absolute(out.from)} to {absolute(out.to)}.</p>{/if}
 		{#if out.more}<p>There are more events than shown.</p>{/if}
 		{#if out.empty}<p>{out.empty}{#if requestLog}{' '}<a href={requestLog}>Search the request log</a>.{/if}</p>{/if}

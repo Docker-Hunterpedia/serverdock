@@ -4,7 +4,8 @@ import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
 // Plan 0040, G3: a service's Requests tab.
-test.use({ storageState: { cookies: [], origins: [] } });
+// Not UTC, so that a local time would show: end times are given and typed in UTC.
+test.use({ storageState: { cookies: [], origins: [] }, timezoneId: 'Asia/Tokyo' });
 
 async function sound(page: Page, what: string) {
 	await expectNoAxeViolations(page, what);
@@ -33,7 +34,10 @@ const bodies = (page: Page, name: string) => {
 };
 
 test('search, a request, its trace, Block from the row and Look up at Cloudflare', async ({ page, server, admin }) => {
-	await mockAction(page, 'requests.search', FOUND);
+	await page.route('**/api/v1/actions/requests.search', (r) =>
+		// the second page is the last one
+		r.fulfill({ json: { audit: 'not_audited', data: r.request().postDataJSON().cursor ? { ...FOUND, done: true, cursor: '' } : FOUND } })
+	);
 	await mockAction(page, 'cf_analytics.list', ZONES);
 	await mockAction(page, 'requests.trace', { id: LINE.id, at: LINE.time, notes: ['No request log has a line with this ID.'], output: [{ service: 'shop/api', line: `handled ${LINE.id}` }] });
 	await mockAction(page, 'cf_analytics.lookup', { events: [], from: '2026-12-23T13:00:00Z', to: '2026-12-23T14:05:00Z', cut: true, more: false, sampled: 'Sampled by Cloudflare.', scope: '', empty: 'Cloudflare has no security event for this Ray ID. That does not prove that the request reached your server.' });
@@ -52,16 +56,30 @@ test('search, a request, its trace, Block from the row and Look up at Cloudflare
 	await sound(page, 'the requests tab with a result');
 	await page.getByRole('button', { name: 'Read older lines' }).click();
 	await expect(status(page)).toContainText('2 requests shown.');
+	// The button that was pressed is gone: focus is on what was said.
+	await expect(page.getByRole('button', { name: 'Read older lines' })).toHaveCount(0);
+	await expect(status(page)).toBeFocused();
 	expect(asked[1]).toMatchObject({ cursor: 'c1', status: '403' });
 
 	const opener = page.getByRole('button', { name: /^Details of GET/ }).filter({ visible: true }).first();
+	await expect(opener).toHaveCSS('white-space', 'nowrap');
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Request' });
+	// The dialog is read from its top: the heading has focus and the request is in view.
+	await expect(dialog.getByRole('heading', { level: 2, name: 'Request' })).toBeFocused();
+	await expect(dialog.getByTestId('request-detail').locator('dt').first()).toBeInViewport();
+	await expect(dialog.getByRole('combobox', { name: 'Cloudflare zone' })).toHaveValue('1');
 	await dialog.getByRole('button', { name: 'Trace' }).click();
 	await expect(dialog.getByTestId('trace')).toContainText('handled 0123456789abcdef');
+	// Only one line is live; the lines of output are beside it.
+	const traced = dialog.getByTestId('trace').getByRole('status');
+	await expect(traced).toHaveText('Trace ready: 1 line of output.');
+	await expect(traced).toBeFocused();
 	await dialog.getByRole('button', { name: 'Ask Cloudflare' }).click();
 	await expect(dialog.getByTestId('cf-result')).toContainText('does not prove that the request reached your server');
 	await expect(dialog.getByTestId('cf-result')).toContainText('The time range was cut');
+	await expect(dialog.getByTestId('cf-result').getByRole('status')).toHaveText('Cloudflare answered: 0 events.');
+	await expect(dialog.getByTestId('cf-result').getByRole('status')).toBeFocused();
 	await sound(page, 'the request dialog');
 	await page.keyboard.press('Escape');
 	await expect(opener).toBeFocused();
@@ -70,7 +88,8 @@ test('search, a request, its trace, Block from the row and Look up at Cloudflare
 	await dialog.getByRole('button', { name: 'Block this address…' }).click();
 	const rule = page.getByRole('dialog', { name: 'Add a rule' });
 	await expect(rule.getByLabel('Addresses or ranges')).toHaveValue('203.0.113.9');
-	await expect(rule.getByLabel('Ends (your local time)')).not.toHaveValue('');
+	const inADay = new Date(Date.now() + 24 * 3_600_000).toISOString();
+	await expect(rule.getByLabel('Ends (UTC)')).toHaveValue(new RegExp(`^${inADay.slice(0, 13)}`));
 	const saved = bodies(page, 'guard.rules_set');
 	await rule.getByRole('button', { name: 'Save rule' }).click();
 	await expect(status(page)).toContainText('Saved the rule Block 203.0.113.9.');
@@ -91,6 +110,8 @@ test('the request log that cannot be searched, and log settings that save', asyn
 	await page.getByLabel('Days kept (1 to 30)').fill('90');
 	await page.getByRole('button', { name: 'Save log settings' }).click();
 	await expect(alert(page)).toContainText('a whole number from 1 to 30');
+	await expect(page.getByLabel('Days kept (1 to 30)')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByLabel('Days kept (1 to 30)')).toHaveAccessibleDescription(/a whole number from 1 to 30/);
 	await page.getByLabel('Days kept (1 to 30)').fill('3');
 	await page.getByRole('button', { name: 'Save log settings' }).click();
 	await expect(status(page)).toContainText('Saved.');

@@ -159,9 +159,9 @@ export const JS_TRACKS = {
 	// 13,300 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
 	people: 13_300,
 	// Plan 0040 G2-G4 (a service's Protection and Requests tabs, ShieldDock's app protection, bans, network data and Cloudflare
-	// pages): measured +32,893 B (393,700 -> 426,593 B), rounded up to 32,900 B; the plan estimated 18 KB. All in lazy route
+	// pages): measured +33,527 B (393,700 -> 427,227 B) with the review fixes, rounded up to 33,600 B; the plan estimated 18 KB. All in lazy route
 	// chunks. The maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	appProtection: 32_900
+	appProtection: 33_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -42,6 +42,7 @@ test('a saved limit is never called enforcing before the server confirmed it', a
 	await page.getByRole('button', { name: 'Save protection' }).click();
 	await expect(alert(page)).toContainText('a whole number from 1');
 	await expect(page.getByLabel('Requests a minute per visitor')).toHaveAttribute('aria-invalid', 'true');
+	await expect(page.getByLabel('Requests a minute per visitor')).toHaveAccessibleDescription(/600 is a good start.*a whole number from 1/);
 	await page.getByLabel('Requests a minute per visitor').fill('600');
 	await page.getByRole('button', { name: 'Save protection' }).click();
 	await expect(status(page)).toContainText('Saved.');
@@ -63,12 +64,21 @@ test('a rule that would refuse the person saving wants a tick, and removing it w
 	const dialog = page.getByRole('dialog', { name: 'Add a rule' });
 	await dialog.getByRole('button', { name: 'Save rule' }).click();
 	await expect(dialog.getByRole('alert')).toContainText('Give the rule a name.');
+	await expect(dialog.getByRole('alert')).toBeFocused();
+	await expect(dialog.getByLabel('Name')).toHaveAttribute('aria-invalid', 'true');
+	await expect(dialog.getByLabel('Name')).toHaveAccessibleDescription('Give the rule a name.');
+	await dialog.getByRole('alert').getByRole('link', { name: 'Name' }).click();
+	await expect(dialog.getByLabel('Name')).toBeFocused();
 	await dialog.getByLabel('Name').fill('office');
 	await dialog.getByLabel('Addresses or ranges').fill('127.0.0.1');
 	await sound(page, 'the rule form');
 	await dialog.getByRole('button', { name: 'Save rule' }).click();
 	await expect(dialog.getByRole('alert')).toContainText('refuse the address you are using');
 	expect((await callAction<{ rules: unknown[] }>(page, server, 'guard.get', { service: 'shop/api' })).rules).toHaveLength(0);
+	// The tickbox is at the far end of the form: the alert leads to it.
+	await dialog.getByRole('alert').getByRole('link', { name: 'Save anyway' }).click();
+	await expect(dialog.getByLabel(/Save anyway/)).toBeFocused();
+	await expect(dialog.getByLabel(/Save anyway/)).toBeInViewport();
 	await dialog.getByLabel(/Save anyway/).check();
 	const again = page.waitForRequest('**/api/v1/actions/guard.rules_set');
 	await dialog.getByRole('button', { name: 'Save rule' }).click();
@@ -114,7 +124,9 @@ test('a lost answer claims neither saved nor not saved', async ({ page, server, 
 	await expect(alert(page)).toContainText('may or may not have gone through');
 	await expect(alert(page)).not.toContainText('Nothing was saved');
 	await expect(page.getByLabel('Requests a minute per visitor')).toHaveValue('200');
+	await page.route('**/api/v1/actions/guard.attack_set', (r) => r.abort());
 	await page.getByRole('button', { name: 'Switch on Under attack' }).click();
+	await expect(alert(page)).toContainText('look at the state shown before pressing again');
 	await expect(state(page)).toHaveAttribute('data-state', 'off');
 });
 
@@ -172,4 +184,28 @@ test('the rule form works by keyboard and gives focus back', async ({ page, serv
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
 	await expect(add).toBeFocused();
+});
+
+test('a corrected rule needs no tick, and each wrong field says so', async ({ page, server, admin }) => {
+	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'these rules would refuse the address you are using', 1);
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Add a rule' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Add a rule' });
+	await dialog.getByLabel('Name').fill('office');
+	for (const [field, value, action] of [['Countries (two letters)', 'XYZ', 'block'], ['Requests a minute', 'many', 'limit']]) {
+		await dialog.getByLabel('Action').selectOption(action);
+		await dialog.getByLabel(field).fill(value);
+		await dialog.getByRole('button', { name: 'Save rule' }).click();
+		await expect(dialog.getByLabel(field)).toHaveAttribute('aria-invalid', 'true');
+		await expect(dialog.getByLabel(field)).toHaveAccessibleDescription(/two letters|the rate/);
+		await dialog.getByLabel(field).fill('');
+	}
+	await dialog.getByLabel('Action').selectOption('block');
+	await dialog.getByLabel('Addresses or ranges').fill('203.0.113.9');
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('refuse the address you are using');
+	await dialog.getByLabel('Addresses or ranges').fill('198.51.100.7');
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(status(page)).toContainText('Saved the rule office.');
 });

@@ -25,6 +25,9 @@
 	let kind = $state('ray');
 	let value = $state('');
 	let busy = $state(false);
+	/** A submit found fields empty. */
+	let tried = $state(false);
+	const need = (v: string, what: string) => (tried && !v.trim() ? `Give ${what}.` : undefined);
 	let ctrl: AbortController | undefined;
 
 	async function load(announce = false): Promise<boolean> {
@@ -50,7 +53,13 @@
 	async function add(e: Event) {
 		e.preventDefault();
 		if (busy) return;
-		if (!label.trim() || !zoneID.trim() || !token.trim()) return shell!.alert('Give a label, the zone ID and the token.');
+		const empty = [
+			{ v: label, id: 'zone-label', text: 'Label' },
+			{ v: zoneID, id: 'zone-id', text: 'Zone ID' },
+			{ v: token, id: 'zone-token', text: 'API token' }
+		].filter((f) => !f.v.trim());
+		tried = empty.length > 0;
+		if (tried) return shell!.alert('Give a label, the zone ID and the token.', empty);
 		busy = true;
 		await shell?.say('Checking the token with Cloudflare…');
 		try {
@@ -108,9 +117,9 @@
 				{#if list.zones.length < list.max}
 					<form onsubmit={add} novalidate>
 						<h3>Add a zone, or set its token again</h3>
-						<Field id="zone-label" label="Label" bind:value={label} maxlength={64} autocomplete="off" />
-						<Field id="zone-id" label="Zone ID" bind:value={zoneID} maxlength={32} autocomplete="off" hint="32 characters, on the zone's overview page at Cloudflare." />
-						<Field id="zone-token" label="API token" type="password" bind:value={token} autocomplete="off" hint={list.token_note} />
+						<Field id="zone-label" label="Label" bind:value={label} error={need(label, 'a label')} maxlength={64} autocomplete="off" />
+						<Field id="zone-id" label="Zone ID" bind:value={zoneID} error={need(zoneID, 'the zone ID')} maxlength={32} autocomplete="off" hint="32 characters, on the zone's overview page at Cloudflare." />
+						<Field id="zone-token" label="API token" type="password" bind:value={token} error={need(token, 'the token')} autocomplete="off" hint={list.token_note} />
 						<p class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save zone</button></p>
 					</form>
 				{:else}<p>That is the most zones ({list.max}).</p>{/if}

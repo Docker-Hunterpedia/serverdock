@@ -31,6 +31,8 @@
 	let base: Rule[] = [];
 	let keptUntil = '';
 	let error = $state('');
+	let links: { id: string; text: string }[] = $state([]);
+	let bad = $state('');
 	let changes: string[] = $state([]);
 	let needsAck = $state(false);
 	let ack = $state(false);
@@ -40,14 +42,13 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let dlgAlerts: Alerts | undefined = $state();
 
-	const pad = (n: number) => String(n).padStart(2, '0');
-	/** A time as a datetime-local field takes it, in the browser's zone. */
-	const local = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+	/** A time as a datetime-local field takes it, in UTC: the list shows end times in UTC too. */
+	const utc = (d: Date) => d.toISOString().slice(0, 16);
 	const lines = (s: string) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
 
 	export function openNew(prefill: Partial<ReturnType<typeof blank>> = {}, endsInHours = 0) {
 		f = { ...blank(), ...prefill };
-		if (endsInHours) f.until = local(new Date(Date.now() + endsInHours * 3_600_000));
+		if (endsInHours) f.until = utc(new Date(Date.now() + endsInHours * 3_600_000));
 		begin('Add a rule');
 	}
 	function edit(r: Rule) {
@@ -66,7 +67,7 @@
 			methods: (m.methods ?? []).join(', '),
 			agents: (m.user_agent ?? []).join('\n'),
 			per_min: r.per_min ? String(r.per_min) : '',
-			until: r.until ? local(new Date(r.until)) : ''
+			until: r.until ? utc(new Date(r.until)) : ''
 		};
 		begin(`Edit rule ${r.name}`);
 	}
@@ -74,6 +75,8 @@
 		title = t;
 		keptUntil = f.until;
 		error = '';
+		links = [];
+		bad = '';
 		changes = [];
 		needsAck = false;
 		ack = false;
@@ -83,16 +86,17 @@
 		dialog?.open();
 	}
 
-	function toRule(): Rule | string {
-		if (!f.name.trim()) return 'Give the rule a name.';
+	type Bad = { field: string; label: string; error: string };
+	function toRule(): Rule | Bad {
+		if (!f.name.trim()) return { field: 'rule-name', label: 'Name', error: 'Give the rule a name.' };
 		const networks = [...(f.tor ? ['tor'] : []), ...(f.hosting ? ['hosting'] : [])];
 		const countries = lines(f.countries).map((c) => c.toUpperCase());
-		if (countries.some((c) => !/^[A-Z]{2}$/.test(c))) return 'A country is two letters, such as DE.';
-		if (f.action === 'limit' && !/^[1-9]\d*$/.test(f.per_min.trim())) return 'Give the rate: requests a minute.';
+		if (countries.some((c) => !/^[A-Z]{2}$/.test(c))) return { field: 'rule-countries', label: 'Countries', error: 'A country is two letters, such as DE.' };
+		if (f.action === 'limit' && !/^[1-9]\d*$/.test(f.per_min.trim())) return { field: 'rule-rate', label: 'Requests a minute', error: 'Give the rate: requests a minute.' };
 		let until: string | undefined;
 		if (f.until) {
-			const d = new Date(f.until);
-			if (Number.isNaN(d.getTime())) return 'The end time is not a date and time.';
+			const d = new Date(`${f.until}Z`);
+			if (Number.isNaN(d.getTime())) return { field: 'rule-until', label: 'Ends', error: 'The end time is not a date and time.' };
 			// an end that was not touched is sent as it was stored, seconds included
 			const old = base.find((r) => r.id === f.id)?.until;
 			until = f.until === keptUntil && old ? old : d.toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -116,8 +120,9 @@
 		};
 	}
 
-	async function refuse(message: string) {
+	async function refuse(message: string, to: { id: string; text: string }[] = []) {
 		error = message;
+		links = to;
 		await tick();
 		dlgAlerts?.focus();
 	}
@@ -127,10 +132,11 @@
 		e.preventDefault();
 		if (busy) return;
 		const rule = toRule();
-		if (typeof rule === 'string') return refuse(rule);
-		if (needsAck && !ack) return refuse('Tick "Save anyway" first.');
+		bad = 'field' in rule ? rule.field : '';
+		if ('field' in rule) return refuse(rule.error, [{ id: rule.field, text: rule.label }]);
 		busy = true;
 		error = '';
+		links = [];
 		const list = f.id ? base.map((r) => (r.id === f.id ? rule : r)) : [...base, rule];
 		try {
 			await save(list, version, needsAck && ack);
@@ -144,7 +150,7 @@
 			else if (err.code === 'needs_ack') {
 				needsAck = true;
 				ack = false;
-				await refuse('These rules would refuse the address you are using. Nothing was saved.');
+				await refuse('These rules would refuse the address you are using. Nothing was saved.', [{ id: 'rule-ack', text: 'Save anyway' }]);
 			} else if (err.code === 'guard_changed') await rebase();
 			else if (lost(err)) await refuse(unknownOutcome('close this and look at the list before saving again'));
 			else await refuse(err.message);
@@ -198,6 +204,10 @@
 		f = { ...f, action: 'limit', paths: p.paths, per_min: String(p.per_min), name: f.name || p.name };
 	}
 
+	const wrong = (id: string, hint = '') => ({
+		'aria-invalid': bad === id ? ('true' as const) : undefined,
+		'aria-describedby': [hint, bad === id ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined
+	});
 	const byAddress = $derived((f.action === 'only' || f.action === 'allow') && privateAddresses(lines(f.cidrs)));
 	const columns = $derived([
 		{ key: 'name', label: 'Rule' },
@@ -226,16 +236,18 @@
 	<p class="small">A new rule does not end a WebSocket or a download that is already running.</p>
 {/if}
 
+{#snippet why(id: string)}{#if bad === id}<p id="{id}-error" class="error">{error}</p>{/if}{/snippet}
+
 <Dialog bind:this={dialog} {title}>
 	<form onsubmit={submit} novalidate>
-		<Alerts bind:this={dlgAlerts} {error} />
+		<Alerts bind:this={dlgAlerts} {error} {links} />
 		{#if changes.length}
 			<div class="unknown-note" data-testid="rule-changes">
 				<p>Changed by somebody else:</p>
 				<ul>{#each changes as c, i (i)}<li class="long">{c}</li>{/each}</ul>
 			</div>
 		{/if}
-		<div class="field"><label for="rule-name">Name</label><input id="rule-name" bind:value={f.name} maxlength="64" autocomplete="off" /></div>
+		<div class="field"><label for="rule-name">Name</label><input id="rule-name" bind:value={f.name} maxlength="64" autocomplete="off" {...wrong('rule-name')} />{@render why('rule-name')}</div>
 		<div class="field">
 			<label for="rule-action">Action</label>
 			<select id="rule-action" bind:value={f.action}>
@@ -248,7 +260,7 @@
 		</div>
 		{#if f.action === 'limit'}
 			<p class="acts">{#each PATH_PRESETS as p, i (p.name)}<button type="button" onclick={() => preset(i)}>Preset: {p.name}</button>{/each}</p>
-			<div class="field"><label for="rule-rate">Requests a minute</label><input id="rule-rate" bind:value={f.per_min} inputmode="numeric" autocomplete="off" /></div>
+			<div class="field"><label for="rule-rate">Requests a minute</label><input id="rule-rate" bind:value={f.per_min} inputmode="numeric" autocomplete="off" {...wrong('rule-rate')} />{@render why('rule-rate')}</div>
 		{/if}
 		{#if f.action !== 'check'}
 			<div class="field">
@@ -266,8 +278,9 @@
 			</div>
 			<div class="field">
 				<label for="rule-countries">Countries (two letters)</label>
-				<input id="rule-countries" bind:value={f.countries} autocomplete="off" aria-describedby="rule-countries-hint" />
+				<input id="rule-countries" bind:value={f.countries} autocomplete="off" {...wrong('rule-countries', 'rule-countries-hint')} />
 				<p id="rule-countries-hint" class="hint">For example DE, AT. Country data by <a href={DBIP_URL} target="_blank" rel="noopener noreferrer">DB-IP.com</a> (opens db-ip.com).</p>
+				{@render why('rule-countries')}
 			</div>
 			<p class="acts"><button type="button" onclick={() => (f.countries = EU_EEA)}>Fill in the EU and EEA</button></p>
 			<label class="chk"><input type="checkbox" bind:checked={f.countries_not} /> Every country except these</label>
@@ -289,12 +302,13 @@
 			</select>
 		</div>
 		<div class="field">
-			<label for="rule-until">Ends (your local time)</label>
-			<input id="rule-until" type="datetime-local" bind:value={f.until} aria-describedby="rule-until-hint" />
+			<label for="rule-until">Ends (UTC)</label>
+			<input id="rule-until" type="datetime-local" bind:value={f.until} {...wrong('rule-until', 'rule-until-hint')} />
 			<p id="rule-until-hint" class="hint">Empty: no end.{#if f.action === 'only'}{' '}"Only these" with an end time closes the app when the end is reached, or at once without a lasting entry beside it.{/if}</p>
+			{@render why('rule-until')}
 		</div>
 		{#if needsAck}
-			<label class="chk"><input type="checkbox" bind:checked={ack} /> Save anyway, although these rules would refuse the address I am using</label>
+			<label class="chk"><input id="rule-ack" type="checkbox" bind:checked={ack} /> Save anyway, although these rules would refuse the address I am using</label>
 		{/if}
 		<p class="small">A new rule does not end a WebSocket or a download that is already running.</p>
 		<div class="actions">

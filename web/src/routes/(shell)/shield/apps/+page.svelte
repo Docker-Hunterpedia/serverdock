@@ -28,6 +28,7 @@
 	let logMB = $state('');
 	let members = $state(false);
 	let busy = $state(false);
+	let sizeError = $state('');
 	let ctrl: AbortController | undefined;
 
 	async function load(announce = false): Promise<boolean> {
@@ -69,7 +70,8 @@
 	async function saveLogs(e: Event) {
 		e.preventDefault();
 		if (busy) return;
-		if (!/^\d+$/.test(logMB) || Number(logMB) < 50 || Number(logMB) > 2000) return shell!.alert('The log size is 50 to 2000 MB.');
+		sizeError = !/^\d+$/.test(logMB) || Number(logMB) < 50 || Number(logMB) > 2000 ? 'The log size is 50 to 2000 MB.' : '';
+		if (sizeError) return shell!.alert(sizeError, [{ id: 'log-mb', text: 'Size on each server' }]);
 		busy = true;
 		try {
 			await guardChange('guard.settings_set', { log_mb: Number(logMB), member_addresses: members }, 'to change who sees visitor addresses', 'Save');
@@ -137,8 +139,9 @@
 				<form onsubmit={saveLogs} novalidate>
 					<div class="field">
 						<label for="log-mb">Size on each server, in MB</label>
-						<input id="log-mb" inputmode="numeric" bind:value={logMB} aria-describedby="log-mb-hint" />
+						<input id="log-mb" inputmode="numeric" bind:value={logMB} aria-describedby={sizeError ? 'log-mb-hint log-mb-error' : 'log-mb-hint'} aria-invalid={sizeError ? 'true' : undefined} />
 						<p id="log-mb-hint" class="hint">50 to 2000. The oldest lines go first.</p>
+						{#if sizeError}<p id="log-mb-error" class="error">{sizeError}</p>{/if}
 					</div>
 					<label class="chk"><input type="checkbox" bind:checked={members} aria-describedby="members-who" /> Members and API tokens see visitor addresses</label>
 					<p id="members-who" class="small">

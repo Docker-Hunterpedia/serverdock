@@ -14,6 +14,7 @@
 	let stepUp: StepUpDialog | undefined = $state();
 	let error: string | null = $state(null);
 	let status = $state('');
+	let links: { id: string; text: string }[] = $state([]);
 
 	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => setStepUpHandler(undefined));
@@ -24,9 +25,10 @@
 		await tick();
 		status = t;
 	}
-	export async function alert(t: string) {
+	export async function alert(t: string, to: { id: string; text: string }[] = []) {
 		status = '';
 		error = t;
+		links = to;
 		await tick();
 		alerts?.focus();
 	}
@@ -69,6 +71,6 @@
 	</ul>
 </nav>
 
-<Alerts bind:this={alerts} {error} {status} />
+<Alerts bind:this={alerts} {error} {links} {status} />
 
 {@render children()}

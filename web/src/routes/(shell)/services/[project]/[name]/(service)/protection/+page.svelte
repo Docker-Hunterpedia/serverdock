@@ -77,12 +77,12 @@
 	<div class="field">
 		<label for="g-{k}">{label}</label>
 		{#if rows}
-			<textarea id="g-{k}" {rows} value={String(form![k])} oninput={(e) => Object.assign(g.form!, { [k]: e.currentTarget.value })} autocapitalize="none" spellcheck="false" aria-describedby="g-{k}-hint" aria-invalid={invalid(k)}></textarea>
+			<textarea id="g-{k}" {rows} value={String(form![k])} oninput={(e) => Object.assign(g.form!, { [k]: e.currentTarget.value })} autocapitalize="none" spellcheck="false" aria-describedby={bad?.field === k ? `g-${k}-hint g-${k}-error` : `g-${k}-hint`} aria-invalid={invalid(k)}></textarea>
 		{:else}
-			<input id="g-{k}" inputmode="numeric" autocomplete="off" value={String(form![k])} oninput={(e) => Object.assign(g.form!, { [k]: e.currentTarget.value })} aria-describedby="g-{k}-hint" aria-invalid={invalid(k)} />
+			<input id="g-{k}" inputmode="numeric" autocomplete="off" value={String(form![k])} oninput={(e) => Object.assign(g.form!, { [k]: e.currentTarget.value })} aria-describedby={bad?.field === k ? `g-${k}-hint g-${k}-error` : `g-${k}-hint`} aria-invalid={invalid(k)} />
 		{/if}
 		<p id="g-{k}-hint" class="hint">{hint}</p>
-		{#if bad?.field === k}<p class="error">{bad.error}</p>{/if}
+		{#if bad?.field === k}<p id="g-{k}-error" class="error">{bad.error}</p>{/if}
 	</div>
 {/snippet}
 {#snippet choose(k: keyof Form, label: string, options: [string, string][])}
