@@ -309,8 +309,15 @@ func actionPath(name string) string { return "/api/v1/actions/" + name }
 
 // ---- the policy matrix over REST ---------------------------------------------------------------
 
+// validInputs holds the bodies of actions added since plan 0039: each track fills it from
+// its own test file (in an init), so they do not all edit the switch below.
+var validInputs = map[string]string{}
+
 // validInput is a body every registered action accepts (strict decoding rejects extras).
 func validInput(name string) string {
+	if in, ok := validInputs[name]; ok {
+		return in
+	}
 	switch name {
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`

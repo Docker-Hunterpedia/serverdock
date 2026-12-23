@@ -10081,6 +10081,14 @@
                 "created_at": {
                   "type": "string"
                 },
+                "environment": {
+                  "description": "production, or the name of the environment this project is",
+                  "type": "string"
+                },
+                "environment_of": {
+                  "description": "the production project this is an environment of; empty for production",
+                  "type": "string"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -10090,6 +10098,8 @@
               },
               "required": [
                 "name",
+                "environment",
+                "environment_of",
                 "services",
                 "created_at"
               ],
@@ -12513,6 +12523,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -12830,6 +12848,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -13836,6 +13856,14 @@
             "description": "the service's environment variables were lost with the master key; save them again before deploying",
             "type": "boolean"
           },
+          "environment": {
+            "description": "production, or the name of the environment its project is",
+            "type": "string"
+          },
+          "environment_of": {
+            "description": "the production project its project is an environment of; empty for production",
+            "type": "string"
+          },
           "files_lost": {
             "description": "the service's config files were lost with the master key; save them again before deploying",
             "type": "boolean"
@@ -14153,6 +14181,8 @@
           "service",
           "project",
           "name",
+          "environment",
+          "environment_of",
           "image_ref",
           "health",
           "strategy",
@@ -14627,6 +14657,14 @@
                   "description": "the service's environment variables were lost with the master key; save them again before deploying",
                   "type": "boolean"
                 },
+                "environment": {
+                  "description": "production, or the name of the environment its project is",
+                  "type": "string"
+                },
+                "environment_of": {
+                  "description": "the production project its project is an environment of; empty for production",
+                  "type": "string"
+                },
                 "files_lost": {
                   "description": "the service's config files were lost with the master key; save them again before deploying",
                   "type": "boolean"
@@ -14944,6 +14982,8 @@
                 "service",
                 "project",
                 "name",
+                "environment",
+                "environment_of",
                 "image_ref",
                 "health",
                 "strategy",
@@ -15829,6 +15869,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -16146,6 +16194,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -16959,6 +17009,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -17276,6 +17334,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -17883,6 +17943,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -18200,6 +18268,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -18812,6 +18882,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -19129,6 +19207,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -19928,6 +20008,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -20245,6 +20333,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -20955,6 +21045,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -21272,6 +21370,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -21836,6 +21936,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -22153,6 +22261,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -22746,6 +22856,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -23063,6 +23181,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",
@@ -23780,6 +23900,14 @@
                 "description": "the service's environment variables were lost with the master key; save them again before deploying",
                 "type": "boolean"
               },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
               "files_lost": {
                 "description": "the service's config files were lost with the master key; save them again before deploying",
                 "type": "boolean"
@@ -24097,6 +24225,8 @@
               "service",
               "project",
               "name",
+              "environment",
+              "environment_of",
               "image_ref",
               "health",
               "strategy",

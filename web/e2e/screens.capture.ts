@@ -63,6 +63,8 @@ const CAPS: Record<number, number> = { 800: 50_000, 1600: 120_000, 300: 25_000, 
 const service = (name: string, over: Partial<Schemas['ServicesGetOutput']> = {}): Schemas['ServicesGetOutput'] => ({
 	service: `${DEMO.project}/${name}`,
 	project: DEMO.project,
+	environment: 'production',
+	environment_of: '',
 	name,
 	server: 'local',
 	image_ref: `${DEMO.registry}/${name}:1.4.0`,
