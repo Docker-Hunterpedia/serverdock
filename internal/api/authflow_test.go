@@ -1099,7 +1099,7 @@ func TestPasswordChangeAndLoginShareTheAccountLimiter(t *testing.T) {
 	if err != nil || len(sess) != 1 {
 		t.Fatal(err, len(sess))
 	}
-	actor := actions.UserSessionActor(strconv.FormatInt(f.userID, 10), sess[0].PublicID, actions.ScopeAdmin, f.clk.Now().Add(time.Hour))
+	actor := actions.UserSessionActor(strconv.FormatInt(f.userID, 10), sess[0].PublicID, actions.RoleAdmin, actions.ScopeAdmin, f.clk.Now().Add(time.Hour))
 	change := func(cur string) error {
 		_, err := reg.Invoke(context.Background(), actor, "auth.password_change",
 			[]byte(fmt.Sprintf(`{"current_password":%q,"new_password":"a brand new passphrase"}`, cur)), actions.Options{})
@@ -1121,7 +1121,7 @@ func TestPasswordChangeAndLoginShareTheAccountLimiter(t *testing.T) {
 	greg := actions.New(g.aud, slog.New(slog.NewTextHandler(g.logs, nil)), actions.WithClock(g.clk.Now))
 	auth.RegisterAuthActions(greg, g.as, auth.ActionDeps{Hasher: auth.NewHasher(), PasswordGate: g.lim.AccountPassword})
 	gsess, _ := g.as.ListSessions(context.Background(), g.userID)
-	gactor := actions.UserSessionActor(strconv.FormatInt(g.userID, 10), gsess[0].PublicID, actions.ScopeAdmin, g.clk.Now().Add(time.Hour))
+	gactor := actions.UserSessionActor(strconv.FormatInt(g.userID, 10), gsess[0].PublicID, actions.RoleAdmin, actions.ScopeAdmin, g.clk.Now().Add(time.Hour))
 	for i := 0; i < 11; i++ {
 		g.client(fmt.Sprintf("192.0.2.%d", 10+i)).do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "wrong password!!"})
 	}

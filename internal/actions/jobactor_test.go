@@ -31,7 +31,7 @@ func TestJobOnlyActionsRunOnlyThroughInvokeAs(t *testing.T) {
 	inv := e.reg.SystemInvoker()
 	fresh := e.fresh()
 	for name, a := range map[string]Actor{
-		"user admin": UserActor("1", ScopeAdmin, fresh), "token admin": TokenActor("t", ScopeAdmin), "mcp": MCPActor("m"), "webhook": WebhookActor("h", "app:x"),
+		"user admin": UserActor("1", RoleAdmin, ScopeAdmin, fresh), "token admin": TokenActor("t", RoleAdmin, ScopeAdmin), "mcp": MCPActor("m", RoleAdmin), "webhook": WebhookActor("h", "app:x"),
 	} {
 		if _, err := e.reg.Invoke(ctx, a, "t.job_run", raw("x"), Options{}); !isDenied(err) || !strings.Contains(err.Error(), "job runner") {
 			t.Errorf("Invoke as %s: %v", name, err)
@@ -50,10 +50,10 @@ func TestJobOnlyActionsRunOnlyThroughInvokeAs(t *testing.T) {
 		t.Fatalf("a refused call executed %d times", n)
 	}
 	// The queuing actor's own policy still applies at run time.
-	if _, err := inv.InvokeAs(ctx, UserActor("1", ScopeRead, fresh), "t.job_run", raw("x"), Options{}); !isDenied(err) {
+	if _, err := inv.InvokeAs(ctx, UserActor("1", RoleAdmin, ScopeRead, fresh), "t.job_run", raw("x"), Options{}); !isDenied(err) {
 		t.Errorf("a read user through InvokeAs: %v", err)
 	}
-	if _, err := inv.InvokeAs(ctx, TokenActor("t", ScopeWrite), "t.job_run", raw("x"), Options{}); err != nil {
+	if _, err := inv.InvokeAs(ctx, TokenActor("t", RoleAdmin, ScopeWrite), "t.job_run", raw("x"), Options{}); err != nil {
 		t.Fatalf("a write token through InvokeAs: %v", err)
 	}
 }
@@ -62,7 +62,7 @@ func TestJobAuditRowsCarryTheActorWithExecutorSystem(t *testing.T) {
 	e := newEnv(t)
 	e.add("t.job_run", Def[in, string]{Risk: RiskMutate, Scope: ScopeWrite, Target: target, JobOnly: true})
 	inv := e.reg.SystemInvoker()
-	if _, err := inv.InvokeAs(ctx, TokenActor("tok-3", ScopeWrite), "t.job_run", raw("x"), Options{RequestID: "job-7-a1"}); err != nil {
+	if _, err := inv.InvokeAs(ctx, TokenActor("tok-3", RoleAdmin, ScopeWrite), "t.job_run", raw("x"), Options{RequestID: "job-7-a1"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := e.st.R.Query(`SELECT actor_kind, actor_id, COALESCE(executor, ''), phase, request_id FROM audit_log WHERE action = 't.job_run' ORDER BY id`)
@@ -113,17 +113,19 @@ func TestJobBlobRoundTrip(t *testing.T) {
 	inv := e.reg.SystemInvoker()
 	until := time.Date(2026, 11, 20, 12, 5, 0, 0, time.UTC)
 	for name, a := range map[string]Actor{
-		"user":  UserSessionActor("42", "pub-1", ScopeAdmin, until).WithHostKind("ip"),
-		"token": TokenActor("9", ScopeWrite),
-		"mcp":   MCPActor("5"),
+		"user":  UserSessionActor("42", "pub-1", RoleAdmin, ScopeAdmin, until).WithHostKind("ip"),
+		"token": TokenActor("9", RoleAdmin, ScopeWrite),
+		"mcp":   MCPActor("5", RoleAdmin),
 	} {
 		b := a.JobBlob()
 		got, err := inv.ActorFromJob(b)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got != a {
-			t.Errorf("%s: %+v != %+v", name, got, a)
+		want := a
+		want.role = 0 // a blob never carries it: only auth.Store.RefreshJobActor sets it (plan 0039)
+		if got != want {
+			t.Errorf("%s: %+v != %+v", name, got, want)
 		}
 		if strings.ContainsAny(b, "\n") || len(b) > 256 {
 			t.Errorf("%s: blob %q", name, b)

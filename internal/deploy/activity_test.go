@@ -159,9 +159,9 @@ func TestActivityIsAdminOnlyAndWritesNothing(t *testing.T) {
 	}
 	before := g.count()
 	for name, a := range map[string]actions.Actor{
-		"read token":  actions.TokenActor("1", actions.ScopeRead),
-		"write token": actions.TokenActor("2", actions.ScopeWrite),
-		"mcp":         actions.MCPActor("m"),
+		"read token":  actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead),
+		"write token": actions.TokenActor("2", actions.RoleAdmin, actions.ScopeWrite),
+		"mcp":         actions.MCPActor("m", actions.RoleAdmin),
 	} {
 		if _, _, err := g.call(a); err == nil {
 			t.Errorf("%s was allowed", name)
@@ -175,7 +175,7 @@ func TestActivityIsAdminOnlyAndWritesNothing(t *testing.T) {
 		t.Fatalf("%d rows for 3 refusals", denials)
 	}
 	before = g.count()
-	for _, a := range []actions.Actor{adminActor(), actions.TokenActor("3", actions.ScopeAdmin)} {
+	for _, a := range []actions.Actor{adminActor(), actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)} {
 		if _, _, err := g.call(a); err != nil {
 			t.Fatalf("admin refused: %v", err)
 		}

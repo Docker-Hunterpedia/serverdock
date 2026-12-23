@@ -1,0 +1,100 @@
+package store
+
+import (
+	"strings"
+	"testing"
+)
+
+// Migration 0023 (plan 0039): environments and members. It only adds, so what must hold is that
+// existing rows keep their ids and names, and that the new CHECKs and indexes refuse what the
+// plan says they refuse.
+
+// environmentRows lists every project with its environment columns.
+const environmentRows = `SELECT group_concat(id || '/' || name || '/' || environment || '/' || ifnull(environment_of, '-') || '/' || ifnull(server_name, '-'))
+	FROM (SELECT * FROM projects ORDER BY id)`
+
+func TestMigration0023KeepsASchema22Install(t *testing.T) {
+	dir := t.TempDir()
+	s, err := openWithT(t, dir, Options{Migrations: builtin[:22]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO servers(name, state, created_at, updated_at) VALUES ('far', 'pending', 'x', 'x')`,
+		`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`,
+		`INSERT INTO projects(id, name, created_at) VALUES (4, 'Blog', 'x')`,
+		`INSERT INTO projects(id, name, created_at, server_name) VALUES (7, 'edge', 'x', 'far')`,
+		`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (3, 7, 'web', 'nginx:1', 'running', 60, 3, 'stop_first', 10, 10, 'x', 'x')`,
+		`INSERT INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`,
+	} {
+		if _, err := s.W.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	s.Close()
+
+	s, err = openWithT(t, dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for q, want := range map[string]string{
+		environmentRows: "1/shop/production/-/-,4/Blog/production/-/-,7/edge/production/-/far",
+		`SELECT id || '/' || project_id || '/' || name FROM services`:                                                     "3/7/web",
+		`SELECT id || '/' || username || '/' || scope || '/' || (removed_at IS NULL AND removed_name IS NULL) FROM users`: "1/admin/admin/1",
+		`SELECT count(*) FROM pragma_foreign_key_check`:                                                                   "0",
+		`SELECT count(*) FROM member_invites`:                                                                             "0",
+	} {
+		var got string
+		if err := s.R.QueryRow(q).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		if got != want {
+			t.Errorf("%s = %q, want %q", q, got, want)
+		}
+	}
+}
+
+func TestMigration0023Rules(t *testing.T) {
+	s, err := openWithT(t, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ok := func(q string) {
+		t.Helper()
+		if _, err := s.W.Exec(q); err != nil {
+			t.Errorf("refused: %s: %v", q, err)
+		}
+	}
+	no := func(want, q string) {
+		t.Helper()
+		if _, err := s.W.Exec(q); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q: %s", err, want, q)
+		}
+	}
+	const check, unique = "CHECK constraint failed", "UNIQUE constraint failed"
+	const project = `INSERT INTO projects(name, created_at, environment, environment_of) VALUES `
+
+	ok(`INSERT INTO projects(name, created_at) VALUES ('shop', 'x')`)
+	ok(project + `('shop-staging', 'x', 'staging', 'shop')`)
+	ok(project + `('blog-staging', 'x', 'staging', 'blog')`) // the same name under another project; its production may be gone
+
+	no(check, `INSERT INTO projects(name, created_at, environment) VALUES ('a', 'x', 'staging')`) // an environment of what?
+	no(check, project+`('b', 'x', 'production', 'shop')`)
+	no(check, project+`('Self', 'x', 'staging', 'sELF')`) // of itself, in another case
+	no(unique, project+`('c', 'x', 'staging', 'shop')`)
+	no(unique, project+`('d', 'x', 'staging', 'SHOP')`)
+
+	const user = `INSERT INTO users(username, created_at, removed_at, removed_name) VALUES `
+	ok(user + `('admin', 1, NULL, NULL)`)
+	ok(user + `('removed:2', 1, 5, 'bob')`)
+	no(check, user+`('e', 1, 5, NULL)`)
+	no(check, user+`('f', 1, NULL, 'bob')`)
+
+	const invite = `INSERT INTO member_invites(username, token_hash, expires_at, invited_by, created_at) VALUES `
+	no("FOREIGN KEY constraint failed", invite+`('carol', x'01', 2, 99, 1)`)
+	ok(invite + `('carol', x'01', 2, (SELECT id FROM users WHERE username = 'admin'), 1)`)
+	no(unique, invite+`('CAROL', x'02', 2, (SELECT id FROM users WHERE username = 'admin'), 1)`)
+}

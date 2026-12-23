@@ -33,11 +33,16 @@ func (f *fakeRefresh) RefreshJobActor(_ context.Context, a actions.Actor, enq ti
 	if f.err != nil && n >= max(f.errFrom, 1) {
 		return actions.Actor{}, f.err
 	}
+	// As the real one does, it gives people and tokens their role: a job's actor has none.
+	sc := a.Scope()
 	if f.scope != 0 && n >= max(f.scopeFrom, 1) {
-		if a.Kind() == actions.KindToken {
-			return actions.TokenActor(a.ID(), f.scope), nil
-		}
-		return actions.UserSessionActor(a.ID(), a.SessionID(), f.scope, a.MFAFreshUntil()), nil
+		sc = f.scope
+	}
+	switch a.Kind() {
+	case actions.KindToken:
+		return actions.TokenActor(a.ID(), actions.RoleAdmin, sc), nil
+	case actions.KindUser:
+		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
 	}
 	return a, nil
 }
@@ -90,7 +95,7 @@ func queuedBy(a actions.Actor, attempt int) jobs.Job {
 func TestRunnerRefreshesTheActorBeforeEveryRunAndAttempt(t *testing.T) {
 	h := newHookRig(t)
 	h.ref.scope = actions.ScopeWrite // the user's scope was narrowed after the job was queued
-	admin := actions.UserSessionActor("1", "sess-a", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserSessionActor("1", "sess-a", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	for attempt := 1; attempt <= 3; attempt++ {
 		if err := h.r.Run(context.Background(), queuedBy(admin, attempt)); err != nil {
 			t.Fatalf("attempt %d: %v", attempt, err)
@@ -116,7 +121,7 @@ func TestRunnerRefreshesTheActorBeforeEveryRunAndAttempt(t *testing.T) {
 
 // A job is never run on an error from the rebuild or the refresh.
 func TestRunnerNeverRunsAJobOnARebuildOrRefreshError(t *testing.T) {
-	admin := actions.UserSessionActor("1", "sess-a", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserSessionActor("1", "sess-a", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 
 	h := newHookRig(t)
 	h.ref.err = &actions.DeniedError{Reason: "the API token that queued this job was revoked or has expired"}
@@ -162,7 +167,7 @@ func TestRunnerNeverRunsAJobOnARebuildOrRefreshError(t *testing.T) {
 // jobs.run_deploy is JobOnly: nobody but the runner can invoke it.
 func TestRunDeployIsJobOnly(t *testing.T) {
 	h := newHookRig(t)
-	admin := actions.UserSessionActor("1", "sess-a", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserSessionActor("1", "sess-a", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	_, err := h.reg.Invoke(context.Background(), admin, "jobs.run_deploy", []byte(`{"job":1}`), actions.Options{})
 	if !errors.Is(err, actions.ErrDenied) && !errors.Is(err, actions.ErrUnknownAction) {
 		t.Fatalf("a direct call: %v", err)

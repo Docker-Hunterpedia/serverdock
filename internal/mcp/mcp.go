@@ -297,7 +297,8 @@ func (s *Server) toolsCall(w http.ResponseWriter, r *http.Request, req request, 
 	}
 	action, ok := names[p.Name]
 	run := func(ctx context.Context, args json.RawMessage, reqID string) (any, error) {
-		res, err := s.cfg.Actions.Invoke(ctx, actions.MCPActor(strconv.FormatInt(tokenID, 10)), action, args, actions.Options{RequestID: reqID})
+		// Plan 0039 step C1 passes the token owner's role here; until then no member exists.
+		res, err := s.cfg.Actions.Invoke(ctx, actions.MCPActor(strconv.FormatInt(tokenID, 10), actions.RoleAdmin), action, args, actions.Options{RequestID: reqID})
 		return res.Out, err
 	}
 	// The database is asked on every call, so a revoked permission ends at once.

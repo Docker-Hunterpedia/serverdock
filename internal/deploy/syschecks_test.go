@@ -113,10 +113,10 @@ func TestSystemChecksIsReadScopeAndLazy(t *testing.T) {
 	}
 	var raws [][]byte
 	for _, a := range []actions.Actor{
-		actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)),
-		actions.TokenActor("1", actions.ScopeRead),
-		actions.TokenActor("2", actions.ScopeAdmin),
-		actions.MCPActor("m"),
+		actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead),
+		actions.TokenActor("2", actions.RoleAdmin, actions.ScopeAdmin),
+		actions.MCPActor("m", actions.RoleAdmin),
 	} {
 		_, raw := g.call(t, a)
 		raws = append(raws, raw)
@@ -134,12 +134,12 @@ func TestSystemChecksIsReadScopeAndLazy(t *testing.T) {
 	}
 	// Still inside the window just before 30 s; asked again right after.
 	g.advance(SystemChecksTTL - time.Second)
-	g.call(t, actions.TokenActor("1", actions.ScopeRead))
+	g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 	if g.fs.statfs != 1 || g.fs.lstat != 1 {
 		t.Errorf("inside the window: %d statfs, %d lstat", g.fs.statfs, g.fs.lstat)
 	}
 	g.advance(2 * time.Second)
-	g.call(t, actions.TokenActor("1", actions.ScopeRead))
+	g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 	if g.fs.statfs != 2 || g.fs.lstat != 2 {
 		t.Errorf("after the window: %d statfs, %d lstat, want 2 and 2", g.fs.statfs, g.fs.lstat)
 	}
@@ -152,7 +152,7 @@ func TestSystemChecksSingleFlight(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			g.call(t, actions.TokenActor("1", actions.ScopeRead))
+			g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 		}()
 	}
 	wg.Wait()
@@ -180,7 +180,7 @@ func TestNotSupervisedDetection(t *testing.T) {
 				t.Fatalf("Supervised = %v, want %v", sup, c.want)
 			}
 			g := newSCRig(t, sup, 10<<30)
-			out, raw := g.call(t, actions.TokenActor("1", actions.ScopeRead))
+			out, raw := g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 			got := byID(t, out, checks.IDSupervised)
 			if c.want && got.State != "ok" || !c.want && got.State != "warning" {
 				t.Errorf("state %q for supervised=%v", got.State, c.want)
@@ -216,7 +216,7 @@ func TestLowDiskUsesSharedThresholds(t *testing.T) {
 			t.Fatalf("DataDiskState(%d) = %v", c.free, checks.DataDiskState(c.free))
 		}
 		g := newSCRig(t, true, c.free)
-		out, _ := g.call(t, actions.TokenActor("1", actions.ScopeRead))
+		out, _ := g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 		got := byID(t, out, checks.IDDiskData)
 		if got.State != c.state {
 			t.Errorf("free %d: state %q, want %q", c.free, got.State, c.state)
@@ -239,7 +239,7 @@ func TestLowDiskUsesSharedThresholds(t *testing.T) {
 	}
 	// The detail with the fix, as the page shows it.
 	g := newSCRig(t, true, 700<<20)
-	out, _ := g.call(t, actions.TokenActor("1", actions.ScopeRead))
+	out, _ := g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 	if d := byID(t, out, checks.IDDiskData).Detail; !strings.HasPrefix(d, "0.7 GiB free. ServerDock reports a problem below 1.0 GiB. Free some disk space") {
 		t.Errorf("detail %q", d)
 	}
@@ -268,7 +268,7 @@ func TestNoDockerRootOnOverview(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := newSCRig(t, name == "ok", 10<<30)
 			setup(g)
-			out, raw := g.call(t, actions.TokenActor("1", actions.ScopeRead))
+			out, raw := g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 			s := string(raw)
 			for _, bad := range []string{dataPath, "secret-data-root", "data root", "Data root", "permission denied", "no such file", "/run/", "/var/", "/srv"} {
 				if strings.Contains(s, bad) {
@@ -291,13 +291,13 @@ func TestNoDockerRootOnOverview(t *testing.T) {
 
 func TestSystemChecksClockHasTwoStates(t *testing.T) {
 	g := newSCRig(t, true, 10<<30)
-	out, _ := g.call(t, actions.TokenActor("1", actions.ScopeRead))
+	out, _ := g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 	if c := byID(t, out, checks.IDClock); c.State != "ok" {
 		t.Errorf("clock with the file: %+v", c)
 	}
 	g = newSCRig(t, true, 10<<30)
 	g.fs.clock = errors.New("gone")
-	out, _ = g.call(t, actions.TokenActor("1", actions.ScopeRead))
+	out, _ = g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 	c := byID(t, out, checks.IDClock)
 	want := "systemd-timesyncd does not report a synchronised clock. Either the clock is not synchronised, or another time service is used, which ServerDock does not read. A wrong clock breaks HTTPS certificates and sign-in codes. Check with: timedatectl"
 	if c.State != "unknown" || c.Detail != want {
@@ -306,7 +306,7 @@ func TestSystemChecksClockHasTwoStates(t *testing.T) {
 	// An unreadable disk is unknown with a fixed sentence.
 	g = newSCRig(t, true, 0)
 	g.fs.statErr = errors.New("boom")
-	out, _ = g.call(t, actions.TokenActor("1", actions.ScopeRead))
+	out, _ = g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
 	if d := byID(t, out, checks.IDDiskData); d.State != "unknown" || d.Detail != "Could not read the free space." {
 		t.Errorf("disk: %+v", d)
 	}

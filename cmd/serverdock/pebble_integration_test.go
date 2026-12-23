@@ -48,7 +48,7 @@ type pebbleRig struct {
 func newPebbleRig(t *testing.T, opts testpebble.Opts) *pebbleRig {
 	t.Helper()
 	testpebble.Need(t)
-	r := &pebbleRig{t: t, listen: testpebble.FreePort(t), https: testpebble.FreePort(t), tokenActor: actions.TokenActor("1", actions.ScopeAdmin)}
+	r := &pebbleRig{t: t, listen: testpebble.FreePort(t), https: testpebble.FreePort(t), tokenActor: actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin)}
 	opts.HTTPPort, opts.TLSPort = r.listen, r.https
 	r.p = testpebble.Start(t, opts)
 	r.data = newData(t)

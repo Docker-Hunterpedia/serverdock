@@ -459,7 +459,7 @@ func TestPasskeyActionsNeedFreshTwoFactorAndThePanelDomain(t *testing.T) {
 	}
 	// Tokens never.
 	for _, name := range []string{"auth.passkeys_list", "auth.passkey_register_begin", "auth.passkey_remove"} {
-		if _, err := a.inv(actions.TokenActor("1", actions.ScopeAdmin), name, `{"id":1}`); err == nil {
+		if _, err := a.inv(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), name, `{"id":1}`); err == nil {
 			t.Errorf("%s ran as a token", name)
 		}
 	}

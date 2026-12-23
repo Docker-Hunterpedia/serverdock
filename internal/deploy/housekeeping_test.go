@@ -783,11 +783,11 @@ func TestKeepVersionsSettingScopeAndRange(t *testing.T) {
 			t.Fatalf("%s lowering: %v", name, err)
 		}
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Time{})
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
 	if err := set(stale, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "fresh two-factor") {
 		t.Fatalf("a session without fresh 2FA lowering: %v", err)
 	}
-	if err := set(actions.UserActor("1", actions.ScopeWrite, time.Now().Add(time.Hour)), 5); !errors.Is(err, actions.ErrDenied) {
+	if err := set(actions.UserActor("1", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Hour)), 5); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("a write-scope session lowering: %v", err)
 	}
 	if err := set(adminActor(), 5); err != nil {

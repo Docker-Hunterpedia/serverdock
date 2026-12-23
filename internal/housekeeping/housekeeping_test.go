@@ -170,13 +170,13 @@ func TestSetTaskIsSensitive(t *testing.T) {
 	if !ok || !info.Sensitive {
 		t.Fatalf("housekeeping.set_task: %+v", info)
 	}
-	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.ScopeAdmin), "mcp": actions.MCPActor("m")} {
+	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "mcp": actions.MCPActor("m", actions.RoleAdmin)} {
 		_, err := reg.Invoke(context.Background(), actor, "housekeeping.set_task", []byte(`{"task":"shield_digest","on":false}`), actions.Options{})
 		if !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Hour))
 	_, err := reg.Invoke(context.Background(), stale, "housekeeping.set_task", []byte(`{"task":"shield_digest","on":false}`), actions.Options{})
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {

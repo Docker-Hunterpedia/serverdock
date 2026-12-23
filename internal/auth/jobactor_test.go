@@ -150,7 +150,7 @@ func deniedWith(t *testing.T, err error, sub string) {
 }
 
 func tokenActor(tok TokenCreateOut, scope actions.Scope) actions.Actor {
-	return actions.TokenActor(strconv.FormatInt(tok.ID, 10), scope)
+	return actions.TokenActor(strconv.FormatInt(tok.ID, 10), actions.RoleAdmin, scope)
 }
 
 // Plan 0002 "must": a job queued by a write token reaches the runner, whose
@@ -257,7 +257,7 @@ func TestCredentialChangeDeniesAQueuedUserJob(t *testing.T) {
 				r.a.t.Fatal(err)
 			}
 			r.a.clk.Add(31 * time.Second)
-			actor := actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), r.a.public, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
+			actor := actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), r.a.public, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
 			r.a.mustInv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":%q}`, begin.EnrollmentID, TOTPCode(seed, TOTPCounter(r.a.clk.Now()))))
 		},
 		"admin reset": func(r *jobRig) {
@@ -361,7 +361,7 @@ func TestExplicitSessionRevokeCancelsThatSessionsJobs(t *testing.T) {
 		_, p1 := r.a.newSessionFor(r.a.uid)
 		_, p2 := r.a.newSessionFor(r.a.uid)
 		mk := func(public string) actions.Actor {
-			return actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), public, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
+			return actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), public, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
 		}
 		revoked, other, mine := r.queue(mk(p1), "t.job_run", ""), r.queue(mk(p2), "t.job_run", ""), r.queue(r.a.user(), "t.job_run", "")
 		r.a.mustInv(r.a.user(), "auth.sessions_revoke", fmt.Sprintf(`{"public_id":%q}`, p1))
@@ -391,7 +391,7 @@ func TestExplicitSessionRevokeCancelsThatSessionsJobs(t *testing.T) {
 		_, p1 := r.a.newSessionFor(r.a.uid)
 		_, p2 := r.a.newSessionFor(r.a.uid)
 		mk := func(public string) actions.Actor {
-			return actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), public, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
+			return actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), public, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
 		}
 		a1, a2, mine := r.queue(mk(p1), "t.job_run", ""), r.queue(mk(p2), "t.job_run", ""), r.queue(r.a.user(), "t.job_run", "")
 		res := r.a.mustInv(r.a.user(), "auth.sessions_revoke", `{"all_others":true}`).Out.(RevokedOut)
@@ -418,7 +418,7 @@ func TestExplicitSessionRevokeCancelsThatSessionsJobs(t *testing.T) {
 				<-ctx.Done()
 				return "", context.Cause(ctx)
 			}})
-		id := r.queue(actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), p1, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute)), "t.job_block", "")
+		id := r.queue(actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), p1, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute)), "t.job_block", "")
 		r.sched.OpenGate()
 		r.sched.Notify()
 		<-started
@@ -456,7 +456,7 @@ func TestSessionRevokeIsRolledBackWhenTheJobCancelFails(t *testing.T) {
 func TestJobQueuedByARevokedSessionIsRefusedAtEnqueue(t *testing.T) {
 	r := newJobRig(t)
 	_, p := r.a.newSessionFor(r.a.uid)
-	actor := actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), p, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
+	actor := actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), p, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
 	r.a.mustInv(r.a.user(), "auth.sessions_revoke", fmt.Sprintf(`{"public_id":%q}`, p)) // revoked after the caller was authorised
 	_, err := r.js.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindRestart, LockKey: jobs.LockKey(1), Actor: jobs.ActorOf(actor), Payload: json.RawMessage(`{}`), TimeoutS: 60})
 	if !errors.Is(err, jobs.ErrActorSessionGone) {
@@ -467,7 +467,7 @@ func TestJobQueuedByARevokedSessionIsRefusedAtEnqueue(t *testing.T) {
 func TestRefreshJobActorRefusesKindsThatCannotOwnAJob(t *testing.T) {
 	a := newAEnv(t)
 	for name, actor := range map[string]actions.Actor{
-		"mcp": actions.MCPActor("1"), "webhook with no binding": actions.WebhookActor("1", "x"), "empty": {},
+		"mcp": actions.MCPActor("1", actions.RoleAdmin), "webhook with no binding": actions.WebhookActor("1", "x"), "empty": {},
 	} {
 		if _, err := a.s.RefreshJobActor(ctx, actor, a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
@@ -481,7 +481,7 @@ func TestRefreshJobActorDatabaseErrorIsFixedText(t *testing.T) {
 	a := newAEnv(t)
 	dead, cancel := context.WithCancel(ctx)
 	cancel()
-	for name, actor := range map[string]actions.Actor{"user": a.user(), "token": actions.TokenActor("1", actions.ScopeWrite)} {
+	for name, actor := range map[string]actions.Actor{"user": a.user(), "token": actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)} {
 		_, err := a.s.RefreshJobActor(dead, actor, a.clk.Now())
 		if err == nil || err.Error() != "could not check the job's actor" {
 			t.Errorf("%s: %v", name, err)

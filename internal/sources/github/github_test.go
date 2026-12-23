@@ -322,12 +322,12 @@ func TestManifestRefusedWithoutADomain(t *testing.T) {
 	reg := actions.New(al, slog.New(slog.DiscardHandler))
 	RegisterActions(reg, a)
 	for _, host := range []string{"", "203.0.113.5", "[2001:db8::1]", "localhost"} {
-		actor := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost(host)
+		actor := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost(host)
 		if _, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{}); err == nil {
 			t.Errorf("host %q: accepted", host)
 		}
 	}
-	actor := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost("panel.example.com")
+	actor := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost("panel.example.com")
 	res, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{})
 	if err != nil || !strings.Contains(res.Out.(ManifestOut).Manifest, "https://panel.example.com/api/v1/hooks/github") {
 		t.Fatalf("%v %v", res.Out, err)

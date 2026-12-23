@@ -322,7 +322,7 @@ func TestRollbackToAnotherRepositoryOfAServiceWithABindMountNeedsFreshTwoFactor(
 	same := snapWith(func(s *Snapshot) { s.ImageRef = "nginx:0.9"; s.ImageID = testImageID })
 	c.fixture(3, same, false)
 	in := m{"service": "p/web", "to": 1}
-	adminToken := actions.TokenActor("3", actions.ScopeAdmin)
+	adminToken := actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
 	_, err0 := c.invoke(adminToken, "services.rollback", in)
 	var de0 *actions.DeniedError
 	if !errors.Is(err0, actions.ErrDenied) || (errors.As(err0, &de0) && de0.Code == "mfa_required") {

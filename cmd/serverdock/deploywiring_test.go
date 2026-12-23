@@ -415,7 +415,7 @@ func TestServerKeepsTheGateClosedUntilDockerAnswers(t *testing.T) {
 	if addrs.routes.Ready() {
 		t.Fatal("the gate opened although the container list failed")
 	}
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	_, port, _ := net.SplitHostPort(testbinFree(t))
 	in := json.RawMessage(`{"project":"p","name":"web","image_ref":"nginx","container_port":80,"public_port":` + port + `}`)
 	res, err := addrs.reg.Invoke(context.Background(), admin, "services.create", in, actions.Options{})
@@ -465,7 +465,7 @@ func TestReservedPortsAreOneListForTheAgentAndTheServiceActions(t *testing.T) {
 		Listen: listen, HTTPSListen: https, AgentListen: agentAddr, AgentSANs: []string{"127.0.0.1"}})
 	defer stop()
 	local := waitSession(t, addrs.hub, hub.LocalID)
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	for what, addr := range map[string]string{"agent-listen": agentAddr, "listen": listen, "https-listen": https} {
 		_, p, _ := net.SplitHostPort(addr)
 		port, _ := strconv.Atoi(p)
@@ -500,7 +500,7 @@ func TestServerRegistryHasTheServiceActions(t *testing.T) {
 		t.Errorf("services.delete: %+v", info)
 	}
 	// This server runs with --proxy=false: a public port is refused, clearly.
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	in := json.RawMessage(`{"project":"p","name":"web","image_ref":"nginx","container_port":80,"public_port":9000}`)
 	if _, err := addrs.reg.Invoke(context.Background(), admin, "services.create", in, actions.Options{}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "embedded proxy is off") {
 		t.Errorf("public port with the proxy off: %v", err)
@@ -812,7 +812,7 @@ func TestServerRegistersEnvAndRegistryActionsAndWiresTheRedactor(t *testing.T) {
 			t.Errorf("%s: %+v (registered %v)", name, info, ok)
 		}
 	}
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	call := func(a actions.Actor, name string, in any) (actions.Result, error) {
 		raw, _ := json.Marshal(in)
 		return addrs.reg.Invoke(context.Background(), a, name, raw, actions.Options{})
@@ -822,7 +822,7 @@ func TestServerRegistersEnvAndRegistryActionsAndWiresTheRedactor(t *testing.T) {
 		"env": []map[string]any{{"name": "TOKEN", "value": secret, "secret": true}}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := call(actions.TokenActor("1", actions.ScopeWrite), "services.env_get", map[string]any{"service": "p/web"})
+	res, err := call(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite), "services.env_get", map[string]any{"service": "p/web"})
 	if err != nil || bytes.Contains(mustJSON(t, res.Out), []byte(secret)) {
 		t.Fatalf("env_get: %v %s", err, mustJSON(t, res.Out))
 	}
@@ -849,7 +849,7 @@ func TestServerRegistersEnvAndRegistryActionsAndWiresTheRedactor(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "1.log.gz"), gz.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err = call(actions.TokenActor("1", actions.ScopeWrite), "deploys.log", map[string]any{"service": "p/web", "number": 1})
+	res, err = call(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite), "deploys.log", map[string]any{"service": "p/web", "number": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -962,7 +962,7 @@ func TestServerRegistersTheOrphanNetworkActionForTheSystemOnly(t *testing.T) {
 	if !ok || !info.ConsoleOnly || info.System == "" || info.Risk != actions.RiskDestructive {
 		t.Fatalf("%+v %v", info, ok)
 	}
-	for _, a := range []actions.Actor{actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), actions.TokenActor("1", actions.ScopeAdmin), actions.MCPActor("1")} {
+	for _, a := range []actions.Actor{actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := addrs.reg.Invoke(context.Background(), a, deploy.ActionRemoveNetwork, []byte(`{"project":5}`), actions.Options{Confirm: "project:5"}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%v: %v", a, err)
 		}

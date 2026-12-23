@@ -339,7 +339,7 @@ func newRig(t *testing.T, s *Sender) *rig {
 func (g *rig) call(t *testing.T, name string, in any) (any, error) {
 	t.Helper()
 	raw, _ := json.Marshal(in)
-	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
+	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
 	return res.Out, err
 }
 

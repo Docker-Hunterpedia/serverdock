@@ -333,6 +333,9 @@ type NewDelete struct {
 	// travels in the payload of this one job and nowhere else: a "delete again" is a
 	// new request that asks again.
 	DeleteVolumes bool
+	// InTx, if set, runs inside the enqueue's write transaction before anything is
+	// changed, as in NewDeploy; an error from it rolls everything back.
+	InTx func(ctx context.Context, tx *sql.Tx) error
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -368,6 +371,11 @@ func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error)
 			return err
 		} else if pending {
 			return ErrServiceDeleting
+		}
+		if n.InTx != nil {
+			if err := n.InTx(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err

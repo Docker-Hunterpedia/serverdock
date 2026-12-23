@@ -66,7 +66,9 @@ func newRig(t *testing.T) *rig {
 	return &rig{t: t, st: st, reg: reg}
 }
 
-var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+var admin = func() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
 
 func (g *rig) call(a actions.Actor, name string, in any) (any, error) {
 	g.t.Helper()
@@ -165,10 +167,10 @@ func TestComposeDeployPolicy(t *testing.T) {
 	g := newRig(t)
 	in := map[string]any{"project": "shop", "file": stackFile, "variables": []any{pw}}
 	// Tokens are denied (it sets storage), and a user needs fresh two-factor.
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "compose.deploy", in); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "compose.deploy", in); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := g.call(stale, "compose.deploy", in); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale 2FA: %v", err)
 	}

@@ -353,7 +353,7 @@ func (r *auRun) a() *auCheck { return r.auCheck }
 
 func TestAutoUpdateRunIsSystemOnly(t *testing.T) {
 	r := newAURun(t)
-	for _, a := range []actions.Actor{adminActor(), adminTok, readTok, actions.MCPActor("1")} {
+	for _, a := range []actions.Actor{adminActor(), adminTok, readTok, actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := callAs[AutoUpdateRunOut](r.svcRig, a, "autoupdate.run", m{}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", a.Kind(), err)
 		}

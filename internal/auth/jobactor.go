@@ -91,7 +91,8 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 		if sc == 0 {
 			return actions.Actor{}, jobDenied("the API token's scope is not valid")
 		}
-		return actions.TokenActor(a.ID(), sc), nil
+		// Plan 0039 step C1 reads the owner's role; until then only an administrator passes above.
+		return actions.TokenActor(a.ID(), actions.RoleAdmin, sc), nil
 	case actions.KindUser:
 		var (
 			scope              string
@@ -117,7 +118,8 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 		if sc == 0 {
 			return actions.Actor{}, jobDenied("the user's scope is not valid")
 		}
-		return actions.UserSessionActor(a.ID(), a.SessionID(), sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+		// Plan 0039 step C1 reads the role; until then only an administrator passes above.
+		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
 	}
 	return actions.Actor{}, jobDenied("this kind of caller cannot own a job")
 }

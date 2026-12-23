@@ -632,7 +632,7 @@ func TestHousekeepingDiskActionScopeAndInvalidation(t *testing.T) {
 	if _, err := callAs[DiskUseOut](r.svcRig, readTok, "housekeeping.disk", m{}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("a read token: %v", err)
 	}
-	if _, err := callAs[DiskUseOut](r.svcRig, actions.MCPActor("1"), "housekeeping.disk", m{}); !errors.Is(err, actions.ErrDenied) {
+	if _, err := callAs[DiskUseOut](r.svcRig, actions.MCPActor("1", actions.RoleAdmin), "housekeeping.disk", m{}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("mcp: %v", err)
 	}
 	if o, err := callAs[DiskUseOut](r.svcRig, writeTok, "housekeeping.disk", m{}); err != nil || o.Disk == nil {
@@ -671,7 +671,7 @@ func TestBuildsClearCacheScopeOutcomesAndTheDiskCache(t *testing.T) {
 		Usage:      func(context.Context) (agentops.DiskUsageResult, error) { return dockerUsage(), nil }})
 	g.e.Disk = du
 	// A write token and a read token are denied.
-	for _, a := range []actions.Actor{writeTok, readTok, actions.MCPActor("1")} {
+	for _, a := range []actions.Actor{writeTok, readTok, actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := callAs[ClearCacheOut](g.svcRig, a, "builds.clear_cache", m{}); !errors.Is(err, actions.ErrDenied) {
 			t.Fatalf("%v: %v", a, err)
 		}

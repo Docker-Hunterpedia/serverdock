@@ -119,7 +119,7 @@ func TestSystemHostReturnsTheFacts(t *testing.T) {
 		t.Fatalf("%s", raw)
 	}
 	// Every actor that may read gets the same answer: a read token, an MCP client, an admin session.
-	for _, a := range []actions.Actor{actions.MCPActor("m"), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))} {
+	for _, a := range []actions.Actor{actions.MCPActor("m", actions.RoleAdmin), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))} {
 		if _, r := g.call(t, a); r != raw {
 			t.Errorf("the answer depends on the actor:\n%s\n%s", raw, r)
 		}

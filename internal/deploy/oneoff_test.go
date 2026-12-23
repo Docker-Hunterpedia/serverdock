@@ -70,11 +70,11 @@ func TestStoppingARunThatIsGoneSettlesIt(t *testing.T) {
 	r := newCronRig(t)
 	r.forever()
 	stop := func(run int64) (RunCommandOut, error) {
-		out, err := r.invoke(actions.TokenActor("1", actions.ScopeAdmin), "services.command_stop", m{"service": "p/web", "run": run})
+		out, err := r.invoke(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), "services.command_stop", m{"service": "p/web", "run": run})
 		o, _ := out.(RunCommandOut)
 		return o, err
 	}
-	if _, err := r.invoke(actions.TokenActor("1", actions.ScopeAdmin), "services.run_command", m{"service": "p/web", "command": []string{"x"}}); err == nil || !strings.Contains(err.Error(), "right now") {
+	if _, err := r.invoke(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), "services.run_command", m{"service": "p/web", "command": []string{"x"}}); err == nil || !strings.Contains(err.Error(), "right now") {
 		t.Fatalf("before the engine runs: %v", err)
 	}
 	var n int
@@ -83,7 +83,7 @@ func TestStoppingARunThatIsGoneSettlesIt(t *testing.T) {
 	}
 	r.run()
 	mustExec(t, r.st, `INSERT INTO task_runs(id, service_id, kind, version, manual, state, started_at, deadline_at, command_json) VALUES (90, ?, 'run', 1, 1, 'running', 1, 2, '["x"]')`, r.svc)
-	if _, err := r.invoke(actions.TokenActor("1", actions.ScopeAdmin), "services.run_command", m{"service": "p/web", "command": []string{"x"}}); err == nil {
+	if _, err := r.invoke(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), "services.run_command", m{"service": "p/web", "command": []string{"x"}}); err == nil {
 		t.Fatal("the open row holds no place")
 	}
 	if o, err := stop(90); err != nil || o.Run.State != TaskFailed || !strings.Contains(o.Run.Reason, "not known") || o.Notice == "" {

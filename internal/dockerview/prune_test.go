@@ -56,7 +56,7 @@ func (p *pruneRig) admin(fresh bool) actions.Actor {
 	if fresh {
 		until = time.Now().Add(5 * time.Minute)
 	}
-	return actions.UserActor("1", actions.ScopeAdmin, until)
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, until)
 }
 
 func (p *pruneRig) run(a actions.Actor, in PruneIn, confirm string) (actions.Result, error) {
@@ -106,8 +106,8 @@ func TestPrunePolicy(t *testing.T) {
 	}
 	// Every token (admin included), MCP and webhook is denied.
 	for name, a := range map[string]actions.Actor{
-		"admin token": actions.TokenActor("t", actions.ScopeAdmin), "write token": actions.TokenActor("t", actions.ScopeWrite),
-		"read token": actions.TokenActor("t", actions.ScopeRead), "mcp": actions.MCPActor("t"), "webhook": actions.WebhookActor("h", confirm),
+		"admin token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "write token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite),
+		"read token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), "mcp": actions.MCPActor("t", actions.RoleAdmin), "webhook": actions.WebhookActor("h", confirm),
 	} {
 		if _, err := p.run(a, in, confirm); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
@@ -122,7 +122,7 @@ func TestPrunePolicy(t *testing.T) {
 		t.Errorf("wrong confirm: %v", err)
 	}
 	// A member (write scope) is not an admin.
-	if _, err := p.run(actions.UserActor("2", actions.ScopeWrite, time.Now().Add(time.Minute)), in, confirm); !errors.Is(err, actions.ErrDenied) {
+	if _, err := p.run(actions.UserActor("2", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Minute)), in, confirm); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("write scope session: %v", err)
 	}
 }

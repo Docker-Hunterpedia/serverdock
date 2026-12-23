@@ -309,13 +309,13 @@ func TestEnvActionsPermissions(t *testing.T) {
 	if _, err := callAs[EnvGetOut](e.svcRig, writeTok, "services.env_get", get); err != nil {
 		t.Errorf("a write token reads env_get: %v", err)
 	}
-	for name, a := range map[string]actions.Actor{"read token": readTok, "mcp": actions.MCPActor("1")} {
+	for name, a := range map[string]actions.Actor{"read token": readTok, "mcp": actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := callAs[EnvGetOut](e.svcRig, a, "services.env_get", get); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: env_get %v", name, err)
 		}
 	}
 	set := m{"service": "p/web", "base_version": 1, "vars": []v{{Name: "A", Value: "x"}}}
-	for name, a := range map[string]actions.Actor{"write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1")} {
+	for name, a := range map[string]actions.Actor{"write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := callAs[EnvSetOut](e.svcRig, a, "services.env_set", set); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: env_set %v", name, err)
 		}
@@ -329,14 +329,14 @@ func TestRevealNeedsFreshTwoFactorAndDeniesTokensAndMCP(t *testing.T) {
 	e := newEnvRig(t)
 	e.mustSet(0, v{Name: "SECRET", Value: secretSentinel, Secret: true})
 	in := m{"service": "p/web", "name": "SECRET"}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	_, err := callAs[EnvRevealOut](e.svcRig, stale, "services.env_reveal", in)
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Errorf("without fresh 2FA: %v", err)
 	}
-	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1"),
-		"write user": actions.UserActor("1", actions.ScopeWrite, time.Now().Add(time.Hour))} {
+	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1", actions.RoleAdmin),
+		"write user": actions.UserActor("1", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Hour))} {
 		out, err := callAs[EnvRevealOut](e.svcRig, a, "services.env_reveal", in)
 		if !errors.Is(err, actions.ErrDenied) || out.Value != "" {
 			t.Errorf("%s: %v %+v", name, err, out)

@@ -241,7 +241,7 @@ func FuzzInvokeInput(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		fe := newFuzzEnv(t)
-		u := UserActor("u", ScopeAdmin, fe.fresh())
+		u := UserActor("u", RoleAdmin, ScopeAdmin, fe.fresh())
 		before := fe.execs["t.mutate"].Load()
 		res, err := fe.reg.Invoke(ctx, u, "t.mutate", json.RawMessage(b), Options{})
 		ran := fe.execs["t.mutate"].Load() - before
@@ -383,7 +383,7 @@ func TestConsoleOnlyActionRules(t *testing.T) {
 	// Every other actor is denied, whatever its scope, MFA state or confirmation.
 	fresh := time.Now().Add(time.Hour)
 	for name, actor := range map[string]Actor{
-		"user admin": UserActor("1", ScopeAdmin, fresh), "token admin": TokenActor("t", ScopeAdmin), "mcp": MCPActor("m"), "webhook": WebhookActor("h", "x"),
+		"user admin": UserActor("1", RoleAdmin, ScopeAdmin, fresh), "token admin": TokenActor("t", RoleAdmin, ScopeAdmin), "mcp": MCPActor("m", RoleAdmin), "webhook": WebhookActor("h", "x"),
 	} {
 		_, err := r.Invoke(ctx, actor, "t.console", nil, Options{Confirm: "x"})
 		if !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), "console") {

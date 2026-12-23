@@ -685,7 +685,7 @@ func TestDeploysLogNeedsWriteScopeAndMCPNeverGetsIt(t *testing.T) {
 	if _, err := g.invoke(rigRead, "deploys.log", in); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("a read token: %v", err)
 	}
-	if _, err := g.invoke(actions.MCPActor("mcp"), "deploys.log", in); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.invoke(actions.MCPActor("mcp", actions.RoleAdmin), "deploys.log", in); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("MCP: %v", err)
 	}
 	out, err := g.invoke(rigWrite, "deploys.log", in)
@@ -694,7 +694,7 @@ func TestDeploysLogNeedsWriteScopeAndMCPNeverGetsIt(t *testing.T) {
 	}
 	// The other two reads are read scope, MCP included.
 	for _, name := range []string{"deploys.list", "deploys.get"} {
-		for _, a := range []actions.Actor{rigRead, actions.MCPActor("mcp")} {
+		for _, a := range []actions.Actor{rigRead, actions.MCPActor("mcp", actions.RoleAdmin)} {
 			in := m{"service": "p/web"}
 			if name == "deploys.get" {
 				in["number"] = 1
