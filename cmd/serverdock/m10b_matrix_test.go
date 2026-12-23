@@ -304,6 +304,12 @@ func TestRenewalSuiteIsListedInCI(t *testing.T) {
 			t.Errorf("the step lacks %q", want)
 		}
 	}
+	rest := block[i:before]
+	for _, want := range []string{"- name: upload the renewal log", "if: always()", "name: renewal-log", "path: renewal.log"} {
+		if !strings.Contains(rest, want) {
+			t.Errorf("the log of the step is not uploaded: %q is missing", want)
+		}
+	}
 }
 
 // TestPassCheckScript: a run counts only when each named test passed and nothing was skipped.
