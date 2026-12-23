@@ -846,3 +846,35 @@ func TestHashIsCached(t *testing.T) {
 		t.Error("the new file was not noticed")
 	}
 }
+
+// The server holds its file to the hosting caps, and AWS's cap is the one written down.
+func TestHostingCaps(t *testing.T) {
+	eights := func(n int) []netip.Prefix {
+		var out []netip.Prefix
+		for _, b := range []byte{3, 4, 8, 9, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34}[:n] {
+			out = append(out, netip.PrefixFrom(netip.AddrFrom4([4]byte{b, 0, 0, 0}), 8))
+		}
+		return out
+	}
+	if _, _, err := LimitsAWS.Encode(append(eights(16), netip.MustParsePrefix("44.0.0.0/24"))); err == nil {
+		t.Error("AWS took more than 2^28 addresses")
+	}
+	l := LimitsAWS
+	l.Min = 1
+	if _, _, err := l.Encode(eights(16)); err != nil {
+		t.Error("2^28 is within the cap", err)
+	}
+	// 25 /8 are more than the three hosting caps together.
+	wide, err := EncodeRanges(eights(25))
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, _ := EncodeRanges(nil)
+	b, err := EncodeDownloaded(wide, none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseDownloaded(b); err == nil {
+		t.Error("a server took more hosting addresses than the caps allow")
+	}
+}

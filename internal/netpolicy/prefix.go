@@ -6,6 +6,10 @@ import "net/netip"
 // no special range begins between them. Judging the two ends alone would let a wide range
 // cover private space.
 func PublicRange(first, last netip.Addr) bool {
+	// An IPv4-mapped range would be judged by neither table as what it is.
+	if first.Is4In6() || last.Is4In6() {
+		return false
+	}
 	if !Public(first) || !Public(last) || first.Is4() != last.Is4() || last.Less(first) {
 		return false
 	}

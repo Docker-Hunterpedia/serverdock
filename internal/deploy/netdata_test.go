@@ -380,6 +380,7 @@ type netAgent struct {
 	mu     sync.Mutex
 	pieces int
 	failAt int // the piece that breaks the transfer
+	every  int // and every so manyth after it, when set
 }
 
 func (a *netAgent) handler(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
@@ -391,7 +392,7 @@ func (a *netAgent) handler(_ context.Context, raw json.RawMessage, _ *agent.Out)
 	defer a.mu.Unlock()
 	if len(p.Data) > 0 {
 		a.pieces++
-		if a.pieces == a.failAt {
+		if a.pieces == a.failAt || (a.every > 0 && a.pieces%a.every == 0) {
 			return nil, &agent.OpError{Code: agent.CodeUnavailable, Msg: "cut off"}
 		}
 	}
@@ -783,6 +784,8 @@ func TestNetdataRemovedWhileAServerWasAway(t *testing.T) {
 		t.Fatal(res, err)
 	}
 	g.press("netdata.remove", m{"kind": "country"})
+	// And the app's setting is off before web1 returns.
+	mustExec(t, sr.DB, `UPDATE app_guard SET log_country = 0`)
 	sr.box.extra = map[string]agent.Handler{agent.OpNetdataPut: a.handler}
 	sr.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapGuard}
 	sr.start(t, "web1")
@@ -834,5 +837,109 @@ func TestNetdataSendingIsBoundedAndBacksOff(t *testing.T) {
 	g.press("netdata.refresh", m{"kind": "tor"})
 	if a.pieces != before || wait() != 15*time.Minute {
 		t.Error("sent", a.pieces-before, "next", wait())
+	}
+}
+
+// A list that doubled is refused like one that shrank; removing is the way to take it.
+func TestNetdataDoubledSourceIsRefused(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	lists := func(aws, bing string) map[string]string {
+		return map[string]string{"/aws": aws, "/gcloud": prefixes("list", 2, 10), "/oracle": prefixes("oracle", 3, 10), "/bing": bing}
+	}
+	g.src.files = lists(prefixes("aws", 1, 100), prefixes("list", 4, 10))
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	// An honest 10 to 25 passes.
+	g.src.files = lists(prefixes("aws", 1, 100), prefixes("list", 4, 25))
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	before := g.row(netdata.Hosting)
+	if before.lastError != "" || before.parts["bing"].Entries != 25 {
+		t.Fatalf("%+v", before)
+	}
+	// More than twice the entries (Bing), and the same entries over more than twice the
+	// addresses (AWS: /22 for /24).
+	var e []string
+	for i := range 100 {
+		e = append(e, fmt.Sprintf(`{"ip_prefix":"45.%d.%d.0/22","service":"EC2"}`, 11+i/32, i%32*8))
+	}
+	wider := `{"prefixes":[` + strings.Join(e, ",") + `],"ipv6_prefixes":[]}`
+	g.src.files = lists(wider, prefixes("list", 4, 60))
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	r := g.row(netdata.Hosting)
+	if !strings.Contains(r.lastError, "AWS: refused: grew") || !strings.Contains(r.lastError, "Bing: refused: grew") ||
+		r.sha != before.sha || r.parts["bing"].Entries != 25 {
+		t.Fatalf("%+v", r)
+	}
+	g.press("netdata.remove", m{"kind": "hosting"})
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	if r := g.row(netdata.Hosting); r.lastError != "" || r.parts["bing"].Entries != 60 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A slow link that gets some pieces through in every run does not wait ever longer.
+func TestNetdataProgressDoesNotBackOff(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	a := &netAgent{files: netdata.Shared(t.TempDir()), every: 1} // nothing gets through
+	g.h.g.Ops = agentops.NewClient(localCall(t, map[string]agent.Handler{agent.OpNetdataPut: a.handler}, agent.CapGuard))
+	g.src.country[g.now.UTC().Format("2006-01")] = countryCSV(40_000, "DE")
+	g.press("netdata.refresh", m{"kind": "country"})
+	g.run()
+	if d := g.queued().Sub(g.now).Round(time.Minute); d != 2*netdataRetry {
+		t.Fatal("without progress it waits", d)
+	}
+	a.every, a.pieces = 3, 0 // two pieces in three get through
+	g.run()
+	for range 2 {
+		if d := g.queued().Sub(g.now).Round(time.Minute); d != netdataRetry {
+			t.Fatal("waits", d)
+		}
+		g.run()
+	}
+}
+
+// A server that hangs costs one run's time and no more, and the next run begins elsewhere.
+func TestNetdataHungServer(t *testing.T) {
+	sr := newSyncRig(t)
+	g := newNetRig(t, sr.DB, sr.ss)
+	svc := sr.service(t, "web1", "shop", "web")
+	mustExec(t, sr.DB, `INSERT INTO app_guard(service_id, sensitive_tor, created_at, updated_at) VALUES (?, 1, 1, 1)`, svc)
+	a := &netAgent{files: netdata.Shared(t.TempDir())}
+	sr.box.extra = map[string]agent.Handler{agent.OpNetdataPut: a.handler}
+	sr.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapGuard}
+	sr.start(t, "web1")
+	release := make(chan struct{})
+	defer close(release)
+	g.h.g.Ops = agentops.NewClient(localCall(t, map[string]agent.Handler{agent.OpNetdataPut: func(ctx context.Context, _ json.RawMessage, _ *agent.Out) (any, error) {
+		select {
+		case <-ctx.Done():
+		case <-release:
+		}
+		return nil, &agent.OpError{Code: agent.CodeUnavailable, Msg: "hung"}
+	}}, agent.CapGuard))
+	g.h.sendFor = 2 * time.Second
+	g.src.tor = torText(20)
+	run := func(press bool) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if press {
+				_, _ = g.call(adminActor(), "netdata.refresh", m{"kind": "tor"})
+			}
+			_, _ = g.sys.Invoke(context.Background(), "netdata.run_refresh", []byte(`{}`), actions.Options{})
+		}()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatal("the run did not end with its time")
+		}
+	}
+	run(true)
+	if a.files.Hash(netdata.Tor) != "" {
+		t.Fatal("web1 came before the server that hangs: the test shows nothing")
+	}
+	run(false)
+	if a.files.Hash(netdata.Tor) == "" {
+		t.Error("web1 is still kept out")
 	}
 }

@@ -97,6 +97,8 @@ type netdataHub struct {
 	sendFor            time.Duration
 	// retries counts the runs in a row that left a server without its file; in memory only.
 	retries int
+	// turn says which server the next run begins with.
+	turn int
 	// mu allows one download or change of the files at a time.
 	mu sync.Mutex
 }
@@ -356,6 +358,13 @@ func (h *netdataHub) row(ctx context.Context, k netdata.Kind) (netdataRow, error
 	return readNetdataRow(ctx, h.g.DB.R, k)
 }
 
+func (h *netdataHub) exec(ctx context.Context, q string, args ...any) error {
+	return h.g.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, q, args...)
+		return err
+	})
+}
+
 // change reads a row, alters it and writes it back in one transaction.
 func (h *netdataHub) change(ctx context.Context, k netdata.Kind, alter func(*netdataRow)) error {
 	return h.g.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -440,6 +449,9 @@ func (h *netdataHub) remove(ctx context.Context, in NetdataKindIn) (NetdataQueue
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return NetdataQueued{}, fmt.Errorf("removing the data: %w", err)
 		}
+	}
+	if err := h.exec(ctx, `INSERT OR IGNORE INTO meta(key, value) VALUES (?, '1')`, removedKey(k)); err != nil {
+		return NetdataQueued{}, err
 	}
 	return h.queue(ctx)
 }
@@ -724,8 +736,14 @@ func (h *netdataHub) refreshHosting(ctx context.Context, prev netdataRow) error 
 	for _, s := range h.hosting {
 		list, n, err := h.hostingList(ctx, s)
 		if err == nil {
-			if _, serr := os.Stat(h.partPath(s)); serr == nil && int64(n)*2 < parts[s.key].Entries {
-				err = netdataError("refused: shrank by more than 50 %")
+			// Held against the list in use. Removing the data is the way to take another one.
+			if prev, rerr := os.ReadFile(h.partPath(s)); rerr == nil {
+				switch {
+				case int64(n)*2 < parts[s.key].Entries:
+					err = netdataError("refused: shrank by more than 50 %")
+				case s.lim.Doubled(prev, list):
+					err = netdataError("refused: grew to more than twice the list in use; to take it, remove the data and download it again")
+				}
 			}
 		}
 		if err == nil && h.replace(h.partPath(s), list) != nil {
@@ -857,11 +875,11 @@ func (h *netdataHub) run(ctx context.Context) error {
 	if err := h.download(ctx); err != nil {
 		return err
 	}
-	retry, err := h.sendAll(ctx)
+	retry, advanced, err := h.sendAll(ctx)
 	if err != nil {
 		return err
 	}
-	return h.requeue(ctx, retry)
+	return h.requeue(ctx, retry, advanced)
 }
 
 // download fetches what is due or was asked for. A failure is recorded and is not the job's.
@@ -923,19 +941,22 @@ func netdataTitle(k netdata.Kind) string {
 }
 
 // requeue queues the next run, if anything is left to do.
-func (h *netdataHub) requeue(ctx context.Context, retry bool) error {
+func (h *netdataHub) requeue(ctx context.Context, retry, advanced bool) error {
 	var next time.Time
 	want := func(at time.Time) {
 		if next.IsZero() || at.Before(next) {
 			next = at
 		}
 	}
-	if retry {
-		// Twice as long after each run that did not get through, up to a day.
-		want(h.now().Add(min(netdataRetry<<min(h.retries, 10), maxRetryGap)))
-		h.retries++
-	} else {
+	if !retry || advanced {
 		h.retries = 0
+	}
+	if retry {
+		// Twice as long after each run in which no server advanced, up to a day.
+		want(h.now().Add(min(netdataRetry<<min(h.retries, 10), maxRetryGap)))
+		if !advanced {
+			h.retries++
+		}
 	}
 	for _, k := range netdataKinds {
 		r, err := h.row(ctx, k)
@@ -1025,67 +1046,105 @@ func putPiece(ctx context.Context, ops *agentops.Client, a netdata.PutArgs) (net
 	return res, err
 }
 
-// send brings one server up to the row's file, from where it stopped last time.
-func (h *netdataHub) send(ctx context.Context, ops *agentops.Client, r netdataRow) error {
+// send brings one server up to the row's file, from where it stopped last time. advanced:
+// the server took at least one piece.
+func (h *netdataHub) send(ctx context.Context, ops *agentops.Client, r netdataRow) (advanced bool, err error) {
 	a := netdata.PutArgs{Kind: r.kind.Name()}
 	if r.sha == "" {
 		a.Remove = true
 		_, err := putPiece(ctx, ops, a)
-		return err
+		return false, err
 	}
 	f, err := os.Open(netdata.Path(h.dir(), r.kind))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return err
+		return false, err
 	}
 	a.SHA256, a.Size = r.sha, st.Size()
 	res, err := putPiece(ctx, ops, a) // how far is it?
 	buf := make([]byte, netdata.PieceBytes)
 	for i := int64(0); err == nil && !res.Done; i++ {
 		if i > a.Size/netdata.PieceBytes+4 || res.Have < 0 || res.Have >= a.Size {
-			return errors.New("the transfer does not end")
+			return advanced, errors.New("the transfer does not end")
 		}
 		n, rerr := f.ReadAt(buf, res.Have)
 		if rerr != nil && !errors.Is(rerr, io.EOF) {
-			return rerr
+			return advanced, rerr
 		}
 		a.Offset, a.Data = res.Have, buf[:n]
 		res, err = putPiece(ctx, ops, a)
+		advanced = advanced || (err == nil && (res.Done || res.Have > a.Offset))
 	}
-	return err
+	return advanced, err
 }
 
-// sendAll sends both kinds where they are needed. retry: a connected server did not get
-// its file. A server that is offline or too old gets it after its next sync.
-func (h *netdataHub) sendAll(ctx context.Context) (retry bool, err error) {
+// removedKey marks in meta that data of a kind was once removed.
+func removedKey(k netdata.Kind) string { return "netdata_removed_" + k.Name() }
+
+// targets lists who has to hear of a kind: with a file, the servers that need it. After a
+// removal, every enrolled server, whatever its apps say now: it may still hold the file.
+func (h *netdataHub) targets(ctx context.Context, r netdataRow) ([]string, error) {
+	if r.sha != "" {
+		return h.needs(ctx, r.kind)
+	}
+	var n int
+	if err := h.g.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key = ?`, removedKey(r.kind)).Scan(&n); err != nil || n == 0 {
+		return nil, err
+	}
+	rows, err := h.g.DB.R.QueryContext(ctx, `SELECT name FROM servers WHERE state = 'enrolled' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{""}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// sendAll sends each kind where it is needed. retry: a connected server did not get its
+// file; advanced: at least one server took a piece. A server that is offline or too old gets
+// it after its next sync.
+func (h *netdataHub) sendAll(ctx context.Context) (retry, advanced bool, err error) {
 	budget, stop := context.WithTimeout(ctx, h.sendFor)
 	defer stop()
 	for _, k := range netdataKinds {
 		r, err := h.row(ctx, k)
 		if err != nil {
-			return false, err
+			return false, advanced, err
 		}
 		if r.sha != "" && h.master(r) == 0 {
 			continue // the file is gone here; the next download brings it
 		}
-		servers, err := h.needs(ctx, k)
+		servers, err := h.targets(ctx, r)
 		if err != nil {
-			return false, err
+			return false, advanced, err
+		}
+		if len(servers) == 0 {
+			continue
 		}
 		// A retry begins with another server, so that one that hangs does not keep the rest out.
-		at := h.retries % len(servers)
+		at := h.turn % len(servers)
 		for _, s := range append(servers[at:len(servers):len(servers)], servers[:at]...) {
 			if budget.Err() != nil {
-				return true, ctx.Err()
+				h.turn++
+				return true, advanced, ctx.Err()
 			}
 			sctx, cancel := context.WithTimeout(budget, serverSendTime)
 			lease, err := h.lease(sctx, s)
 			if err == nil {
-				if err = h.send(WithLease(sctx, lease), lease.Ops, r); err != nil {
+				took, err := h.send(WithLease(sctx, lease), lease.Ops, r)
+				advanced = advanced || took
+				if err != nil {
 					retry = true
 					h.g.Log.Warn("network data could not be sent to a server", "server", s, "kind", k.Name(), "err", agent.CleanText(err.Error(), 200))
 				}
@@ -1094,7 +1153,10 @@ func (h *netdataHub) sendAll(ctx context.Context) (retry bool, err error) {
 			cancel()
 		}
 	}
-	return retry, nil
+	if retry {
+		h.turn++
+	}
+	return retry, advanced, nil
 }
 
 // onServer asks one server how far it is with the row's file.
@@ -1168,7 +1230,7 @@ func (h *netdataHub) status(ctx context.Context) (NetdataStatus, error) {
 }
 
 // QueueNetdata queues the job when there is something a server may have to hear: a file to
-// send, or, for data that was removed, an enrolled server that uses it and may still hold it.
+// send, or, for data that was removed, an enrolled server that may still hold it.
 // Call it after a server's sync, and when an app or a rule that needs the data reaches one.
 func (g *GuardDeps) QueueNetdata(ctx context.Context) error {
 	if g.Jobs == nil {
@@ -1182,7 +1244,7 @@ func (g *GuardDeps) QueueNetdata(ctx context.Context) error {
 		}
 		send := r.sha != ""
 		if !send {
-			servers, err := h.needs(ctx, k)
+			servers, err := h.targets(ctx, r)
 			if err != nil {
 				return err
 			}
