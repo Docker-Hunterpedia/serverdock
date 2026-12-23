@@ -702,7 +702,9 @@ func policyInputs() map[string]string {
 		"auth.session_info": `{}`, "auth.password_change": `{"current_password":"x","new_password":"yyyyyyyyyyyyy"}`, "auth.totp_reenroll_begin": `{}`,
 		"auth.totp_reenroll_confirm": `{"enrollment_id":"e","code":"123456"}`, "auth.recovery_regenerate": `{}`, "auth.sessions_list": `{}`,
 		"auth.sessions_revoke": `{"all_others":true}`, "tokens.create": `{"name":"n","scope":"read"}`, "tokens.list": `{}`, "tokens.revoke": `{"id":1}`,
-		"members.invite":     `{"username":"x"}`,
+		"members.invite": `{"username":"x"}`,
+		"members.list":   `{}`, "members.invite_cancel": `{"id":1}`, "members.sign_out": `{"id":1}`,
+		"members.set_role": `{"id":1,"role":"member"}`, "members.remove": `{"id":1,"username":"x"}`,
 		"auth.passkeys_list": `{}`, "auth.passkey_register_begin": `{}`, "auth.passkey_remove": `{"id":1}`,
 		"auth.passkey_register": `{"name":"n","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`,
 	}

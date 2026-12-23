@@ -24,6 +24,12 @@ type ActionDeps struct {
 		Fail(key string, bypassFull bool) (time.Duration, bool)
 		Reset(key string)
 	}
+	// PersonJobs, when set, cancels the jobs of a person who is signed out, removed or given
+	// another role, in that change's transaction.
+	PersonJobs PersonJobCanceller
+	// OnPromoted, if set, hears that a member became an administrator (a loud alert). It must
+	// not block.
+	OnPromoted func(username string)
 	// Jobs, when set, cancels the jobs a revoked session queued, in the same
 	// transaction that deletes the session (explicit auth.sessions_revoke only;
 	// signing out or expiry leaves them). The jobs scheduler implements it.
@@ -475,7 +481,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if in.Scope == "admin" && !c.Actor.Admin() {
 				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: a member's token has read or write scope"}
 			}
-			secret, t, err := s.CreateToken(ctx, uid, in.Name, in.Scope, in.ExpiresInDays, in.CanPropose)
+			secret, t, err := s.createToken(ctx, uid, c.Actor.SessionID(), in.Name, in.Scope, in.ExpiresInDays, in.CanPropose)
 			return TokenCreateOut{ID: t.ID, Token: secret, Prefix: t.Prefix, Scope: t.Scope, ExpiresAt: t.ExpiresAt}, err
 		},
 	})

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +35,8 @@ type AuditSink interface {
 type Limits struct {
 	IP64            *limits.Backoff // IPv4 address or IPv6 /64: setup token, password, 2FA and recovery codes
 	IP48            *limits.Backoff // IPv6 /48, checked alongside IP64
-	AccountPassword *limits.Backoff // per user name (one shared key for every name that does not exist)
+	AccountPassword *limits.Backoff // per user name, of people who exist
+	UnknownPassword *limits.Backoff // per hash of a typed name that does not exist, in a map of its own
 	Account2FA      *limits.Backoff // per user id: 2FA, step-up
 }
 
@@ -45,8 +48,17 @@ func NewLimits(now func() time.Time) *Limits {
 		IP64:            limits.NewBackoff(5, time.Second, 15*time.Minute, now),
 		IP48:            limits.NewBackoff(20, time.Second, 15*time.Minute, now),
 		AccountPassword: limits.NewBackoff(10, time.Second, 15*time.Minute, now),
+		UnknownPassword: newUnknownNames(now),
 		Account2FA:      limits.NewBackoff(5, 2*time.Second, time.Hour, now),
 	}
+}
+
+// maxUnknownNames bounds the back-offs of names that do not exist.
+const maxUnknownNames = 1024
+
+// The same numbers as AccountPassword: a name that does not exist answers like one that does.
+func newUnknownNames(now func() time.Time) *limits.Backoff {
+	return limits.NewEvictingBackoff(maxUnknownNames, 10, time.Second, 15*time.Minute, now)
 }
 
 // PasswordHasher is what the sign-in handler needs from auth.Hasher (an interface
@@ -86,6 +98,9 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 	}
 	if d.Limits == nil {
 		d.Limits = NewLimits(nil)
+	}
+	if d.Limits.UnknownPassword == nil {
+		d.Limits.UnknownPassword = newUnknownNames(nil)
 	}
 	a := &authAPI{d}
 	return &AuthHandlers{
@@ -427,12 +442,15 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	if !a.checkIP(w, r, known) {
 		return
 	}
-	acct := "<unknown>" // one shared bucket for every name that does not exist
+	// A name that does not exist has a back-off of its own, so that filling one tells nothing
+	// about another; the key is a hash, whatever was typed.
+	gate, sum := a.Limits.UnknownPassword, sha256.Sum256([]byte(strings.ToLower(in.Username)))
+	acct := hex.EncodeToString(sum[:])
 	if real {
-		acct = "user:" + strings.ToLower(u.Username)
+		gate, acct = a.Limits.AccountPassword, "user:"+strings.ToLower(u.Username)
 	}
 	if !known {
-		if wait := a.Limits.AccountPassword.Check(acct, false); wait > 0 {
+		if wait := gate.Check(acct, false); wait > 0 {
 			tooMany(w, wait)
 			return
 		}
@@ -454,13 +472,13 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		a.failIP(r, known)
-		a.Limits.AccountPassword.Fail(acct, false)
+		gate.Fail(acct, false)
 		name := ""
 		if real {
 			name = u.Username
 		}
 		a.denied(ctx, "auth.login_password", name, r, "password")
-		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run serverdock admin reset.")
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask an administrator first. If none can help: Ask the server's operator to run serverdock admin reset.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.
@@ -480,7 +498,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		_ = a.Auth.RevokeSession(ctx, p.OldSessionSecret)
 		ClearCookie(w, SessionCookie)
 	}
-	a.Limits.AccountPassword.Reset(acct)
+	gate.Reset(acct)
 	SetCookie(w, PendingCookie, out.Value, int(auth.PendingTTL/time.Second))
 	WriteJSON(w, http.StatusOK, map[string]any{"two_factor_required": true, "expires_in": int(auth.PendingTTL / time.Second)})
 }

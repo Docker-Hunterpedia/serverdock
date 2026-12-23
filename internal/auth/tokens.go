@@ -91,6 +91,12 @@ func ValidateTokenRequest(name, scope string, days int, canPropose bool) (int, e
 // CreateToken makes a token for the user and returns its secret ONCE. Only the
 // hash is stored.
 func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope string, days int, canPropose bool) (string, APIToken, error) {
+	return s.createToken(ctx, userID, "", name, scope, days, canPropose)
+}
+
+// createToken with a publicID writes only while that session still exists: a role change or a
+// sign-out that lands while a request runs must not leave a token behind.
+func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, scope string, days int, canPropose bool) (string, APIToken, error) {
 	days, err := ValidateTokenRequest(name, scope, days, canPropose)
 	if err != nil {
 		return "", APIToken{}, err
@@ -103,6 +109,15 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope strin
 	now := s.now()
 	t := APIToken{Name: name, Prefix: raw[:prefixLen], Scope: scope, CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour), CanPropose: canPropose}
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if publicID != "" {
+			var live bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ? AND user_id = ?)`, publicID, userID).Scan(&live); err != nil {
+				return err
+			}
+			if !live {
+				return &actions.DeniedError{Reason: "needs a session that is still signed in"}
+			}
+		}
 		// Lazy cleanup, no timer: drop up to 100 tokens that were revoked or have
 		// been expired for more than 30 days.
 		cutoff := now.Add(-30 * 24 * time.Hour).Unix()

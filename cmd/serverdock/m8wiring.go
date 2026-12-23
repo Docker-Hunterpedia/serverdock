@@ -121,6 +121,17 @@ func joinedAlert(eng *alerts.Engine) func(string) {
 	}
 }
 
+// promotedAlert tells every channel that a member is now an administrator (plan 0039).
+func promotedAlert(eng *alerts.Engine) func(string) {
+	return func(name string) {
+		if eng == nil {
+			return
+		}
+		eng.Notice(alerts.Alert{Key: "admin_added:" + strings.ToLower(name), Kind: alerts.KindAdminAdded, Event: true,
+			Title: "A member is now an administrator", Detail: name + " was made an administrator of this ServerDock."})
+	}
+}
+
 // autoUpdateNotifier sends auto-update alerts (plan 0021): quiet unless the notice says
 // loud. The key names the service (and the deploy), so one result is sent once.
 func autoUpdateNotifier(eng *alerts.Engine) func(autoupdate.Notice) {

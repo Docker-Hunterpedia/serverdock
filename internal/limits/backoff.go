@@ -29,6 +29,8 @@ type Backoff struct {
 	max    time.Duration
 	maxKey int
 	now    func() time.Time
+	// evicts: a full map drops the oldest key, blocked or not, and never refuses a new one.
+	evicts bool
 }
 
 type backoffEntry struct {
@@ -58,6 +60,15 @@ func NewBackoff(free int, base, max time.Duration, now func() time.Time) *Backof
 	return &Backoff{m: map[string]*backoffEntry{}, free: free, base: base, max: max, maxKey: MaxKeys, now: now}
 }
 
+// NewEvictingBackoff is NewBackoff for keys a stranger chooses, such as user names that do not
+// exist: it holds at most maxKeys, a full map drops the key whose last failure is oldest, and a
+// new key is never refused because the map is full (or strangers could lock everyone out).
+func NewEvictingBackoff(maxKeys, free int, base, max time.Duration, now func() time.Time) *Backoff {
+	b := NewBackoff(free, base, max, now)
+	b.maxKey, b.evicts = maxKeys, true
+	return b
+}
+
 // Check returns how long key must wait before another attempt (0: go ahead).
 func (b *Backoff) Check(key string, bypassFull bool) time.Duration {
 	b.mu.Lock()
@@ -71,7 +82,7 @@ func (b *Backoff) Check(key string, bypassFull bool) time.Duration {
 	if ok {
 		return max(0, e.next.Sub(now))
 	}
-	if len(b.m) >= b.maxKey && !bypassFull && !b.hasRoom(now) {
+	if len(b.m) >= b.maxKey && !bypassFull && !b.evicts && !b.hasRoom(now) {
 		return b.untilSoonest(now) // fail closed
 	}
 	return 0
@@ -149,7 +160,7 @@ func (b *Backoff) makeRoom(now time.Time) bool {
 			delete(b.m, k)
 			return true
 		}
-		if !e.next.After(now) && (oldest == "" || e.last.Before(oldestAt)) {
+		if (b.evicts || !e.next.After(now)) && (oldest == "" || e.last.Before(oldestAt)) {
 			oldest, oldestAt = k, e.last
 		}
 	}

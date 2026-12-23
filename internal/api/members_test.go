@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -148,7 +149,14 @@ func TestMemberOverREST(t *testing.T) {
 	}
 }
 
-func init() { validInputs["members.invite"] = `{"username":"new-person"}` }
+func init() {
+	validInputs["members.invite"] = `{"username":"new-person"}`
+	validInputs["members.list"] = `{}`
+	validInputs["members.invite_cancel"] = `{"id":1}`
+	validInputs["members.sign_out"] = `{"id":1}`
+	validInputs["members.set_role"] = `{"id":1,"role":"member"}`
+	validInputs["members.remove"] = `{"id":1,"username":"x"}`
+}
 
 // The link is returned once, to the address the administrator uses, with the token after the #.
 func TestInviteLink(t *testing.T) {
@@ -166,5 +174,24 @@ func TestInviteLink(t *testing.T) {
 	}
 	if strings.Contains(audit, token) {
 		t.Error("the token is in the audit log")
+	}
+}
+
+// A member answers a wrong password like anyone, and remove needs the typed name.
+func TestMemberSignInAndRemovalOverREST(t *testing.T) {
+	f := newFixture(t, true)
+	mem := f.addMember("mo")
+	token := f.memberToken(mem, "ci", "write")
+	admin := restCred{session: f.freshSession()}
+	body := `{"id":` + strconv.FormatInt(mem.id, 10) + `,"username":"mo"}`
+	if r := f.rest("POST", actionPath("members.remove"), body, admin); r.Code != 403 || !strings.Contains(r.Raw, "confirm") {
+		t.Fatalf("without the typed name: %d %s", r.Code, r.Raw)
+	}
+	admin.headers = map[string]string{"SD-Confirm": "mo"}
+	if r := f.rest("POST", actionPath("members.remove"), body, admin); r.Code != 200 {
+		t.Fatalf("remove: %d %s", r.Code, r.Raw)
+	}
+	if _, err := f.as.VerifyToken(context.Background(), token); err == nil {
+		t.Error("the removed person's token works")
 	}
 }

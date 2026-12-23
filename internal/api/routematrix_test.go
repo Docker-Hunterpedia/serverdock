@@ -167,7 +167,7 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 		SPA: fstest.MapFS{"index.html": {Data: []byte(`<html><body>spa</body></html>`)}}, Sessions: f.as,
 		Actions: f.rec,
 		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: matrixHasher{}, Audit: f.sink, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), Account2FA: big(1000000)}}),
+			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), UnknownPassword: big(1000000), Account2FA: big(1000000)}}),
 		Tokens: NewTokenVerifier(f.as), BadTokens: limits.NewKeyed(100000, 100000, 0, nil),
 		PanelHosts: []string{"panel.example.com"},
 		ExtraRoutes: []Route{
