@@ -851,18 +851,7 @@ func mustExec2(tx *sql.Tx, q string, args ...any) {
 }
 
 func TestRevokedServerRecords(t *testing.T) {
-	x := newRecordRig(t)
-	mustExec(t, x.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'revoked', 'x', 'x')`)
-	mustExec(t, x.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (7, 'far', 'web1', 'x')`)
-	svc := addServiceTo(t, x.st, 7, "app")
-	mustExec(t, x.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('far.example.com', 'app', ?, 'acme', 'x')`, svc)
-	z, _, err := x.dns.ZoneFor(context.Background(), "far.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := x.dns.ensure(context.Background(), ensureReq{Zone: z, Name: "far.example.com", Server: "web1", DomainID: 1, Want: addressRecords("93.184.216.50", "")}); err != nil {
-		t.Fatal(err)
-	}
+	x := farRecord(t)
 	raised := func() int { return x.alerted(alerts.KindDNSRevokedServer) }
 	list, notice, err := x.dns.RevokedRecords(context.Background(), "web1", false)
 	if err != nil || len(list) != 1 || notice == "" || raised() != 1 {
@@ -1041,4 +1030,96 @@ func TestProxiedOnAnEnrolledServer(t *testing.T) {
 		return domaincheck.Result{Name: in.Name}, nil
 	})
 	must("domains.check", DomainCheckIn{Name: name1})
+}
+
+// farRecord is a name of a service on web1 with ServerDock's record for web1's address.
+func farRecord(t *testing.T) *dnsRig {
+	t.Helper()
+	x := newRecordRig(t)
+	mustExec(t, x.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'revoked', 'x', 'x')`)
+	mustExec(t, x.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (7, 'far', 'web1', 'x')`)
+	svc := addServiceTo(t, x.st, 7, "app")
+	mustExec(t, x.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES (?, 'app', ?, 'acme', 'x')`, name1, svc)
+	x.address("", addr4, "")
+	mustExec(t, x.st, `INSERT INTO server_addresses(server_name, ipv4, updated_at) VALUES ('web1', '93.184.216.50', 'x')`)
+	id := x.cf.Put("z1", rec("A", name1, "93.184.216.50", "serverdock:1a2b3c4d managed, do not edit"))
+	mustExec(t, x.st, `INSERT INTO dns_records(zone_id, domain_id, kind, server_name, cf_record_id, type, name, content, proxied, state, created_at, updated_at)
+		SELECT z.id, d.id, 'address', 'web1', ?, 'A', d.name, '93.184.216.50', 0, 'ok', 'x', 'x' FROM dns_zones z, domains d`, id)
+	return x
+}
+
+func TestFixRefusesARevokedServer(t *testing.T) {
+	x := farRecord(t)
+	if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+		t.Fatal(err)
+	}
+	x.want("", "")
+	n := x.cf.Writes()
+	if _, err := x.fix(name1); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Error(err)
+	}
+	if x.cf.Writes() != n {
+		t.Error("made again:", x.writes(0))
+	}
+}
+
+// A name that moves to another server does not adopt the record that waits to be deleted.
+func TestPendingRecordOfAnotherServerIsDeleted(t *testing.T) {
+	for _, create := range []bool{false, true} {
+		x := farRecord(t)
+		mustExec(t, x.st, `DELETE FROM domains`) // queues the record
+		if create {
+			x.addWith(name1, DNSAddIn{Create: true})
+			x.want("A shop.example.com ok "+addr4, "A shop.example.com "+addr4)
+			continue
+		}
+		x.add(name1)
+		x.want("A shop.example.com delete_pending 93.184.216.50", "A shop.example.com 93.184.216.50")
+		x.sweepNow()
+		x.want("", "")
+	}
+	// Added without a record, then Fix it: the old one goes and a new one is made.
+	x := farRecord(t)
+	mustExec(t, x.st, `DELETE FROM domains`)
+	x.add(name1)
+	if out, err := x.fix(name1); err != nil || !out.RecordResult.Done {
+		t.Fatal(out, err)
+	}
+	x.want("A shop.example.com ok "+addr4, "A shop.example.com "+addr4)
+	// The old record cannot be deleted: nothing is added with a record.
+	y := farRecord(t)
+	mustExec(t, y.st, `DELETE FROM domains`)
+	y.cf.Fail(cftest.Failure{Method: "DELETE", Status: 500})
+	if _, err := y.invoke(y.user(true), "domains.add", DomainAddIn{Service: "p/web", Name: name1, dnsAddIn: dnsAddIn{DNS: &DNSAddIn{Create: true}}}); err == nil {
+		t.Error("added")
+	}
+}
+
+func TestEditedCommentKeepsTheRevokedAlert(t *testing.T) {
+	x := farRecord(t)
+	x.change(x.recordID("A"), func(r *cloudflare.Record) { r.Comment = "mine now" })
+	n := x.cf.Writes()
+	x.resolved = nil
+	if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+		t.Fatal(err)
+	}
+	if x.cf.Writes() != n {
+		t.Error("a changed record was written to")
+	}
+	x.want("A shop.example.com changed_outside 93.184.216.50", "A shop.example.com 93.184.216.50")
+	if slices.Contains(x.resolved, revokedRecordsKey("web1")) {
+		t.Error("the alert ended")
+	}
+	// Once the record is gone, revoking again ends it.
+	c, _ := x.dns.api().Client(zoneToken)
+	if err := c.DeleteRecord(context.Background(), "z1", x.recordID("A")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := x.dns.RevokedRecords(context.Background(), "web1", true); err != nil {
+		t.Fatal(err)
+	}
+	x.want("", "")
+	if !slices.Contains(x.resolved, revokedRecordsKey("web1")) {
+		t.Error("the alert stays")
+	}
 }

@@ -357,6 +357,16 @@ func noRecordMade(err error) bool {
 	return !errors.Is(err, cloudflare.ErrUnreachable) && !errors.Is(err, cloudflare.ErrBadAnswer)
 }
 
+// revoked reports whether server is an enrolled server that was revoked.
+func (s *DNS) revoked(ctx context.Context, server string) (bool, error) {
+	if server == "" {
+		return false, nil
+	}
+	var n int
+	err := s.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM servers WHERE name = ? COLLATE NOCASE AND state = 'revoked'`, server).Scan(&n)
+	return n > 0, err
+}
+
 // ensureLocked creates the records a name is missing and corrects ServerDock's own ones. A
 // foreign address record stops every creation; it is returned as a foreignError after the own
 // records were corrected. The caller holds the record slot.
@@ -364,9 +374,25 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 	if err := s.RefuseUnderHold(ctx); err != nil {
 		return err
 	}
+	// A revoked server's address can go to a stranger: nothing is made or moved for it.
+	if gone, err := s.revoked(ctx, q.Server); err != nil {
+		return err
+	} else if gone {
+		return actions.Conflict("%s was revoked: ServerDock makes no DNS record for it", agent.CleanText(q.Server, 64))
+	}
 	c, err := s.Client(q.Zone)
 	if err != nil {
 		return err
+	}
+	// A record that waits to be deleted and was made for another server is not taken over.
+	waiting, err := domainstore.DNSRecords(ctx, s.DB.R, `zone_id = ? AND name = ? AND state = 'delete_pending' AND ifnull(server_name, '') <> ? COLLATE NOCASE`, q.Zone.ID, q.Name, q.Server)
+	if err != nil {
+		return err
+	}
+	for _, r := range waiting {
+		if _, err := s.deleteLocked(ctx, c, q.Zone, r, false); err != nil {
+			return callError(err)
+		}
 	}
 	// All of it or an error: what is not in this list is not at this name.
 	list, err := c.Records(ctx, q.Zone.CFZoneID, cloudflare.RecordFilter{Name: q.Name})
@@ -565,7 +591,21 @@ func (s *DNS) setProxied(ctx context.Context, z domainstore.Zone, name string, o
 // uses again keeps its record, asked in one transaction right before the delete. An error
 // keeps the row. The caller holds the record slot and has refused the hold.
 func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainstore.Zone, row domainstore.DNSRecord, sweep bool) (left *RecordOut, err error) {
-	stays := func() (*RecordOut, error) {
+	var stays func() (*RecordOut, error)
+	// A changed record of a revoked server that still names its address keeps its row, and so
+	// the alert.
+	keeps := func(rec cloudflare.Record) (*RecordOut, error) {
+		gone, err := s.revoked(ctx, row.Server)
+		if err != nil {
+			return nil, err
+		}
+		if !gone || rec.Type != row.Type || !holds(row.Type, row.Content, rec.Content) {
+			return stays()
+		}
+		row.State, row.Detail = domainstore.RecordChangedOutside, changedOutside
+		return &RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: rec.Content, Server: row.Server}, s.save(ctx, &row)
+	}
+	stays = func() (*RecordOut, error) {
 		return &RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: shown(row.Type, row.Content), Server: row.Server}, s.forget(ctx, row.ID)
 	}
 	if row.CFID == "" {
@@ -596,13 +636,13 @@ func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainst
 	case err != nil:
 		return nil, err
 	case !s.owns(rec, row):
-		return stays()
+		return keeps(rec)
 	}
 	if sweep {
 		taken := false
 		if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 			id, server, live, err := domainstore.LiveDomain(ctx, tx, row.Name)
-			if err != nil || !live {
+			if err != nil || !live || !strings.EqualFold(server, row.Server) {
 				return err
 			}
 			taken = true
@@ -842,6 +882,9 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 		r := domainstore.DNSRecord{ZoneID: zone.ID, Kind: domainstore.RecordAddress, Type: w.Type, Name: row.Name, Content: w.Content}
 		if i := slices.IndexFunc(have, func(x domainstore.DNSRecord) bool { return x.Type == w.Type }); i >= 0 {
 			r = have[i] // its content stays what was last written
+			if r.State == domainstore.RecordDeletePending {
+				return actions.Conflict("the record of %s for another server still waits to be deleted; try again", row.Name)
+			}
 		}
 		r.DomainID, r.Server, r.State, r.Proxied = row.ID, server, domainstore.RecordCreating, ask.Proxied
 		if err := domainstore.SaveDNSRecordTx(ctx, tx, &r, s.now()); err != nil {
@@ -1198,6 +1241,9 @@ func (d *svcDeps) checkDNSAdd(ctx context.Context, c actions.Call, in DomainAddI
 		if _, err := serverAddressFor(ctx, s.DB.R, server); err != nil {
 			return err
 		}
+		if err := s.clearOthers(ctx, name, server); err != nil {
+			return err
+		}
 	}
 	if !ask.Proxied {
 		return nil
@@ -1211,6 +1257,25 @@ func (d *svcDeps) checkDNSAdd(ctx context.Context, c actions.Call, in DomainAddI
 		return d.answersCloudflare(ctx, name)
 	}
 	return nil
+}
+
+// otherServers narrows to the rows of a name that wait to be deleted and were made for another
+// server than the one given.
+const otherServers = `name = ? AND state = 'delete_pending' AND ifnull(server_name, '') <> ? COLLATE NOCASE`
+
+// clearOthers deletes what another server left at a name before a record is made for this one.
+func (s *DNS) clearOthers(ctx context.Context, name, server string) error {
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, otherServers, name, server)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	if _, err := s.sweep(ctx, otherServers, name, server); err != nil {
+		return err
+	}
+	if rows, err = domainstore.DNSRecords(ctx, s.DB.R, otherServers, name, server); err != nil || len(rows) == 0 {
+		return err
+	}
+	return actions.Conflict("the record of %s for another server could not be deleted yet; try again, or add the domain without a record", name)
 }
 
 // DNSSetIn is the input of domains.dns_set.

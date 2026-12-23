@@ -99,11 +99,12 @@ func DeleteDNSRecordTx(ctx context.Context, tx *sql.Tx, id int64) error {
 }
 
 // RetakeDNSRecordsTx takes the rows of name that wait to be deleted back for a domain that has
-// the name again, so nothing deletes a record the site needs.
+// the name again on the same server, so nothing deletes a record the site needs. A row of
+// another server stays and is deleted: its address may be a stranger's by now.
 func RetakeDNSRecordsTx(ctx context.Context, tx *sql.Tx, name string, domainID int64, server string, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `UPDATE dns_records SET state = CASE WHEN cf_record_id IS NULL OR content LIKE '% %' THEN 'creating' ELSE 'ok' END,
-		domain_id = ?, server_name = ?, detail = '', updated_at = ? WHERE name = ? AND state = 'delete_pending' AND kind <> 'challenge'`,
-		domainID, nullStr(server), fmtT(now), name)
+		domain_id = ?, detail = '', updated_at = ? WHERE name = ? AND ifnull(server_name, '') = ? COLLATE NOCASE AND state = 'delete_pending' AND kind <> 'challenge'`,
+		domainID, fmtT(now), name, server)
 	return err
 }
 
