@@ -730,6 +730,7 @@ func TestAListCannotCoverTheInternet(t *testing.T) {
 		"sum":        enc(one, "8.0.0.0/24", "8.0.2.0/24", "8.0.4.0/24"),
 		"networks":   enc(one, "2600::/62"),
 		"bing":       enc(Limits{Min: 1, V4: LimitsBing.V4}, "8.0.0.0/8"),
+		"size":       enc(Limits{Min: 1, List: 20, V4: 512}, "8.0.0.0/32", "8.0.0.2/32"),
 		"duplicates": enc(Limits{Min: 2, V4: 512}, "8.0.0.0/24", "8.0.0.0/24", "8.0.0.0/25"),
 	} {
 		if err == nil {

@@ -658,3 +658,43 @@ func TestNetdataRealSources(t *testing.T) {
 	}
 	t.Logf("%d prefixes %+v, file %d bytes", r.entries, r.parts, g.h.master(r))
 }
+
+// A bloated list is refused before it replaces the good one, and the others stay fresh.
+func TestNetdataBloatedSourceKeepsTheGoodList(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	good := map[string]string{"/aws": prefixes("aws", 1, 10), "/gcloud": prefixes("list", 2, 10), "/oracle": prefixes("oracle", 3, 10), "/bing": prefixes("list", 4, 10)}
+	g.src.files = good
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	before := g.row(netdata.Hosting)
+	// Bing's stored list may take 4 KiB: 600 scattered addresses take more, and cover little.
+	var e []string
+	for i := range 600 {
+		e = append(e, fmt.Sprintf(`{"ipv4Prefix":"45.9.%d.%d/32"}`, i/100, i%100*2))
+	}
+	g.src.files = map[string]string{"/aws": good["/aws"], "/gcloud": good["/gcloud"], "/oracle": good["/oracle"], "/bing": `{"prefixes":[` + strings.Join(e, ",") + `]}`}
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	r := g.row(netdata.Hosting)
+	if !strings.HasPrefix(r.lastError, "Bing: refused: the list takes more than") || r.sha != before.sha || r.parts["bing"].Entries != 10 {
+		t.Fatalf("%+v", r)
+	}
+	// The honest list is taken again, not refused as shrunk.
+	g.src.files = good
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	if r := g.row(netdata.Hosting); r.lastError != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// The stored lists of all sources fit the server's file together.
+func TestNetdataSourceSizesFitTheFile(t *testing.T) {
+	sum := 64 // the headers
+	for _, s := range hostingSources() {
+		if s.lim.List <= 0 {
+			t.Error(s.name, "has no size cap")
+		}
+		sum += s.lim.List
+	}
+	if sum > netdata.MaxHostingBytes {
+		t.Error("together", sum)
+	}
+}

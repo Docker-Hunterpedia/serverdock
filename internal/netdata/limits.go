@@ -48,6 +48,9 @@ func hostingLimits() Limits {
 func (l Limits) Check(list []byte) (int, error) { return l.check(string(list)) }
 
 func (l Limits) check(list string) (int, error) {
+	if l.List > 0 && len(list) > l.List {
+		return 0, fmt.Errorf("netdata: the list takes more than %d KiB", l.List>>10)
+	}
 	v4, v6, err := decodeSpans(list)
 	if err != nil {
 		return 0, err
