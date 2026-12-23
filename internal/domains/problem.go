@@ -122,6 +122,10 @@ func PortalHostAllowed(host string) bool {
 // the type decides, and the detail is only read for the three shapes below.
 func ClassifyProblem(problemType, detail string) Problem {
 	p := Problem{Code: CodeOther, Detail: StripTokens(detail)}
+	if code, ok := strings.CutPrefix(problemType, checkProblemPrefix); ok && IsDNSCheckCode(code) {
+		p.Code, p.Detail = code, ""
+		return p
+	}
 	switch problemType {
 	case problemConnection:
 		p.Code = CodeConnection

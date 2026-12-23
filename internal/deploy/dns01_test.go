@@ -201,7 +201,7 @@ func TestTunnelNamesAreOutOfTheCertificateMachinery(t *testing.T) {
 	if got, err := g.ds.PauseEligible(ctx, map[string]bool{}); err != nil || slices.Contains(got, "tun.example.org") || !slices.Contains(got, "direct.example.org") {
 		t.Errorf("pause: %v %v", got, err)
 	}
-	certs, err := g.routes.CertExpiries(ctx, g.st, g.ds)
+	certs, err := g.routes.CertExpiries(ctx, g.st, g.ds, nil)
 	if err != nil || len(certs) != 1 || certs[0].Domain != "direct.example.org" {
 		t.Errorf("expiries: %+v %v", certs, err)
 	}

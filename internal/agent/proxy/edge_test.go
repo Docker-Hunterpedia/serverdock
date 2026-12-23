@@ -29,8 +29,8 @@ func TestEdgeConfigGolden(t *testing.T) {
 	}))
 	s := string(b)
 	// No panel anywhere: no leaf file, no panel handler, no control-plane upstream, no
-	// default or fallback SNI, no event subscription.
-	for _, bad := range []string{"load_files", "serverdock_panel", "default_sni", "fallback_sni", "cp.sock", `"events"`, "probe"} {
+	// default or fallback SNI. The events are subscribed (plan 0041: why an order failed).
+	for _, bad := range []string{"load_files", "serverdock_panel", "default_sni", "fallback_sni", "cp.sock", "probe"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the edge config holds %q", bad)
 		}

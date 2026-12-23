@@ -417,6 +417,9 @@ func (ss *ServerSync) CertStatus(ctx context.Context, server string, hosts []str
 		return nil, err
 	}
 	defer lease.Release()
+	if lease.HasCap(agent.CapDNS01) { // an older agent refuses the field
+		return lease.Ops.CertStatusFailures(ctx, hosts)
+	}
 	return lease.Ops.CertStatus(ctx, hosts)
 }
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 )
 
@@ -245,7 +246,7 @@ func TestWorstCaseCertStatusAndListFitTheirCaps(t *testing.T) {
 	for i := 0; i < MaxDomains; i++ {
 		list.Certs = append(list.Certs, CertListed{Host: host, SHA256: sha})
 		st.Hosts = append(st.Hosts, HostCertStatus{Host: host, Source: proxy.SourceManaged, Present: true, Trusted: true,
-			NotBefore: "2026-12-02T10:00:00Z", NotAfter: "2027-12-02T10:00:00Z", Issuer: strings.Repeat("'", 128), SHA256: sha})
+			NotBefore: "2026-12-02T10:00:00Z", NotAfter: "2027-12-02T10:00:00Z", Issuer: strings.Repeat("'", 128), SHA256: sha, FailCode: domains.CodeIdentifierPause, FailedAt: "2026-12-02T10:00:00Z"})
 	}
 	for op, v := range map[string]any{agent.OpTLSCertList: list, agent.OpCertStatus: st} {
 		b, err := json.Marshal(v)

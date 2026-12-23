@@ -528,6 +528,13 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			return err
 		}
 		p := domains.ClassifyProblem(ev.ProblemType, ev.Detail)
+		if domains.IsDNSCheckCode(p.Code) {
+			// Let's Encrypt was not asked: the failure is shown, and neither counts towards a
+			// pause nor asks for one (plan 0041). The restart budget still holds.
+			_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_error_code = ?, cert_error_detail = NULL, cert_error_at = ?, cert_retry_after = NULL WHERE name = ?`,
+				p.Code, fmtT(at), key)
+			return err
+		}
 		fails := append(failTimes(ft), at)
 		sort.Slice(fails, func(i, j int) bool { return fails[i].Before(fails[j]) })
 		if len(fails) > MaxFailTimes {

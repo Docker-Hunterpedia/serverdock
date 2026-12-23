@@ -204,12 +204,22 @@ func useDNS01(iss m) {
 	ch["dns"] = d
 }
 
-// denyModule is the global on-demand permission. Server mode subscribes the
+// denyModule is the global on-demand permission. Server and edge mode subscribe the
 // certificate events from its Provision (D7).
 func (c Config) denyModule() m {
 	d := m{"module": denyModuleName}
-	if c.Panel != nil {
+	// Every server keeps why its orders failed (plan 0041): an enrolled one (edge) too.
+	if c.Panel != nil || c.Edge != nil {
 		d["events"] = true
+		var byDNS []string
+		for _, dom := range c.TLS.Domains {
+			if dom.Challenge == proxyspec.ChallengeDNS || domains.IsWildcard(dom.Host) {
+				byDNS = append(byDNS, dom.Host)
+			}
+		}
+		if len(byDNS) > 0 {
+			d["dns_names"] = byDNS
+		}
 	}
 	return d
 }

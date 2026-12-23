@@ -496,6 +496,10 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 				o.NotAfter = st.NotAfter
 			}
 			o.Issuer, o.SHA256 = st.Issuer, st.SHA256
+			// Another server sends no events: why its last order failed comes with its status.
+			if t, err := time.Parse(time.RFC3339, st.FailedAt); err == nil && server != "" && domains.KnownFailCode(st.FailCode) {
+				f.ErrCode, f.ErrAt = st.FailCode, t
+			}
 		} else {
 			f.AgentKnown = false
 		}
@@ -505,6 +509,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
 		}
 		o.State, o.Code, o.DaysLeft = s.Kind, s.Code, s.DaysLeft
+		if server != "" && o.Detail == "" && (s.Code == domains.CodeRejected || s.Code == domains.CodeOther) {
+			o.Detail = "The request failed on " + agent.CleanText(server, 64) + "; its proxy log has Let's Encrypt's words."
+		}
 		if r.AcmePaused && r.PausedUntil != "" {
 			o.PausedUntil = r.PausedUntil
 		}

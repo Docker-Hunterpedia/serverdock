@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
-	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 )
 
 // The hub's side of DNS-01 and wildcard names (plan 0041, track 41-C). The TXT record of a
@@ -53,10 +53,24 @@ func (s *DNS) CleanUpTXT(ctx context.Context, name, value string) error {
 	return nil
 }
 
+// present makes the record; its error says why as one of the dns_* codes (*domains.CheckError).
 func (s *DNS) present(ctx context.Context, server, name, value string) error {
 	if err := s.RefuseUnderHold(ctx); err != nil {
-		return err
+		return &domains.CheckError{Code: domains.CodeDNSHold, Err: err}
 	}
+	err := s.makeRecord(ctx, server, name, value)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errNotOurCheck):
+		return &domains.CheckError{Code: domains.CodeDNSRefused, Err: err}
+	case errors.Is(err, cloudflare.ErrRefused), errors.Is(err, cloudflare.ErrBadToken):
+		return &domains.CheckError{Code: domains.CodeDNSToken, Err: err}
+	}
+	return &domains.CheckError{Code: domains.CodeDNSAPIDown, Err: err}
+}
+
+func (s *DNS) makeRecord(ctx context.Context, server, name, value string) error {
 	base, ok := strings.CutPrefix(name, challengeLabel)
 	if !ok || !challengeValue(value) {
 		return errNotOurCheck
@@ -188,9 +202,3 @@ func checkPanelName(context.Context, *sql.Tx, string) error { return nil }
 
 // syncDNS01 starts or stops the question asked to a server with DNS-01 names, after its sync.
 func (ss *ServerSync) syncDNS01(string, *Lease) {}
-
-// SiteCertsTask is the daily certificate state of each connected server.
-func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
-	h.DNS.SweepChallenges(ctx)
-	return "", housekeeping.ErrSkipped
-}
