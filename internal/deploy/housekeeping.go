@@ -81,6 +81,8 @@ type Housekeeping struct {
 	ServerCerts func(ctx context.Context) string
 	// DNS is the DNS provider side (plan 0041) for the daily retries; nil does nothing.
 	DNS *DNS
+	// Guard reaches the request logs of every server (plan 0040) for their daily prune.
+	Guard *GuardDeps
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
 	// Tags lists a repository's tags for the services with an auto-update policy

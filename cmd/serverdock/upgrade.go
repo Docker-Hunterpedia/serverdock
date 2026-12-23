@@ -409,6 +409,12 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		}
 	}
 
+	if st.Installed == nil && o.DowngradeTo != "" && !confirmRestricted(e.p(instData), e.Ask, e.Out) {
+		// The installed program is broken: its version is unknown, the wish to go back is not.
+		e.say("serverdock upgrade: not confirmed. Nothing was changed.")
+		return 1
+	}
+
 	// 4. Free space, before the program is downloaded.
 	if ref := e.checkSpace(bf.Size); ref != nil {
 		e.say("%s", ref.Msg)

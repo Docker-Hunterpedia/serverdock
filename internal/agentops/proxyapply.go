@@ -99,6 +99,9 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 // meant for the tunnel must never be served openly instead. On an enrolled server DNS-01
 // needs the hub's answers, so it needs the queue that asks for them.
 func (h *handlers) checkNewFields(d DomainSpec) error {
+	if err := h.checkGuard(d.Guard, d.Closed); err != nil {
+		return err
+	}
 	switch d.Challenge {
 	case "":
 	case proxyspec.ChallengeDNS:
@@ -141,6 +144,9 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 			return nil, opErr(agent.CodeInvalid, "route port %d appears twice", r.Port)
 		}
 		seen[r.Port] = true
+		if err := h.checkGuard(r.Guard, r.Closed); err != nil {
+			return nil, err
+		}
 		rules, err := rulesAt(a.Rules, r.Rules)
 		if err != nil {
 			return nil, err

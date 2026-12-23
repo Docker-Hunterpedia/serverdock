@@ -32,11 +32,11 @@ func startEdgeProxy(cfg agentcmd.Config, log *slog.Logger) (*agentcmd.Edge, func
 	}
 	guard := guardops.New(cfg.Data, applier, log) // plan 0040
 	stop := func() {
-		if guard != nil {
-			guard.Close()
-		}
 		if err := applier.Stop(); err != nil {
 			log.Error("proxy stop", "err", err)
+		}
+		if guard != nil {
+			guard.Close() // after the proxy: the requests that end while it stops are still logged
 		}
 	}
 	return &agentcmd.Edge{Applier: applier, HTTP: cfg.HTTPListen, HTTPS: cfg.HTTPSListen, Store: agentops.NewProxyStateStore(cfg.Data), NewTunnel: tunnel.New, Guard: guard}, stop, nil
