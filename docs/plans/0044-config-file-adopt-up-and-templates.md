@@ -340,10 +340,10 @@ Deploy this folder to shop/web? [y/N]
 
 ### On the laptop
 
-- `serverdock up [FOLDER] --service shop/web`, with `--create`, `--port`, `--yes`, `--dry-run` and `--include-env`. **`--yes` needs `--service`.** It follows build and deploy with the exit codes of `serverdock app`.
+- `serverdock up [FOLDER] --service shop/web`, with `--create`, `--port`, `--yes`, `--dry-run`, `--include-env` and `--include <path>` (a file or a folder; it must exist). **`--yes` needs `--service`.** It follows build and deploy with the exit codes of `serverdock app`.
 - **The target is never read from the folder.** The first answer is kept in the person's own `cli.json` directory, by folder path.
 - **It never follows a link**: a link goes as a link. One that is absolute or leaves the folder stops the command, with its name.
-- Files are chosen by `.dockerignore`, with Docker's matcher (`moby/patternmatcher`, Apache-2.0 [8]). `.git` never goes. `.env` and `.env.*` do not go, except `.example` and `.sample`.
+- Files are chosen as BuildKit chooses them: `<Dockerfile>.dockerignore` beside the Dockerfile, else `.dockerignore`, with Docker's matcher (`moby/patternmatcher`, Apache-2.0 [8]). The Dockerfile and the config file always go. `.git` never goes. Names that keys and passwords have (`.env` and its near forms, private keys, `.pem`, key stores, `.npmrc`, `.netrc`, copies ending in `.bak`, `.old`, `.orig`, `~`, …) do not go, are all listed by name first, and can be included one by one (`--include`); templates such as `.env.example` go.
 
 ### On the server
 
@@ -631,7 +631,7 @@ Signing out or letting a session expire stops nothing, as today. The last row go
 - **Idle memory and CPU: no change.** No timer, poller, goroutine or container.
 - A Docker health check runs a program in the person's own container at each interval. Never the default, and the form says so.
 - **While working (estimates):** an upload about 1 MB of buffers; an adoption copy about 10 MB, 0042's figure; one short BuildKit run more per Git build with the file on.
-- **Binary, estimate +250 KB** gzip on 21.67 MB (measured after 0038): TOML reader 55, adoption 65, Compose and comparison 45, uploads and CLI 40, templates 35, matcher 10.
+- **Binary, estimate +250 KB** gzip on 21.67 MB (measured after 0038): TOML reader 55, adoption 65, Compose and comparison 45, uploads and CLI 40, templates 35, matcher 10. **Measured for the first two, with their callers not yet built (linux/amd64 without `-tags spa`, gzip): TOML reader 86 KB, matcher and archive writer 18 KB**, not 55 and 10. The estimates were guesses at the libraries before there was code; the figures include our own reader and writer and what the libraries pull in.
 - **Panel JS, estimate +20 KB** gzip on 367.4 KB, in lazy chunks.
 - Two new modules: `BurntSushi/toml` (MIT; it lists keys that nobody read [14]) and `moby/patternmatcher`.
 - The coordinator reports that the maintainer approved higher size ceilings for Phase 2. Step 7 replaces the estimates and writes the reason in the ADR.
@@ -735,7 +735,7 @@ Many real containers may be refused by the strict field rule. The page names eac
 
 | Fact | Settled in |
 |---|---|
-| One file as a named Git context, with a private repository; an empty result for a missing file | 43-C1, A1 |
+| One file as a named Git context, with a private repository; an empty result for a missing file | **Proven** (43-C1 and A1: `internal/build/static_integration_test.go`; the call is in [0043, "C1: proven / not proven"](0043-app-shapes.md)). The path is given as a pattern (`serverdock.tom[l]`); a pinned commit reads that commit, not the branch head |
 | **The restart policy of a stopped container can be changed.** Docker's page speaks of running ones only (text supplied by the coordinator); it also says that `--rm` containers cannot be changed. ServerDock sets it before the stop; "go back" needs it after | D1 |
 | Whether Docker starts `on-failure` containers with the daemon | D1 |
 | Whether ServerDock's user can resolve folders in a private home; if not, they are refused | D1 |

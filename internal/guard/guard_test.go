@@ -800,7 +800,9 @@ func TestUnderAttackWithAClockBehind(t *testing.T) {
 // Requests reach a bucket's lock out of the order of their times: none of the time is
 // earned twice.
 func TestRequestsOutOfOrder(t *testing.T) {
-	const rate, burst, span = 60_000, 100, 20_000 // one a millisecond
+	// One a millisecond. The span stays under the 10 seconds from which a time counts as a
+	// clock set back, or a goroutine paused that long would be given its time again, rightly.
+	const rate, burst, span = 60_000, 100, 9_000
 	most := burst + span + 2
 	tb := newBuckets(visitorPlaces)
 	var granted atomic.Int64
