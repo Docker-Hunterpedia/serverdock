@@ -28,7 +28,7 @@ func (e *CheckError) Unwrap() error { return e.Err }
 // reached Let's Encrypt, so it does not count against its limits.
 func IsDNSCheckCode(code string) bool {
 	switch code {
-	case CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen:
+	case CodeDNSFailed, CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen:
 		return true
 	}
 	return false

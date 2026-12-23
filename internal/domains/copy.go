@@ -90,6 +90,8 @@ var rows = sync.OnceValue(func() map[string]row {
 			"Check outgoing ports 53 and 443."},
 		"dns_not_seen": {"▲ The DNS record was not seen", "The record for <name> was created, but the name servers did not show it in time.",
 			"Nothing to do for now: ServerDock keeps retrying."},
+		"dns_failed": {"▲ DNS check failed", "The DNS check failed; see the server log.",
+			"ServerDock keeps retrying. Check the zone's token in Settings > DNS."},
 		"test_cert": {"◇ Test certificate", "This domain uses Let's Encrypt's staging service. Browsers will show a warning.",
 			"When testing is done, switch to real certificates."},
 		"not_public": {"◇ Not publicly trusted", "The certificate comes from <issuer>, which browsers don't trust by default.",

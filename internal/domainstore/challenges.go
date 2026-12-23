@@ -38,11 +38,11 @@ func DNSNameZone(ctx context.Context, q querier, server, base string) (zone int6
 }
 
 // AddChallengeTx writes the row of a record that is about to be made. The same zone, name and
-// value again is the same row.
+// value again is the same row, made new: it is in use again, so no sweep takes it.
 func AddChallengeTx(ctx context.Context, tx *sql.Tx, server string, zone int64, name, content string, now time.Time) error {
 	at := now.UTC().Format(TimeLayout)
 	_, err := tx.ExecContext(ctx, `INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at)
-		VALUES (?, 'challenge', nullif(?, ''), 'TXT', ?, ?, 'creating', ?, ?) ON CONFLICT DO NOTHING`, zone, server, name, content, at, at)
+		VALUES (?, 'challenge', nullif(?, ''), 'TXT', ?, ?, 'creating', ?, ?) ON CONFLICT DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at`, zone, server, name, content, at, at)
 	return err
 }
 

@@ -461,6 +461,21 @@ func logLevel(l string) string {
 // noCacheTag is a certificate tag no certificate in the cache has.
 const noCacheTag = "serverdock-uploaded"
 
+// panelNames are the names the panel answers to: the --panel-host names and its domain.
+func (c Config) panelNames() []string {
+	var out []string
+	if c.Panel != nil {
+		for k := range panelSet(c.Panel.Hosts) {
+			out = append(out, k)
+		}
+	}
+	if c.TLS.PanelDomain != "" && !slices.Contains(out, c.TLS.PanelDomain) {
+		out = append(out, c.TLS.PanelDomain)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // connectionPolicies is the HTTPS server's TLS connection policies. With uploaded names
 // the first policy matches exactly those names and selects only certificates tagged
 // noCacheTag: none is, so certmagic finds nothing in its cache for them and asks the
@@ -504,11 +519,12 @@ func (c Config) connectionPolicies() []m {
 				others = append(others, d.Host)
 			}
 		}
-		if c.TLS.PanelDomain != "" {
-			others = append(others, c.TLS.PanelDomain)
-		}
+		// The panel's names are never an uploaded wildcard's either: an app's upload must not
+		// take over (or, expired, lock) the panel.
+		others = append(others, c.panelNames()...)
 		if len(others) > 0 {
 			sort.Strings(others)
+			others = slices.Compact(others)
 			p := base()
 			p["match"] = m{"sni": others}
 			policies = append(policies, p)

@@ -506,8 +506,8 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 		out = EventOutcome{}
 		var ft string
 		var paused, le int
-		var src, kind string
-		err := tx.QueryRowContext(ctx, `SELECT cert_source, cert_fail_times, acme_paused, acme_le_paused, kind FROM domains WHERE name = ?`, key).Scan(&src, &ft, &paused, &le, &kind)
+		var src, kind, challenge string
+		err := tx.QueryRowContext(ctx, `SELECT cert_source, cert_fail_times, acme_paused, acme_le_paused, kind, coalesce(challenge, '') FROM domains WHERE name = ?`, key).Scan(&src, &ft, &paused, &le, &kind, &challenge)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -528,11 +528,16 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			return err
 		}
 		p := domains.ClassifyProblem(ev.ProblemType, ev.Detail)
-		if domains.IsDNSCheckCode(p.Code) {
-			// Let's Encrypt was not asked: the failure is shown, and neither counts towards a
-			// pause nor asks for one (plan 0041). The restart budget still holds.
+		code := p.Code
+		if !domains.IsDNSCheckCode(code) && challenge == "dns" && ev.ProblemType == "" {
+			code = domains.CodeDNSFailed // no more is known
+		}
+		if domains.IsDNSCheckCode(code) {
+			// A DNS check that failed before Let's Encrypt said anything: it is shown, and
+			// neither counts towards a pause nor asks for one (plan 0041). The gaps between
+			// tries still grow (certmagic's back-off), and the restart budget still holds.
 			_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_error_code = ?, cert_error_detail = NULL, cert_error_at = ?, cert_retry_after = NULL WHERE name = ?`,
-				p.Code, fmtT(at), key)
+				code, fmtT(at), key)
 			return err
 		}
 		fails := append(failTimes(ft), at)

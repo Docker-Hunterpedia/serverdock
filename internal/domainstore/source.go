@@ -118,7 +118,7 @@ func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string
 		if err != nil {
 			return err
 		}
-		if !ok || z.Token == nil {
+		if !ok || z.Token == nil || z.State == ZoneRefused {
 			return ErrNoZone
 		}
 		challenge, zone = "dns", sql.NullInt64{Int64: z.ID, Valid: true}

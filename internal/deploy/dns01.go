@@ -82,7 +82,6 @@ func (s *DNS) makeRecord(ctx context.Context, server, name, value string) error 
 	if !ok {
 		return errNotOurCheck
 	}
-	s.SweepChallenges(ctx)
 	z, err := s.challengeZone(ctx, zoneID)
 	if err != nil {
 		return err
@@ -172,7 +171,8 @@ func (s *DNS) removeChallenge(ctx context.Context, row domainstore.Challenge) er
 }
 
 // SweepChallenges removes the records that a crash or a failed removal left: rows older than
-// challengeStale. There is no timer: it runs at start, at each later check and once a day. A
+// challengeStale. There is no timer of its own: it runs once a day, never in the way of an
+// order. A
 // younger row is never touched, since an order may still wait for its record.
 func (s *DNS) SweepChallenges(ctx context.Context) {
 	if s == nil || s.DB == nil {
@@ -181,12 +181,22 @@ func (s *DNS) SweepChallenges(ctx context.Context) {
 	if held, err := s.Held(ctx); held || err != nil {
 		return
 	}
-	rows, err := domainstore.Challenges(ctx, s.DB.R, `created_at < ?`, s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout))
+	// A zone whose token is dead is left out: its rows would fill every pass, and the others
+	// would never be reached. A new token brings it back.
+	rows, err := domainstore.Challenges(ctx, s.DB.R, `created_at < ? AND zone_id IN (SELECT id FROM dns_zones WHERE token IS NOT NULL AND state <> ?)`,
+		s.now().Add(-challengeStale).UTC().Format(domainstore.TimeLayout), domainstore.ZoneRefused)
 	if err != nil {
 		return
 	}
-	for _, row := range rows[:min(len(rows), challengeSweep)] {
+	dead := map[int64]bool{} // refused during this pass
+	for tried, i := 0, 0; tried < challengeSweep && i < len(rows); i++ {
+		row := rows[i]
+		if dead[row.ZoneID] {
+			continue
+		}
+		tried++
 		if err := s.removeChallenge(ctx, row); err != nil {
+			dead[row.ZoneID] = errors.Is(err, cloudflare.ErrRefused)
 			if s.Log != nil {
 				s.Log.Warn("a left-over DNS record of a check was not removed", "name", row.Name, "err", err.Error())
 			}
