@@ -139,6 +139,9 @@ func (t *banTable) forget(service int64) {
 			t.drop(k)
 		}
 	}
+	if len(t.m) == 0 {
+		t.m, t.of = nil, nil // a map keeps its size
+	}
 }
 
 // sweep drops bans that ended long enough ago to be forgotten, and the empty map.

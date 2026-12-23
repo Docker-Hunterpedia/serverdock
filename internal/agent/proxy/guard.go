@@ -49,7 +49,7 @@ var compileGuard = func(service int64, p *edgepolicy.Policy) any {
 		return nil
 	}
 	country, tor, hosting := set.Needs()
-	s.Warm(country, tor, hosting || p.Bans != nil || p.BrowserCheck || p.AttackUntil != 0)
+	s.Warm(country, tor, hosting, hosting || p.Bans != nil || p.BrowserCheck || p.AttackUntil != 0)
 	return set
 }
 
@@ -152,8 +152,14 @@ func (p *appPolicy) observe(r *http.Request, visit Visit, status int) {
 	}
 	own, _ := p.ownState.(*guard.Set)
 	all, _ := p.allState.(*guard.Set)
+	s := guardNow()
+	defer func() {
+		if recover() != nil { // the answer is on its way; only the strike is lost
+			s.Refused(p.service, edgepolicy.ReasonError)
+		}
+	}()
 	q := p.guardRequest(r, visit, time.Now())
-	guardNow().Observe(all, own, &q, status)
+	s.Observe(all, own, &q, status)
 }
 
 // ---- what a refused visitor sees ----

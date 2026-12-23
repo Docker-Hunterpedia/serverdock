@@ -206,12 +206,12 @@ var countryPairs = sync.OnceValue(func() string {
 
 // Warm loads the data a policy needs with the policy, so that a slow disk does not fail the
 // first lookups.
-func (s *State) Warm(country, tor, search bool) {
+func (s *State) Warm(country, tor, hosting, search bool) {
 	d := s.source()
 	if d == nil {
 		return
 	}
-	for kind, wanted := range map[netdata.Kind]bool{netdata.Country: country, netdata.Tor: tor, netdata.Search: search} {
+	for kind, wanted := range map[netdata.Kind]bool{netdata.Country: country, netdata.Tor: tor, netdata.Hosting: hosting, netdata.Search: search} {
 		if wanted {
 			go func() { _, _ = d.Lookup(kind, netip.AddrFrom4([4]byte{1, 1, 1, 1})) }()
 		}
