@@ -508,6 +508,12 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 			return Restored{Facts: facts}, err
 		}
 	}
+	if moved {
+		// The old database's other name must be on disk before the rename over it.
+		if err := store.SyncDir(kept); err != nil {
+			return Restored{Facts: facts}, err
+		}
+	}
 	if cfg.beforeDatabase != nil {
 		if err := cfg.beforeDatabase(); err != nil {
 			return Restored{Facts: facts}, err

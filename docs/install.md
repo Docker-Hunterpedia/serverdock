@@ -103,7 +103,7 @@ sudo -u serverdock serverdock state restore /path/to/state-<time>.sdstate
 sudo systemctl start serverdock
 ```
 
-The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. On a fresh install, install first, then restore the same way.
+The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. On a fresh install, install first, then restore the same way. If a restore is interrupted, run it again before you start the server, and keep every `pre-restore-` folder until that worked: the first one holds the old master key.
 
 > [!WARNING]
 > Restoring an older state makes the reconciler remove the containers of apps the older database does not know (architecture.md, Failure-handling rules). Apps deployed after the archive was made are removed and must be deployed again.

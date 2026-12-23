@@ -6,6 +6,15 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ### Security
 - **An app that uses folders of the server (bind mounts):** changing its start command now needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could do it.
+- **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
+
+### Fixed
+- **Disk cleanup with more than one server** could remove an unused image on the main server that ServerDock never pulled, when an app on another server used the same image, and it listed the other server's versions as removed. Each server's images are now recorded on their own.
+- **`serverdock state restore`:** after a restore, a new app could get the id of an app made after the backup, and start on that app's old volume.
+- **An interrupted restore** no longer leaves the data directory without a database.
+
+### Changed
+- **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again.
 
 ### Operator tools (plan 0038)
 - **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).
