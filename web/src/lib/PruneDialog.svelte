@@ -5,7 +5,7 @@
 	// and a fresh two-factor code (the page's step-up handler). The result is said once it is known, item by item;
 	// nothing here claims success before the answer. Volumes start with nothing ticked and have no Select all.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
+	import { ApiError, Cancelled, runAction, withStepUp, type ActionInput } from './api';
 	import { bytes, confirmText, outcomeWord, readPreview, utcDate, utcTime, type Kind, type Preview, type PreviewItem, type PruneResult } from './docker';
 	import Field from './Field.svelte';
 	import { currentOpener } from './opener';
@@ -119,7 +119,7 @@
 		phase = 'running';
 		failure = '';
 		status = 'Removing…';
-		const input: Record<string, unknown> = { kind, items: sendItems };
+		const input: ActionInput<'docker.prune'> = { kind, items: sendItems };
 		if (kind === 'build_cache') input.cutoff = preview!.build_cache!.cutoff;
 		try {
 			const out = await withStepUp(() => runAction<PruneResult>('docker.prune', input, undefined, want));

@@ -2,7 +2,7 @@
 	// ShieldDock > App protection (plan 0040, G): every protected app as its server confirmed it,
 	// Under attack, the rules for all apps and the settings of the request logs.
 	import { onDestroy, onMount } from 'svelte';
-	import { runAction } from '../../../../lib/api';
+	import { ApiError, runAction } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import Card from '../../../../lib/Card.svelte';
 	import GuardAttack from '../../../../lib/GuardAttack.svelte';
@@ -10,7 +10,7 @@
 	import GuardShell from '../../../../lib/GuardShell.svelte';
 	import GuardStatus from '../../../../lib/GuardStatus.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import { RESTART_SENTENCE, focusStatus, getGuard, guardChange, stateMark, type Guard } from '../../../../lib/guard';
+	import { consoleOff, RESTART_SENTENCE, focusStatus, getGuard, guardChange, stateMark, type Guard } from '../../../../lib/guard';
 	import { absolute } from '../../../../lib/time';
 
 	type S = components['schemas'];
@@ -42,13 +42,14 @@
 				runAction<S['MembersListOutput']>('members.list', {}, c.signal)
 			]);
 			if (c !== ctrl) return false;
+			// what was typed into the log settings and not saved stays
+			if (!overview || logMB === String(overview.log_mb)) logMB = String(o.log_mb);
+			if (!overview || members === overview.member_addresses) members = o.member_addresses;
 			overview = o;
 			rules = r;
 			services = s.services.map((x) => x.service);
 			people = p.people;
 			chosen ||= o.apps[0]?.service ?? services[0] ?? '';
-			logMB = String(o.log_mb);
-			members = o.member_addresses;
 			failed = false;
 			if (announce) await shell?.say('Updated.');
 			return true;
@@ -74,12 +75,13 @@
 		if (sizeError) return shell!.alert(sizeError, [{ id: 'log-mb', text: 'Size on each server' }]);
 		busy = true;
 		try {
-			await guardChange('guard.settings_set', { log_mb: Number(logMB), member_addresses: members }, 'to change who sees visitor addresses', 'Save');
-			await saved('Saved the request log settings.');
+			const out = await guardChange<{ notice?: string }>('guard.settings_set', { version: overview!.rules_version, log_mb: Number(logMB), member_addresses: members }, 'to change who sees visitor addresses', 'Save');
+			await saved(`Saved the request log settings.${out.notice ? ` ${out.notice}` : ''}`);
 			await focusStatus();
 		} catch (err) {
 			await load();
-			await shell?.fail(err, 'Nothing was saved.', 'the fields show what is saved');
+			if (err instanceof ApiError && err.code === 'guard_changed') await shell?.alert('The settings were changed meanwhile. Nothing was saved. Your input is kept: check it and save again.');
+			else await shell?.fail(err, 'Nothing was saved.', 'the fields show what is saved');
 		} finally {
 			busy = false;
 		}
@@ -124,7 +126,7 @@
 						<label for="attack-app">App</label>
 						<select id="attack-app" bind:value={chosen}>{#each services as s (s)}<option value={s}>{s}</option>{/each}</select>
 					</div>
-					<GuardAttack service={chosen} until={appOf(chosen)?.attack_until} canEdit onsaved={saved} onfail={(m) => void shell?.alert(m)} />
+					<GuardAttack service={chosen} until={appOf(chosen)?.attack_until} off={!!appOf(chosen) && consoleOff(appOf(chosen)!.status)} canEdit onsaved={saved} onfail={(m) => void shell?.alert(m)} />
 					<p><a href="/services/{encodeURIComponent(project)}/{encodeURIComponent(name)}/protection">Open its Protection tab</a> for limits, rules, bans and the browser check.</p>
 				{/if}
 			</Card>

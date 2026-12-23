@@ -209,3 +209,89 @@ test('a corrected rule needs no tick, and each wrong field says so', async ({ pa
 	await expect(dialog).toBeHidden();
 	await expect(status(page)).toContainText('Saved the rule office.');
 });
+
+const sent = (page: Page, name: string) => {
+	const seen: Record<string, unknown>[] = [];
+	page.on('request', (r) => r.url().endsWith(`/actions/${name}`) && seen.push(r.postDataJSON()));
+	return seen;
+};
+
+test('what is typed while saving stays, and the server\'s form of my input is nobody else\'s change', async ({ page, server, admin }) => {
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/v1/actions/guard.set', async (r) => {
+		await held;
+		await r.continue();
+	});
+	await open(page, server, admin);
+	await page.getByLabel('Excluded prefixes').fill('/a, /b');
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(status(page)).toContainText('Saving');
+	await page.getByLabel('Requests a minute per visitor').fill('90');
+	release();
+	await expect(status(page)).toContainText('Saved.');
+	await expect(page.getByLabel('Excluded prefixes')).toHaveValue('/a\n/b');
+	await expect(page.getByLabel('Requests a minute per visitor')).toHaveValue('90');
+	await expect(page.getByTestId('settings-changes')).toHaveCount(0);
+});
+
+test('protection switched off at the console is not switched on unasked', async ({ page, server, admin }) => {
+	const off = { state: 'off', reason: 'switched off at the console; the settings are kept' };
+	await mockAction(page, 'guard.get', { ...GUARD, status: off });
+	await mockAction(page, 'guard.set', { version: 4, status: off });
+	await open(page, server, admin);
+	await expect(page.locator('main')).toContainText('switched off at the console. Saving switches it on again.');
+	await expect(page.locator('main')).toContainText('Switching on Under attack switches the rest of it on again too.');
+	const saves = sent(page, 'guard.set');
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	const ask = page.getByRole('dialog', { name: 'Switch the protection on again?' });
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await expect(status(page)).toContainText('Nothing was saved. The protection stays off.');
+	expect(saves).toHaveLength(0);
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await ask.getByRole('button', { name: 'Save and switch on' }).click();
+	await expect(status(page)).toContainText('Saved.');
+	expect(saves).toHaveLength(1);
+});
+
+test('a hidden tick skips no watch, and a wide IPv6 range is warned about', async ({ page, server, admin }) => {
+	await mockAction(page, 'guard.set', { version: 4, status: { state: 'off' } });
+	await mockAction(page, 'guard.get', GUARD);
+	await open(page, server, admin);
+	await page.getByRole('combobox', { name: /^Probe pack/ }).selectOption('on');
+	await page.getByLabel('Refuse at once, without 24 hours of watch first').check();
+	await page.getByRole('combobox', { name: /^Probe pack/ }).selectOption('off');
+	const saves = sent(page, 'guard.set');
+	await page.getByRole('button', { name: 'Save protection' }).click();
+	await expect(status(page)).toContainText('Saved.');
+	expect(saves[0]).toMatchObject({ skip_watch: false });
+	await page.getByLabel('A proxy of your own').selectOption('X-Real-IP');
+	await page.getByRole('textbox', { name: 'The proxy\'s addresses or ranges' }).fill('2001:db8::/32');
+	await expect(page.locator('main')).toContainText('anyone who rents an address there');
+});
+
+test('removing a rule that others need asks and then removes it, loading once', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await page.getByRole('button', { name: 'Add a rule' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Add a rule' });
+	await dialog.getByLabel('Name').fill('office');
+	await dialog.getByLabel('Action').selectOption('only');
+	await expect(dialog).toContainText('An older version of ServerDock does not know this rule');
+	await dialog.getByLabel('Action').selectOption('block');
+	await dialog.getByLabel('Addresses or ranges').fill('198.51.100.7');
+	const reads = sent(page, 'guard.get');
+	await dialog.getByRole('button', { name: 'Save rule' }).click();
+	await expect(status(page)).toContainText('Saved the rule office.');
+	expect(reads).toHaveLength(1);
+	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'the others would refuse you', 1);
+	const writes = sent(page, 'guard.rules_set');
+	expireStepUp(server);
+	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
+	await page.getByRole('dialog', { name: 'Remove the rule office?' }).getByRole('button', { name: 'Remove rule' }).click();
+	await page.getByRole('dialog', { name: 'Remove anyway?' }).getByRole('button', { name: 'Remove anyway' }).click();
+	const code = page.getByRole('dialog', { name: /Confirm/ });
+	await code.getByRole('textbox').fill(nextCode(admin));
+	await code.getByRole('button', { name: 'Save the rules' }).click();
+	await expect(status(page)).toContainText('Removed the rule office.');
+	expect(writes.at(-1)).toMatchObject({ ack_lockout: true, rules: [] });
+});

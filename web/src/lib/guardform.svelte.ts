@@ -3,7 +3,7 @@
 // and what somebody else changed meanwhile is listed.
 import { goto } from '$app/navigation';
 import { ApiError, Cancelled, signedOutReason, unknownOutcome } from './api';
-import { focusStatus, getGuard, guardChange, lost, merge, stateSentence, toForm, toSettings, FIELD_LABELS, type Form, type Guard } from './guard';
+import { consoleOff, focusStatus, getGuard, guardChange, lost, merge, stateSentence, toForm, toSettings, FIELD_LABELS, type Form, type Guard } from './guard';
 import { loadErrorMessage } from './services';
 import type { ServiceCtx } from './servicectx.svelte';
 
@@ -15,6 +15,8 @@ export class GuardForm {
 	changes: string[] = $state([]);
 	bad: { field: keyof Form; error: string } | undefined = $state();
 	busy = $state(false);
+	/** Asks before a save that would switch protection on again (`shield off`). */
+	askSwitchOn: (() => Promise<boolean | undefined>) | undefined;
 	private ref = '';
 	private ctrl: AbortController | undefined;
 
@@ -65,22 +67,34 @@ export class GuardForm {
 
 	async save(more: { skip_watch?: boolean } = {}): Promise<boolean> {
 		if (this.busy || !this.form || !this.guard) return false;
-		const settings = toSettings($state.snapshot(this.form));
+		// what is sent is kept: what is typed while the answer is awaited stays
+		const sent = $state.snapshot(this.form);
+		const settings = toSettings(sent);
 		if ('field' in settings) {
 			this.bad = settings;
 			await this.ctx.alert(settings.error, [{ id: `g-${settings.field}`, text: FIELD_LABELS[settings.field] }]);
 			return false;
 		}
 		this.bad = undefined;
+		if (consoleOff(this.guard.status)) {
+			this.busy = true;
+			const yes = await this.askSwitchOn?.();
+			this.busy = false;
+			if (!yes) {
+				this.ctx.say('Nothing was saved. The protection stays off.');
+				return false;
+			}
+		}
 		const service = this.ref;
 		this.busy = true;
 		this.ctx.say('Saving, waiting for the answer…');
 		try {
-			const out = await guardChange<{ notice?: string }>('guard.set', { service, version: this.guard.version, settings, ...more }, `to change the protection of ${service}`, 'Save');
+			const out = await guardChange<{ version: number; notice?: string }>('guard.set', { service, version: this.guard.version, settings, ...more }, `to change the protection of ${service}`, 'Save');
 			if (service !== this.ref) return false;
-			this.base = $state.snapshot(this.form);
-			this.changes = [];
+			this.base = sent;
 			await this.saved(`Saved.${out.notice ? ` ${out.notice}` : ''}`);
+			// the server's form of what was sent is nobody else's change
+			if (this.guard?.version === out.version) this.changes = [];
 			await focusStatus();
 			return true;
 		} catch (e) {

@@ -2,12 +2,12 @@
 	// "Under attack" (plan 0040, D): one button with an end. Starting asks nothing; ending early is
 	// weaker protection, so the server asks for a fresh code.
 	import { ApiError, Cancelled, unknownOutcome } from './api';
-	import { CHECK_SENTENCE, guardChange, lost } from './guard';
+	import { CHECK_SENTENCE, OFF_SENTENCE, guardChange, lost } from './guard';
 	import { absolute } from './time';
 	import { tick } from 'svelte';
 
-	type Props = { service: string; until?: string; domains?: number; canEdit: boolean; onsaved: (message: string) => Promise<void>; onfail: (message: string) => void };
-	let { service, until, domains, canEdit, onsaved, onfail }: Props = $props();
+	type Props = { service: string; until?: string; domains?: number; off?: boolean; canEdit: boolean; onsaved: (message: string) => Promise<void>; onfail: (message: string) => void };
+	let { service, until, domains, off, canEdit, onsaved, onfail }: Props = $props();
 	let hours = $state('1');
 	let busy = $state(false);
 	const id = $props.id();
@@ -16,8 +16,9 @@
 		if (busy) return;
 		busy = true;
 		try {
-			await guardChange('guard.attack_set', { service, hours: h }, `to end Under attack for ${service}`, 'End it');
-			await onsaved(h ? `Under attack was saved for ${service}.` : `The end of Under attack was saved for ${service}.`);
+			const out = await guardChange<{ notice?: string }>('guard.attack_set', { service, hours: h }, `to end Under attack for ${service}`, 'End it');
+			const done = h ? `Under attack was saved for ${service}.` : `The end of Under attack was saved for ${service}.`;
+			await onsaved(out.notice ? `${done} ${out.notice}` : done);
 		} catch (e) {
 			if (e instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
 			else if (!(e instanceof ApiError)) throw e;
@@ -51,6 +52,7 @@
 		{/if}
 	</div>
 {/if}
+{#if off && !until}<p class="unknown-note">{OFF_SENTENCE} Switching on Under attack switches the rest of it on again too.</p>{/if}
 <p class="small">
 	While it is on: a browser check for every page view, the default limits for everyone and 60 requests a minute without a pass.
 	{#if domains === 0}This app has only a public port, so it gets the strict limits and no check.{:else if domains}The public port of this app answers 403 meanwhile.{/if}

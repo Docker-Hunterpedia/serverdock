@@ -59,8 +59,11 @@ test('ShieldDock leads to the protection of the apps: attack, rules for all, log
 	await expect(page.getByLabel('Size on each server, in MB')).toBeFocused();
 	await expect(page.locator('main')).toContainText('Who would see them: no member at present');
 	await page.getByLabel('Size on each server, in MB').fill('300');
+	const version = (await callAction<{ rules_version: number }>(page, server, 'guard.overview')).rules_version;
+	const saves = bodies(page, 'guard.settings_set');
 	await page.getByRole('button', { name: 'Save log settings' }).click();
 	await expect(status(page)).toContainText('Saved the request log settings.');
+	expect(saves[0]).toMatchObject({ version });
 	expect((await callAction<{ log_mb: number }>(page, server, 'guard.overview')).log_mb).toBe(300);
 	await sound(page, 'the app protection page with an app and a rule');
 });
@@ -102,6 +105,7 @@ test('bans: unban, a lost answer, a range to block and View requests', async ({ 
 	await page.getByRole('button', { name: 'Block… 203.0.113.0/24' }).click();
 	const rule = page.getByRole('dialog', { name: 'Add a rule' });
 	await expect(rule.getByLabel('Addresses or ranges')).toHaveValue('203.0.113.0/24');
+	await expect(rule.getByLabel('Name')).toHaveValue(/^Blocked range \d{4}-\d\d-\d\d \d\d:\d\d$/);
 	await rule.getByRole('button', { name: 'Cancel' }).click();
 
 	await page.getByRole('button', { name: 'View requests of 203.0.113.9' }).filter({ visible: true }).click();

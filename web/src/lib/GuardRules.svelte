@@ -126,7 +126,8 @@
 		await tick();
 		dlgAlerts?.focus();
 	}
-	const save = (rules: Rule[], v: number, ackLockout: boolean) => guardChange('guard.rules_set', { ...(service ? { service } : {}), version: v, rules, ack_lockout: ackLockout }, service ? `to change the protection of ${service}` : 'to change the rules for all apps', 'Save the rules');
+	const said = (done: string, out: { notice?: string }) => (out.notice ? `${done} ${out.notice}` : done);
+	const save = (rules: Rule[], v: number, ackLockout: boolean) => guardChange<{ notice?: string }>('guard.rules_set', { ...(service ? { service } : {}), version: v, rules, ack_lockout: ackLockout }, service ? `to change the protection of ${service}` : 'to change the rules for all apps', 'Save the rules');
 
 	async function submit(e: Event) {
 		e.preventDefault();
@@ -139,10 +140,10 @@
 		links = [];
 		const list = f.id ? base.map((r) => (r.id === f.id ? rule : r)) : [...base, rule];
 		try {
-			await save(list, version, needsAck && ack);
+			const out = await save(list, version, needsAck && ack);
 			dialog?.close();
-			await reload();
-			await onsaved(`Saved the rule ${rule.name}. The state above is what the server confirmed.`);
+			// onsaved loads again: once
+			await onsaved(said(`Saved the rule ${rule.name}.`, out));
 			await focusStatus();
 		} catch (err) {
 			if (err instanceof Cancelled) await refuse('Cancelled. Nothing was changed.');
@@ -158,6 +159,11 @@
 			busy = false;
 		}
 	}
+
+	/** The page's own reload, after a failure: it says what it cannot read itself. */
+	const again = () => reload().catch((e) => {
+		if (!(e instanceof ApiError)) throw e;
+	});
 
 	/** Somebody else saved: take their list, keep what was typed, and say the difference. */
 	async function rebase() {
@@ -175,7 +181,7 @@
 		}
 		base = now.rules;
 		version = now.version;
-		await reload();
+		await again();
 		await refuse('The protection was changed meanwhile. Nothing was saved. Your input is kept: check the changes below and save again.');
 	}
 
@@ -184,16 +190,21 @@
 		const rules = guard.rules.filter((x) => x.id !== r.id);
 		const ok = await confirmDialog?.ask({ title: `Remove the rule ${r.name}?`, lines: [ruleSummary(r), 'It stops applying to new requests once the server has the change.'], confirm: 'Remove rule', danger: true });
 		if (!ok) return;
+		await removeAs(r, rules, v, false);
+	}
+	async function removeAs(r: Rule, rules: Rule[], v: number, ackLockout: boolean): Promise<void> {
 		try {
-			await save(rules, v, false);
-			await reload();
-			await onsaved(`Removed the rule ${r.name}.`);
+			const out = await save(rules, v, ackLockout);
+			await onsaved(said(`Removed the rule ${r.name}.`, out));
 			await focusStatus();
 		} catch (err) {
 			if (err instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
 			else if (!(err instanceof ApiError)) throw err;
-			else {
-				await reload();
+			else if (err.code === 'needs_ack' && !ackLockout) {
+				const ok = await confirmDialog?.ask({ title: 'Remove anyway?', lines: ['Without this rule the others would refuse the address you are using. Nothing was removed yet.'], confirm: 'Remove anyway', danger: true });
+				if (ok) await removeAs(r, rules, v, true);
+			} else {
+				await again();
 				onfail(lost(err) ? unknownOutcome('look at the list before trying again') : err.code === 'guard_changed' ? 'The rules were changed meanwhile. Nothing was removed: the list now shows what is saved.' : err.message);
 			}
 		}
@@ -304,7 +315,7 @@
 		<div class="field">
 			<label for="rule-until">Ends (UTC)</label>
 			<input id="rule-until" type="datetime-local" bind:value={f.until} {...wrong('rule-until', 'rule-until-hint')} />
-			<p id="rule-until-hint" class="hint">Empty: no end.{#if f.action === 'only'}{' '}"Only these" with an end time closes the app when the end is reached, or at once without a lasting entry beside it.{/if}</p>
+			<p id="rule-until-hint" class="hint">Empty: no end.{#if f.action === 'only'}{' '}An older version of ServerDock does not know this rule: going back to one would open the app to everyone. "Only these" with an end time closes the app when the end is reached, or at once without a lasting entry beside it.{/if}</p>
 			{@render why('rule-until')}
 		</div>
 		{#if needsAck}

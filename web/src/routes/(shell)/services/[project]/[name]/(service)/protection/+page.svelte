@@ -5,11 +5,12 @@
 	import { page } from '$app/state';
 	import { setStepUpHandler } from '../../../../../../../lib/api';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import GuardAttack from '../../../../../../../lib/GuardAttack.svelte';
 	import GuardRules from '../../../../../../../lib/GuardRules.svelte';
 	import GuardStatus from '../../../../../../../lib/GuardStatus.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { CHECK_SENTENCE, FIELD_LABELS, PERMISSIONS, PROBE_PATHS, RESTART_SENTENCE, SIGN_IN_PATHS, reasonWord, type Form } from '../../../../../../../lib/guard';
+	import { consoleOff, OFF_SENTENCE, CHECK_SENTENCE, FIELD_LABELS, PERMISSIONS, PROBE_PATHS, RESTART_SENTENCE, SIGN_IN_PATHS, reasonWord, type Form } from '../../../../../../../lib/guard';
 	import { can } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
@@ -26,6 +27,8 @@
 	const bad = $derived(g.bad);
 	let skipWatch = $state(false);
 	let stepUp: StepUpDialog | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	g.askSwitchOn = () => Promise.resolve( confirmDialog?.ask({ title: 'Switch the protection on again?', lines: [OFF_SENTENCE, 'Saving switches it on again, with all its settings and rules.'], confirm: 'Save and switch on' }));
 
 	$effect(() => {
 		const r = ref;
@@ -49,7 +52,7 @@
 
 	async function save(e: Event) {
 		e.preventDefault();
-		if (await g.save({ skip_watch: skipWatch })) skipWatch = false;
+		if (await g.save({ skip_watch: newlyOn && skipWatch })) skipWatch = false;
 	}
 
 	const skipped = $derived(new Set((form?.probes_skip ?? '').split('\n').filter(Boolean)));
@@ -60,7 +63,8 @@
 		g.form!.probes_skip = [...s].sort().join('\n');
 	}
 	const addSignIn = () => (g.form!.sensitive_paths = [...new Set([...g.form!.sensitive_paths.split('\n').filter(Boolean), ...SIGN_IN_PATHS])].join('\n'));
-	const wideProxy = $derived(!!form && !!form.proxy_header && form.proxy_cidrs.split(/[\s,]+/).some((c) => /^\d+\.\d+\.\d+\.\d+\/(\d|1\d|2[0-3])$/.test(c)));
+	const wide = (c: string) => Number(/\/(\d+)$/.exec(c)?.[1] ?? 128) < (c.includes(':') ? 48 : 24);
+	const wideProxy = $derived(!!form && !!form.proxy_header && form.proxy_cidrs.split(/[\s,]+/).some(wide));
 	const counted = (o: Record<string, number> | undefined) => Object.entries(o ?? {});
 	const newlyOn = $derived(!!form && !!base && ((form.probes === 'on' && base.probes !== 'on') || (form.bans === 'on' && base.bans !== 'on')));
 	const summary = $derived(form ? (Object.keys(FIELD_LABELS) as (keyof Form)[]).filter((k) => !k.startsWith('log_') && k !== 'request_id' && k !== 'proxy_cidrs') : []);
@@ -69,6 +73,7 @@
 </script>
 
 <StepUpDialog bind:this={stepUp} />
+<ConfirmDialog bind:this={confirmDialog} />
 
 {#snippet box(k: keyof Form, label: string)}
 	<label class="chk"><input type="checkbox" id="g-{k}" checked={!!form![k]} onchange={(e) => Object.assign(g.form!, { [k]: e.currentTarget.checked })} /> {label}</label>
@@ -117,7 +122,7 @@
 		</Card>
 
 		<Card id="guard-attack" title="Under attack">
-			<GuardAttack service={ref} until={guard.attack_until} domains={guard.domains} {canEdit} onsaved={g.saved} onfail={(m) => void ctx.alert(m)} />
+			<GuardAttack service={ref} until={guard.attack_until} domains={guard.domains} off={consoleOff(guard.status)} {canEdit} onsaved={g.saved} onfail={(m) => void ctx.alert(m)} />
 		</Card>
 
 		<Card id="guard-rules" title="Rules">
@@ -143,7 +148,7 @@
 					{@render choose('proxy_header', 'A proxy of your own in front of the server', [['', 'No'], ['X-Forwarded-For', 'Yes, it sends X-Forwarded-For'], ['X-Real-IP', 'Yes, it sends X-Real-IP']])}
 					{#if form.proxy_header}
 						{@render text('proxy_cidrs', 'The proxy\'s addresses or ranges', 'At most 16, one per line.', 3)}
-						{#if wideProxy}<p class="unknown-note">A range wider than /24: anyone who rents an address there can forge visitors.</p>{/if}
+						{#if wideProxy}<p class="unknown-note">A range wider than /24 (IPv6 /48): anyone who rents an address there can forge visitors.</p>{/if}
 					{/if}
 				</Card>
 
@@ -193,6 +198,7 @@
 					<p class="small">A header the app sets itself is never changed.</p>
 				</Card>
 
+				{#if consoleOff(guard.status)}<p class="unknown-note">{OFF_SENTENCE} Saving switches it on again.</p>{/if}
 				<p class="actions"><button type="submit" class="primary" aria-disabled={g.busy ? 'true' : undefined}>Save protection</button></p>
 			</form>
 		{/if}

@@ -90,9 +90,11 @@ test('search, a request, its trace, Block from the row and Look up at Cloudflare
 	await expect(rule.getByLabel('Addresses or ranges')).toHaveValue('203.0.113.9');
 	const inADay = new Date(Date.now() + 24 * 3_600_000).toISOString();
 	await expect(rule.getByLabel('Ends (UTC)')).toHaveValue(new RegExp(`^${inADay.slice(0, 13)}`));
+	// Members see rule names: none holds a visitor's address.
+	await expect(rule.getByLabel('Name')).toHaveValue(/^Blocked address \d{4}-\d\d-\d\d \d\d:\d\d$/);
 	const saved = bodies(page, 'guard.rules_set');
 	await rule.getByRole('button', { name: 'Save rule' }).click();
-	await expect(status(page)).toContainText('Saved the rule Block 203.0.113.9.');
+	await expect(status(page)).toContainText('Saved the rule Blocked address ');
 	expect(saved[0]).toMatchObject({ service: 'shop/api', rules: [{ action: 'block', match: { cidrs: ['203.0.113.9'] } }] });
 });
 
@@ -138,4 +140,12 @@ test('a member searches, sees no address and can neither block nor ask Cloudflar
 	await expect(page.locator('main')).not.toContainText('203.0.113.9');
 	await expect(page.getByRole('button', { name: 'Save log settings' })).toHaveCount(0);
 	expect(cloudflare).toHaveLength(0);
+});
+
+test('how long addresses are kept is not guessed when it could not be loaded', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await mockActionError(page, 'guard.get', 503, 'unavailable', 'no answer');
+	await open(page, server, admin);
+	await expect(page.locator('main')).toContainText('How long they are kept could not be loaded.');
+	await expect(page.locator('main')).not.toContainText('at most');
 });

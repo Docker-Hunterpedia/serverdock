@@ -10,7 +10,7 @@
 	import GuardRules from '../../../../lib/GuardRules.svelte';
 	import GuardShell from '../../../../lib/GuardShell.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import { banReason, focusStatus, getGuard, guardChange, viewRequestsOf, type Guard } from '../../../../lib/guard';
+	import { banReason, neutralName, focusStatus, getGuard, guardChange, viewRequestsOf, type Guard } from '../../../../lib/guard';
 	import { absolute } from '../../../../lib/time';
 
 	type S = components['schemas'];
@@ -77,7 +77,7 @@
 		try {
 			blocking = { service, guard: await getGuard(service) };
 			await tick();
-			rules?.openNew({ name: `Block ${range}`, cidrs: range }, 24);
+			rules?.openNew({ name: neutralName('Blocked range'), cidrs: range }, 24);
 		} catch (e) {
 			await shell?.fail(e, `Could not load the rules of ${service}.`);
 		}

@@ -46,11 +46,11 @@
 	onMount(() => void load());
 	onDestroy(() => ctrl?.abort());
 
-	async function run(i: Item, action: string, input: object, done: string) {
+	async function run(i: Item, change: (why: string) => Promise<unknown>, done: string) {
 		if (busy) return;
 		busy = true;
 		try {
-			await guardChange(action, input, `to change the ${NAMES[i.kind].toLowerCase()}`);
+			await change(`to change the ${NAMES[i.kind].toLowerCase()}`);
 			await load();
 			await shell?.say(done);
 		} catch (e) {
@@ -64,7 +64,7 @@
 	}
 	async function remove(i: Item) {
 		const ok = await confirmDialog?.ask({ title: `Delete the ${NAMES[i.kind].toLowerCase()}?`, lines: ['It is deleted here and, by a queued job, on the servers, and its download is switched off.', 'Rules that need it stop matching.'], confirm: 'Delete', danger: true });
-		if (ok) await run(i, 'netdata.remove', { kind: i.kind }, 'The removal was queued.');
+		if (ok) await run(i, (why) => guardChange('netdata.remove', { kind: i.kind }, why), 'The removal was queued.');
 	}
 </script>
 
@@ -95,7 +95,7 @@
 					{#if i.refused}
 						<div class="unknown-note" data-testid="refused-list">
 							<p>A new list of {i.refused.entries} entries from {absolute(i.refused.fetched_at)} was refused because it is much shorter than the one before.</p>
-							<button type="button" onclick={() => run(i, 'netdata.tor_accept', { sha256: i.refused!.sha256 }, 'Accepted the shorter list.')}>Accept the shorter list<span class="sr"> {of(i)}</span></button>
+							<button type="button" onclick={() => run(i, (why) => guardChange('netdata.tor_accept', { sha256: i.refused!.sha256 }, why), 'Accepted the shorter list.')}>Accept the shorter list<span class="sr"> {of(i)}</span></button>
 						</div>
 					{/if}
 					{#if i.servers.length}
@@ -105,8 +105,8 @@
 					{/if}
 					<p class="small">{i.auto ? `Updates by itself, ${EVERY[i.kind]}.` : 'Does not update by itself.'}</p>
 					<p class="acts">
-						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, 'netdata.set', { kind: i.kind, auto: !i.auto }, i.auto ? 'Automatic download switched off.' : 'Automatic download switched on; a download was queued.')}>{i.auto ? 'Switch automatic download off' : `Download ${EVERY[i.kind]}`}<span class="sr"> {of(i)}</span></button>
-						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, 'netdata.refresh', { kind: i.kind }, 'A download was queued, not done yet. Use Refresh to see how it went.')}>Download now<span class="sr"> {of(i)}</span></button>
+						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, (why) => guardChange('netdata.set', { kind: i.kind, auto: !i.auto }, why), i.auto ? 'Automatic download switched off.' : 'Automatic download switched on; a download was queued.')}>{i.auto ? 'Switch automatic download off' : `Download ${EVERY[i.kind]}`}<span class="sr"> {of(i)}</span></button>
+						<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => run(i, (why) => guardChange('netdata.refresh', { kind: i.kind }, why), 'A download was queued, not done yet. Use Refresh to see how it went.')}>Download now<span class="sr"> {of(i)}</span></button>
 						{#if i.present}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => remove(i)}>Delete<span class="sr"> {of(i)}</span></button>{/if}
 					</p>
 				</Card>

@@ -4,17 +4,18 @@
 	// strangers: they are shown as text only.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { ApiError, UNREACHABLE, giveUpAfter, runAction, setStepUpHandler, signedOutReason } from '../../../../../../../lib/api';
+	import { ApiError, UNREACHABLE, giveUpAfter, runAction, setStepUpHandler, signedOutReason, type ActionInput } from '../../../../../../../lib/api';
 	import { goto } from '$app/navigation';
 	import type { components } from '../../../../../../../lib/api-types';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import CfLookup from '../../../../../../../lib/CfLookup.svelte';
 	import Cut from '../../../../../../../lib/Cut.svelte';
 	import Dialog from '../../../../../../../lib/Dialog.svelte';
+	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import GuardRules from '../../../../../../../lib/GuardRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { DECISIONS, FIELD_LABELS, focusStatus, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
+	import { neutralName, consoleOff, OFF_SENTENCE, DECISIONS, FIELD_LABELS, focusStatus, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
 	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -33,7 +34,7 @@
 
 	const blank = () => ({ from: '', to: '', status: '', method: '', address: '', id: '', path: '', decision: '', ray: '', query: '', literal: true, match_case: false });
 	let filter = $state(blank());
-	let asked: Record<string, unknown> = {};
+	let asked: ActionInput<'requests.search'> = { service: '' };
 	let result: Search | undefined = $state();
 	let lines: Line[] = $state([]);
 	let rows = 0; // a key of its own for each line: a sender can make two lines alike
@@ -48,6 +49,8 @@
 	let detail: Dialog | undefined = $state();
 	let rules: GuardRules | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	g.askSwitchOn = () => Promise.resolve( confirmDialog?.ask({ title: 'Switch the protection on again?', lines: [OFF_SENTENCE, 'Saving switches it on again, with all its settings and rules.'], confirm: 'Save and switch on' }));
 
 	$effect(() => {
 		const r = ref;
@@ -152,7 +155,7 @@
 		const l = line!;
 		const value = by === 'address' ? l.address! : l.country || l.country_from_cloudflare!;
 		detail?.close();
-		rules?.openNew(by === 'address' ? { name: `Block ${value}`, cidrs: value } : { name: `Block ${value}`, countries: value }, 24);
+		rules?.openNew(by === 'address' ? { name: neutralName('Blocked address'), cidrs: value } : { name: `Block ${value}`, countries: value }, 24);
 	}
 
 	async function saveLog(e: Event) {
@@ -176,6 +179,7 @@
 </script>
 
 <StepUpDialog bind:this={stepUp} />
+<ConfirmDialog bind:this={confirmDialog} />
 
 {#snippet q(k: 'status' | 'method' | 'address' | 'id' | 'path' | 'ray' | 'query', label: string, hint: string)}
 	<div class="field">
@@ -248,7 +252,7 @@
 			{#if lines.some((l) => l.country)}<p class="small">Country data by <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">DB-IP.com</a> (opens db-ip.com).</p>{/if}
 		{/if}
 		<p class="small">
-			Visitor addresses are personal data. They are kept at most {g.base?.log_days ?? '7'} days, and busy apps keep less. Query strings, other headers, cookies and bodies are never written. Secrets in paths are hidden, but a short code, or a token made of words, can still get in.
+			Visitor addresses are personal data. {#if g.base}They are kept at most {g.base.log_days} days, and busy apps keep less.{:else}How long they are kept could not be loaded.{/if} Query strings, other headers, cookies and bodies are never written. Secrets in paths are hidden, but a short code, or a token made of words, can still get in.
 		</p>
 	</Card>
 
@@ -298,6 +302,7 @@
 						<label class="chk"><input type="checkbox" checked={g.form.log_show_uuids} onchange={(e) => set('log_show_uuids', e.currentTarget.checked)} /> Show UUIDs in paths</label>
 						<div class="field"><label for="g-log_hide">Hide everything after these prefixes</label><textarea id="g-log_hide" rows="2" value={g.form.log_hide} oninput={(e) => set('log_hide', e.currentTarget.value)} autocapitalize="none" spellcheck="false" aria-invalid={g.bad?.field === 'log_hide' ? 'true' : undefined} aria-describedby={g.bad?.field === 'log_hide' ? 'g-log_hide-error' : undefined}></textarea>{#if g.bad?.field === 'log_hide'}<p id="g-log_hide-error" class="error">{g.bad.error}</p>{/if}</div>
 					{/if}
+					{#if consoleOff(g.guard.status)}<p class="unknown-note">{OFF_SENTENCE} Saving switches it on again.</p>{/if}
 					<p class="actions"><button type="submit" aria-disabled={g.busy ? 'true' : undefined}>Save log settings</button></p>
 				</form>
 			{/if}

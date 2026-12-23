@@ -159,9 +159,10 @@ export const JS_TRACKS = {
 	// 13,300 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
 	people: 13_300,
 	// Plan 0040 G2-G4 (a service's Protection and Requests tabs, ShieldDock's app protection, bans, network data and Cloudflare
-	// pages): measured +33,527 B (393,700 -> 427,227 B) with the review fixes, rounded up to 33,600 B; the plan estimated 18 KB. All in lazy route
-	// chunks. The maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	appProtection: 33_600
+	// pages): measured +36,557 B (393,700 -> 430,257 B) with the review fixes, rounded up to 36,600 B; the plan estimated 18 KB. The
+	// screens' own modules have a chunk of their own (vite.config.ts), which only their pages load. The maintainer approved higher
+	// ceilings for Phase 2 in writing (2026-12-23).
+	appProtection: 36_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
