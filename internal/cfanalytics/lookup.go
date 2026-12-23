@@ -20,6 +20,9 @@ const (
 	PerMinute = 20
 	Quiet     = 5 * time.Minute // after Cloudflare said "too many"
 	MaxEvents = 100
+	// fewEvents is asked for when the answer to MaxEvents is longer than can be read: paths
+	// are a visitor's, and long ones must not blind the lookup.
+	fewEvents = 10
 	// limitsTTL is how long the zone's limits are believed.
 	limitsTTL = 24 * time.Hour
 	// margin keeps a range clear of "older than", with the two clocks a little apart.
@@ -42,15 +45,17 @@ const (
 	// Scope says what these events are (developers.cloudflare.com/waf/analytics/security-events/).
 	Scope = "Only requests that a Cloudflare security product acted on or flagged have an event. This is not a log of all requests."
 	// NoneForRay is what an empty Ray ID lookup means. The screen links the request log.
-	NoneForRay = "Cloudflare has no security event for this Ray ID. That does not prove that the request reached your server."
+	NoneForRay = "Cloudflare has no security event for this Ray ID in that time (the last 24 hours when no time is given). That does not prove that the request reached your server."
 	// None is the same for an address or a domain.
-	None = "Cloudflare has no security event for this in that time. That does not prove that no request was made."
+	None = "Cloudflare has no security event for this in that time (the last 24 hours when no time is given). That does not prove that no request was made."
 )
 
 // blockedActions are the actions that stop a visitor, at least until a check is passed. The
 // action names are those of
-// developers.cloudflare.com/logs/logpush/logpush-job/datasets/zone/firewall_events/.
-var blockedActions = []string{"block", "challenge", "jschallenge", "managedchallenge", "connectionclose"}
+// developers.cloudflare.com/logs/logpush/logpush-job/datasets/zone/firewall_events/. The
+// dashboard writes "managed_challenge" where Logpush writes "managedchallenge", and which one
+// this dataset uses is NOT CONFIRMED: a name it does not have matches nothing, so both are asked.
+var blockedActions = []string{"block", "challenge", "jschallenge", "managedchallenge", "managed_challenge", "connectionclose"}
 
 // The failures of this package; Cloudflare's own are the kinds of internal/cloudflare. No
 // message holds anything Cloudflare or a visitor wrote.
@@ -98,7 +103,8 @@ type Result struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
 	Cut  bool      `json:"cut"`
-	// More: the list is full, and there may be older events.
+	// More: there may be older events. The list is full, or it was cut to 10 because the
+	// whole answer was too long to read.
 	More bool `json:"more"`
 }
 
@@ -246,20 +252,32 @@ func (s *Service) lookup(ctx context.Context, client *cloudflare.Client, r row, 
 		n = min(n, limits.MaxPageSize)
 	}
 	filter["datetime_geq"], filter["datetime_leq"] = from.Format(time.RFC3339), to.Format(time.RFC3339)
-	// The only thing put into the text is the number above; the person's values are variables.
-	a, err := s.query(ctx, client, fmt.Sprintf(eventsHead, n)+strings.Join(fields(*limits), " ")+eventsTail,
-		map[string]any{"zoneTag": r.ZoneID, "filter": filter})
+	vars := map[string]any{"zoneTag": r.ZoneID, "filter": filter}
+	// The only thing put into the text is this number; the person's values are variables.
+	ask := func(n int) (answer, error) {
+		return s.query(ctx, client, fmt.Sprintf(eventsHead, n)+strings.Join(fields(*limits), " ")+eventsTail, vars)
+	}
+	a, err := ask(n)
+	short := errors.Is(err, cloudflare.ErrTooLarge) && n > fewEvents
+	if short {
+		n = fewEvents
+		a, err = ask(n)
+	}
 	if err != nil {
 		return Result{}, err
 	}
-	if len(a.Data.Viewer.Zones) != 1 || a.Data.Viewer.Zones[0].Events == nil {
+	z := a.Data.Viewer.Zones
+	if len(z) == 0 {
+		return Result{}, cloudflare.ErrRefused // the token no longer sees this zone
+	}
+	if len(z) != 1 || z[0].Events == nil {
 		return Result{}, cloudflare.ErrBadAnswer
 	}
-	in := *a.Data.Viewer.Zones[0].Events
+	in := *z[0].Events
 	all := events(in, n, s.hide)
 	// Should Cloudflare ever leave a filter out, other people's events are not shown as the
 	// answer.
-	res := Result{Events: slices.DeleteFunc(all, func(e Event) bool { return !match(e) }), From: from, To: to, Cut: cut, More: len(in) >= n}
+	res := Result{Events: slices.DeleteFunc(all, func(e Event) bool { return !match(e) }), From: from, To: to, Cut: cut, More: short || len(in) >= n}
 	return res, nil
 }
 

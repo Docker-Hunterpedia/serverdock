@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -281,7 +282,8 @@ func TestFailures(t *testing.T) {
 		"server":           {cfatest.Reply{Status: 503, Error: "x"}, cloudflare.ErrUnreachable},
 		"redirect":         {cfatest.Reply{Status: 302, Location: "https://evil.example/", Error: "x"}, cloudflare.ErrRejected},
 		"not json":         {cfatest.Reply{Status: 200, Body: "<html>" + cfatest.Message}, cloudflare.ErrBadAnswer},
-		"no zones":         {cfatest.Reply{Status: 200, Body: `{"data":{"viewer":{"zones":[]}},"errors":null}`}, cloudflare.ErrBadAnswer},
+		"no zones":         {cfatest.Reply{Status: 200, Body: `{"data":{"viewer":{"zones":[]}},"errors":null}`}, cloudflare.ErrRefused},
+		"code 9109":        {cfatest.Reply{Status: 400, Body: `{"success":false,"errors":[{"code":9109}]}`}, cloudflare.ErrRefused},
 		"too large":        {cfatest.Reply{Status: 200, Body: `{"data":"` + strings.Repeat("x", cloudflare.MaxAnswer) + `"}`}, cloudflare.ErrBadAnswer},
 		"429":              {cfatest.Reply{Status: http.StatusTooManyRequests, RetryAfter: "1", Error: "x"}, cloudflare.ErrRateLimited},
 		"budget in a 200":  {cfatest.Reply{Status: 200, Error: "rate limiter budget depleted, try again after 5 minutes"}, cloudflare.ErrRateLimited},
@@ -289,6 +291,11 @@ func TestFailures(t *testing.T) {
 		r := newRig(t)
 		z := r.zone(t)
 		r.fake.Next(c.reply)
+		want := 2
+		if name == "too large" {
+			r.fake.Next(c.reply)
+			want = 3
+		}
 		_, err := r.Lookup(ctx, z.ID, Query{Kind: KindAddress, Value: "203.0.113.69"})
 		if !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
@@ -299,7 +306,7 @@ func TestFailures(t *testing.T) {
 		if list[0].LastError != err.Error() {
 			t.Errorf("%s: last error %q", name, list[0].LastError)
 		}
-		if n := len(r.fake.Requests()); n != 2 {
+		if n := len(r.fake.Requests()); n != want {
 			t.Errorf("%s: %d requests (a redirect followed?)", name, n)
 		}
 	}
@@ -415,4 +422,109 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestAnEmptyAnswerNamesTheTime(t *testing.T) {
+	if DefaultRange != 24*time.Hour {
+		t.Fatal("the texts name 24 hours")
+	}
+	for _, s := range []string{NoneForRay, None} {
+		if !strings.Contains(s, "in that time (the last 24 hours when no time is given)") {
+			t.Errorf("%q", s)
+		}
+	}
+}
+
+func TestBlockedAsksForBothSpellings(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	z := r.zone(t)
+	if _, err := r.Lookup(ctx, z.ID, Query{Kind: KindBlocked, Value: "shop.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(r.fake.Requests()[1].Variables["filter"].(map[string]any)["action_in"])
+	for _, want := range []string{"managedchallenge ", "managed_challenge "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s", got, want)
+		}
+	}
+}
+
+func TestTooLargeIsAskedAgainForTen(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	z := r.zone(t)
+	r.fake.Set(func(f *cfatest.Server) { f.Events = []map[string]any{event(nil)} })
+	r.fake.Next(cfatest.Reply{Status: 200, Body: strings.Repeat(" ", cloudflare.MaxAnswer+1)})
+	res, err := r.Lookup(ctx, z.ID, Query{Kind: KindAddress, Value: "203.0.113.69"})
+	if err != nil || len(res.Events) != 1 || !res.More || res.Cut {
+		t.Fatalf("%+v %v", res, err)
+	}
+	q := r.fake.Requests()
+	if len(q) != 3 || !strings.Contains(q[1].Query, "limit: 100,") || !strings.Contains(q[2].Query, "limit: 10,") {
+		t.Fatalf("requests = %+v", q)
+	}
+}
+
+func TestDecodingStopsAtMaxEvents(t *testing.T) {
+	body := func(list, one string) []byte {
+		n := (cloudflare.MaxAnswer - 200) / (len(one) + 1)
+		return []byte(fmt.Sprintf(list, strings.Repeat(one+",", n-1)+one))
+	}
+	for name, raw := range map[string][]byte{
+		"events": body(`{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[%s]}]}}}`, "{}"),
+		"zones":  body(`{"data":{"viewer":{"zones":[%s]}}}`, "{}"),
+	} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		a, err := parse(200, raw)
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z := a.Data.Viewer.Zones
+		if len(z) > 2 || name == "events" && len(*z[0].Events) != MaxEvents {
+			t.Fatalf("%s: %d zones", name, len(z))
+		}
+		if got := after.TotalAlloc - before.TotalAlloc; got > 4<<20 {
+			t.Errorf("%s: %d bytes allocated", name, got)
+		} else {
+			t.Logf("%s: %d bytes allocated", name, got)
+		}
+	}
+}
+
+func TestQuietAfterA429(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	z := r.zone(t)
+	q := Query{Kind: KindAddress, Value: "203.0.113.69"}
+	// Retry-After 0: the transport's own pause is over at once.
+	r.fake.Next(cfatest.Reply{Status: http.StatusTooManyRequests, RetryAfter: "0"})
+	for range 2 {
+		if _, err := r.Lookup(ctx, z.ID, q); !errors.Is(err, cloudflare.ErrRateLimited) {
+			t.Fatal(err)
+		}
+	}
+	if n := len(r.fake.Requests()); n != 2 {
+		t.Fatalf("%d requests", n)
+	}
+}
+
+// What a call with an old token found says nothing about the new one.
+func TestAnOldTokenWritesNothing(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	z := r.zone(t)
+	old, err := r.row(ctx, z.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.zone(t) // the token is entered again
+	before := mustZones(t, r)[0]
+	r.now = r.now.Add(time.Hour)
+	r.used(ctx, old, cloudflare.ErrRefused)
+	if after := mustZones(t, r)[0]; after.LastError != "" || !after.LastUsedAt.Equal(before.LastUsedAt) {
+		t.Errorf("used: %+v", after)
+	}
+	r.saveLimits(ctx, old, Limits{MaxPageSize: 1})
+	if after := mustZones(t, r)[0]; after.Limits.MaxPageSize != before.Limits.MaxPageSize || !after.LimitsAt.Equal(before.LimitsAt) {
+		t.Errorf("limits: %+v", after.Limits)
+	}
 }

@@ -1,6 +1,7 @@
 package cfanalytics
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/netip"
 	"strings"
@@ -76,17 +77,59 @@ type wireEvent struct {
 type answer struct {
 	Data struct {
 		Viewer struct {
-			Zones []struct {
-				Settings *struct {
-					Events *Limits `json:"firewallEventsAdaptive"`
-				} `json:"settings"`
-				Events *[]wireEvent `json:"firewallEventsAdaptive"`
-			} `json:"zones"`
+			Zones wireZones `json:"zones"`
 		} `json:"viewer"`
 	} `json:"data"`
 	Errors []struct {
 		Message string `json:"message"`
+		Code    int    `json:"code"` // the rest of the API's shape
 	} `json:"errors"`
+}
+
+type wireZone struct {
+	Settings *struct {
+		Events *Limits `json:"firewallEventsAdaptive"`
+	} `json:"settings"`
+	Events *wireEvents `json:"firewallEventsAdaptive"`
+}
+
+// The two lists stop decoding at what can be used, so that an answer full of "{}" does not
+// become hundreds of megabytes of structs. One zone is asked for; a second tells of a fault.
+type (
+	wireZones  []wireZone
+	wireEvents []wireEvent
+)
+
+func (z *wireZones) UnmarshalJSON(b []byte) (err error) {
+	*z, err = first[wireZone](b, 2)
+	return err
+}
+
+func (e *wireEvents) UnmarshalJSON(b []byte) (err error) {
+	*e, err = first[wireEvent](b, MaxEvents)
+	return err
+}
+
+// first decodes at most max elements of a JSON list (null: none).
+func first[T any](b []byte, max int) ([]T, error) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	switch t, err := d.Token(); {
+	case err != nil:
+		return nil, err
+	case t == nil:
+		return nil, nil
+	case t != json.Delim('['):
+		return nil, cloudflare.ErrBadAnswer
+	}
+	out := []T{}
+	for len(out) < max && d.More() {
+		var v T
+		if err := d.Decode(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 // kinds maps words of Cloudflare's messages to what happened. The samples are on
@@ -122,6 +165,12 @@ func parse(status int, raw []byte) (answer, error) {
 					return answer{}, k.err
 				}
 			}
+		}
+	}
+	// The codes by which internal/cloudflare knows a refused token.
+	for _, e := range a.Errors {
+		if status >= 400 && status < 500 && (e.Code == 10000 || e.Code == 9109 || e.Code == 6003) {
+			return answer{}, cloudflare.ErrRefused
 		}
 	}
 	switch {

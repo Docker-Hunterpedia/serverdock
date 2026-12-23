@@ -295,6 +295,12 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 - **Limits:** 20 lookups a minute here, against Cloudflare's 300 per 5 minutes [16]; after a 429, 5 minutes of quiet. An answer with HTTP 200 can still hold errors, so they are always read.
 - **Honest wording:** "sampled by Cloudflare". Nothing found reads "Cloudflare has no security event for this Ray ID. That does not prove that the request reached your server", with a link to the request log.
 - **The client** uses 41-A's transport in `internal/cloudflare` (fixed host, public addresses, **no redirect**, 10 seconds, 1 MiB) and never passes on Cloudflare's error text. Only when a person presses the button.
+- **Unconfirmed until a real account is tried** (40-F is built from the documentation and a fake):
+  - the field names (`rayName`, `ruleId`, `clientRequestHTTPMethodName`, and the filters on Ray ID, address, host and action) and the action names (`managedchallenge` or `managed_challenge`; both are asked for);
+  - the format of `availableFields`;
+  - how `clientRequestPath` is escaped;
+  - that the token's permission is enough;
+  - how sampling looks in an answer.
 
 ## G. Screens, step-up, alerts, console
 

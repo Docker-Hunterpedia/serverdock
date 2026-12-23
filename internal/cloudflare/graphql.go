@@ -5,6 +5,14 @@ import (
 	"net/http"
 )
 
+// ErrTooLarge is an answer longer than MaxAnswer. It is an ErrBadAnswer too, with its words.
+var ErrTooLarge error = tooLarge{}
+
+type tooLarge struct{}
+
+func (tooLarge) Error() string        { return ErrBadAnswer.Error() }
+func (tooLarge) Is(target error) bool { return target == ErrBadAnswer }
+
 // GraphQL sends one query to the GraphQL Analytics API (Base + "/graphql", as on
 // developers.cloudflare.com/analytics/graphql-api/tutorials/querying-firewall-events/) under
 // the same rules as every other call. It only reads, so Guard and Observe are not asked.
@@ -20,7 +28,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables any) (stat
 	case rerr != nil:
 		return 0, nil, &Error{Status: st, kind: ErrUnreachable}
 	case len(raw) > MaxAnswer:
-		return 0, nil, &Error{Status: st, kind: ErrBadAnswer}
+		return 0, nil, &Error{Status: st, kind: ErrTooLarge}
 	}
 	return st, raw, nil
 }
