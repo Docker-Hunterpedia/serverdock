@@ -22,7 +22,7 @@ const CodeOtherImage = "other_image"
 type PromoteIn struct {
 	From          string `json:"from" doc:"<project>/<service> whose live version is copied"`
 	To            string `json:"to" doc:"<project>/<service> that gets it"`
-	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is from another repository than the one the target runs (an image built here always is)"`
+	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now"`
 }
 
 // Validate implements actions.Validator.
@@ -96,21 +96,32 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	}
 
 	// The same rule as for changing the image (services.set_source): another program needs an admin who
-	// says so. An image built here belongs to one service, so on another one it is always another program.
-	rules := func(targetImage string) (other bool, err error) {
-		other = builtHere(live.ImageRef) || !policy.SameRepository(targetImage, live.ImageRef)
-		if !other {
-			return false, nil
+	// says so. sameProgram says what the same program is.
+	rules := func(q queryer, targetImage string) (other bool, err error) {
+		same, cause, err := d.sameProgram(ctx, q, to.id, targetImage, live.ImageRef, live.ImageID)
+		if err != nil || same {
+			return false, err
 		}
-		if c.Actor.Scope() < actions.ScopeAdmin {
-			return true, &actions.DeniedError{Reason: "the live version of " + in.From + " is from another image repository than " + in.To + ": promoting it needs an admin token or a signed-in session"}
+		why := "the live version of " + in.From + " is from another image repository than " + in.To
+		again := ""
+		if cause != "" {
+			why = "ServerDock cannot show that the live version of " + in.From + " is the same program as " + in.To + " (" + cause + ")"
+			again = ": build it again"
+		}
+		if !isAdmin(c.Actor) {
+			if again != "" {
+				again += ", or"
+			} else {
+				again = ":"
+			}
+			return true, &actions.DeniedError{Reason: why + again + " promoting it needs an administrator"}
 		}
 		if !in.AckOtherImage {
-			return true, actions.ConflictCode(CodeOtherImage, "%s runs an image of another repository than %s: promoting it replaces the program. Send ack_other_image to go on", in.From, in.To)
+			return true, actions.ConflictCode(CodeOtherImage, "%s: promoting it may replace the program. Send ack_other_image to go on", why)
 		}
 		return true, nil
 	}
-	if _, err := rules(to.imageRef); err != nil {
+	if _, err := rules(d.DB.R, to.imageRef); err != nil {
 		return PromoteOut{}, err
 	}
 	if err := d.bindGate(ctx, d.DB.R, c, to.id); err != nil {
@@ -134,7 +145,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 			}
 			return err
 		}
-		other, err := rules(image)
+		other, err := rules(tx, image)
 		if err != nil {
 			return err
 		}
@@ -171,7 +182,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 
 func registerPromoteActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[PromoteIn, PromoteOut]{
-		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. An image of another repository needs admin scope and ack_other_image.",
+		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image. An image built here is the same program only when the same app built it, in an environment of the same project, from the repository, Dockerfile and folder the target has now.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in PromoteIn) string { return in.To },
 		Execute: func(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
 			return d.promote(ctx, c, in)

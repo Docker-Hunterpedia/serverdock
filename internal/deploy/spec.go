@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -32,6 +33,8 @@ type CreateInput struct {
 	// empty until M4a and M5 give them values.
 	Env          []policy.EnvVar
 	FQDN, Commit string
+	// Environment is SD_ENV, the project's environment; empty: production.
+	Environment string
 	// Mounts are the final mounts: a volume's Source is its Docker name
 	// (policy.VolumeDockerName); a bind's is the resolved real path (the caller
 	// ran policy.BindRules.Resolve; only the shape is checked here).
@@ -138,7 +141,7 @@ func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate,
 	}
 	env = append(env,
 		policy.EnvDeployID+"="+strconv.FormatInt(in.DeployID, 10),
-		policy.EnvEnv+"="+policy.EnvProduction,
+		policy.EnvEnv+"="+cmp.Or(in.Environment, policy.EnvProduction),
 		policy.EnvFQDN+"="+in.FQDN,
 		policy.EnvCommit+"="+in.Commit,
 	)

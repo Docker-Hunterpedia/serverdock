@@ -173,8 +173,7 @@ Today every image built here needs an admin and `ack_other_image`, so the ordina
 2. **An image built here** (`serverdock.invalid/s<service>:b<number>`): yes when **all** of these hold. The build is found from the tag, not from `builds.deploy_id`, because that column holds one deploy and a redeploy makes another.
    - the build's row exists and succeeded;
    - its service has the same name as the target and belongs to an environment of the same project, production included;
-   - it started strictly later than the last save of **that** service's git source (`builds.started_at` > `git_sources.updated_at`), since a build reads the source after it starts and stores no repository;
-   - that source and the target's are the same repository (`sameRepo`), Dockerfile and context folder.
+   - the repository (`sameRepo`), Dockerfile and context folder it was built from are the target's present ones. A build records the three (`builds.source_repo`, `source_dockerfile`, `source_dir`) in the transaction that reads the source it builds. A build from before migration 0023 has none, and needs an administrator. *(Changed after the review of the code: comparing the time of the last save refused builds that were fine, and let a retired source's build through.)*
 3. **Anything else** is today's rule: an admin, and `ack_other_image` for a promote. That includes a build whose row is gone. Only the newest 50 builds of a service are kept, and without the row nothing proves where the image came from.
 
 - This covers dev to staging to production (the building service is dev's), a promote after a redeploy, and production's own builds. It refuses an image that an admin promoted in from another project.
@@ -182,7 +181,8 @@ Today every image built here needs an admin and `ack_other_image`, so the ordina
 - **The other rules stay.** For promote: `bindGate`, one server, no databases. For rollback: `bindGate` whenever the image repository differs, also when `sameProgram` says yes, and again inside the transaction (today it runs only before it). For rollback without admin: the same variables, the same files, and the port rule, which now also counts for a service with a **domain**, because the domain's route follows the container port of the live version just as a public port does (`domainroutes.go`).
 - Where the helper says yes, promote does not turn automatic updates off, as today for the same repository.
 - The refusals that say "needs an admin token or a signed-in session" (`promote.go`, `deployactions.go`, `services.go`) say "needs an administrator", because a member's session is a signed-in session too.
-- **The guide says:** any save of the git source, even an unchanged one, needs one new build before the next promote by a member. The same save, a pruned build or a deleted staging also makes rolling back to a promoted version a matter for an administrator.
+- **Rolling back to the service's own build** needs an administrator only when the recorded repository is no longer the service's source, or when the service now runs an image from another image repository and the rule above does not hold.
+- **The guide says:** saving the git source again, or changing its branch, changes nothing. A member cannot promote after the target's repository, Dockerfile or folder changed, nor with a build whose record is gone or older than the upgrade: build again.
 
 ### `SD_ENV`
 

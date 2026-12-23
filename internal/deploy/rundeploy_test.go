@@ -32,6 +32,7 @@ const testImageID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 // fcont is one container of the fake Docker.
 type fcont struct {
+	env             []string // as created
 	id, name        string
 	labels          map[string]string
 	ip              string
@@ -222,7 +223,7 @@ func (f *fakeOps) makeContainer(name string, spec dockerapi.CreateSpec, ip strin
 		}
 	}
 	f.n++
-	c := &fcont{id: fmt.Sprintf("%064x", f.n), name: name, ip: ip, image: testImageID, labels: map[string]string{}}
+	c := &fcont{id: fmt.Sprintf("%064x", f.n), name: name, ip: ip, image: testImageID, labels: map[string]string{}, env: spec.Env}
 	for k, v := range spec.Labels {
 		c.labels[k] = v
 	}

@@ -30,6 +30,8 @@ type fakeBuilder struct {
 	// ClearCache's answer.
 	cleared  bool
 	clearErr error
+	// during runs while the build runs, after it has read its source.
+	during func()
 }
 
 func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
@@ -37,6 +39,9 @@ func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.Log
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
 	onStage(build.StageBuild)
+	if f.during != nil {
+		f.during()
+	}
 	if req.Commit == "" {
 		log.WatchBranch(req.Ref) // as the real builder does
 	}
@@ -489,5 +494,35 @@ func TestInterruptedBuildEndsFailedAtBoot(t *testing.T) {
 	b := must[BuildGetOut](g.svcRig, "builds.get", m{"service": "p/web", "number": q.Build})
 	if b.Build.Status != "failed" || b.Build.ReasonCode != "interrupted" {
 		t.Fatalf("%+v", b.Build)
+	}
+}
+
+// A build stores the source it was built from, as it read it: an edit while it runs changes the
+// service's source, not what was built.
+func TestABuildRecordsTheSourceItWasBuiltFrom(t *testing.T) {
+	g := newBuildRig(t)
+	sess := seedSession(t, g.svcRig, "sess-src")
+	g.createGit("web", m{"git": m{"repo_url": "https://github.com/acme/app.git", "branch": "main", "dockerfile": "docker/Dockerfile", "context_dir": "svc"}})
+	recorded := func(number int) (s string) {
+		if err := g.st.R.QueryRow(`SELECT ifnull(source_repo || ' ' || source_dockerfile || ' ' || source_dir, 'none') FROM builds WHERE number = ?`, number).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(1); got != "none" {
+		t.Errorf("a queued build: %s", got)
+	}
+	g.fb.during = func() {
+		mustExec(t, g.st, `UPDATE git_sources SET repo_url = 'https://github.com/acme/other.git', dockerfile = 'Other', context_dir = ''`)
+	}
+	if err := g.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(1); got != "https://github.com/acme/app.git docker/Dockerfile svc" {
+		t.Errorf("recorded %q", got)
 	}
 }

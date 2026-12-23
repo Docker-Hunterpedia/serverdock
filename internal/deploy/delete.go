@@ -122,6 +122,12 @@ type ServiceDeleteIn struct {
 func (in ServiceDeleteIn) Validate() error { _, _, err := splitRef(in.Service); return err }
 
 func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
+	return d.queueDelete(ctx, c, in, nil)
+}
+
+// queueDelete is services.delete; inTx, when set, can still refuse in the enqueue's transaction
+// (environments.delete). Its errors keep jobs.ErrServiceDeleting.
+func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDeleteIn, inTx func(context.Context, *sql.Tx, int64) error) (DeleteOut, error) {
 	if d.Jobs == nil {
 		return DeleteOut{}, actions.Unavailable("deletes are not available on this server")
 	}
@@ -137,10 +143,14 @@ func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn
 	if gerr != nil {
 		return DeleteOut{}, gerr
 	}
-	out, err := d.Jobs.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes})
+	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes}
+	if inTx != nil {
+		n.InTx = func(ctx context.Context, tx *sql.Tx) error { return inTx(ctx, tx, r.id) }
+	}
+	out, err := d.Jobs.EnqueueDelete(ctx, n)
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
-		return DeleteOut{}, actions.Conflict("%s is already being deleted", target)
+		return DeleteOut{}, deletingError{actions.Conflict("%s is already being deleted", target)}
 	case errors.Is(err, jobs.ErrActorSessionGone):
 		return DeleteOut{}, &actions.DeniedError{Reason: SessionGoneMessage}
 	case errors.Is(err, jobs.ErrInvalid):
@@ -150,6 +160,12 @@ func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn
 	}
 	return DeleteOut{Service: target, Job: out.JobID, Status: jobs.StateQueued, Cancelled: len(out.Cancelled), Flagged: len(out.CancelRunning)}, nil
 }
+
+// deletingError is the refusal of a second delete; it keeps the reason apart for
+// environments.delete, which counts it as done.
+type deletingError struct{ error }
+
+func (e deletingError) Unwrap() []error { return []error{e.error, jobs.ErrServiceDeleting} }
 
 // confirmAgainError is the error of a delete job that the policy refused for want
 // of fresh two-factor confirmation: it reads as the plain sentence and is a denial.
