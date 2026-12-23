@@ -43,6 +43,9 @@ func confirmRestricted(data string, ask func(question string) (string, bool), ou
 			fmt.Fprintln(out, "  "+agent.CleanText(a, 130))
 		}
 	}
+	if ask == nil {
+		return false
+	}
 	answer, ok := ask("Type open to go on: ")
 	return ok && answer == "open"
 }

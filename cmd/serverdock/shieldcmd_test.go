@@ -95,3 +95,42 @@ func TestShieldCommand(t *testing.T) {
 		t.Error(code, out)
 	}
 }
+
+// Both ways back ask, and --yes does not answer.
+func TestRestoreAndDowngradeAskAboutRestrictedApps(t *testing.T) {
+	restricted := func(path string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`["shop/web"]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arch, data := makeArchive(t), newData(t)
+	restricted(filepath.Join(data, deploy.RestrictedFile))
+	code, out, errs := runState(t, testPass+"\nno\n", "restore", "--data", data, "--yes", arch)
+	if code != 1 || !strings.Contains(out, "shop/web") || !strings.Contains(errs, "not confirmed") {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	if _, err := os.Stat(filepath.Join(data, store.FileName)); err == nil {
+		t.Fatal("restored without the word")
+	}
+	if code, out, errs = runState(t, testPass+"\nopen\n", "restore", "--data", data, "--yes", arch); code != 0 {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+
+	h := newHost(t)
+	h.completeAt("0.3.0", "0.1.0")
+	f := newUpFix(t, h)
+	f.publish("0.2.0", "0.1.0", h.key)
+	restricted(h.p(instData + "/" + deploy.RestrictedFile))
+	h.env.Ask = nil
+	code, out = h.upgrade(upgradeOpts{BaseURL: f.base, DowngradeTo: "0.2.0", Yes: true})
+	if code != 1 || !strings.Contains(out, "shop/web") || len(f.ran) != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	h.env.Ask = func(string) (string, bool) { return "open", true }
+	if code, out = h.upgrade(upgradeOpts{BaseURL: f.base, DowngradeTo: "0.2.0", Yes: true}); code != 0 || len(f.ran) != 1 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+}

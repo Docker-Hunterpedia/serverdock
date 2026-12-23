@@ -117,12 +117,18 @@ func TestGuardSetStepUpAndState(t *testing.T) {
 	if got := r.get(); got.Status.State != GuardOff || got.Version != 0 {
 		t.Fatalf("%+v", got)
 	}
+	if w := r.g.AppProtection(context.Background()); w != "off" {
+		t.Error(w)
+	}
 	out, err := r.set(false, func(s *GuardSettings) { s.VisitorPerMin = 600 })
 	if err != nil {
 		t.Fatal("tightening asks for nothing:", err)
 	}
 	if out.Status.State != GuardEnforcing || out.Status.Confirmed != out.Version || out.Status.ConfirmedAt == "" {
 		t.Fatalf("%+v", out)
+	}
+	if w := r.g.AppProtection(context.Background()); w != "on" {
+		t.Error(w)
 	}
 	for name, loosen := range map[string]func(*GuardSettings){
 		"higher":  func(s *GuardSettings) { s.VisitorPerMin = 700 },
