@@ -96,21 +96,21 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	}
 
 	// The same rule as for changing the image (services.set_source): another program needs an admin who
-	// says so. An image built here belongs to one service, so on another one it is always another program.
-	rules := func(targetImage string) (other bool, err error) {
-		other = builtHere(live.ImageRef) || !policy.SameRepository(targetImage, live.ImageRef)
-		if !other {
-			return false, nil
+	// says so. sameProgram says what the same program is.
+	rules := func(q queryer, targetImage string) (other bool, err error) {
+		same, err := d.sameProgram(ctx, q, to.id, targetImage, live.ImageRef)
+		if err != nil || same {
+			return false, err
 		}
-		if c.Actor.Scope() < actions.ScopeAdmin {
-			return true, &actions.DeniedError{Reason: "the live version of " + in.From + " is from another image repository than " + in.To + ": promoting it needs an admin token or a signed-in session"}
+		if !isAdmin(c.Actor) {
+			return true, &actions.DeniedError{Reason: "the live version of " + in.From + " is from another image repository than " + in.To + ": promoting it needs an administrator"}
 		}
 		if !in.AckOtherImage {
 			return true, actions.ConflictCode(CodeOtherImage, "%s runs an image of another repository than %s: promoting it replaces the program. Send ack_other_image to go on", in.From, in.To)
 		}
 		return true, nil
 	}
-	if _, err := rules(to.imageRef); err != nil {
+	if _, err := rules(d.DB.R, to.imageRef); err != nil {
 		return PromoteOut{}, err
 	}
 	if err := d.bindGate(ctx, d.DB.R, c, to.id); err != nil {
@@ -134,7 +134,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 			}
 			return err
 		}
-		other, err := rules(image)
+		other, err := rules(tx, image)
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 
 func registerPromoteActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[PromoteIn, PromoteOut]{
-		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. An image of another repository needs admin scope and ack_other_image.",
+		Name: "services.promote", Summary: "Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image; an image built here by the same app in another environment of the project, from the same source, is the same program.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in PromoteIn) string { return in.To },
 		Execute: func(ctx context.Context, c actions.Call, in PromoteIn) (PromoteOut, error) {
 			return d.promote(ctx, c, in)

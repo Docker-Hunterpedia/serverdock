@@ -1530,7 +1530,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 			// for a service that has a public port, changing it is a "where is it
 			// exposed" decision, so it needs admin scope (a write token may not).
 			if cur.publicPort.Valid && (!cur.containerPort.Valid || cur.containerPort.Int64 != int64(*in.ContainerPort)) && c.Actor.Scope() < actions.ScopeAdmin {
-				return &actions.DeniedError{Reason: "changing the container port of a service that has a public port needs an admin token or a signed-in session"}
+				return &actions.DeniedError{Reason: "changing the container port of a service that has a public port needs an administrator"}
 			}
 			cport = sql.NullInt64{Int64: int64(*in.ContainerPort), Valid: true}
 		}

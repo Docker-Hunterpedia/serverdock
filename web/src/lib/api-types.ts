@@ -2529,7 +2529,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. An image of another repository needs admin scope and ack_other_image. */
+        /** Deploy the exact image one service runs now on another service of the same server, with the target's own variables, files, limits and domains. Another program needs an administrator and ack_other_image; an image built here by the same app in another environment of the project, from the same source, is the same program. */
         post: operations["services.promote"];
         delete?: never;
         options?: never;
