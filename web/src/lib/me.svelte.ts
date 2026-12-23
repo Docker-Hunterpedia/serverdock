@@ -14,7 +14,7 @@ export const isAdmin = () => me.may === null;
 export const can = (action: string) => me.may === null || me.may.includes(action);
 
 /** The pages that are about deciding what exists: a member who opens one by its address is told so, and nothing is asked of the server. */
-const ADMIN_PAGES = /^\/(docker|shield|servers|changes|compose|databases\/new|services\/(new|clone)|settings\/(panel|https|certificates|notifications|registries|builds|backups|maintenance|updates|housekeeping|servers|people|security\/server))(\/|$)|^\/services\/[^/]+\/[^/]+\/(settings|domains\/new|domains\/[^/]+\/certificate)\/?$/;
+const ADMIN_PAGES = /^\/(docker|shield|servers|changes|compose|settings\/(panel|https|certificates|notifications|registries|builds|backups|maintenance|updates|housekeeping|servers|people|security\/server))(\/|$)|^\/(databases\/new|services\/(new|clone))\/?$|^\/services\/[^/]+\/[^/]+\/(settings|domains\/new|domains\/[^/]+\/certificate)\/?$/;
 
 /** True when the page at this path is not for the person who is signed in. */
 export const closed = (path: string) => me.may !== null && ADMIN_PAGES.test(path);

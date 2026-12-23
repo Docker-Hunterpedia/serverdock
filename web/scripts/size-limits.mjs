@@ -155,9 +155,9 @@ export const JS_TRACKS = {
 	// Plan 0039 track D (environments and promotion in the panel): measured +12,821 B (367,421 -> 380,242 B), rounded up to
 	// 12,900 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
 	environments: 12_900,
-	// Plan 0039 track E (people, the join page, a member's view): measured +12,588 B (380,242 -> 392,830 B), rounded up to
-	// 12,600 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	people: 12_600
+	// Plan 0039 track E (people, the join page, a member's view): measured +13,283 B (380,242 -> 393,525 B) with the review fixes, rounded up to
+	// 13,300 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
+	people: 13_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

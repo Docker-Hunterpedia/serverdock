@@ -12,7 +12,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, NETWORK_MESSAGE, runAction, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, runAction, unknownOutcome, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { copyText } from '../../../../lib/copy';
 	import { me } from '../../../../lib/me.svelte';
@@ -25,6 +25,8 @@
 
 	let data: Members | undefined = $state();
 	let loadFailed = $state(false);
+	/** The list could not be read again: it may not show what is so now. */
+	let stale = $state(false);
 	let error: string | null = $state(null);
 	let status = $state('');
 	let busy = $state(false);
@@ -48,13 +50,17 @@
 	const roleWord = (r: string) => (r === 'admin' ? 'Administrator' : 'Member');
 	const WARNING = 'The change went through, but its audit record could not be written. Check the server disk and logs.';
 
-	async function load() {
+	/** False when the list could not be read; `quiet` leaves saying so to the caller. */
+	async function load(quiet = false): Promise<boolean> {
 		try {
 			data = await runAction<Members>('members.list');
-			loadFailed = false;
+			loadFailed = stale = false;
+			return true;
 		} catch (e) {
 			loadFailed = !data;
-			await fail(e);
+			stale = !!data;
+			if (!quiet) await fail(e, UNREACHABLE);
+			return false;
 		}
 	}
 	onMount(() => {
@@ -67,18 +73,23 @@
 		setAuditHandler(undefined);
 		made = undefined;
 	});
-	beforeNavigate(() => {
+	beforeNavigate((nav) => {
+		// Back would close the dialog and lose a link that cannot be shown again.
+		if (nav.type === 'popstate' && (made || (busy && dlg?.opened()))) {
+			nav.cancel();
+			return void refused();
+		}
 		confirmDialog?.close();
 		formDialog?.close();
 		dlg?.close();
 	});
 
-	async function fail(e: unknown) {
+	async function fail(e: unknown, unreachable = NETWORK_MESSAGE) {
 		if (e instanceof Cancelled) return said('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		status = '';
-		error = e.code === 'network' ? NETWORK_MESSAGE : e.message;
+		error = e.code === 'network' ? unreachable : e.message;
 		await tick();
 		alerts?.focus();
 	}
@@ -104,47 +115,56 @@
 		stepVerb = verb;
 		try {
 			await withStepUp(() => runAction(action, input, undefined, confirm));
-			await load();
-			await said(done);
+			const read = await load(true);
+			await said(read ? done : `${done} The list could not be read again.`);
 		} catch (e) {
+			// A lost answer: show what is so now, if the server can be reached.
+			if (e instanceof ApiError && e.code === 'network') await load(true);
 			await fail(e);
 		} finally {
 			busy = false;
 		}
 	}
 
-	const SIGNED_OUT = 'Their sessions and API tokens end and their queued jobs are cancelled. Jobs already running finish, but a build that is running will not deploy.';
-	const KNOWN = 'What they already know keeps working: webhook addresses, secrets and server enrolment tokens that are still open. Change the ones that matter.';
+	// The dialogs are short, so that their title and first sentence are in view on a small phone.
+	const SIGNED_OUT = 'Their sessions, tokens and queued jobs end. Running jobs finish, but a build that is running will not deploy.';
+	const KNOWN = 'Webhooks, secrets and open enrolment tokens they know still work: change the ones that matter.';
 	const updates = (p: Person) => (p.auto_updates ? [`${plural(p.auto_updates, 'automatic update')} they approved ${p.auto_updates === 1 ? 'stops' : 'stop'}.`] : []);
 
+	/** An earlier result is not left standing under the next question. */
+	const quiet = () => ((status = ''), (error = null));
+
 	async function setRole(p: Person) {
+		quiet();
 		const up = p.role !== 'admin';
 		const ok = await confirmDialog?.ask({
 			title: up ? `Make ${p.username} an administrator?` : `Make ${p.username} a member?`,
 			lines: up
-				? [`${p.username} will be able to do everything you can: reveal secrets, change settings, create and delete apps, and manage people, you included.`, SIGNED_OUT]
-				: [`${p.username} will only run the apps that exist. No settings, variables, domains, secrets or people.`, SIGNED_OUT, 'Invitations they made are deleted.', ...updates(p)],
-			warnings: up ? ['An administrator holds the whole server.'] : [KNOWN],
+				? ['They can then do everything you can: secrets, settings, apps and people, you included.', SIGNED_OUT]
+				: ['They then only run the apps that exist.', SIGNED_OUT, 'Invitations they made are deleted.', ...updates(p)],
+			warnings: up ? [] : [KNOWN],
 			confirm: up ? 'Make administrator' : 'Make member'
 		});
 		if (ok) await change(`to change the role of ${p.username}`, up ? 'Make administrator' : 'Make member', 'members.set_role', { id: p.id, role: up ? 'admin' : 'member' }, `${p.username} is now ${up ? 'an administrator' : 'a member'} and has to sign in again.`);
 	}
 	async function signOutPerson(p: Person) {
+		quiet();
 		const ok = await confirmDialog?.ask({
 			title: `Sign ${p.username} out everywhere?`,
-			lines: ['Every session and API token of theirs ends, the jobs those queued or are running are cancelled, and the invitations they made are deleted.', 'Their password and authenticator stay: they can sign in again.'],
+			lines: ['Every session and API token of theirs ends, the jobs they queued or are running are cancelled, and the invitations they made are deleted.', 'Their password and authenticator stay: they can sign in again.'],
 			confirm: 'Sign out everywhere'
 		});
 		if (ok) await change(`to sign ${p.username} out`, 'Sign out everywhere', 'members.sign_out', { id: p.id }, `${p.username} is signed out everywhere.`);
 	}
 	async function remove(p: Person) {
+		quiet();
 		const r = await formDialog?.ask({
 			title: `Remove ${p.username}?`,
 			lines: [
-				`${p.username} can no longer sign in. Their sessions, API tokens, passkeys, recovery codes and open invitations end, and the jobs they queued or are running are cancelled.`,
+				'Their sign-in, sessions, tokens, jobs and invitations end. A one-off command that is running goes on.',
 				...updates(p),
-				`Removing does not take back what they know. ${KNOWN} A one-off command that is running goes on.`,
-				'Next, a fresh two-factor code.'
+				KNOWN,
+				'You may be asked for a fresh two-factor code.'
 			],
 			label: `Type ${p.username} to confirm`,
 			value: '',
@@ -154,49 +174,77 @@
 			confirmHint: 'Remove person works once the name above matches exactly.',
 			danger: true
 		});
-		if (!r?.ok) return void said('Cancelled. Nobody was removed.');
+		// Focus stays on the button that opened the dialog, as with every other cancel.
+		if (!r?.ok) return void (status = 'Cancelled. Nobody was removed.');
 		await change(`to remove ${p.username}`, 'Remove person', 'members.remove', { id: p.id, username: p.username }, `${p.username} was removed.`, p.username);
 	}
 	async function cancelInvite(i: Invite) {
+		quiet();
 		const ok = await confirmDialog?.ask({ title: `Cancel the invitation of ${i.username}?`, lines: ['The link stops working. You can invite the name again.'], confirm: 'Cancel invitation', danger: true });
 		if (ok) await change(`to cancel the invitation of ${i.username}`, 'Cancel invitation', 'members.invite_cancel', { id: i.id }, `The invitation of ${i.username} was cancelled.`);
 	}
 
+	/** Which opening of the dialog an answer belongs to: a link is never shown under another invitation. */
+	let opening = 0;
 	function openInvite() {
-		error = null;
-		status = '';
+		quiet();
+		wipe();
 		dlg?.open();
 	}
 	function wipe() {
+		opening++;
 		made = undefined; // the link is gone with the dialog
 		name = nameError = dlgStatus = '';
 		dlgError = null;
+	}
+	/** Escape while a request runs or while the link is shown: the dialog stays, and says why. */
+	async function refused() {
+		const why = made ? 'Choose "I have copied it" to close. The link cannot be shown again.' : 'The link is being made. Wait for it before closing this.';
+		dlgStatus = '';
+		await tick();
+		dlgStatus = why;
+	}
+	function copied() {
+		dlg?.close();
+		status = 'The invitation is listed under Open invitations until it is used.';
 	}
 	async function invite(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
 		dlgError = null;
-		nameError = /^[A-Za-z0-9._@-]{1,64}$/.test(name.trim()) ? '' : 'Use 1 to 64 letters, digits and . _ - @ only.';
+		const who = name.trim();
+		nameError = /^[A-Za-z0-9._@-]{1,64}$/.test(who) ? '' : 'Use 1 to 64 letters, digits and . _ - @ only.';
 		if (nameError) {
 			await tick();
 			return document.getElementById('invite-name')?.focus();
 		}
+		const mine = opening;
 		busy = true;
 		unrecorded = false;
 		dlgStatus = 'Creating the invitation…';
-		stepWhy = `to invite ${name.trim()}`;
+		stepWhy = `to invite ${who}`;
 		stepVerb = 'Create link';
 		try {
-			made = await withStepUp(() => runAction<Made>('members.invite', { username: name.trim() }));
+			const out = await withStepUp(() => runAction<Made>('members.invite', { username: who }));
+			if (mine !== opening) return;
+			made = out;
 			dlgStatus = unrecorded ? WARNING : 'Invitation created. The link is shown once.';
 			await tick();
 			document.getElementById('invite-link-heading')?.focus();
-			await load();
+			await load(true);
 		} catch (err) {
+			if (mine !== opening) return;
 			dlgStatus = '';
 			if (err instanceof Cancelled) dlgStatus = 'Cancelled. Nobody was invited.';
 			else if (err instanceof ApiError && err.status !== 401) {
-				dlgError = err.code === 'network' ? NETWORK_MESSAGE : err.message;
+				if (err.status === 409 && /already (called|invited)/.test(err.message)) {
+					nameError = err.message;
+					await tick();
+					document.getElementById('invite-name')?.focus();
+					return;
+				}
+				dlgError = err.code === 'network' ? unknownOutcome('close this, and if the name is under Open invitations, cancel it and invite again') : err.message;
+				if (err.code === 'network') await load(true);
 				await tick();
 				dlgAlerts?.focus();
 			} else {
@@ -221,6 +269,7 @@
 			{#if !data}
 				<p class="note">{loadFailed ? 'Status unknown: the people could not be read. Reload the page to try again.' : 'Loading…'}</p>
 			{:else}
+				{#if stale}<p class="note" data-testid="people-stale"><span aria-hidden="true">◌</span> This list may be out of date: it could not be read again. Reload the page.</p>{/if}
 				<ResponsiveTable
 					caption="People"
 					hideCaption
@@ -285,7 +334,7 @@
 	</div>
 </SettingsSection>
 
-<Dialog bind:this={dlg} title={made ? `Invitation for ${made.username}` : 'Invite someone'} onclose={wipe}>
+<Dialog bind:this={dlg} title={made ? `Invitation for ${made.username}` : 'Invite someone'} onclose={wipe} dismissable={!made && !busy} onrefuse={refused}>
 	<Alerts bind:this={dlgAlerts} error={dlgError} status={dlgStatus} />
 	{#if made}
 		<div role="group" aria-labelledby="invite-link-heading">
@@ -293,7 +342,7 @@
 			<p>Send it to {made.username} yourself. It is shown only once and works once, until {absolute(made.expires_at)}. Whoever opens it first becomes this member.</p>
 			<div class="codeblock"><code id="invite-link">{made.link}</code><button type="button" onclick={copyLink}>Copy link</button></div>
 		</div>
-		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
+		<div class="actions"><button type="button" class="primary" onclick={copied}>I have copied it</button></div>
 	{:else}
 		<form onsubmit={invite} aria-busy={busy} novalidate>
 			<p>They join as a <strong>member</strong>: they deploy, redeploy, roll back, restart, promote and build the apps that exist, run their jobs and turn maintenance pages on.</p>
@@ -302,7 +351,7 @@
 			<Field id="invite-name" label="Username" bind:value={name} autocomplete="off" hint="What they sign in with. To make an administrator, change the role after they joined." error={nameError} />
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Create link…</button>
-				<button type="button" onclick={() => dlg?.close()}>Cancel</button>
+				<button type="button" onclick={() => !busy && dlg?.close()} aria-disabled={busy ? 'true' : undefined}>Cancel</button>
 			</div>
 		</form>
 	{/if}

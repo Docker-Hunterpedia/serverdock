@@ -109,6 +109,8 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
+		// The kept versions are asked for on load, and can be the last to arrive.
+		await expect(page.getByTestId('kv-summary')).toBeVisible();
 		const reqs = countApiRequests(page);
 		await page.waitForTimeout(3000);
 		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);

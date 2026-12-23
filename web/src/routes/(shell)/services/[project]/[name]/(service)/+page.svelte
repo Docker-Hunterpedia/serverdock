@@ -172,6 +172,7 @@
 			{:else if !rt}
 				<p class="hint">Reading the containers…</p>
 			{:else}
+				{#if rt.containers.length}
 				<ul class="ctrs" role="list">
 					{#each rt.containers as c (c.name ?? c.role)}
 						<li>
@@ -187,6 +188,7 @@
 						</li>
 					{/each}
 				</ul>
+				{/if}
 				{#if live.repo_digest}<div><p class="lbl">Image digest</p><code class="digest">{live.repo_digest}</code></div>{/if}
 				{#if rt.note}<p class="hint"><span aria-hidden="true">◌</span> {rt.note}</p>{/if}
 				<details class="cmds">

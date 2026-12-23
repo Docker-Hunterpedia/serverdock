@@ -12,7 +12,7 @@
 	import PasswordStrength from '../../../lib/PasswordStrength.svelte';
 	import RecoveryCodes from '../../../lib/RecoveryCodes.svelte';
 	import Stepper from '../../../lib/Stepper.svelte';
-	import { ApiError, NETWORK_MESSAGE, joinBegin, joinComplete, type Enrollment } from '../../../lib/api';
+	import { ApiError, UNREACHABLE, joinBegin, joinComplete, unknownOutcome, type Enrollment } from '../../../lib/api';
 	import { copyText } from '../../../lib/copy';
 	import { Countdown, humanDuration } from '../../../lib/countdown.svelte';
 	import { flash } from '../../../lib/flow.svelte';
@@ -81,11 +81,12 @@
 		await tick();
 		alerts?.focus();
 	}
-	async function describe(e: unknown): Promise<void> {
+	/** `creating`: the request was the one that makes the account, so a lost answer leaves that unknown. */
+	async function describe(e: unknown, creating = false): Promise<void> {
 		if (!(e instanceof ApiError)) throw e;
 		switch (e.code) {
 			case 'network':
-				return fail(NETWORK_MESSAGE);
+				return fail(creating ? unknownOutcome('your account may exist, so try to sign in; if you can, make new recovery codes under Settings, Security') : UNREACHABLE);
 			case 'invalid_token':
 				token = password = '';
 				deadWhy = e.message;
@@ -130,7 +131,8 @@
 			({ username } = r);
 			enrollment = r;
 			status = '';
-			if (stage === 'start') stage = 'account';
+			// Also after "Try again": the new step is announced and has the keyboard.
+			if (stage === 'start') await go('account');
 			return true;
 		} catch (e) {
 			status = '';
@@ -184,7 +186,7 @@
 		} catch (err) {
 			status = '';
 			code = '';
-			await describe(err);
+			await describe(err, true);
 		} finally {
 			busy = false;
 		}
@@ -203,7 +205,7 @@
 </svelte:head>
 <svelte:window onhashchange={onHashChange} />
 
-{#if step >= 0}<Stepper steps={STEPS} current={step} />{/if}
+{#if step >= 0}<Stepper label="Joining progress" steps={STEPS} current={step} />{/if}
 <PageHeading>{title}</PageHeading>
 
 <Alerts bind:this={alerts} {error} {links} {status} />
@@ -212,7 +214,7 @@
 {/if}
 
 {#if stage === 'start'}
-	{#if !busy}<div class="actions"><button type="button" class="primary" onclick={() => void begin()} aria-disabled={locked}>Try again</button></div>{/if}
+	{#if !busy}<div class="actions"><button type="button" class="primary" onclick={() => !refuse() && void begin()} aria-disabled={locked}>Try again</button></div>{/if}
 {:else if stage === 'nolink'}
 	<p>This page works from an invitation link. Open the link you were sent again, in full. If you had scanned a code here, delete that entry in your app: you will get a new one.</p>
 	<p><a href="/login">Already have an account? Sign in</a></p>

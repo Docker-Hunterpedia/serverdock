@@ -75,6 +75,18 @@ test.describe('Settings > HTTPS', () => {
 	});
 });
 
+test('a DNS check that cannot reach the server says only that', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'acme.get', { ca: 'custom', email_set: false });
+	await mockDomains(page, []);
+	await page.route('**/api/v1/actions/domains.check', (r) => r.abort());
+	await page.goto(`${server.baseURL}/settings/https`);
+	await page.getByLabel('Domain name to check').fill('shop.example.com');
+	await page.getByRole('button', { name: 'Check DNS' }).click();
+	await expect(page.locator('main')).toContainText('Could not reach the server.');
+	await expect(page.locator('main')).not.toContainText('Nothing was changed');
+});
+
 test.describe('Settings > Panel address', () => {
 	test('not set: Check DNS warns about Cloudflare without refusing; Save asks, then needs a code', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);

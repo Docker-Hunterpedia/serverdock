@@ -1,6 +1,6 @@
 import { request, type Page } from '@playwright/test';
 import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test } from './fixtures';
-import { mockActivity, seedService } from './seed';
+import { mockAction, mockActivity, seedService } from './seed';
 import { PASSWORD, totp, type Admin, type TestServer } from './server';
 
 // Plan 0039, E: Settings > People, the join page and what a member sees.
@@ -48,6 +48,8 @@ async function becomeMember(page: Page, server: TestServer, admin: Admin, userna
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/`);
 	const state = await join(server, await invite(page, server, username));
+	// The administrator's page must not go on asking with the member's cookies.
+	await page.goto('about:blank');
 	await page.context().clearCookies();
 	await page.context().addCookies(state.cookies);
 }
@@ -68,7 +70,8 @@ test('Invite: the link is shown once, copied, and gone when the dialog closes; a
 	await expect(dialog).toContainText('Use 1 to 64 letters');
 	await dialog.getByLabel('Username').fill('admin');
 	await dialog.getByRole('button', { name: 'Create link…' }).click();
-	await expect(dialog.getByRole('alert')).not.toHaveText('');
+	await expect(dialog.getByLabel('Username')).toHaveAttribute('aria-invalid', 'true');
+	await expect(dialog).toContainText('somebody here is already called admin');
 	await dialog.getByLabel('Username').fill(LONG.slice(0, 64));
 	await sound(page, 'the invite dialog');
 	await dialog.getByRole('button', { name: 'Create link…' }).click();
@@ -126,7 +129,7 @@ test('Role change, sign out and removal by the typed name, with a fresh code whe
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Remove bob?' });
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-	await expect(dialog).toContainText('Change the ones that matter.');
+	await expect(dialog).toContainText('change the ones that matter.');
 	await dialog.getByRole('textbox').fill('Bob');
 	await dialog.getByRole('textbox').press('Enter');
 	await expect(dialog).toContainText('Type bob exactly as shown');
@@ -240,6 +243,9 @@ const ADMIN_BUTTONS = /^(New service|New database|Add domain|Add job|Edit source
 test('A member: every page they reach asks only what they may, and offers nothing an administrator has to do', async ({ page, server, admin }) => {
 	test.slow(); // about twenty pages, each audited
 	seedApps(server);
+	// Projects may be called new or clone (the server allows it): their pages are not the pages of those names.
+	seedService(server, { project: 'new', name: 'web', deploys: [{ number: 1, live: true }] });
+	seedService(server, { project: 'clone', name: 'web' });
 	await becomeMember(page, server, admin);
 	const refused: string[] = [];
 	page.on('response', (r) => {
@@ -249,7 +255,8 @@ test('A member: every page they reach asks only what they may, and offers nothin
 		'/', '/services', '/services/environments?project=shop', '/databases', '/databases/shop/db',
 		'/settings', '/settings/security', '/settings/security/tokens', '/settings/security/sessions', '/settings/security/passkeys',
 		...['', '/deploys', '/deploys/2', '/logs', '/environment', '/builds', '/jobs', '/domains'].map((p) => `/services/shop/web${p}`),
-		'/services/shop/files', '/services/shop/files/deploys', '/services/shop/files/deploys/1', '/services/shop/files/builds'
+		'/services/shop/files', '/services/shop/files/deploys', '/services/shop/files/deploys/1', '/services/shop/files/builds',
+		'/services/new/web', '/services/clone/web'
 	];
 	for (const path of paths) {
 		await page.goto(`${server.baseURL}${path}`);
@@ -287,6 +294,8 @@ test('A member: beside a folder of the server only Redeploy and Restart, with th
 	await expect(page.locator('main')).toContainText('Needs an administrator');
 	await page.goto(`${server.baseURL}/services/shop/web/deploys`);
 	await expect(page.getByRole('button', { name: /Roll back/ }).first()).toBeVisible();
+	// The seeded deploys are the administrator's: the member reads that name, not "you".
+	await expect(page.locator('main [data-row="2"]:visible')).toContainText('by admin');
 
 	await page.goto(`${server.baseURL}/settings/security/tokens`);
 	await page.getByRole('button', { name: /Create (a )?token|New token/ }).first().click();
@@ -303,4 +312,164 @@ test('Activity names who did it', async ({ page, server, admin }) => {
 	await asAdmin(page, server, admin, '/');
 	await expect(page.locator('main')).toContainText('by carol');
 	await expect(page.locator('main')).toContainText('by alice, token ci');
+});
+
+const dlg = (page: Page) => page.getByRole('dialog');
+const startInvite = async (page: Page, name: string) => {
+	await page.getByRole('button', { name: 'Invite someone…' }).click();
+	await dlg(page).getByLabel('Username').fill(name);
+	await dlg(page).getByRole('button', { name: 'Create link…' }).click();
+};
+
+test('The one-time link closes only by “I have copied it”; Escape says so, and Back keeps it', async ({ page, server, admin }) => {
+	await asAdmin(page, server, admin, '/settings');
+	await page.getByRole('link', { name: /^People/ }).first().click();
+	await startInvite(page, 'bob');
+	const link = page.locator('#invite-link');
+	await expect(link).toBeVisible();
+	for (let i = 0; i < 2; i++) await page.keyboard.press('Escape');
+	await expect(dlg(page).getByRole('status')).toContainText('Choose "I have copied it" to close.');
+	await expect(link).toBeVisible();
+	await page.goBack();
+	await expect(page).toHaveURL(/\/settings\/people$/);
+	await expect(link).toBeVisible();
+	await dlg(page).getByRole('button', { name: 'I have copied it' }).click();
+	await expect(status(page)).toContainText('under Open invitations');
+	await page.getByRole('button', { name: 'Invite someone…' }).click();
+	await expect(dlg(page).getByLabel('Username')).toHaveValue('');
+	await expect(link).toHaveCount(0);
+});
+
+test('While the link is being made the dialog stays, and the name typed is the name sent, also after the code', async ({ page, server, admin }) => {
+	await asAdmin(page, server, admin);
+	await expect(h1(page, 'People')).toBeVisible();
+	const names: string[] = [];
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/v1/actions/members.invite', async (route) => {
+		names.push(route.request().postDataJSON().username);
+		await held;
+		await route.fallback();
+	});
+	expireStepUp(server);
+	await startInvite(page, 'carol');
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	await expect(dialog.getByRole('status')).toContainText('Creating the invitation');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(dialog.getByRole('status')).toContainText('The link is being made. Wait for it');
+	await dialog.getByRole('button', { name: 'Cancel' }).click({ force: true });
+	await expect(dialog).toBeVisible();
+	release();
+	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await code.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await code.getByRole('button', { name: 'Create link', exact: true }).click();
+	await expect(page.getByRole('dialog', { name: 'Invitation for carol' })).toBeVisible();
+	expect(names).toEqual(['carol', 'carol']);
+});
+
+test('A taken name marks the field; a cancelled removal stays on its button; the dialogs read plainly and fit', async ({ page, server, admin }) => {
+	await asAdmin(page, server, admin);
+	await join(server, await invite(page, server, 'bob'));
+	await page.reload();
+	await startInvite(page, 'bob');
+	await expect(dlg(page).getByLabel('Username')).toHaveAttribute('aria-invalid', 'true');
+	await expect(dlg(page).getByLabel('Username')).toBeFocused();
+	await expect(dlg(page)).toContainText('somebody here is already called bob');
+	await page.keyboard.press('Escape');
+
+	const inView = async (heading: string) => {
+		await expect(dlg(page).getByRole('heading', { name: heading })).toBeInViewport();
+		await expect(dlg(page).locator('p').filter({ visible: true }).first()).toBeInViewport();
+	};
+	const remove = page.getByRole('button', { name: 'Remove… bob' });
+	await remove.click();
+	await inView('Remove bob?');
+	await page.keyboard.press('Escape');
+	await expect(remove).toBeFocused();
+	await expect(status(page)).toContainText('Nobody was removed.');
+	await page.getByRole('button', { name: 'Sign out… bob' }).click();
+	await expect(dlg(page)).toContainText('the jobs they queued or are running are cancelled');
+	await expect(status(page)).toBeEmpty();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Make administrator… bob' }).click();
+	await inView('Make bob an administrator?');
+});
+
+/** The request reaches the server and is done; only the answer is lost. */
+const loseAnswer = (page: Page, path: string) =>
+	page.route(path, async (route) => {
+		await route.fetch();
+		await route.abort();
+	});
+const UNSURE = 'The request may or may not have gone through';
+
+test('A lost answer never says nothing changed; a list that cannot be read again is marked', async ({ page, server, admin }) => {
+	await asAdmin(page, server, admin);
+	await join(server, await invite(page, server, 'bob'));
+	await letTheAccountAge();
+	await page.reload();
+	await expect(row(page, 'bob')).toBeVisible();
+
+	// The change goes through and the list cannot be read after it.
+	await page.route('**/api/v1/actions/members.list', (r) => r.abort());
+	await page.getByRole('button', { name: 'Make administrator… bob' }).click();
+	await dlg(page).getByRole('button', { name: 'Make administrator' }).click();
+	await expect(status(page)).toContainText('The list could not be read again.');
+	await expect(page.getByTestId('people-stale')).toContainText('may be out of date');
+	await page.unroute('**/api/v1/actions/members.list');
+	await page.reload();
+
+	await loseAnswer(page, '**/api/v1/actions/members.remove');
+	await page.getByRole('button', { name: 'Remove… bob' }).click();
+	await dlg(page).getByRole('textbox').fill('bob');
+	await dlg(page).getByRole('button', { name: 'Remove person' }).click();
+	await expect(alert(page)).toContainText(UNSURE);
+	await expect(page.locator('main')).not.toContainText('Nothing was changed');
+	await expect(page.getByRole('region', { name: 'People', exact: true })).not.toContainText('bob');
+});
+
+test('Joining: a lost answer says the account may exist; Try again announces the step', async ({ page, server, admin, context }) => {
+	await asAdmin(page, server, admin);
+	const token = await invite(page, server, 'dana');
+	await context.clearCookies();
+	await page.route('**/api/v1/join/begin', (r) => r.abort());
+	await page.goto(`${server.baseURL}/join#${token}`);
+	await expect(alert(page)).toContainText('Could not reach the server.');
+	await expect(alert(page)).not.toContainText('Nothing was changed');
+	await page.unroute('**/api/v1/join/begin');
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await expect(h1(page, 'Choose your password')).toBeFocused();
+	await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+	await page.getByRole('button', { name: 'Continue' }).click();
+	const secret = (await page.locator('.codeblock code').textContent())!.replace(/\s/g, '');
+	await loseAnswer(page, '**/api/v1/join/complete');
+	await page.getByLabel('Code from your authenticator').fill(totp(secret));
+	await page.getByRole('button', { name: 'Create account' }).click();
+	await expect(alert(page)).toContainText(`${UNSURE}: your account may exist, so try to sign in`);
+});
+
+test('A token’s name cannot reorder the text of an activity line or of a change request', async ({ page, server, admin }) => {
+	const name = 'ci\u202egnp';
+	await mockActivity(page, [{ at: new Date().toISOString(), kind: 'role_changed', subject: 'dave', by: 'api_token', by_name: name }]);
+	await mockAction(page, 'changes.list', {
+		requests: [{ id: 1, action: 'services.deploy', token: name, owner: 'bob', owner_role: 'member', status: 'pending', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Deploy shop/web', lines: [] } }]
+	});
+	await asAdmin(page, server, admin, '/');
+	await expect(page.locator('main')).toContainText('by cignp');
+	await page.goto(`${server.baseURL}/changes`);
+	await expect(page.locator('main')).toContainText('cignp');
+	expect(await page.locator('main').textContent()).not.toContain('\u202e');
+	await page.getByRole('button', { name: /Approve/ }).first().click();
+	await expect(dlg(page)).toContainText('Asked by API token “cignp” of bob, a member');
+});
+
+test('Forced colours: a filled button looks like a button, with its words', async ({ page, server, admin }) => {
+	await page.emulateMedia({ forcedColors: 'active' });
+	await asAdmin(page, server, admin);
+	const look = (name: string) => page.getByRole('button', { name }).evaluate((e) => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]);
+	await page.getByRole('button', { name: 'Invite someone…' }).click();
+	const [primary, ordinary] = [await look('Create link…'), await look('Cancel')];
+	expect(primary).toEqual(ordinary);
+	expect(primary[0]).not.toBe(primary[1]);
 });

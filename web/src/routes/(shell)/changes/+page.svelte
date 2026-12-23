@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Change requests (plan 0038): what an AI client asked for over MCP. Nothing here has happened yet: a person reads what
 	// would run and approves or rejects it. The client's own words are shown as a quote and never in a title, button or dialog.
+	import { plain } from '../../../lib/labels';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../lib/api';
 	import type { components } from '../../../lib/api-types';
@@ -112,7 +113,8 @@
 		if (busy || !r.plan) return;
 		const title = r.plan.title;
 		why = `to approve “${title}”`;
-		const lines = [`Asked by API token “${r.token}”, ${absolute(r.created_at)}.`, ...r.plan.lines.map(line), 'It runs at once, as you.'];
+		const of = r.owner ? ` of ${r.owner}, ${r.owner_role === 'member' ? 'a member' : 'an administrator'}` : '';
+		const lines = [`Asked by API token “${plain(r.token)}”${of}, ${absolute(r.created_at)}.`, ...r.plan.lines.map(line), 'It runs at once, as you.'];
 		const ok = r.confirm
 			? (await form?.ask({
 					title: `${named(r)}?`,
@@ -151,7 +153,7 @@
 				{/each}
 				{#if r.plan!.state}<dt>State now</dt><dd>{r.plan!.state}</dd>{/if}
 				<dt>Asked by</dt>
-				<dd>API token “{r.token}”{#if r.owner}{' '}of {r.owner}, {r.owner_role === 'member' ? 'a member' : 'an administrator'}{/if}, {absolute(r.created_at)}. Expires {absolute(r.expires_at)}.</dd>
+				<dd>API token “{plain(r.token)}”{#if r.owner}{' '}of {r.owner}, {r.owner_role === 'member' ? 'a member' : 'an administrator'}{/if}, {absolute(r.created_at)}. Expires {absolute(r.expires_at)}.</dd>
 				<dt>Its reason</dt>
 				<dd><q>{r.reason}</q><br /><span class="hint">Text from an AI client, not checked.</span></dd>
 			</dl>
@@ -188,7 +190,7 @@
 			>
 				{#snippet cell(r, key)}
 					{#if key === 'what'}{WORDS[r.action] ?? r.action}: <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
-					{:else if key === 'by'}{r.token}{#if r.owner}<span class="small">{' '}of {r.owner} ({r.owner_role})</span>{/if}
+					{:else if key === 'by'}{plain(r.token)}{#if r.owner}<span class="small">{' '}of {r.owner} ({r.owner_role})</span>{/if}
 					{:else if key === 'when'}{absolute(r.decided_at ?? r.created_at)}
 					{:else}<Mark symbol={mark(r).symbol} icon={mark(r).icon} /> {mark(r).word}{r.result ? `: ${r.result}` : ''}
 					{/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, NETWORK_MESSAGE, runAction, setStepUpHandler, setupComplete, setupEnroll, withStepUp, type Enrollment, type SignedIn } from '../../../lib/api';
+	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, runAction, setStepUpHandler, setupComplete, setupEnroll, withStepUp, type Enrollment, type SignedIn } from '../../../lib/api';
 	import { Countdown, humanDuration } from '../../../lib/countdown.svelte';
 	import { copyText } from '../../../lib/copy';
 	import { flash } from '../../../lib/flow.svelte';
@@ -244,7 +244,7 @@
 			status = dnsAnnouncement(r);
 		} catch (e) {
 			status = '';
-			await fail(e instanceof ApiError ? checkFailure(e) : NETWORK_MESSAGE);
+			await fail(e instanceof ApiError ? checkFailure(e) : UNREACHABLE);
 		} finally {
 			checking = false;
 		}

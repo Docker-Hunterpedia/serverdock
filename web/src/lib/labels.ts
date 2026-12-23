@@ -105,8 +105,10 @@ const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy',
 
 export const kindLabel = (k: string | undefined) => own(KINDS, k);
 export const reasonLabel = (code: string | undefined) => own(REASONS, code);
+/** A name somebody else chose, without the characters that reorder the text around it. */
+export const plain = (s: string) => s.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
 /** Who did it: another person or a token is named (`by_name`, plan 0039); the rest is a fixed word. */
-export const byLabel = (by: string | undefined, name?: string) => (name && (by === 'user' || by === 'api_token') ? `by ${name}` : own(BY, by));
+export const byLabel = (by: string | undefined, name?: string) => (name && (by === 'user' || by === 'api_token') ? `by ${plain(name)}` : own(BY, by));
 export const statusWord = (s: string | undefined) => own(STATUS, s);
 export const deployWord = (k: string | undefined) => own(DEPLOY, k);
 
@@ -119,10 +121,10 @@ export const ACTIVITY_LINES = 10;
  * become one line that keeps the newest item and says how many there were (`n`) and when the oldest was (`from`).
  * At most `max` lines; newest first, as the server sends them.
  */
-export function collapseRuns<T extends { kind: string; at: string; subject?: string; by?: string; result?: string }>(items: T[], max = ACTIVITY_LINES) {
+export function collapseRuns<T extends { kind: string; at: string; subject?: string; by?: string; by_name?: string; result?: string }>(items: T[], max = ACTIVITY_LINES) {
 	const out: (T & { n: number; from: string; run: string })[] = [];
 	for (const it of items) {
-		const run = it.kind === 'deploy' ? '' : [it.kind, it.subject, it.by, it.result].join('\u0000');
+		const run = it.kind === 'deploy' ? '' : [it.kind, it.subject, it.by, it.by_name, it.result].join('\u0000');
 		const last = out[out.length - 1];
 		if (run && last?.run === run) {
 			last.n++;

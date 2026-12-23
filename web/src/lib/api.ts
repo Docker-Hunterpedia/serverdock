@@ -23,7 +23,11 @@ export type Session = {
 	may?: string[];
 };
 
-export const NETWORK_MESSAGE = 'Could not reach the server. Nothing was changed.';
+/** For a page that only reads. */
+export const UNREACHABLE = 'Could not reach the server.';
+/** A change whose answer did not arrive: it may have been made all the same. `check` says how to see. */
+export const unknownOutcome = (check: string) => `${UNREACHABLE} The request may or may not have gone through: ${check}.`;
+export const NETWORK_MESSAGE = unknownOutcome('check before trying again');
 
 export class ApiError extends Error {
 	constructor(

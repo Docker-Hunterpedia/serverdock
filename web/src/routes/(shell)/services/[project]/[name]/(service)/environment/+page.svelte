@@ -346,11 +346,11 @@
 			<p class="note" data-testid="env-intro">{intro}</p>
 
 			{#if !may}
-				<ResponsiveTable caption="Environment variables of {ctx.ref}" hideCaption {columns} rows={env.vars} rowKey={(v: { name: string }) => v.name} rowLabel={(v: { name: string }) => v.name} empty="No variables.">
+				{#if !lost}<ResponsiveTable caption="Environment variables of {ctx.ref}" hideCaption {columns} rows={env.vars} rowKey={(v: { name: string }) => v.name} rowLabel={(v: { name: string }) => v.name} empty="No variables.">
 					{#snippet cell(v: EnvGet['vars'][number], key: string)}
 						{#if key === 'name'}<code class="wrap">{v.name}</code>{:else if v.secret}<span class="muted">Secret, hidden</span>{:else}<code class="wrap">{v.value}</code>{/if}
 					{/snippet}
-				</ResponsiveTable>
+				</ResponsiveTable>{/if}
 			{:else}
 			<form novalidate onsubmit={save}>
 				{#if rows.length === 0}

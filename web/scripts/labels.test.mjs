@@ -51,3 +51,8 @@ test('another person and a token are named; you and the system are fixed words',
 	assert.equal(byLabel('you', 'alice'), 'by you');
 	for (const k of ['environment_added', 'environment_set', 'environment_deleted', 'person_invited', 'person_joined', 'role_changed', 'person_removed']) assert.ok(kindLabel(k), k);
 });
+
+test('a name somebody else chose cannot reorder the text around it', () => {
+	assert.equal(byLabel('api_token', 'alice, token \u202egnp.exe\u2066'), 'by alice, token gnp.exe');
+	assert.equal(byLabel('user', '\u200f\u061cbob'), 'by bob');
+});

@@ -2,7 +2,8 @@
 // docs/api/openapi.json), the state words with their symbols (word plus symbol,
 // never colour alone), and the helpers the Services list, New service and Overview share.
 import { goto } from '$app/navigation';
-import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
+import { ApiError, NETWORK_MESSAGE, UNREACHABLE, runAction, signedOutReason } from './api';
+import { plain as plainName } from './labels';
 import type { components } from './api-types';
 import { absolute } from './time';
 import type { IconName, Mark } from './mark';
@@ -194,7 +195,7 @@ export async function loadErrorMessage(e: unknown): Promise<string | undefined> 
 		await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 		return undefined;
 	}
-	return e.code === 'network' ? NETWORK_MESSAGE : e.message;
+	return e.code === 'network' ? UNREACHABLE : e.message;
 }
 
 // ---- the service detail page (plan 0004 step 13) --------------------------------
@@ -267,7 +268,7 @@ export function stagesSummary(d: DeployItem): string {
 const TRIGGERS: Record<string, string> = { user: 'you', token: 'API token', mcp: 'MCP client', webhook: 'Webhook', system: 'ServerDock itself' };
 /** `by` is the person or token by name (plan 0039); `mine`, the signed-in name, reads "you". */
 export const triggeredBy = (d: DeployItem, mine?: string) =>
-	d.kind === 'auto_update' ? 'Auto-update' : d.by ? (d.triggered_by === 'user' && d.by === mine ? 'you' : d.by) : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown');
+	d.kind === 'auto_update' ? 'Auto-update' : d.by ? (d.triggered_by === 'user' && d.by === mine ? 'you' : plainName(d.by)) : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown');
 
 export const KIND_WORDS: Record<string, string> = { deploy: 'Deploy', redeploy: 'Redeploy', rollback: 'Rollback', auto_update: 'Auto-update' };
 
@@ -319,7 +320,7 @@ export type UpdateInput = Schemas['ServicesUpdateInput'];
 
 /** What a service-detail action failure says: a network failure is not a "nothing changed" claim. */
 export function mutationMessage(e: ApiError): string {
-	if (e.code === 'network') return 'Could not reach the server. The request may or may not have gone through: use Refresh to check before trying again.';
+	if (e.code === 'network') return NETWORK_MESSAGE;
 	return actionMessage(e.message);
 }
 
