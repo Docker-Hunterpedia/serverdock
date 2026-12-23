@@ -728,6 +728,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 	d.registerAutoUpdate(r)
 	registerInvestigate(r, d)
 	registerPromoteActions(r, d)
+	registerEnvironmentActions(r, d)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -1529,7 +1530,7 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 			// for a service that has a public port, changing it is a "where is it
 			// exposed" decision, so it needs admin scope (a write token may not).
 			if cur.publicPort.Valid && (!cur.containerPort.Valid || cur.containerPort.Int64 != int64(*in.ContainerPort)) && c.Actor.Scope() < actions.ScopeAdmin {
-				return &actions.DeniedError{Reason: "changing the container port of a service that has a public port needs an admin token or a signed-in session"}
+				return &actions.DeniedError{Reason: "changing the container port of a service that has a public port needs an administrator"}
 			}
 			cport = sql.NullInt64{Int64: int64(*in.ContainerPort), Valid: true}
 		}

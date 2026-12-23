@@ -125,9 +125,17 @@ func (d *svcDeps) tasksGate(ctx context.Context, service int64) error {
 	if d.Gate == nil {
 		return actions.Conflict("commands on %s are not available here", agent.CleanText(server, 64))
 	}
-	if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapDeploy, agent.CapTasks); err != nil {
+	var environment string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT p.environment FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, service).Scan(&environment); err != nil {
+		return err
+	}
+	caps := []string{agent.CapDeploy, agent.CapTasks}
+	if environment != policy.EnvProduction {
+		caps = append(caps, agent.CapEnvironments)
+	}
+	if err := d.Gate.Check(ctx, RemoteServer(server), caps...); err != nil {
 		if errors.Is(err, ErrAgentTooOld) {
-			return actions.ConflictCode("server_agent_old", "the agent on %s is older than this feature: upgrade it on the Servers page, then try again", agent.CleanText(server, 64))
+			return errServerAgentOld(server)
 		}
 		return gateConflict(err)
 	}

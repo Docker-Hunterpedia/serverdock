@@ -414,9 +414,10 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	srv = LocalServer()
 	rn := &run{r: r, jobCtx: ctx}
 	var raw, image, server, attention sql.NullString
-	err = r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.project_id, p.name, s.name, p.server_name, s.needs_attention, ifnull(d.id, 0), ifnull(d.number, 0), d.snapshot_json, d.image_id
+	var environment string
+	err = r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.project_id, p.name, s.name, p.server_name, p.environment, s.needs_attention, ifnull(d.id, 0), ifnull(d.number, 0), d.snapshot_json, d.image_id
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, j.service).
-		Scan(&rn.svc.projectID, &rn.svc.project, &rn.svc.name, &server, &attention, &rn.svc.activeDeploy, &s.Version, &raw, &image)
+		Scan(&rn.svc.projectID, &rn.svc.project, &rn.svc.name, &server, &environment, &attention, &rn.svc.activeDeploy, &s.Version, &raw, &image)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return s, srv, "the app was deleted", nil
@@ -446,7 +447,7 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	s.In = CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: j.service, DeployID: rn.deploy,
 		ImageID: image.String, Env: env, FQDN: rn.fqdn(ctx), Commit: rn.snap.Commit,
-		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges, Files: files,
+		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges, Files: files, Environment: environment,
 	}
 	for _, m := range rn.snap.Mounts {
 		me := policy.MountExpect{Type: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
@@ -482,6 +483,8 @@ func (c *Cron) startOn(ctx context.Context, srv Server, id int64, s *taskSpec) (
 		return failed(rr.pickErr.Error())
 	case !rr.canRunTasks():
 		return failed("the agent on " + srv.String() + " is too old to run one: upgrade it on the Servers page")
+	case !rr.canRunEnvironment(s.In.Environment):
+		return failed("the app is in the " + s.In.Environment + " environment, and the agent on " + srv.String() + " is too old to run one: upgrade it on the Servers page")
 	case len(s.In.Files) > 0 && !rr.canWriteFiles():
 		return failed("the app has config files, and the agent on " + srv.String() + " is too old to write them: upgrade it on the Servers page")
 	}

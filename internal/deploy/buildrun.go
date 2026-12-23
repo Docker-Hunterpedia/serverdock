@@ -144,15 +144,24 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		}
 		return RunBuildOut{Build: b.number, Status: status}, errors.New(msg)
 	}
+	var g gitRow
+	var ok bool
+	var gitErr error
 	if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ? WHERE id = ? AND status IN ('queued', 'running')`,
-			e.stamp(), build.StageBuilder, b.id)
+		// The source is read and recorded in one transaction: the record is what gets built,
+		// whatever is saved while the build runs.
+		g, ok, gitErr = loadGit(ctx, tx, b.service)
+		var repo, dockerfile, dir any
+		if ok && gitErr == nil {
+			repo, dockerfile, dir = g.repoURL, g.dockerfile, g.contextDir
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ? WHERE id = ? AND status IN ('queued', 'running')`,
+			e.stamp(), build.StageBuilder, repo, dockerfile, dir, b.id)
 		return err
 	}); err != nil {
 		return RunBuildOut{}, errors.New("the build could not be recorded")
 	}
-	g, ok, err := loadGit(ctx, e.DB.R, b.service)
-	if err != nil {
+	if gitErr != nil {
 		return fail(build.CodeBuild, "the git source could not be read")
 	}
 	if !ok {

@@ -205,7 +205,7 @@ jobs:
         # fails instead of hanging.
         run: |
           printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
-          npx playwright install --with-deps chromium webkit
+          npx playwright install --with-deps chromium webkit firefox
         working-directory: web
       - name: playwright (UI projects, one shard of 4)
         env:

@@ -185,3 +185,20 @@ func FuzzEnvValue(f *testing.F) {
 		}
 	})
 }
+
+// Plan 0039: SD_ENV is an environment's name; anything else is refused by the agent as before.
+func TestSDEnvIsAnEnvironmentName(t *testing.T) {
+	list := func(env string) []any {
+		return []any{"SD_DEPLOY_ID=1", "SD_ENV=" + env, "SD_FQDN=", "SD_COMMIT="}
+	}
+	for _, ok := range []string{"production", "staging", "qa-2", "preview", strings.Repeat("a", MaxEnvironmentName)} {
+		if _, err := checkEnvList(list(ok), "1"); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "Staging", "a b", "a/b", "-a", "a-", strings.Repeat("a", MaxEnvironmentName+1)} {
+		if _, err := checkEnvList(list(bad), "1"); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

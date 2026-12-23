@@ -1,0 +1,146 @@
+package deploy
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// Plan 0039, "Nothing is forgotten by a copy". projects.clone and environments.create list columns
+// and tables by hand. Every column and table of a service is marked here, so a new setting fails
+// this test until somebody decides what a copy does with it.
+const (
+	copied = "copied"
+	reset  = "reset" // the new service has its own value, or none
+	noted  = "noted" // left out, and the answer says so
+)
+
+var copyColumns = map[string]map[string]string{
+	"services": {
+		"id": reset, "project_id": reset, "name": copied, "image_ref": copied, "container_port": copied, "public_port": noted,
+		"health_kind": copied, "health_path": copied, "health_timeout_s": copied, "health_passes": copied, "strategy": copied,
+		"drain_s": copied, "stop_grace_s": copied, "active_deploy_id": reset, "needs_attention": reset, "created_at": reset,
+		"updated_at": reset, "last_oom_at": reset, "last_oom_deploy_id": reset, "env_version_id": reset, "env_lost": reset,
+		"memory_mb": copied, "cpus_milli": copied, "no_new_privileges": copied, "command_json": copied, "keep_versions": copied,
+		"maintenance": reset, "maintenance_message": reset, "before_deploy_json": copied, "after_deploy_json": copied,
+		"file_version_id": reset, "files_lost": reset,
+	},
+	"git_sources": {
+		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,
+		"credential_id": copied, "github_installation": copied, "github_repo": copied, "auto_deploy": noted, "created_at": reset,
+		"updated_at": reset, "status_provider": noted, "status_credential_id": noted,
+	},
+	"databases": {
+		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
+		"keep": copied, "created_at": reset, "restore_test_days": noted,
+	},
+	"cron_jobs": {
+		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,
+		"timeout_s": copied, "enabled": noted, "next_at": reset, "created_at": reset, "updated_at": reset,
+	},
+	"path_redirects": {"id": reset, "service_id": reset, "path": copied, "target": copied, "permanent": copied, "created_at": reset},
+	"service_volumes": {
+		"id": reset, "service_id": reset, "kind": copied, "name": copied, "host_path": noted, "target": copied, "read_only": copied,
+		"created_at": reset, "detached_at": reset,
+	},
+}
+
+// copyTables is every table that has a service_id column.
+var copyTables = map[string]string{
+	"git_sources": copied, "databases": copied, "cron_jobs": copied, "path_redirects": copied, "service_volumes": copied,
+	"service_env_versions": copied, "service_file_versions": copied, // as a new first version
+	"domains": noted, "site_logins": noted, "auto_update_policies": noted,
+	"deploys": reset, "builds": reset, "webhooks": reset, "backups": reset, "restores": reset, "restore_tests": reset, "task_runs": reset,
+	"alerts": reset, "change_requests": reset, "image_updates": reset, "metrics_10m": reset,
+}
+
+func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {
+	st := openStore(t)
+	names := func(q string, args ...any) []string {
+		rows, err := st.R.Query(q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	check := func(what string, have []string, marks map[string]string) {
+		seen := map[string]bool{}
+		for _, n := range have {
+			seen[n] = true
+			if marks[n] == "" {
+				t.Errorf("%s%s is new: decide in clone.go whether a copy takes it, and mark it here", what, n)
+			}
+		}
+		for n := range marks {
+			if !seen[n] {
+				t.Errorf("%s%s is marked and does not exist", what, n)
+			}
+		}
+	}
+	for table, marks := range copyColumns {
+		check(table+".", names(`SELECT name FROM pragma_table_info(?)`, table), marks)
+	}
+	check("table ", names(`SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c ON c.name = 'service_id' WHERE m.type = 'table'`), copyTables)
+}
+
+// The marks hold: a column marked copied has the original's value in a copy.
+func TestCopiedColumnsKeepTheirValue(t *testing.T) {
+	c := cloneRig(t)
+	web := c.svc
+	mustExec(t, c.st, `INSERT INTO git_credentials(id, name, host, username, token, created_at, updated_at) VALUES (7, 'status', 'example.com', 'u', x'00', 'x', 'x')`)
+	mustExec(t, c.st, `UPDATE git_sources SET status_provider = 'gitea', status_credential_id = 7, dockerfile = 'D', context_dir = 'sub' WHERE service_id = ?`, web)
+	mustExec(t, c.st, `UPDATE databases SET restore_test_days = 7`)
+	mustExec(t, c.st, `UPDATE services SET health_kind = 'http', health_path = '/up', health_timeout_s = 99, health_passes = 4, drain_s = 11, stop_grace_s = 12,
+		cpus_milli = 300, no_new_privileges = 1, keep_versions = 7, before_deploy_json = '{"command":["a"],"timeout_s":5}', after_deploy_json = '{"command":["b"],"timeout_s":5}' WHERE id = ?`, web)
+	out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": "copy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	for _, n := range out.Notes {
+		notes = append(notes, n.Text)
+	}
+	for _, part := range []string{"restore test", "commit statuses"} {
+		if !strings.Contains(strings.Join(notes, "\n"), part) {
+			t.Errorf("no note about the %s: %v", part, notes)
+		}
+	}
+	row := func(table, column, project, service string) (v string) {
+		key := "service_id"
+		if table == "services" {
+			key = "id"
+		}
+		q := fmt.Sprintf(`SELECT ifnull(group_concat(quote(%s)), '') FROM %s WHERE %s = (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?)`, column, table, key)
+		if table == "service_volumes" {
+			q += ` AND kind = 'volume'`
+		}
+		if err := c.st.R.QueryRow(q, project, service).Scan(&v); err != nil {
+			t.Fatalf("%s.%s: %v", table, column, err)
+		}
+		return v
+	}
+	for table, marks := range copyColumns {
+		service := "web"
+		if table == "databases" {
+			service = "db"
+		}
+		for column, mark := range marks {
+			// The original builds from git, so its copy has no image yet.
+			if mark != copied || column == "image_ref" {
+				continue
+			}
+			if a, b := row(table, column, "p", service), row(table, column, "staging", service); a != b {
+				t.Errorf("%s.%s is marked copied: %s became %s", table, column, a, b)
+			}
+		}
+	}
+}

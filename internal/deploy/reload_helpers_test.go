@@ -41,10 +41,11 @@ func (c *loadCounter) attempts() int64 { return c.attemptsFn() - c.base.attempts
 func startLoadCounter() (*loadCounter, error) {
 	c := &loadCounter{attemptsFn: proxy.LoadAttempts, stop: make(chan struct{})}
 	c.base.attempts = proxy.LoadAttempts()
+	// Before the goroutine: on a busy machine a load could end before it first runs, and be missed.
+	last := caddy.ActiveContext().Context
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		last := caddy.ActiveContext().Context
 		tick := time.NewTicker(time.Millisecond)
 		defer tick.Stop()
 		for {
