@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
@@ -40,8 +42,14 @@ const (
 	maxMemoryMB    = 1 << 20
 	// The parser keeps the whole path of every key, so memory grows with the square of the
 	// nesting. These bound it: far above any real file.
-	maxOpens = 512
+	maxOpens = 256
 	maxDots  = 1024
+	// Every key is held with the names above it, so memory is names times keys: these
+	// bound the product, the number of keys and the length of a table's header.
+	maxKeys    = 1024
+	maxProduct = 1 << 18
+	maxHeader  = 256
+	maxName    = 256
 )
 
 // The strategies of [app].
@@ -190,8 +198,8 @@ func Read(data []byte, opts Options) (File, error) {
 		return none, &Error{Msg: "the file is not valid UTF-8"}
 	}
 	text := string(data)
-	if strings.Count(text, "[")+strings.Count(text, "{") > maxOpens || strings.Count(text, ".") > maxDots {
-		return none, &Error{Msg: "the file has too many brackets or dots"}
+	if err := tooCostly(text); err != nil {
+		return none, err
 	}
 	var r raw
 	md, err := toml.Decode(text, &r)
@@ -222,11 +230,81 @@ func knownKey(k toml.Key) bool {
 		if i == 1 && (k[0] == "env" || k[0] == "processes") || i == 2 && k[0] == "build" && k[1] == "args" {
 			continue
 		}
-		if part != strings.ToLower(part) {
+		// The decoder folds case as Unicode does ("ſ" is an "s"), so a key of ours is
+		// ASCII: two spellings must never fill one setting.
+		if part != strings.ToLower(part) || strings.ContainsFunc(part, func(r rune) bool { return r > unicode.MaxASCII }) {
 			return false
 		}
 	}
 	return true
+}
+
+// tooCostly refuses, before the parser sees it, a file that would make the parser hold far
+// more than the file.
+func tooCostly(text string) error {
+	opens, dots, keys := strings.Count(text, "[")+strings.Count(text, "{"), strings.Count(text, "."), strings.Count(text, "=")
+	if opens > maxOpens || dots > maxDots || keys > maxKeys || (opens+dots)*keys > maxProduct {
+		return &Error{Msg: "the file has too many keys, brackets or dots"}
+	}
+	if line := longName(text); line > 0 {
+		return &Error{Line: line, Msg: "a key is too long"}
+	}
+	n := 0
+	for line := range strings.Lines(text) {
+		n++
+		if len(line) > maxHeader && strings.HasPrefix(strings.TrimLeft(line, " \t"), "[") {
+			return &Error{Line: n, Msg: "a line that starts a table is too long"}
+		}
+	}
+	return nil
+}
+
+// longName returns the line of the first key that is longer than maxName bytes, quotes
+// included, or 0. It reads just enough of TOML to tell keys from strings and comments: a key
+// is what stands between a line's start, "{" or "," and the "=".
+func longName(text string) int {
+	line, size := 1, 0
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; c {
+		case '\n':
+			line, size = line+1, 0
+		case '{', ',', '[', ']':
+			size = 0
+		case '=':
+			if size > maxName {
+				return line
+			}
+			size = 0
+		case '#':
+			for i+1 < len(text) && text[i+1] != '\n' {
+				i++
+			}
+		case '"', '\'':
+			q := text[i : i+1]
+			if triple := strings.Repeat(q, 3); strings.HasPrefix(text[i:], triple) {
+				q = triple
+			}
+			j := i + len(q)
+			for j < len(text) && !strings.HasPrefix(text[j:], q) {
+				if c == '"' && text[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			// A string of several lines may end in one or two quotes of its own.
+			for len(q) == 3 && j+len(q) < len(text) && text[j+len(q)] == c {
+				j++
+			}
+			j = min(j, len(text))
+			size += j - i
+			line += strings.Count(text[i:j], "\n")
+			i = j + len(q) - 1
+		case ' ', '\t', '\r':
+		default:
+			size++
+		}
+	}
+	return 0
 }
 
 // parseError keeps the line of the parser's error and drops its words, which can quote the
@@ -333,6 +411,9 @@ func (c *checker) command(cmd []string, valid func([]string) error, key ...strin
 		return
 	}
 	c.check(valid(cmd), key...)
+	if slices.ContainsFunc(cmd, secretValue) {
+		c.fail(key, "the command holds what looks like a secret; pass it as a secret variable and write $(NAME)")
+	}
 }
 
 var memoryRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([0-9]{1,7}) ?(MB|GB)$`) })
@@ -356,8 +437,9 @@ func (c *checker) file(r *raw) File {
 		if r.Static.Dir == nil {
 			c.fail([]string{"static"}, "[static] needs dir")
 		} else {
-			c.check(staticDir(*r.Static.Dir), "static", "dir")
-			f.Static = &Static{Dir: *r.Static.Dir, SPA: r.Static.SPA}
+			dir, err := staticDir(*r.Static.Dir)
+			c.check(err, "static", "dir")
+			f.Static = &Static{Dir: dir, SPA: r.Static.SPA}
 		}
 	}
 	if a := r.App; a != nil {
@@ -499,12 +581,14 @@ func (c *checker) cpus(v any) *int {
 	return &n
 }
 
-func staticDir(dir string) error {
-	if dir == "" || len(dir) > 512 || strings.Trim(dir, "/") == "" || strings.ContainsFunc(dir, func(r rune) bool { return r < 0x20 || r == 0x7f }) ||
+// staticDir checks a folder and writes it in its shortest form.
+func staticDir(dir string) (string, error) {
+	clean := path.Clean(dir)
+	if dir == "" || len(dir) > 512 || clean == "/" || clean == "." || strings.ContainsFunc(dir, func(r rune) bool { return r < 0x20 || r == 0x7f }) ||
 		slices.Contains(strings.Split(dir, "/"), "..") {
-		return errors.New(`dir is a folder, not "/" and without ".."`)
+		return "", errors.New(`dir is a folder, not "/" and without ".."`)
 	}
-	return nil
+	return clean, nil
 }
 
 // names checks a list of variable names.
@@ -569,7 +653,8 @@ func (c *checker) variables(vars map[string]string, table ...string) {
 // secretName says whether a name has a part that names a secret. It cannot find them all.
 func secretName(name string) bool {
 	n := "_" + strings.ToUpper(name) + "_"
-	for _, part := range []string{"PASSWORD_", "PASSWD_", "SECRET_", "_TOKEN_", "PRIVATE_KEY_", "PRIVATEKEY_", "API_KEY_", "APIKEY_"} {
+	for _, part := range []string{"PASSWORD_", "PASSWORDS_", "PASSWD_", "_PASS_", "SECRET_", "SECRETS_", "_TOKEN_", "_TOKENS_",
+		"PRIVATE_KEY_", "PRIVATE_KEYS_", "PRIVATEKEY_", "API_KEY_", "API_KEYS_", "APIKEY_", "APIKEYS_"} {
 		if strings.Contains(n, part) {
 			return true
 		}

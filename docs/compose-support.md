@@ -133,6 +133,7 @@ A key below a refused one is not listed.
 | `services.ports` | udp | refused | services.web.ports[0]: only TCP ports are supported |
 | `services.ports.app_protocol` | ok | ignored |  |
 | `services.ports.host_ip` | refused | refused | services.web.ports[0].host_ip: a port cannot be bound to a host address: ServerDock's proxy serves published ports |
+| `services.ports.mode` | host | ignored |  |
 | `services.ports.mode` | ingress | ignored |  |
 | `services.ports.mode` | other | refused | services.web.ports[0].mode: not supported |
 | `services.ports.name` | ok | ignored |  |
@@ -182,7 +183,7 @@ A key below a refused one is not listed.
 | `services.volumes.target` | ok | works |  |
 | `services.volumes.tmpfs` | refused | refused | services.web.volumes[0].tmpfs: not supported by ServerDock |
 | `services.volumes.type` | tmpfs | refused | services.web.volumes[0]: tmpfs mounts are not supported: use a named volume |
-| `services.volumes.type` | volume | works |  |
+| `services.volumes.type` | volume | ignored |  |
 | `services.volumes.volume` | refused | refused | services.web.volumes[0].volume: not supported by ServerDock |
 | `services.volumes_from` | refused | refused | services.web.volumes_from: a service cannot mount another container's volumes |
 | `services.working_dir` | refused | refused | services.web.working_dir: not supported by ServerDock |

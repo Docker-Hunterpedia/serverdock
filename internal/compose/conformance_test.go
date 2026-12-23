@@ -16,12 +16,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 var update = flag.Bool("update", false, "rewrite the refusal words of the Compose cases and docs/compose-support.md")
@@ -58,16 +61,67 @@ func readCases(t *testing.T) []suiteCase {
 	return out
 }
 
+// without loads the file with the case's key taken out, wherever it stands.
+func without(t *testing.T, file []byte, key string) (*Stack, error) {
+	t.Helper()
+	var doc map[string]any
+	if err := yaml.Unmarshal(file, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var drop func(node any, parts []string)
+	drop = func(node any, parts []string) {
+		switch n := node.(type) {
+		case []any:
+			for _, v := range n {
+				drop(v, parts)
+			}
+		case map[string]any:
+			if parts[0] == "x-" {
+				maps.DeleteFunc(n, func(k string, _ any) bool { return strings.HasPrefix(k, "x-") })
+				return
+			}
+			if v, ok := n[parts[0]]; ok {
+				if len(parts) == 1 {
+					delete(n, parts[0])
+				} else {
+					drop(v, parts[1:])
+				}
+				return
+			}
+			for _, v := range n { // a name the file chose: a service, a network
+				drop(v, parts)
+			}
+		}
+	}
+	drop(doc, strings.Split(key, "."))
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return load(t, string(out))
+}
+
+// effect says whether the key changes anything: the file without it is refused or gives
+// another stack.
+func effect(t *testing.T, file []byte, key string) bool {
+	t.Helper()
+	with, err := load(t, string(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare, err := without(t, file, key)
+	return err != nil || !reflect.DeepEqual(with, bare)
+}
+
 // Each case does what its result says.
 func TestConformanceCases(t *testing.T) {
-	base := mustLoad(t, "services:\n  web:\n    image: nginx:1.27\n")
 	for _, c := range readCases(t) {
 		dir := filepath.Join(casesDir, c.key, c.name)
 		file, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		st, err := load(t, string(file))
+		_, err = load(t, string(file))
 		var refusal *Error
 		switch {
 		case err != nil && !errors.As(err, &refusal):
@@ -92,16 +146,18 @@ func TestConformanceCases(t *testing.T) {
 			t.Errorf("%s/%s: unknown result %q", c.key, c.name, c.kind)
 		case refusal != nil:
 			t.Errorf("%s/%s: %v", c.key, c.name, err)
-		case c.kind == "ignored":
-			// Without effect: the stack's first service is as without the key.
-			web := st.Services[len(st.Services)-1]
-			web.DependsOn = nil
-			if strings.HasPrefix(c.key, "services.ports.") {
-				web.ContainerPort = 0 // the case has to publish a port to hold the key
-			}
-			if web.Name == "web" && !reflect.DeepEqual(web, base.Services[0]) {
-				t.Errorf("%s/%s: called ignored, but it changes the service: %+v", c.key, c.name, web)
-			}
+		case effect(t, file, c.key) != (c.kind == "works"):
+			t.Errorf("%s/%s: called %q, but taking the key out says otherwise", c.key, c.name, c.kind)
+		}
+	}
+}
+
+// A key without effect cannot pass as one that works.
+func TestConformanceSeesNoEffect(t *testing.T) {
+	const file = "services:\n  web:\n    image: nginx:1.27\n    restart: always\n    ports:\n      - target: 80\n        mode: host\n"
+	for key, want := range map[string]bool{"services.restart": false, "services.ports.mode": false, "services.ports.target": true, "services.image": true} {
+		if got := effect(t, []byte(file), key); got != want {
+			t.Errorf("%s: effect %v", key, got)
 		}
 	}
 }

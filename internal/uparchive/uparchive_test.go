@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -143,7 +146,10 @@ func TestWhatIsPackedAndWhatStays(t *testing.T) {
 		".env": canary, ".env.local": canary, "app/.ENV": canary, ".env.example": "A=", ".env.local.sample": "B=",
 		".git/config": canary, "sub/.git": canary,
 		"id_rsa": key, "id_ed25519.pub": "ssh-ed25519 AAAA", ".ssh/x": canary, ".aws/credentials": canary,
-		"tls/server.key": key, "tls/both.pem": "-----BEGIN CERTIFICATE-----\nx\n" + key, "tls/ca.pem": "-----BEGIN CERTIFICATE-----\n", "c.p12": canary,
+		"tls/server.key": canary, "tls/both.pem": key, "c.p12": canary, "a.pfx": canary, "a.jks": canary, "a.keystore": canary, "a.ppk": canary,
+		".envrc": canary, ".env-prod": canary, ".env_ci": canary, "prod.env": canary, ".env~": canary, ".env.bak": canary,
+		"id_rsa.bak": canary, "id_rsa.old": canary, "id_rsa~": canary, "id_ed25519.orig": canary,
+		".npmrc": canary, ".pypirc": canary, ".netrc": canary, ".git-credentials": canary, ".env.template": "C=",
 		".dockerignore":  "node_modules\n**/*.log\nDockerfile\nbuild\n!build/keep.txt\n.dockerignore\n",
 		"node_modules/a": canary, "app/x.log": canary, "build/out.bin": canary, "build/keep.txt": "K",
 	})
@@ -154,8 +160,8 @@ func TestWhatIsPackedAndWhatStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".dockerignore", ".env.example", ".env.local.sample", "Dockerfile", "app", "app/current", "app/main.go",
-		"build", "build/keep.txt", "dangling", "empty", "id_ed25519.pub", "sub", "tls", "tls/ca.pem", "up"}
+	want := []string{".dockerignore", ".env.example", ".env.local.sample", ".env.template", "Dockerfile", "app", "app/current", "app/main.go",
+		"build", "build/keep.txt", "dangling", "empty", "id_ed25519.pub", "sub", "tls", "up"}
 	if !slices.Equal(names(got), want) {
 		t.Errorf("packed %q", names(got))
 	}
@@ -165,11 +171,14 @@ func TestWhatIsPackedAndWhatStays(t *testing.T) {
 		}
 	}
 	reasons := map[string]string{}
-	for _, l := range r.LeftOut {
+	for _, l := range append(slices.Clone(r.Secrets), r.LeftOut...) {
 		reasons[l.Path] = l.Reason
 	}
 	for p, why := range map[string]string{".env": ReasonEnv, "app/.ENV": ReasonEnv, ".git": ReasonGit, "sub/.git": ReasonGit,
-		"id_rsa": ReasonKey, "tls/server.key": ReasonKey, "tls/both.pem": ReasonKey, ".ssh": ReasonKey, ".aws": ReasonKey, "c.p12": ReasonKey,
+		"id_rsa": ReasonSecret, "tls/server.key": ReasonSecret, "tls/both.pem": ReasonSecret, ".ssh": ReasonSecret, ".aws": ReasonSecret, "c.p12": ReasonSecret,
+		"a.pfx": ReasonSecret, "a.jks": ReasonSecret, "a.keystore": ReasonSecret, "a.ppk": ReasonSecret, "id_rsa.bak": ReasonSecret, "id_rsa~": ReasonSecret,
+		".npmrc": ReasonSecret, ".pypirc": ReasonSecret, ".netrc": ReasonSecret, ".git-credentials": ReasonSecret,
+		".envrc": ReasonEnv, ".env-prod": ReasonEnv, "prod.env": ReasonEnv, ".env~": ReasonEnv,
 		"node_modules": ReasonIgnored, "app/x.log": ReasonIgnored, "build/out.bin": ReasonIgnored} {
 		if reasons[p] != why {
 			t.Errorf("%s: left out for %q, want %q", p, reasons[p], why)
@@ -294,4 +303,138 @@ func FuzzWrite(f *testing.F) {
 			}
 		}
 	})
+}
+
+func put(t *testing.T, opts Options, files map[string]string) ([]string, Report) {
+	t.Helper()
+	got, r, err := pack(t, tree(t, files), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names(got), r
+}
+
+// What the matcher keeps under an ignored folder is sent, wherever the "!" pattern has its
+// wildcard.
+func TestReincludedByAWildcard(t *testing.T) {
+	for _, pattern := range []string{"!**/package.json", "!apps/*/package.json", "!a*/web/package.json", "!apps/web/p?ckage.json", "!apps/web/[p]ackage.json"} {
+		got, _ := put(t, Options{}, map[string]string{".dockerignore": "*\n" + pattern, "apps/web/package.json": "{}", "apps/web/x.js": "x"})
+		if !slices.Equal(got, []string{".dockerignore", "apps", "apps/web", "apps/web/package.json"}) {
+			t.Errorf("%s: %q", pattern, got)
+		}
+	}
+}
+
+// The ignore file beside the Dockerfile wins, as in BuildKit.
+func TestTheDockerfilesOwnIgnoreFile(t *testing.T) {
+	for _, dockerfile := range []string{"Dockerfile", "docker/Dockerfile.prod"} {
+		got, _ := put(t, Options{Dockerfile: dockerfile}, map[string]string{".dockerignore": "a", dockerfile + ".dockerignore": "b", dockerfile: "FROM x", "a": "1", "b": "2"})
+		if !slices.Contains(got, "a") || slices.Contains(got, "b") || !slices.Contains(got, dockerfile+".dockerignore") || !slices.Contains(got, ".dockerignore") {
+			t.Errorf("%s: %q", dockerfile, got)
+		}
+	}
+}
+
+func TestTheConfigFileAlwaysGoes(t *testing.T) {
+	for _, config := range []string{"", "deploy/app.toml"} {
+		name := config
+		if name == "" {
+			name = "serverdock.toml"
+		}
+		got, _ := put(t, Options{Config: config}, map[string]string{".dockerignore": "*.toml\ndeploy", name: "version=1"})
+		if !slices.Contains(got, name) {
+			t.Errorf("%q: %q", config, got)
+		}
+	}
+}
+
+// A link that stays inside is not opened in the place of a file or a folder: a swap during
+// the walk would send another file under this name.
+func TestOpenFollowsNoLink(t *testing.T) {
+	root, err := os.OpenRoot(tree(t, map[string]string{".env": canary, "d/f": "x", "l": "-> .env", "ld": "-> d"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	p := &packer{root: root}
+	for name, dir := range map[string]bool{"l": false, "ld": true} {
+		if f, _, err := p.open(name, dir); err == nil {
+			_ = f.Close()
+			t.Errorf("%s was followed", name)
+		}
+	}
+}
+
+type brokenWriter struct{ n int }
+
+var errGone = errors.New("connection lost")
+
+func (w *brokenWriter) Write(p []byte) (int, error) {
+	if w.n += len(p); w.n > 1<<16 {
+		return 0, errGone
+	}
+	return len(p), nil
+}
+
+func TestALostConnectionSaysSo(t *testing.T) {
+	noise := make([]byte, 4<<20)
+	_, _ = rand.Read(noise)
+	_, err := Write(context.Background(), &brokenWriter{}, tree(t, map[string]string{"big": string(noise)}), Options{})
+	if !errors.Is(err, errGone) || strings.Contains(err.Error(), "changed") {
+		t.Error(err)
+	}
+}
+
+// What stayed behind as secret is all named, and can be asked for by name.
+func TestIncludeAndTheListOfSecrets(t *testing.T) {
+	files := map[string]string{"ca.pem": "c", "tls/b.pem": "b", ".ssh/config": "c", ".ssh/id_rsa": canary, ".npmrc": "r", ".git/x": canary, ".dockerignore": "*.log"}
+	for i := range 150 {
+		files[fmt.Sprintf("%03d.log", i)] = "l"
+	}
+	_, r := put(t, Options{}, files)
+	var secrets []string
+	for _, l := range r.Secrets {
+		secrets = append(secrets, l.Path)
+	}
+	if !slices.Equal(secrets, []string{".npmrc", ".ssh", "ca.pem", "tls/b.pem"}) || len(r.LeftOut) != maxLeftOut || r.More != 51 {
+		t.Errorf("%q, %d, %d", secrets, len(r.LeftOut), r.More)
+	}
+	got, _ := put(t, Options{Include: []string{"./ca.pem", ".ssh/config", ".git/x"}}, files)
+	for name, want := range map[string]bool{"ca.pem": true, ".ssh/config": true, ".ssh/id_rsa": false, "tls/b.pem": false, ".git/x": false, ".npmrc": false} {
+		if slices.Contains(got, name) != want {
+			t.Errorf("%s: sent %v", name, !want)
+		}
+	}
+}
+
+func TestLeftOutPathsAreSafeToPrint(t *testing.T) {
+	_, r := put(t, Options{}, map[string]string{"a\x1b[2J\u202e.pem": "x"})
+	if len(r.Secrets) != 1 || strings.ContainsAny(r.Secrets[0].Path, "\x1b\u202e") {
+		t.Errorf("%q", r.Secrets)
+	}
+}
+
+func TestTooManyPatterns(t *testing.T) {
+	if _, _, err := pack(t, tree(t, map[string]string{".dockerignore": strings.Repeat("a*b\n", maxPatterns+1)}), Options{}); err == nil || !strings.Contains(err.Error(), "patterns") {
+		t.Error(err)
+	}
+}
+
+// The most patterns there can be, over many files, is still quick.
+func BenchmarkMostPatterns(b *testing.B) {
+	files := map[string]string{}
+	var ignore strings.Builder
+	for i := range maxPatterns {
+		fmt.Fprintf(&ignore, "**/*x%d*\n", i)
+	}
+	files[".dockerignore"] = ignore.String()
+	for i := range 2000 {
+		files[fmt.Sprintf("d%d/f%d", i%20, i)] = ""
+	}
+	root := tree(b, files)
+	for b.Loop() {
+		if _, err := Write(context.Background(), io.Discard, root, Options{}); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

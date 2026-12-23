@@ -3,8 +3,8 @@
 //
 // What the folder holds is not trusted (it may be a stranger's clone), and the person's
 // secrets may be in it. So: no link is followed, a link that leads out stops the work,
-// ".git", ".env" files and private keys stay behind, and an error names a path at most,
-// never what a file holds.
+// ".git" and whatever by its name may hold a secret stay behind, and are listed, and an
+// error names a path at most, never what a file holds.
 //
 // The server checks the archive again (step C2); nothing here is its protection.
 package uparchive
@@ -21,8 +21,10 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/moby/patternmatcher"
@@ -35,34 +37,44 @@ const (
 	MaxUnpacked = 512 << 20
 	MaxEntries  = 50000
 
-	maxIgnoreFile = 1 << 20
+	maxIgnoreFile = 64 << 10
+	maxPatterns   = 256
+	// maxSecrets bounds the list of what stayed behind as secret: every one is named, so
+	// more than this stops the work.
+	maxSecrets = 1000
 	// maxLeftOut bounds the list of what stayed behind; the rest is only counted.
 	maxLeftOut = 100
 	ignoreName = ".dockerignore"
-	keyProbe   = 64 << 10
 )
 
 // Why a path stayed behind.
 const (
 	ReasonGit     = "git"
 	ReasonEnv     = "may hold secrets"
-	ReasonKey     = "may hold a private key"
+	ReasonSecret  = "may hold a key or a password"
 	ReasonIgnored = ".dockerignore"
 )
 
 // Options of an archive.
 type Options struct {
-	// IncludeEnv keeps the .env files. Private keys and .git stay behind regardless.
+	// IncludeEnv keeps the .env files.
 	IncludeEnv bool
+	// Include names files and folders (relative, with "/") that are no secret, whatever
+	// their name says. It does not override .dockerignore, and never sends ".git".
+	Include []string
 	// Dockerfile is sent even when .dockerignore names it, as Docker does; "" is
 	// "Dockerfile". Relative, with "/".
 	Dockerfile string
+	// Config is the app's config file, sent even when .dockerignore names it; "" is
+	// "serverdock.toml".
+	Config string
 	// Lower limits than the usual ones; 0 keeps the usual one.
 	Packed, Unpacked int64
 	Entries          int
 }
 
-// LeftOut is a file or a folder (with all in it) that was not packed.
+// LeftOut is a file or a folder (with all in it) that was not packed. A path with
+// characters that do not print is written quoted, so it can be shown as it is.
 type LeftOut struct{ Path, Reason string }
 
 // Report says what went into the archive.
@@ -72,8 +84,11 @@ type Report struct {
 	Entries  int   // files, links and folders
 	Unpacked int64 // bytes of the files
 	Packed   int64 // bytes written
-	LeftOut  []LeftOut
-	More     int // left out beyond the list
+	// Secrets are all that stayed behind as secrets; show them first.
+	Secrets []LeftOut
+	// LeftOut is .git and what .dockerignore names, up to 100; More counts the rest.
+	LeftOut []LeftOut
+	More    int
 }
 
 // errFull is kept apart so that it is not taken for a failure of the writer below.
@@ -125,6 +140,15 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 	if opts.Dockerfile == "" {
 		opts.Dockerfile = "Dockerfile"
 	}
+	if opts.Config == "" {
+		opts.Config = "serverdock.toml"
+	}
+	opts.Dockerfile, opts.Config = path.Clean(opts.Dockerfile), path.Clean(opts.Config)
+	include := make([]string, len(opts.Include))
+	for i, n := range opts.Include {
+		include[i] = path.Clean(n)
+	}
+	opts.Include = include
 	root, err := os.OpenRoot(folder)
 	if err != nil {
 		return Report{}, fmt.Errorf("the folder cannot be opened: %w", err)
@@ -133,11 +157,11 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 	out := &counter{w: w, limit: opts.Packed}
 	gz := gzip.NewWriter(out)
 	p := &packer{ctx: ctx, root: root, tw: tar.NewWriter(gz), opts: opts, dirs: map[string]bool{},
-		keep: []string{ignoreName, path.Clean(opts.Dockerfile)}}
+		keep: []string{ignoreName, opts.Dockerfile, opts.Dockerfile + ignoreName, opts.Config}}
 	if err := p.readIgnore(); err != nil {
 		return Report{}, err
 	}
-	if err := p.walk(".", patternmatcher.MatchInfo{}); err != nil {
+	if err := p.walk(".", patternmatcher.MatchInfo{}, false); err != nil {
 		return Report{}, err
 	}
 	if err := p.tw.Close(); err != nil {
@@ -150,86 +174,152 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 	return p.report, nil
 }
 
-// open opens a regular file of the folder, never through a link at its end.
-func (p *packer) open(name string) (*os.File, fs.FileInfo, error) {
+// open opens a file or a folder of the tree, never through a link at its end: os.Root
+// follows a link that stays inside whatever the flags say, so what was opened is compared
+// with what the name itself is.
+func (p *packer) open(name string, dir bool) (*os.File, fs.FileInfo, error) {
+	fail := func() (*os.File, fs.FileInfo, error) {
+		return nil, nil, fmt.Errorf("%s changed while it was read, or cannot be read", quoted(name))
+	}
+	named, err := p.root.Lstat(name)
+	if err != nil || named.IsDir() != dir || !dir && !named.Mode().IsRegular() {
+		return fail()
+	}
 	f, err := p.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s cannot be read", quoted(name))
+		return fail()
 	}
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !os.SameFile(named, st) {
 		_ = f.Close()
-		return nil, nil, fmt.Errorf("%s changed while it was read, or is not a file", quoted(name))
+		return fail()
 	}
 	return f, st, nil
 }
 
+// readIgnore reads the patterns as BuildKit chooses them: "<Dockerfile>.dockerignore"
+// beside the Dockerfile when there is one, else ".dockerignore".
 func (p *packer) readIgnore() error {
-	st, err := p.root.Lstat(ignoreName)
+	name := p.opts.Dockerfile + ignoreName
+	st, err := p.root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		name = ignoreName
+		st, err = p.root.Lstat(name)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil || !st.Mode().IsRegular() {
-		return errors.New(".dockerignore is not a plain file")
+	plain := err == nil && st.Mode().IsRegular()
+	for d := path.Dir(name); plain && d != "."; d = path.Dir(d) {
+		up, err := p.root.Lstat(d)
+		plain = err == nil && up.IsDir()
 	}
-	f, _, err := p.open(ignoreName)
+	if !plain {
+		return fmt.Errorf("%s is not a plain file", quoted(name))
+	}
+	f, _, err := p.open(name, false)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxIgnoreFile+1))
 	if err != nil || len(b) > maxIgnoreFile {
-		return errors.New(".dockerignore cannot be read, or is over 1 MB")
+		return fmt.Errorf("%s cannot be read, or is over %d KB", quoted(name), maxIgnoreFile>>10)
 	}
 	patterns, err := ignorefile.ReadAll(bytes.NewReader(b))
+	if len(patterns) > maxPatterns {
+		return fmt.Errorf("%s has more than %d patterns", quoted(name), maxPatterns)
+	}
 	if err == nil {
 		p.ignore, err = patternmatcher.New(patterns)
 	}
 	if err != nil {
-		return errors.New(".dockerignore has a pattern that cannot be read")
+		return fmt.Errorf("%s has a pattern that cannot be read", quoted(name))
 	}
 	return nil
 }
 
-func (p *packer) leaveOut(name, reason string) {
-	if len(p.report.LeftOut) < maxLeftOut {
-		p.report.LeftOut = append(p.report.LeftOut, LeftOut{name, reason})
-	} else {
+// shown is a path as it may be printed.
+func shown(p string) string {
+	if utf8.ValidString(p) && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return p
+	}
+	return strconv.QuoteToASCII(p)
+}
+
+func (p *packer) leaveOut(name, reason string) error {
+	out := LeftOut{shown(name), reason}
+	switch {
+	case reason == ReasonEnv || reason == ReasonSecret:
+		if len(p.report.Secrets) == maxSecrets {
+			return fmt.Errorf("more than %d files may hold secrets; leave their folder out with .dockerignore", maxSecrets)
+		}
+		p.report.Secrets = append(p.report.Secrets, out)
+	case len(p.report.LeftOut) < maxLeftOut:
+		p.report.LeftOut = append(p.report.LeftOut, out)
+	default:
 		p.report.More++
+	}
+	return nil
+}
+
+// plainName takes off what marks a copy: "id_rsa.bak", ".npmrc.orig~".
+func plainName(base string) string {
+	for {
+		was := base
+		for _, suffix := range []string{"~", ".bak", ".old", ".orig", ".backup", ".save", ".swp", ".copy"} {
+			base = strings.TrimSuffix(base, suffix)
+		}
+		if base == was {
+			return base
+		}
 	}
 }
 
-// envFile: ".env" and ".env.*", but for the examples.
+// template says whether a name marks an example, which holds no secret.
+func template(base string) bool {
+	return slices.ContainsFunc([]string{".example", ".sample", ".template", ".dist"}, func(s string) bool { return strings.HasSuffix(base, s) })
+}
+
+// envFile: ".env" and its near forms (".env.local", ".env-prod", ".envrc", "prod.env"),
+// but for the examples.
 func envFile(base string) bool {
-	b := strings.ToLower(base)
-	return (b == ".env" || strings.HasPrefix(b, ".env.")) && !strings.HasSuffix(b, ".example") && !strings.HasSuffix(b, ".sample")
+	b := plainName(strings.ToLower(base))
+	if template(b) {
+		return false
+	}
+	return b == ".env" || b == ".envrc" || strings.HasSuffix(b, ".env") ||
+		strings.HasPrefix(b, ".env.") || strings.HasPrefix(b, ".env-") || strings.HasPrefix(b, ".env_")
+}
+
+// secretName says whether a name is one that private keys and passwords have.
+func secretName(base string, dir bool) bool {
+	b := plainName(strings.ToLower(base))
+	if dir {
+		return b == ".ssh" || b == ".aws" || b == ".gnupg"
+	}
+	switch b {
+	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk",
+		".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials":
+		return true
+	}
+	ext := path.Ext(b)
+	return slices.Contains([]string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".ppk"}, ext)
 }
 
 // never says why a name stays behind whatever .dockerignore says.
-func (p *packer) never(base string, dir bool) string {
-	switch b := strings.ToLower(base); {
-	case b == ".git":
+func (p *packer) never(name, base string, dir bool) string {
+	switch {
+	case strings.EqualFold(base, ".git"):
 		return ReasonGit
+	case slices.Contains(p.opts.Include, name):
+		return ""
 	case !p.opts.IncludeEnv && envFile(base):
 		return ReasonEnv
-	case dir && (b == ".ssh" || b == ".aws" || b == ".gnupg"):
-		return ReasonKey
-	case !dir && (b == "id_rsa" || b == "id_dsa" || b == "id_ecdsa" || b == "id_ed25519" ||
-		strings.HasSuffix(b, ".p12") || strings.HasSuffix(b, ".pfx")):
-		return ReasonKey
+	case secretName(base, dir):
+		return ReasonSecret
 	}
 	return ""
-}
-
-// privateKey looks into the files whose names keys have, beside certificates.
-func privateKey(name string, f io.ReaderAt) bool {
-	b := strings.ToLower(path.Base(name))
-	if !strings.HasSuffix(b, ".pem") && !strings.HasSuffix(b, ".key") {
-		return false
-	}
-	head := make([]byte, keyProbe)
-	n, _ := f.ReadAt(head, 0)
-	return bytes.Contains(head[:n], []byte("PRIVATE KEY-----")) || bytes.Contains(head[:n], []byte("PRIVATE KEY BLOCK-----"))
 }
 
 // under says whether one of the kept paths is below dir.
@@ -237,17 +327,28 @@ func (p *packer) under(dir string) bool {
 	return slices.ContainsFunc(p.keep, func(k string) bool { return strings.HasPrefix(k, dir+"/") })
 }
 
-// reincluded says whether a "!" pattern may bring back something below dir.
+// reincluded says whether a "!" pattern may bring back something below dir: only the part
+// of the pattern before its first wildcard says where it cannot.
 func (p *packer) reincluded(dir string) bool {
+	dir += "/"
 	return p.ignore.Exclusions() && slices.ContainsFunc(p.ignore.Patterns(), func(pt *patternmatcher.Pattern) bool {
-		return pt.Exclusion() && strings.HasPrefix(pt.String()+"/", dir+"/")
+		if !pt.Exclusion() {
+			return false
+		}
+		fixed := pt.String() + "/"
+		if i := strings.IndexAny(fixed, `*?[\`); i >= 0 {
+			fixed = fixed[:i]
+		}
+		return strings.HasPrefix(fixed, dir) || strings.HasPrefix(dir, fixed)
 	})
 }
 
-func (p *packer) walk(dir string, parent patternmatcher.MatchInfo) error {
-	f, err := p.root.Open(dir)
+// walk packs what dir holds. secret: dir stayed behind as secret and is only looked into
+// for the files that Include names.
+func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) error {
+	f, _, err := p.open(dir, true)
 	if err != nil {
-		return fmt.Errorf("the folder %s cannot be read", quoted(dir))
+		return err
 	}
 	// No folder may hold more than the archive may.
 	entries, err := f.ReadDir(4 * MaxEntries)
@@ -265,9 +366,19 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo) error {
 		}
 		name := path.Join(dir, e.Name())
 		isDir := e.IsDir() // of the entry itself: a link to a folder is a link
-		if reason := p.never(e.Name(), isDir); reason != "" {
-			p.leaveOut(name, reason)
-			continue
+		reason := p.never(name, e.Name(), isDir)
+		if reason == "" && secret && !slices.Contains(p.opts.Include, name) {
+			reason = ReasonSecret
+		}
+		into := false // a secret folder with a file that is asked for
+		if reason != "" {
+			into = isDir && reason != ReasonGit && slices.ContainsFunc(p.opts.Include, func(n string) bool { return strings.HasPrefix(n, name+"/") })
+			if !into {
+				if err := p.leaveOut(name, reason); err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		ignored := false
 		var info patternmatcher.MatchInfo
@@ -279,7 +390,9 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo) error {
 		}
 		if ignored && !slices.Contains(p.keep, name) {
 			if !isDir || !p.under(name) && !p.reincluded(name) {
-				p.leaveOut(name, ReasonIgnored)
+				if err := p.leaveOut(name, ReasonIgnored); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -288,12 +401,12 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo) error {
 		}
 		switch t := e.Type(); {
 		case t.IsDir():
-			if !ignored { // an ignored folder is written only if something below is
+			if !ignored && !into { // else it is written only if something below is
 				if err := p.folder(name); err != nil {
 					return err
 				}
 			}
-			if err := p.walk(name, info); err != nil {
+			if err := p.walk(name, info, into || secret && !slices.Contains(p.opts.Include, name)); err != nil {
 				return err
 			}
 		case t&fs.ModeSymlink != 0:
@@ -336,15 +449,11 @@ func (p *packer) folder(name string) error {
 }
 
 func (p *packer) file(name string) error {
-	f, st, err := p.open(name)
+	f, st, err := p.open(name, false)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if privateKey(name, f) {
-		p.leaveOut(name, ReasonKey)
-		return nil
-	}
 	if st.Size() > p.opts.Unpacked-p.report.Unpacked {
 		return fmt.Errorf("the files are over %d MB at %s; leave some out with .dockerignore", p.opts.Unpacked>>20, quoted(name))
 	}
@@ -359,10 +468,13 @@ func (p *packer) file(name string) error {
 		return err
 	}
 	if _, err := io.CopyN(p.tw, f, st.Size()); err != nil {
-		if errors.Is(err, errPacked) {
+		switch {
+		case errors.Is(err, errPacked):
 			return errPacked
+		case errors.Is(err, io.EOF): // it got shorter
+			return fmt.Errorf("%s changed while it was read", quoted(name))
 		}
-		return fmt.Errorf("%s changed while it was read", quoted(name))
+		return fmt.Errorf("sending stopped at %s: %w", quoted(name), err)
 	}
 	p.report.Files++
 	p.report.Unpacked += st.Size()

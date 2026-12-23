@@ -2,7 +2,11 @@ package appconfig
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"testing"
@@ -169,6 +173,19 @@ func TestReadRefuses(t *testing.T) {
 		{"required twice", "version=1\n[require]\nenv=[\"A\",\"A\"]", 3, "require.env"},
 		{"too large", "version=1\n#" + strings.Repeat("x", MaxBytes), 0, ""},
 		{"not UTF-8", "version=1\n#\xff", 0, ""},
+		{"long s", "version=1\n[app]\nreplicas=1\n\"replica\u017f\"=9", 4, "app.replica\u017f"},
+		{"long s table", "version=1\n[\"proce\u017f\u017fes\".w]", 0, ""},
+		{"static dot", "version=1\n[static]\ndir=\"/./\"", 3, "static.dir"},
+		{"static dot relative", "version=1\n[static]\ndir=\"./\"", 3, "static.dir"},
+		{"secret in command", "version=1\n[app]\ncommand=[\"x\", \"--t=" + ghp + "\"]", 3, "app.command"},
+		{"secret in a task", "version=1\n[deploy]\nbefore={command=[\"psql\",\"postgres://u:" + canary + "@db/x\"]}", 3, "deploy.before.command"},
+		{"secret in a process", "version=1\n[processes.w]\ncommand=[\"" + ghp + "\"]", 3, "processes.w.command"},
+		{"DB_PASS", "version=1\n[env]\nDB_PASS=\"x\"", 3, "env.DB_PASS"},
+		{"plural", "version=1\n[env]\nAPI_KEYS=\"x\"", 3, "env.API_KEYS"},
+		{"plural tokens", "version=1\n[env]\nACCESS_TOKENS=\"x\"", 3, "env.ACCESS_TOKENS"},
+		{"long key", "version=1\n[env]\n" + strings.Repeat("K", 300) + "=\"x\"", 3, ""},
+		{"long quoted key", "version=1\n[env]\n\"a,{" + strings.Repeat("K", 300) + "\"=\"x\"", 3, ""},
+		{"long key after quotes", "version=1\n[env]\nA=\"\"\"x\"\"\"\"\n" + strings.Repeat("K", 300) + "=\"x\"", 4, ""},
 		{"deep", "version=1\na=" + strings.Repeat("[", 600), 0, ""},
 		{"long dotted", "version=1\n" + strings.Repeat("a.", 3000) + "a=1", 0, ""},
 	} {
@@ -183,6 +200,15 @@ func TestReadRefuses(t *testing.T) {
 		}
 		if msg := err.Error(); strings.Contains(msg, canary) || strings.Contains(msg, ghp) || strings.Contains(msg, "AKIAABC") {
 			t.Errorf("%s: the error holds a value: %s", c.name, msg)
+		}
+	}
+}
+
+func TestLongValuesAreNotKeys(t *testing.T) {
+	v := strings.Repeat("QUJD,;", 200) + "=="
+	for _, in := range []string{"A=\"" + v + "\"", "A='" + v + "'", "A=\"\"\"\n" + v + "\"\"\"", "A=\"a\\\"" + v + "\"", "A=\"x\" # " + v + "="} {
+		if _, err := Read([]byte("version=1\n[env]\n"+in), Options{}); err != nil {
+			t.Error(err)
 		}
 	}
 }
@@ -205,33 +231,101 @@ API_URL="http://api:8080/@x"`
 	}
 }
 
-// The worst files within the bounds are read in moments.
-func TestReadStaysSmall(t *testing.T) {
-	for name, in := range map[string]string{
-		"nested":  "version=1\na=" + strings.Repeat("{a=", maxOpens-1) + "1" + strings.Repeat("}", maxOpens-1),
-		"dotted":  "version=1\n" + strings.Repeat("a.", maxDots) + "a=1",
-		"many":    "version=1\n[env]\n" + strings.Repeat("A", 1) + manyKeys(5000),
-		"args":    "version=1\n[build.args]\n" + strings.Repeat("A", 1) + manyKeys(5000),
-		"strings": "version=1\n[env]\nA=\"" + strings.Repeat("x", MaxBytes-40) + "\"",
-	} {
-		start := time.Now()
-		_, _ = Read([]byte(in), Options{})
-		if d := time.Since(start); d > 3*time.Second {
-			t.Errorf("%s: %v", name, d)
+// hostile are shapes that make a parser hold far more than the file: each as large as the
+// bounds let it be, and beyond them.
+func hostile() map[string]string {
+	keys := func(n int, f string) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, f, i)
 		}
+		return b.String()
+	}
+	out := map[string]string{
+		"header and keys, as reviewed": "version=1\n[" + strings.Repeat("a.", 1000) + "a]\n" + keys(5000, "k%d=1\n"),
+		"nested inline":                "version=1\na=" + strings.Repeat("{a=", maxOpens-1) + "1" + strings.Repeat("}", maxOpens-1),
+		"long values":                  "version=1\n[env]\nA=\"" + strings.Repeat("x", MaxBytes-40) + "\"",
+		"build args":                   "version=1\n[build.args]\n" + keys(maxKeys-1, "A%d=\"\"\n"),
+		"long quoted key":              "version=1\n[env]\n\"" + strings.Repeat("q", 50000) + "\"=\"\"\n" + keys(900, "A%d=\"\"\n"),
+		"long quoted table":            "version=1\n[\"" + strings.Repeat("q", 50000) + "\"]\n" + keys(900, "A%d=1\n"),
+		"long quoted inline table":     "version=1\n\"" + strings.Repeat("q", 50000) + "\"={" + strings.TrimSuffix(keys(900, "A%d=1,"), ",") + "}",
+	}
+	// Depth times keys at the product's bound, in every form.
+	for _, depth := range []int{2, 8, 16, 32, 64, 120, 128, 250, 256} {
+		n := min(maxProduct/(depth+2), maxKeys) - 2
+		name := strings.Repeat("a.", depth-1) + "a"
+		if len(name) < maxHeader-4 {
+			out[fmt.Sprintf("header %d", depth)] = "version=1\n[" + name + "]\n" + keys(n, "k%d=1\n")
+			out[fmt.Sprintf("array of tables %d", depth)] = "version=1\n" + keys(min(n, 200), "[["+name+"]]\nk%d=1\n")
+		}
+		out[fmt.Sprintf("dotted keys %d", depth)] = "version=1\n" + keys(min(n, maxDots/depth), "p%d."+name+"=1\n")
+		out[fmt.Sprintf("inline %d", depth)] = "version=1\n" + name + "={" + strings.TrimSuffix(keys(n, "k%d=1,"), ",") + "}"
+		// Names as long as a key and the file allow: nested inline tables, each one its own.
+		long := strings.Repeat("n", max(1, min(maxName-2, (MaxBytes-n*10)/depth-4)))
+		levels := min(depth, maxOpens-1)
+		out[fmt.Sprintf("long names %d", depth)] = "version=1\n" + long + "=" + strings.Repeat("{"+long+"=", levels-1) + "{" + strings.TrimSuffix(keys(n, "k%d=1,"), ",") + "}" + strings.Repeat("}", levels-1)
+	}
+	return out
+}
+
+// The worst files within the bounds are read in moments and with little memory.
+func TestReadStaysSmall(t *testing.T) {
+	var worstHeap uint64
+	var worstTime time.Duration
+	var heapAt, timeAt string
+	for name, in := range hostile() {
+		if len(in) > MaxBytes {
+			in = in[:MaxBytes]
+		}
+		heap, d := measure(func() { _, _ = Read([]byte(in), Options{}) })
+		if heap > worstHeap {
+			worstHeap, heapAt = heap, name
+		}
+		if d > worstTime {
+			worstTime, timeAt = d, name
+		}
+	}
+	t.Logf("worst peak heap %d MB (%s), worst time %v (%s)", worstHeap>>20, heapAt, worstTime, timeAt)
+	if worstHeap > 64<<20 || worstTime > 3*time.Second {
+		t.Errorf("too much: %d MB, %v", worstHeap>>20, worstTime)
 	}
 }
 
-func manyKeys(n int) string {
-	var b strings.Builder
-	for i := range n {
-		b.WriteString("=\"\"\nK" + strconv.Itoa(i))
-	}
-	return b.String() + "=\"\""
+// measure returns how far the heap rose while f ran, looked at all the time.
+func measure(f func()) (uint64, time.Duration) {
+	defer debug.SetGCPercent(debug.SetGCPercent(20))
+	runtime.GC()
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(sample)
+	base := sample[0].Value.Uint64()
+	stop, peak := make(chan struct{}), make(chan uint64)
+	go func() {
+		s := []metrics.Sample{{Name: sample[0].Name}}
+		var top uint64
+		for {
+			metrics.Read(s)
+			top = max(top, s[0].Value.Uint64())
+			select {
+			case <-stop:
+				peak <- top
+				return
+			case <-time.After(50 * time.Microsecond):
+			}
+		}
+	}()
+	start := time.Now()
+	f()
+	d := time.Since(start)
+	close(stop)
+	top := <-peak
+	return top - min(top, base), d
 }
 
 func FuzzRead(f *testing.F) {
 	f.Add(full)
+	for _, in := range hostile() {
+		f.Add(in)
+	}
 	f.Add("version=1\n[static]\ndir=\"a\"")
 	f.Add("version=1\n[[processes]]\n")
 	f.Add("version=1\n\"a.b\".c=1\n[env]\nA={b=1}")
@@ -248,4 +342,14 @@ func FuzzRead(f *testing.F) {
 			t.Fatalf("%+v", file)
 		}
 	})
+}
+
+// A string of several lines that ends in a quote of its own does not hide what follows.
+func TestLongNameAfterQuotes(t *testing.T) {
+	long := strings.Repeat("K", maxName+1)
+	for _, in := range []string{"a=\"\"\"x\"\"\"\"\n" + long + "=1", "a='''x'''''\n" + long + "=1"} {
+		if got := longName(in); got != 2 {
+			t.Errorf("%q: line %d", in[:12], got)
+		}
+	}
 }
