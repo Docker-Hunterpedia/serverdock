@@ -199,7 +199,7 @@ func (a *Applier) rememberPanelLeaf() {
 func (a *Applier) swapHosts(d Desired) {
 	c := a.committed
 	if len(c.Domains) == 0 && c.PanelDomain == "" {
-		hosts.Store(nil)
+		dropHosts()
 		return
 	}
 	want := make(map[string]Domain, len(d.TLS.Domains))
@@ -253,7 +253,7 @@ func (a *Applier) Stop() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.started = false
-	hosts.Store(nil)
+	dropHosts()
 	committedUploaded.Store(nil)
 	// The apps keep serving until Caddy has stopped, and a failed stop leaves the
 	// table as it was instead of making every app answer "not running".
@@ -288,7 +288,7 @@ func (a *Applier) commit(applied []AppRoute, failed []int) {
 		a.failed[p] = true
 	}
 	if len(applied) == 0 {
-		table.Store(nil)
+		dropPorts()
 		return
 	}
 	a.storePorts(newTable(applied))

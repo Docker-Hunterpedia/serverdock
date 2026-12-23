@@ -164,6 +164,20 @@ func rebind[K comparable, E any](m map[K]E, ref func(*E) *guardRef, s policySet,
 func hostRef(e *hostEntry) *guardRef { return &e.guardRef }
 func portRef(e *appEntry) *guardRef  { return &e.guardRef }
 
+// dropHosts and dropPorts take a table away under tableMu too: a policy set beside them would
+// otherwise bring the old one back.
+func dropHosts() {
+	tableMu.Lock()
+	defer tableMu.Unlock()
+	hosts.Store(nil)
+}
+
+func dropPorts() {
+	tableMu.Lock()
+	defer tableMu.Unlock()
+	table.Store(nil)
+}
+
 // storeHosts and storePorts are the only ways a table is stored: with the policies bound, and
 // under tabMu, so a new policy is never lost to a table built beside it.
 func (a *Applier) storeHosts(t *hostTable) {
