@@ -1,5 +1,5 @@
 // Cloudflare DNS (plan 0041): the types of the dns.* actions and the words the pages use for them.
-import { runAction } from './api';
+import { ApiError, runAction } from './api';
 import type { components } from './api-types';
 
 export type Schemas = components['schemas'];
@@ -75,4 +75,19 @@ export function proxyWarnings(zone: Zone | undefined, byDns: boolean, readAt: (t
 	}
 	out.push('Under Full (strict), visitors get error 526 until the first certificate is there.');
 	return out;
+}
+
+/** The choice to keep records, in the dialogs that delete services. */
+export const KEEP_OPTION = { label: "Keep ServerDock's DNS records at Cloudflare", hint: 'Checked: the records stay as they are and are no longer ServerDock’s. Unchecked: they are deleted with the domains.' };
+/** What deleting these services does to their domains' records: nothing to say and no choice when they have none. */
+export async function deletionRecords(services: string[]): Promise<{ lines: string[]; option?: typeof KEEP_OPTION }> {
+	try {
+		const list = await runAction<Schemas['DomainsListOutput']>('domains.list');
+		const records = list.domains.filter((d) => services.includes(d.service)).flatMap((d) => d.records ?? []);
+		if (!records.length) return { lines: [] };
+		return { lines: [...removalLines(records), 'Records you made by hand stay: delete them yourself.'], option: KEEP_OPTION };
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 401) throw e;
+		return { lines: ['ServerDock could not read the DNS records of these domains. The ones it made are deleted with them, unless you keep them.'], option: KEEP_OPTION };
+	}
 }

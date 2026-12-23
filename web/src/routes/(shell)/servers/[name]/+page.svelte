@@ -6,7 +6,8 @@
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import AddressForm from '../../../../lib/AddressForm.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -15,7 +16,9 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
-	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
+	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
@@ -33,11 +36,20 @@
 	let enroll: ServerEnroll | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let loadedName = '';
+	let stepUp: StepUpDialog | undefined = $state();
+	/** The entered public addresses; absent: they could not be read. */
+	let zones: Zones | undefined = $state();
+	/** What the revoke said about the server's DNS records. */
+	let revoked: { records: string[]; notice: string } | undefined = $state();
 
 	async function load(announce = false, quiet = false) {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		const n = name;
+		listZones(c.signal).then(
+			(z) => c === ctrl && (zones = z),
+			() => {}
+		);
 		try {
 			const [d, list] = await Promise.all([getServer(n, c.signal), listServices(c.signal).catch((e) => (e instanceof DOMException && e.name === 'AbortError' ? Promise.reject(e) : undefined))]);
 			if (c !== ctrl) return;
@@ -70,9 +82,14 @@
 		services = undefined;
 		status = 'Loading the server…';
 		alert = null;
+		revoked = undefined;
 		void load();
 	});
-	onDestroy(() => ctrl?.abort());
+	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
 
 	const local = $derived(s?.kind === 'local');
 	const label = $derived(local ? 'This server' : (s?.name ?? name));
@@ -84,6 +101,10 @@
 
 	/** `short` leads the hub's own message ("The agent on X was not upgraded"). */
 	async function fail(err: unknown, short: string) {
+		if (err instanceof Cancelled) {
+			status = 'Cancelled. Nothing was changed.';
+			return;
+		}
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
@@ -168,17 +189,44 @@
 		}
 	}
 
+	/** The records of the domains whose services run on this server; undefined: they could not be read. */
+	async function recordsHere(): Promise<string[] | undefined> {
+		if (!services) return undefined;
+		const refs = services.map((x) => x.service);
+		try {
+			const list = await runAction<Schemas['DomainsListOutput']>('domains.list');
+			return list.domains.filter((d) => refs.includes(d.service)).flatMap((d) => (d.records ?? []).map(recordText));
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 401) throw e;
+			return undefined;
+		}
+	}
+
 	async function revoke() {
-		if (!s) return;
+		if (!s || busy) return;
 		const n = s.name;
+		let records: string[] | undefined;
+		try {
+			records = await recordsHere();
+		} catch (e) {
+			return void (await fail(e, `${n} was not revoked`));
+		}
 		const ok = await confirmDialog?.ask({
 			title: `Revoke ${n}?`,
 			lines: [
 				`${n} is disconnected now and its certificate is refused from then on. To bring it back, add it again and enroll it with a new token.`,
 				s.projects > 0
 					? `${s.projects} ${s.projects === 1 ? 'project' : 'projects'} with ${s.services} ${s.services === 1 ? 'service' : 'services'} run on it. They keep running there, unmanaged: ServerDock can no longer deploy, restart or change them.`
-					: 'No project runs on it.'
+					: 'No project runs on it.',
+				...(records === undefined
+					? ['ServerDock could not read the DNS records that point at this server.']
+					: records.length
+						? [`ServerDock's DNS records that point at it: ${records.join('; ')}.`]
+						: [])
 			],
+			...(records === undefined || records.length
+				? { check: { label: 'Also delete these DNS records at Cloudflare', hint: 'Unchecked: they stay and keep sending visitors to this server. Records made by hand always stay.' } }
+				: {}),
 			confirm: `Revoke ${n}`,
 			danger: true
 		});
@@ -187,7 +235,10 @@
 			return;
 		}
 		try {
-			const out = await runAction<{ name: string; disconnected: boolean }>('servers.revoke', { name: n });
+			const del = !!confirmDialog?.checked();
+			// Deleting records needs a fresh code; the server refuses before it does anything, so the same call is sent again.
+			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, ...(del ? { delete_dns: true } : {}) }), `to revoke ${n} and delete its DNS records`, `Revoke ${n}`);
+			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
 			await load();
 			status = `Revoked ${out.name}.${out.disconnected ? ' Its connection was closed.' : ''}`;
 			await tick();
@@ -206,6 +257,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
+<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
@@ -238,6 +290,12 @@
 	</div>
 
 	<Alerts error={shownError} {status} bind:this={alerts} />
+	{#if revoked}
+		<div class="revoked" data-testid="revoked-records">
+			{#if revoked.notice}<p><StatusIcon name="info" /> {revoked.notice}</p>{/if}
+			{#if revoked.records.length}<ul>{#each revoked.records as r (r)}<li>{r}</li>{/each}</ul>{/if}
+		</div>
+	{/if}
 
 	{#if loadError}
 		<p><button type="button" onclick={() => load(true)}>Try again</button></p>
@@ -309,6 +367,19 @@
 			</dl>
 		</Card>
 
+		{#if zones}
+			<Card id="address" title="Public address" landmark={false}>
+				<p class="hint">What ServerDock's DNS records of this server's domains point at.</p>
+				{#if local}
+					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} onsay={(t) => (status = t)} onsaved={() => load(false, true)} />
+				{:else}
+					{@const a = zones.server_addresses.find((x) => x.server === s?.name)}
+					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} onsay={(t) => (status = t)} onsaved={() => load(false, true)} />
+				{/if}
+			</Card>
+		{/if}
+		<!-- Plan 0041, 41-E: the server's tunnel card goes here once the tunnel exists. -->
+
 		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>
 			{#if services === undefined}
 				<p class="note">Services could not be read. Use Refresh to try again.</p>
@@ -341,6 +412,10 @@
 <ServerEnroll bind:this={enroll} onadded={() => load()} />
 
 <style>
+	.revoked {
+		max-width: 44rem;
+		overflow-wrap: anywhere;
+	}
 	.rows {
 		list-style: none;
 		margin: 0;

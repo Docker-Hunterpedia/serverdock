@@ -10,6 +10,7 @@
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
 	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
+	import { deletionRecords } from '../../../../../../../lib/dns';
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
@@ -409,12 +410,21 @@
 		const items = [...vols.map((v) => `${v.name}, at ${v.target}`), ...detached.map((d) => `${d.name} (detached: removed from the service earlier, data still on this server)`)];
 		const hasBinds = (svc.volumes ?? []).some((m) => m.kind === 'bind');
 		const n = items.length;
+		let dns: Awaited<ReturnType<typeof deletionRecords>>;
+		try {
+			dns = await deletionRecords([ref]);
+		} catch (e) {
+			return void (await ctx.fail(e));
+		}
+		if (ctx.ref !== ref) return;
 		const r = await formDialog?.ask({
 			title: `Delete ${ref}?`,
 			lines: [
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
+				...dns.lines,
 				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
 			],
+			option: dns.option,
 			...(n > 0
 				? {
 						list: { heading: 'This service has volumes:', items, after: 'Folders on this server that are mounted into the service (bind mounts) are never deleted.' },
@@ -448,7 +458,7 @@
 		stepUpFor = `to delete ${ref}`;
 		try {
 			// The exact target goes in SD-Confirm; a fresh code is asked for if the 5-minute window has passed.
-			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true } : {}) }, undefined, ref));
+			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
 			listNotice.message = `Delete of ${ref} queued. It runs in the background and the service leaves this list when it is done${out.flagged ? ' (a running deploy was told to stop first)' : ''}${out.cancelled ? `; ${out.cancelled} queued ${out.cancelled === 1 ? 'job was' : 'jobs were'} cancelled` : ''}. If it is still listed after a few minutes, open it and use Delete again.`;
 			listNotice.job = out.job;
 			listNotice.ref = ref;
