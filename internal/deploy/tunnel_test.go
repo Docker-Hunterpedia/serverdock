@@ -32,9 +32,16 @@ type tunnelBox struct {
 	applies []*agentops.TunnelWanted
 	state   string
 	fail    error
+	// applyFail fails tunnel_apply only; forFail every lease.
+	applyFail, forFail error
 }
 
 func (b *tunnelBox) For(context.Context, Server, ...string) (*Lease, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.forFail != nil {
+		return nil, b.forFail
+	}
 	return &Lease{Ops: agentops.NewClient(b), release: func() {}}, nil
 }
 
@@ -46,6 +53,9 @@ func (b *tunnelBox) Call(_ context.Context, op string, args any, _ func(agent.Li
 	}
 	switch op {
 	case agent.OpTunnelApply:
+		if b.applyFail != nil {
+			return nil, b.applyFail
+		}
 		b.applies = append(b.applies, args.(agentops.TunnelApplyArgs).Wanted)
 		return json.RawMessage(`{}`), nil
 	case agent.OpTunnelStatus:
@@ -77,6 +87,12 @@ func newTunnelRig(t *testing.T) (*dnsRig, *tunnelBox) {
 	return x, box
 }
 
+func (b *tunnelBox) set(f func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f()
+}
+
 func (x *dnsRig) lastProxyArgs() agentops.ApplyArgs {
 	x.px.mu2.Lock()
 	defer x.px.mu2.Unlock()
@@ -91,7 +107,7 @@ func TestTunnelCreateStatusRemove(t *testing.T) {
 	if n, w := box.last(); n != 0 || w != nil {
 		t.Fatal("applied before")
 	}
-	out := x.must(x.user(true), "tunnel.create", TunnelCreateIn{AccountToken: accountToken}).(TunnelCreateOut)
+	out := x.must(x.user(true), "tunnel.create", TunnelCreateIn{Accept: true, AccountToken: accountToken}).(TunnelCreateOut)
 	tun := out.Tunnel
 	if out.Problem != "" || !tun.Exists || tun.State != "on" || tun.Status != "connected" || tun.Account != cfAccount || tun.Warning != TunnelWarning || !strings.HasPrefix(tun.Name, "serverdock-1a2b3c4d-local-") {
 		t.Fatalf("%+v", out)
@@ -125,7 +141,7 @@ func TestTunnelCreateStatusRemove(t *testing.T) {
 	if err := x.st.R.QueryRow(`SELECT coalesce(group_concat(payload_json), '') FROM jobs`).Scan(&jobs); err != nil {
 		t.Fatal(err)
 	}
-	formatted := fmt.Sprintf("%v %+v %#v %v %v", TunnelCreateIn{AccountToken: accountToken}, &TunnelCreateIn{AccountToken: accountToken},
+	formatted := fmt.Sprintf("%v %+v %#v %v %v", TunnelCreateIn{Accept: true, AccountToken: accountToken}, &TunnelCreateIn{Accept: true, AccountToken: accountToken},
 		TunnelRemoveIn{AccountToken: accountToken}, *w, agentops.TunnelApplyArgs{Wanted: w})
 	for what, s := range map[string]string{"audit": audited, "answer": string(answer), "log": x.logs.String(), "jobs": jobs, "formatted": formatted} {
 		if strings.Contains(s, accountToken) || strings.Contains(s, w.Secret) || strings.Contains(s, cftest.Message) {
@@ -133,7 +149,7 @@ func TestTunnelCreateStatusRemove(t *testing.T) {
 		}
 	}
 
-	if _, err := x.invoke(x.user(true), "tunnel.create", TunnelCreateIn{AccountToken: accountToken}); err == nil || !strings.Contains(err.Error(), "already has") {
+	if _, err := x.invoke(x.user(true), "tunnel.create", TunnelCreateIn{Accept: true, AccountToken: accountToken}); err == nil || !strings.Contains(err.Error(), "already has") {
 		t.Errorf("a second one: %v", err)
 	}
 
@@ -167,7 +183,7 @@ func TestTunnelCreateStatusRemove(t *testing.T) {
 		t.Error("the socket or the row stays")
 	}
 	// With it, it is deleted there too.
-	out = x.must(x.user(true), "tunnel.create", TunnelCreateIn{AccountToken: accountToken}).(TunnelCreateOut)
+	out = x.must(x.user(true), "tunnel.create", TunnelCreateIn{Accept: true, AccountToken: accountToken}).(TunnelCreateOut)
 	rm = x.must(x.user(true), "tunnel.remove", TunnelRemoveIn{AccountToken: accountToken}).(TunnelRemoveOut)
 	if len(rm.Left) != 0 || x.cf.Tunnels()[out.Tunnel.TunnelID] != "" {
 		t.Errorf("%+v %v", rm, x.cf.Tunnels())
@@ -183,31 +199,31 @@ func TestTunnelRefusalsStoreNothing(t *testing.T) {
 		_, err := x.invoke(a, "tunnel.create", in)
 		return err
 	}
-	if err := create(x.user(false), TunnelCreateIn{AccountToken: accountToken}); !errors.Is(err, actions.ErrDenied) {
+	if err := create(x.user(false), TunnelCreateIn{Accept: true, AccountToken: accountToken}); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("without fresh two-factor: %v", err)
 	}
 	for _, a := range []actions.Actor{actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), actions.UserSessionActor("2", "s", actions.RoleMember, actions.ScopeAdmin, x.clock().Add(time.Hour))} {
-		if err := create(a, TunnelCreateIn{AccountToken: accountToken}); !errors.Is(err, actions.ErrDenied) {
+		if err := create(a, TunnelCreateIn{Accept: true, AccountToken: accountToken}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%+v: %v", a, err)
 		}
 	}
-	if err := create(x.user(true), TunnelCreateIn{AccountToken: "bad token\n"}); !errors.Is(err, actions.ErrInvalidInput) {
+	if err := create(x.user(true), TunnelCreateIn{Accept: true, AccountToken: "bad token\n"}); !errors.Is(err, actions.ErrInvalidInput) {
 		t.Errorf("bad token: %v", err)
 	}
-	if err := create(x.user(true), TunnelCreateIn{AccountToken: accountToken, Server: "../x"}); !errors.Is(err, actions.ErrInvalidInput) {
+	if err := create(x.user(true), TunnelCreateIn{Accept: true, AccountToken: accountToken, Server: "../x"}); !errors.Is(err, actions.ErrInvalidInput) {
 		t.Errorf("bad server: %v", err)
 	}
-	if err := create(x.user(true), TunnelCreateIn{AccountToken: accountToken, Server: "nobody"}); err == nil {
+	if err := create(x.user(true), TunnelCreateIn{Accept: true, AccountToken: accountToken, Server: "nobody"}); err == nil {
 		t.Error("an unknown server")
 	}
 	// A token without the right.
 	x.cf.SetToken(otherToken, cftest.Token{NoTunnelEdit: true})
-	if err := create(x.user(true), TunnelCreateIn{AccountToken: otherToken}); err == nil || strings.Contains(err.Error(), otherToken) || !strings.Contains(err.Error(), "Tunnel Edit") {
+	if err := create(x.user(true), TunnelCreateIn{Accept: true, AccountToken: otherToken}); err == nil || strings.Contains(err.Error(), otherToken) || !strings.Contains(err.Error(), "Tunnel Edit") {
 		t.Errorf("no right: %v", err)
 	}
 	// A server that cannot run one: nothing is made at Cloudflare.
 	box.fail = errors.New("unsupported")
-	if err := create(x.user(true), TunnelCreateIn{AccountToken: accountToken}); err == nil || !strings.Contains(err.Error(), "cannot run a tunnel") {
+	if err := create(x.user(true), TunnelCreateIn{Accept: true, AccountToken: accountToken}); err == nil || !strings.Contains(err.Error(), "cannot run a tunnel") {
 		t.Errorf("no runner: %v", err)
 	}
 	box.fail = nil
@@ -216,7 +232,7 @@ func TestTunnelRefusalsStoreNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if held, _ := x.dns.Held(context.Background()); held {
-		if err := create(x.user(true), TunnelCreateIn{AccountToken: accountToken}); err == nil {
+		if err := create(x.user(true), TunnelCreateIn{Accept: true, AccountToken: accountToken}); err == nil {
 			t.Error("created under the hold")
 		}
 		n, _ := box.last()
@@ -240,7 +256,7 @@ func TestTunnelsTaskAlerts(t *testing.T) {
 	if _, err := h.TunnelsTask(context.Background()); !errors.Is(err, housekeeping.ErrSkipped) {
 		t.Fatalf("without a tunnel: %v", err)
 	}
-	x.must(x.user(true), "tunnel.create", TunnelCreateIn{AccountToken: accountToken})
+	x.must(x.user(true), "tunnel.create", TunnelCreateIn{Accept: true, AccountToken: accountToken})
 	box.mu.Lock()
 	box.state = agentops.TunnelNotConnected
 	box.mu.Unlock()

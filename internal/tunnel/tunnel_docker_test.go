@@ -211,8 +211,8 @@ func TestRealDockerEnsure(t *testing.T) {
 	third := r.one(t)
 	docker(t, "stop", "-t", "1", third)
 	r.ensure(t, wanted('b'))
-	if got := r.one(t); got == third {
-		t.Error("a stopped container was kept")
+	if got := r.one(t); got != third {
+		t.Error("a stopped container was not started again")
 	}
 
 	// None: the containers, the network and the two files go; the mounted directory and the
@@ -446,5 +446,63 @@ func main() { c, err := net.Dial("unix", os.Args[1]); if err != nil { println(er
 	}
 	if out, err := exec.Command("docker", "run", "--rm", "--network", "none", "busybox:1", "ls", target).CombinedOutput(); err == nil {
 		t.Errorf("another container sees the directory: %s", out)
+	}
+}
+
+// After a reboot without a network, or in an outage, the container that is wanted is not ready:
+// it is waited for, never doubled and never removed, and a caller who gives up removes nothing.
+func TestRealDockerNotReadyIsWaitedFor(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.ready = func(string) bool { cancel(); return false } // the caller leaves during the wait
+	if err := r.m.Ensure(ctx, wanted('a')); err == nil {
+		t.Fatal("ready without a connection")
+	}
+	first := r.one(t)
+	r.ready = func(string) bool { return false }
+	// The first and only one stays also when the whole wait passes.
+	if err := r.m.Ensure(context.Background(), wanted('a')); err == nil {
+		t.Fatal("ready without a connection")
+	}
+	docker(t, "stop", "-t", "1", first)
+	if err := r.m.Ensure(context.Background(), wanted('a')); err == nil {
+		t.Fatal("ready without a connection")
+	}
+	if got := r.one(t); got != first {
+		t.Fatalf("another container: %s %s", got, first)
+	}
+	r.ready = func(string) bool { return true }
+	r.ensure(t, wanted('a'))
+	if r.one(t) != first {
+		t.Fatal("replaced once it was ready")
+	}
+}
+
+// A new container that does not get ready leaves the working one, and nothing beside it.
+func TestRealDockerFailedReplacementKeepsTheOld(t *testing.T) {
+	r := newRig(t)
+	r.ensure(t, wanted('a'))
+	first := r.one(t)
+	r.ready = func(id string) bool { return id == first }
+	if err := r.m.Ensure(context.Background(), wanted('b')); err == nil {
+		t.Fatal("ready")
+	}
+	if r.one(t) != first {
+		t.Fatal("the old one is gone")
+	}
+}
+
+// A data directory that was removed and made again is mounted by a new container.
+func TestRealDockerRemadeDirectory(t *testing.T) {
+	r := newRig(t)
+	r.ensure(t, wanted('a'))
+	first := r.one(t)
+	if err := os.RemoveAll(Dir(r.data)); err != nil {
+		t.Fatal(err)
+	}
+	r.ensure(t, wanted('a'))
+	if r.one(t) == first {
+		t.Fatal("the container with the removed directory was kept")
 	}
 }

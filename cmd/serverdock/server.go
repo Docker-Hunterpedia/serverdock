@@ -1116,6 +1116,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
 		serverDeps.Renew = ss.RenewNow
 	}
+	serverDeps.Tunnel = dnsSide.RevokedTunnel
 	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -30,7 +30,10 @@ import (
 // daily run.
 
 // TunnelWarning is shown above the button that creates a tunnel. It is not to be shortened.
-const TunnelWarning = "Anyone who can manage tunnels in this Cloudflare account can reach this server's network: its SSH and panel ports, other machines on the same network, and the cloud provider's metadata address."
+const TunnelWarning = "Anyone who can manage tunnels in this Cloudflare account can reach this server's network: its SSH and panel ports and everything else that listens on it, other machines on the same network, and the cloud provider's metadata address. The Cloudflare account can also read and answer the traffic of the sites that go through the tunnel."
+
+// TunnelRemoveWarning is shown before a tunnel is removed with the account token.
+const TunnelRemoveWarning = "Deleting the tunnel at Cloudflare also ends its connections and deletes everything attached to it there, private network routes that a person added to this tunnel included."
 
 const (
 	// ensureTimeout bounds one EnsureTunnel: a pull and a wait for the new container.
@@ -51,12 +54,33 @@ func tunnelServerOf(name string) Server {
 	return RemoteServer(name)
 }
 
-// lockTunnel serialises what changes one server's tunnel.
-func (s *DNS) lockTunnel(server string) (unlock func()) {
-	m, _ := s.tunnelLocks.LoadOrStore(strings.ToLower(server), &sync.Mutex{})
-	mu := m.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+// errTunnelBusy is the answer to a caller who would wait for another change of the same tunnel.
+func errTunnelBusy() error {
+	return actions.Conflict("this server's tunnel is still being changed: try again in a minute")
+}
+
+// lockTunnel serialises what changes one server's tunnel. It waits as long as ctx lives.
+func (s *DNS) lockTunnel(ctx context.Context, server string) (unlock func(), err error) {
+	m, _ := s.tunnelLocks.LoadOrStore(strings.ToLower(server), make(chan struct{}, 1))
+	ch := m.(chan struct{})
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	default:
+	}
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, errTunnelBusy()
+	}
+}
+
+// lockForRequest is lockTunnel for a request: it waits at most ensureWait.
+func (s *DNS) lockForRequest(ctx context.Context, server string) (func(), error) {
+	wctx, cancel := context.WithTimeout(ctx, ensureWait)
+	defer cancel()
+	return s.lockTunnel(wctx, server)
 }
 
 func (s *DNS) life() context.Context {
@@ -68,12 +92,22 @@ func (s *DNS) life() context.Context {
 
 // EnsureTunnel makes the containers of a server ("": this one) match what the database wants:
 // its tunnel, or none. It takes its own lease. Under the restore hold it does nothing: the old
-// machine may still run the same tunnel.
+// machine may still run the same tunnel. When a server took down a tunnel that was being removed,
+// its row goes.
 func (s *DNS) EnsureTunnel(ctx context.Context, server string) error {
+	return s.ensure(ctx, server, true)
+}
+
+// ensure is EnsureTunnel; finish false leaves the rows of a removal to tunnel.remove.
+func (s *DNS) ensure(ctx context.Context, server string, finish bool) error {
 	if s == nil || s.DB == nil || s.Box == nil || s.Servers == nil {
 		return nil
 	}
-	defer s.lockTunnel(server)()
+	unlock, err := s.lockTunnel(ctx, server)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	held, err := s.Held(ctx)
 	if err != nil || held {
 		return err
@@ -107,16 +141,29 @@ func (s *DNS) EnsureTunnel(ctx context.Context, server string) error {
 		}
 		return nil
 	}
-	return err
+	if err != nil || !finish || wanted != nil {
+		return err
+	}
+	// The containers are gone, so a removal that waited for this is done.
+	store := &domainstore.Store{DB: s.DB, Now: s.now}
+	for _, t := range rows {
+		if t.State == domainstore.TunnelRemoving {
+			if err := store.DeleteTunnel(context.WithoutCancel(ctx), t.ID); err != nil {
+				return err
+			}
+			s.resolve(alerts.TunnelDownKey(server))
+		}
+	}
+	return nil
 }
 
-// ensureInBackground runs EnsureTunnel on its own context and says how it ended.
-func (s *DNS) ensureInBackground(server string) <-chan error {
+// ensureInBackground runs ensure on its own context and says how it ended.
+func (s *DNS) ensureInBackground(server string, finish bool) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(s.life(), ensureTimeout)
 		defer cancel()
-		err := s.EnsureTunnel(ctx, server)
+		err := s.ensure(ctx, server, finish)
 		if err != nil && s.Log != nil {
 			s.Log.Warn("a Cloudflare tunnel is not as wanted", "server", server, "err", agent.CleanText(err.Error(), 300))
 		}
@@ -129,8 +176,13 @@ func (s *DNS) ensureInBackground(server string) <-chan error {
 // the sync and takes its own lease.
 func (ss *ServerSync) ensureTunnel(_ context.Context, server string, _ *Lease) {
 	if s := ss.cfg.DNS; s != nil && s.Servers != nil {
-		s.ensureInBackground(server)
+		s.ensureInBackground(server, true)
 	}
+}
+
+// offline reports that a server cannot be asked now; its own alert says so.
+func offline(err error) bool {
+	return errors.Is(err, ErrServerOffline) || errors.Is(err, ErrServerUpgrading) || Transient(err)
 }
 
 // tunnelStatus asks a server how its tunnel is, now.
@@ -164,29 +216,99 @@ func (h *Housekeeping) TunnelsTask(ctx context.Context) (string, error) {
 	}
 	down := 0
 	for _, server := range names {
+		if text := s.revokedTunnel(ctx, server); text != "" {
+			down++
+			continue
+		}
 		err := s.EnsureTunnel(ctx, server)
+		if err != nil && s.Log != nil {
+			s.Log.Warn("a Cloudflare tunnel is not as wanted", "server", server, "err", agent.CleanText(err.Error(), 300))
+		}
 		rows, rerr := domainstore.Tunnels(ctx, s.DB.R, server)
 		if rerr != nil {
 			return "", rerr
 		}
-		if len(rows) == 0 || rows[0].State != domainstore.TunnelOn {
+		if len(rows) == 0 || rows[0].State != domainstore.TunnelOn || offline(err) {
 			continue
 		}
+		// What counts is whether it is connected: a new image that cannot be pulled leaves the
+		// old container serving.
 		st, serr := s.tunnelStatus(ctx, server)
+		if serr == nil && st.State == agentops.TunnelConnected {
+			s.resolve(alerts.TunnelDownKey(server))
+			continue
+		}
+		if offline(serr) {
+			continue
+		}
 		reason := st.Reason
 		switch {
 		case err != nil:
 			reason = agent.CleanText(err.Error(), 300)
 		case serr != nil:
 			reason = "the server could not be asked"
-		case st.State == agentops.TunnelConnected:
-			s.resolve(alerts.TunnelDownKey(server))
-			continue
 		}
 		down++
 		s.notice(alerts.TunnelDown(server, strings.TrimSuffix(reason, ".")))
 	}
 	return fmt.Sprintf("%d tunnel(s) checked, %d not connected", len(names), down), nil
+}
+
+// EnsureAllTunnels ensures every tunnel in the background: the hold after a restore has ended.
+func (s *DNS) EnsureAllTunnels(ctx context.Context) {
+	names, err := domainstore.TunnelServers(ctx, s.DB.R)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("the Cloudflare tunnels were not started", "err", err.Error())
+		}
+		return
+	}
+	for _, server := range names {
+		s.ensureInBackground(server, true)
+	}
+}
+
+// RevokedTunnel is called when a server is revoked: it says what still runs there and raises the
+// alert that stays until the tunnel is removed. "" when the server had no tunnel.
+func (s *DNS) RevokedTunnel(ctx context.Context, server string) string {
+	if s == nil || s.DB == nil {
+		return ""
+	}
+	return s.revokedTunnel(ctx, server)
+}
+
+// revokedTunnel is RevokedTunnel for a server that is revoked, and "" for any other.
+func (s *DNS) revokedTunnel(ctx context.Context, server string) string {
+	if server == "" || !serverRevoked(ctx, s.DB, server) {
+		return ""
+	}
+	rows, err := domainstore.Tunnels(ctx, s.DB.R, server)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, t := range rows {
+		if t.State != domainstore.TunnelLost {
+			names = append(names, t.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	text := revokedTunnelText(names)
+	s.notice(alerts.TunnelRevoked(server, text))
+	return text
+}
+
+func revokedTunnelText(names []string) string {
+	return "The tunnel " + listSome(names) + " is still there: cloudflared on that machine keeps running, and the tunnel still reaches the machine and its network. " +
+		"To end it, remove the tunnel here with the account token, or delete it in Cloudflare (Zero Trust > Networks > Tunnels). " + TunnelRemoveWarning
+}
+
+func serverRevoked(ctx context.Context, db *store.Store, name string) bool {
+	var state string
+	err := db.R.QueryRowContext(ctx, `SELECT state FROM servers WHERE name = ?`, name).Scan(&state)
+	return err == nil && state == servers.StateRevoked
 }
 
 // ---- actions ----
@@ -219,17 +341,22 @@ type TunnelOut struct {
 	Version  string   `json:"version,omitempty" doc:"the cloudflared version, year.month.patch"`
 	Domains  []string `json:"domains" doc:"the names that go through the tunnel"`
 	Warning  string   `json:"warning" doc:"show this, unshortened, before a tunnel is created"`
+	Removal  string   `json:"remove_warning" doc:"show this before a tunnel is removed with the account token"`
 }
 
 // TunnelCreateIn is the input of tunnel.create.
 type TunnelCreateIn struct {
 	Server       string `json:"server,omitempty" doc:"the enrolled server; empty: this server"`
 	AccountToken string `json:"account_token" sd:"secret" doc:"a second Cloudflare API token with Account: Cloudflare Tunnel Edit; used once and not stored"`
+	Accept       bool   `json:"accept" doc:"true: you read the warning of tunnel.status and accept it"`
 	Zone         string `json:"zone,omitempty" doc:"only when the stored zones are in several accounts: the zone whose account gets the tunnel"`
 }
 
 // Validate implements actions.Validator.
 func (in TunnelCreateIn) Validate() error {
+	if !in.Accept {
+		return actions.InvalidInput("set accept to true once you accept this: %s", TunnelWarning)
+	}
 	if in.Zone != "" {
 		if _, err := zoneName(in.Zone); err != nil {
 			return err
@@ -248,8 +375,9 @@ func (in TunnelCreateIn) Format(f fmt.State, _ rune) {
 
 // TunnelCreateOut is its answer: the tunnel, and what is not yet as wanted.
 type TunnelCreateOut struct {
-	Tunnel  TunnelOut `json:"tunnel"`
-	Problem string    `json:"problem,omitempty" doc:"the tunnel was created, but this is not done yet; ask tunnel.status"`
+	Leftover []string  `json:"leftover" doc:"older tunnels of this server's that ServerDock does not use, still listed in the Cloudflare account"`
+	Tunnel   TunnelOut `json:"tunnel"`
+	Problem  string    `json:"problem,omitempty" doc:"the tunnel was created, but this is not done yet; ask tunnel.status"`
 }
 
 // TunnelRemoveIn is the input of tunnel.remove.
@@ -298,14 +426,62 @@ func registerTunnelActions(r *actions.Registry, d *svcDeps) {
 			return d.tunnelCreate(ctx, in)
 		},
 	})
+	actions.Register(r, actions.Def[TunnelStatusIn, TunnelRetryOut]{
+		Name: "tunnel.retry", Summary: "Try again to start a server's Cloudflare tunnel, or to finish its removal: what the daily run does, now.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
+		Target: func(in TunnelStatusIn) string { return in.Server },
+		Execute: func(ctx context.Context, _ actions.Call, in TunnelStatusIn) (TunnelRetryOut, error) {
+			return d.tunnelRetry(ctx, in.Server)
+		},
+	})
 	actions.Register(r, actions.Def[TunnelRemoveIn, TunnelRemoveOut]{
-		Name: "tunnel.remove", Summary: "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "tunnel.remove", Summary: "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in TunnelRemoveIn) string { return in.Server },
 		Execute: func(ctx context.Context, _ actions.Call, in TunnelRemoveIn) (TunnelRemoveOut, error) {
 			return d.tunnelRemove(ctx, in)
 		},
 	})
+}
+
+// TunnelRetryOut is the answer of tunnel.retry.
+type TunnelRetryOut struct {
+	Tunnel  TunnelOut `json:"tunnel"`
+	Problem string    `json:"problem,omitempty" doc:"what still does not work"`
+}
+
+func (d *svcDeps) tunnelRetry(ctx context.Context, name string) (TunnelRetryOut, error) {
+	var out TunnelRetryOut
+	s, err := d.tunnelSide()
+	if err != nil {
+		return out, err
+	}
+	server, err := storedServer(ctx, s.DB, name)
+	if err != nil {
+		return out, err
+	}
+	if err := s.RefuseUnderHold(ctx); err != nil {
+		return out, err
+	}
+	rows, err := domainstore.Tunnels(ctx, s.DB.R, server)
+	if err != nil {
+		return out, err
+	}
+	if len(rows) == 0 {
+		return out, actions.NotFound("this server has no tunnel")
+	}
+	select {
+	case err := <-s.ensureInBackground(server, true):
+		if err != nil {
+			out.Problem = agent.CleanText(err.Error(), 300)
+		}
+	case <-time.After(ensureWait):
+		out.Problem = "cloudflared is still being started"
+	case <-ctx.Done():
+		return out, errTunnelBusy()
+	}
+	out.Tunnel, err = d.tunnelShow(context.WithoutCancel(ctx), server)
+	return out, err
 }
 
 func (d *svcDeps) tunnelSide() (*DNS, error) {
@@ -329,7 +505,7 @@ func storedServer(ctx context.Context, db *store.Store, name string) (string, er
 }
 
 func (d *svcDeps) tunnelShow(ctx context.Context, name string) (TunnelOut, error) {
-	out := TunnelOut{Domains: []string{}, Warning: TunnelWarning}
+	out := TunnelOut{Domains: []string{}, Warning: TunnelWarning, Removal: TunnelRemoveWarning}
 	// What is stored is shown also where the server cannot be asked.
 	var err error
 	if out.Server, err = storedServer(ctx, d.DB, name); err != nil {
@@ -349,6 +525,10 @@ func (d *svcDeps) tunnelShow(ctx context.Context, name string) (TunnelOut, error
 	}
 	t := rows[0]
 	out.Exists, out.Name, out.TunnelID, out.Account, out.State = true, t.Name, t.CFTunnelID, t.AccountID, t.State
+	if out.Server != "" && serverRevoked(ctx, d.DB, out.Server) {
+		out.Status, out.Reason = agentops.TunnelNotConnected, revokedTunnelText([]string{t.Name})
+		return out, nil
+	}
 	s, err := d.tunnelSide()
 	if err != nil || t.State != domainstore.TunnelOn {
 		return out, nil
@@ -406,16 +586,18 @@ func (d *svcDeps) tunnelCreate(ctx context.Context, in TunnelCreateIn) (TunnelCr
 			return out, err
 		}
 	}
-	if err := d.makeTunnel(ctx, s, server, in); err != nil {
+	leftover, err := d.makeTunnel(ctx, s, server, in)
+	if err != nil {
 		return out, err
 	}
+	out.Leftover = append([]string{}, leftover...)
 	// From here the tunnel exists: what does not work yet is said, not turned into a failure.
 	clean := context.WithoutCancel(ctx)
 	if err := d.refreshServerRoutes(clean, server); err != nil {
 		out.Problem = "the proxy does not listen for the tunnel yet: " + agent.CleanText(err.Error(), 200)
 	}
 	select {
-	case err := <-s.ensureInBackground(server):
+	case err := <-s.ensureInBackground(server, true):
 		if err != nil {
 			out.Problem = agent.CleanText(err.Error(), 300)
 		}
@@ -426,59 +608,88 @@ func (d *svcDeps) tunnelCreate(ctx context.Context, in TunnelCreateIn) (TunnelCr
 	return out, err
 }
 
+// leftoverTunnels names the tunnels in the account that carry the name ServerDock gives this
+// server's (prefix and six hex digits) and that no row knows: a create whose answer was lost.
+// Nothing is deleted, and a listing that fails says nothing.
+func leftoverTunnels(ctx context.Context, c *cloudflare.Client, account, prefix string, rows []domainstore.Tunnel) []string {
+	all, err := c.ListTunnels(ctx, account, prefix)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, t := range all {
+		if b, err := hex.DecodeString(strings.TrimPrefix(t.Name, prefix)); err != nil || len(b) != 3 {
+			continue
+		}
+		if !slices.ContainsFunc(rows, func(r domainstore.Tunnel) bool { return r.CFTunnelID == t.ID }) {
+			out = append(out, t.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // makeTunnel creates the tunnel at Cloudflare and stores it.
-func (d *svcDeps) makeTunnel(ctx context.Context, s *DNS, server string, in TunnelCreateIn) error {
-	defer s.lockTunnel(server)()
+func (d *svcDeps) makeTunnel(ctx context.Context, s *DNS, server string, in TunnelCreateIn) (leftover []string, err error) {
+	unlock, err := s.lockForRequest(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if err := s.RefuseUnderHold(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	rows, err := domainstore.Tunnels(ctx, s.DB.R, server)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, t := range rows {
 		if t.State != domainstore.TunnelLost {
-			return actions.Conflict("this server already has a tunnel: remove it first")
+			return nil, actions.Conflict("this server already has a tunnel: remove it first")
 		}
 	}
 	account, err := tunnelAccount(ctx, s, in.Zone)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Ask before anything is made: the agent may be old, without a proxy, or without Docker.
 	if _, err := s.tunnelStatus(ctx, server); err != nil {
 		var se *ServerError
 		if errors.As(err, &se) {
-			return gateConflict(err)
+			return nil, gateConflict(err)
 		}
-		return actions.Conflict("this server cannot run a tunnel: it needs the proxy and Docker")
+		return nil, actions.Conflict("this server cannot run a tunnel: it needs the proxy and Docker")
 	}
 	secret := make([]byte, 32)
 	suffix := make([]byte, 3)
 	if _, err := rand.Read(secret); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := rand.Read(suffix); err != nil {
-		return err
+		return nil, err
 	}
 	on := "local"
 	if server != "" {
 		on = server
 	}
-	name := "serverdock-" + s.Install[:min(8, len(s.Install))] + "-" + on + "-" + hex.EncodeToString(suffix)
+	prefix := "serverdock-" + s.Install[:min(8, len(s.Install))] + "-" + on + "-"
+	name := prefix + hex.EncodeToString(suffix)
 	c, err := s.TokenClient(in.AccountToken)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	leftover = leftoverTunnels(ctx, c, account, prefix, rows)
 	encoded := base64.StdEncoding.EncodeToString(secret)
 	// A caller who gives up does not leave a tunnel nobody knows about.
 	clean := context.WithoutCancel(ctx)
 	made, err := c.CreateTunnel(clean, account, name, encoded)
 	switch {
 	case errors.Is(err, cloudflare.ErrRefused):
-		return actions.Conflict("Cloudflare refused this token: it needs Account: Cloudflare Tunnel Edit on the account of your zone")
+		return nil, actions.Conflict("Cloudflare refused this token: it needs Account: Cloudflare Tunnel Edit on the account of your zone")
+	case errors.Is(err, cloudflare.ErrUnreachable), errors.Is(err, cloudflare.ErrBadAnswer):
+		return nil, actions.Unavailable("%s; the tunnel %s may have been made: look for it in your Cloudflare account, or create again, which names what is left over", err, name)
 	case err != nil:
-		return cfError(err)
+		return nil, cfError(err)
 	}
 	row := domainstore.Tunnel{Server: server, AccountID: account, CFTunnelID: made.ID, Name: name}
 	err = (agentops.TunnelWanted{TunnelID: made.ID, Account: account, Secret: encoded}).Validate()
@@ -489,11 +700,11 @@ func (d *svcDeps) makeTunnel(ctx context.Context, s *DNS, server string, in Tunn
 	}
 	if err != nil {
 		if derr := c.DeleteTunnel(clean, account, made.ID); derr != nil {
-			return actions.Unavailable("the tunnel was made but could not be stored: delete %s in your Cloudflare account", name)
+			return nil, actions.Unavailable("the tunnel was made but could not be stored: delete %s in your Cloudflare account", name)
 		}
-		return fmt.Errorf("storing the tunnel: %w", err)
+		return nil, fmt.Errorf("storing the tunnel: %w", err)
 	}
-	return nil
+	return leftover, nil
 }
 
 // refreshServerRoutes applies a server's route list, so that its proxy listens for the tunnel or
@@ -531,42 +742,87 @@ func (d *svcDeps) tunnelRemove(ctx context.Context, in TunnelRemoveIn) (TunnelRe
 		return out, err
 	}
 	clean := context.WithoutCancel(ctx)
-	if err := d.refreshServerRoutes(clean, out.Server); err != nil {
-		out.Problem = "the server could not be told yet; it is when it connects again"
-	}
-	select {
-	case err := <-s.ensureInBackground(out.Server):
-		if err != nil {
-			out.Problem = "cloudflared is not stopped yet; it is when the server connects again: " + agent.CleanText(err.Error(), 200)
+	// A revoked server is never heard again: only Cloudflare can end its tunnel.
+	revoked := out.Server != "" && serverRevoked(ctx, s.DB, out.Server)
+	if revoked && in.AccountToken == "" {
+		out.Problem = s.revokedTunnel(clean, out.Server)
+		for _, t := range rows {
+			out.Left = append(out.Left, t.Name)
 		}
-	case <-time.After(ensureWait * 2): // a stop takes cloudflared's grace period
-		out.Problem = "cloudflared is still being stopped"
+		return out, nil // the rows stay, so that it can be removed with the token
 	}
-	defer s.lockTunnel(out.Server)()
 	var c *cloudflare.Client
 	if in.AccountToken != "" {
 		if c, err = s.TokenClient(in.AccountToken); err != nil {
 			return out, err
 		}
 	}
+	gone, why := false, ""
+	if !revoked {
+		gone, why = d.takeDown(clean, s, out.Server)
+	}
+	unlock, err := s.lockForRequest(ctx, out.Server)
+	if err != nil {
+		return out, err
+	}
+	defer unlock()
 	for _, t := range rows {
 		if c == nil {
 			out.Left = append(out.Left, t.Name)
 		} else if err := c.DeleteTunnel(clean, t.AccountID, t.CFTunnelID); err != nil && !errors.Is(err, cloudflare.ErrNotFound) {
 			// The row stays, so that the removal can be asked for again.
-			return out, cfError(err)
+			return out, actions.Unavailable("%s; the tunnel %s is still listed in your Cloudflare account: ask again, or delete it there", cfError(err), t.Name)
 		}
-		if err := store.DeleteTunnel(clean, t.ID); err != nil {
-			return out, err
+		// A row stays until its container is known to be gone. A revoked server is never heard
+		// again, and its tunnel no longer exists.
+		if gone || revoked {
+			if err := store.DeleteTunnel(clean, t.ID); err != nil {
+				return out, err
+			}
 		}
 	}
-	s.resolve(alerts.TunnelDownKey(out.Server))
+	switch {
+	case revoked:
+		out.Problem = "the tunnel is deleted at Cloudflare and reaches nothing; cloudflared may still run on the revoked machine: remove its container there"
+		s.resolve(alerts.TunnelRevokedKey(out.Server))
+		s.resolve(alerts.TunnelDownKey(out.Server))
+	case gone:
+		s.resolve(alerts.TunnelDownKey(out.Server))
+	default:
+		reach := "until then the tunnel may still reach that machine and its network"
+		if c != nil {
+			reach = "it is deleted at Cloudflare, so it reaches nothing"
+		}
+		out.Problem = why + "; " + reach + ". It stays here as being removed until cloudflared is gone; ServerDock tries again when the server connects and daily"
+	}
 	return out, nil
+}
+
+// takeDown closes the proxy's socket and stops cloudflared on a server that can be told. gone
+// reports that no container is left; why says what is not done.
+func (d *svcDeps) takeDown(ctx context.Context, s *DNS, server string) (gone bool, why string) {
+	routesErr := d.refreshServerRoutes(ctx, server)
+	select {
+	case err := <-s.ensureInBackground(server, false):
+		if err != nil {
+			return false, "cloudflared is not stopped yet: " + agent.CleanText(err.Error(), 200)
+		}
+	case <-time.After(ensureWait * 2): // a stop takes cloudflared's grace period
+		return false, "cloudflared is still being stopped"
+	}
+	if routesErr != nil && s.Log != nil {
+		s.Log.Warn("the proxy was not told to close the tunnel's socket", "server", server, "err", agent.CleanText(routesErr.Error(), 300))
+	}
+	return true, ""
 }
 
 // stopTunnel records that a server's tunnel is being removed, and returns its rows.
 func (d *svcDeps) stopTunnel(ctx context.Context, s *DNS, store *domainstore.Store, server string) ([]domainstore.Tunnel, error) {
-	defer s.lockTunnel(server)()
+	unlock, err := s.lockForRequest(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if err := s.RefuseUnderHold(ctx); err != nil {
 		return nil, err
 	}

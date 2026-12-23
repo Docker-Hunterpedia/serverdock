@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 )
@@ -380,7 +381,10 @@ func TestUninstallRemovesTheTunnelContainer(t *testing.T) {
 		}
 		return []string{"serverdock-tunnel-abc-1"}, nil
 	}
-	h.env.Life.RemoveTunnel = func(_ context.Context, _, instance string) error {
+	h.env.Life.RemoveTunnel = func(ctx context.Context, _, instance string) error {
+		if d, ok := ctx.Deadline(); !ok || time.Until(d) < 45*time.Second {
+			t.Errorf("the limit is shorter than the stop: %v %v", ok, time.Until(d))
+		}
 		removed++
 		return nil
 	}

@@ -46,6 +46,9 @@ type Deps struct {
 	// Forget drops the in-memory state kept for a server (its bundle, status and gate) when it is
 	// revoked. Nil: nothing to drop.
 	Forget func(name string)
+	// Tunnel says what a revoked server's Cloudflare tunnel still does, and raises its alert
+	// ("": it had none). Nil: no tunnels.
+	Tunnel func(ctx context.Context, name string) string
 	// Gate, if set, refuses a check while the process is in an update trial (nothing acts on a
 	// server then): it returns the reason.
 	Gate func() error
@@ -235,6 +238,7 @@ func (in GetIn) Validate() error {
 type RevokeOut struct {
 	Name         string `json:"name"`
 	Disconnected bool   `json:"disconnected" doc:"a live session was closed"`
+	Tunnel       string `json:"tunnel_warning,omitempty" doc:"the server had a Cloudflare tunnel, which revoking does not end: what still runs and how to end it"`
 }
 
 // Register adds the servers actions.
@@ -347,6 +351,9 @@ func Register(r *actions.Registry, d Deps) {
 			}
 			if d.Forget != nil {
 				d.Forget(name)
+			}
+			if d.Tunnel != nil {
+				out.Tunnel = d.Tunnel(context.WithoutCancel(ctx), name)
 			}
 			return out, nil
 		},

@@ -50,6 +50,10 @@ const (
 	target     = "/etc/serverdock-tunnel"
 	configFile = "config.yml"
 	credsFile  = "credentials.json"
+	// dirIDFile holds a random value written once per directory. It is part of the hash: a
+	// directory that was removed and made again (a restored DATA) is a new one, and a running
+	// container still has the old, dead one mounted.
+	dirIDFile = "dir.id"
 	// metrics is inside the container only; cloudflared would else listen on every address.
 	metrics = "127.0.0.1:20241"
 
@@ -169,23 +173,50 @@ func (m *Manager) Ensure(ctx context.Context, wanted *agentops.TunnelWanted) err
 	if err != nil {
 		return err
 	}
-	keep := ""
+	keep, same, sameState := "", "", ""
 	for _, c := range all {
-		if c.State != "running" || c.Labels[labelHash] != hash {
+		if c.Labels[labelHash] != hash {
 			continue
 		}
-		if ok, err := m.ready(ctx, c.ID); ok && err == nil {
-			keep = c.ID
-			break
+		if c.State == "running" {
+			if ok, err := m.ready(ctx, c.ID); ok && err == nil {
+				keep = c.ID
+				break
+			}
+		}
+		if same == "" || c.State == "running" {
+			same, sameState = c.ID, c.State
+		}
+	}
+	// The container that is wanted exists but is not ready (a reboot, an outage, a slow start):
+	// it is waited for, never doubled, and never removed for that.
+	if keep == "" && same != "" {
+		started := true
+		if sameState != "running" && sameState != "restarting" {
+			if err := m.docker.ContainerStart(ctx, same); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				started = false // it cannot run at all (its network is gone, say): make another
+				if err := m.stopAndRemove(ctx, same); err != nil {
+					return err
+				}
+			}
+		}
+		if started {
+			if err := m.waitReady(ctx, same); err != nil {
+				return err
+			}
+			keep = same
 		}
 	}
 	if keep == "" {
 		if keep, err = m.startNew(ctx, hash); err != nil {
 			return err
 		}
-		if all, err = m.list(ctx); err != nil {
-			return err
-		}
+	}
+	if all, err = m.list(ctx); err != nil {
+		return err
 	}
 	if err := m.step("ready"); err != nil {
 		return err
@@ -233,23 +264,44 @@ func (m *Manager) startNew(ctx context.Context, hash string) (string, error) {
 		return "", err
 	}
 	if err := m.docker.ContainerStart(ctx, id); err != nil {
+		if ctx.Err() != nil {
+			return "", err
+		}
 		return fail(err)
 	}
 	if err := m.step("started"); err != nil {
 		return "", err
 	}
+	if err := m.waitReady(ctx, id); err != nil {
+		// A caller who gave up, or the only container there is, cleans nothing up: the next
+		// call waits for it.
+		if ctx.Err() == nil {
+			if all, lerr := m.list(ctx); lerr == nil && len(all) > 1 {
+				return fail(err)
+			}
+		}
+		return "", err
+	}
+	return id, nil
+}
+
+// waitReady waits at most m.wait for a container to report ready.
+func (m *Manager) waitReady(ctx context.Context, id string) error {
 	wctx, cancel := context.WithTimeout(ctx, m.wait)
 	defer cancel()
 	t := time.NewTicker(m.every)
 	defer t.Stop()
 	for {
 		if ok, err := m.ready(wctx, id); ok && err == nil {
-			return id, nil
+			return nil
 		}
 		select {
 		case <-t.C:
 		case <-wctx.Done():
-			return fail(refuse("the tunnel did not connect to Cloudflare within %d seconds: check that outgoing port 7844 (UDP, or TCP) is open, and that the tunnel still exists in your Cloudflare account", int(m.wait/time.Second)))
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return refuse("the tunnel did not connect to Cloudflare within %d seconds: check that outgoing port 7844 (UDP, or TCP) is open, and that the tunnel still exists in your Cloudflare account", int(m.wait/time.Second))
 		}
 	}
 }
@@ -313,7 +365,7 @@ func (m *Manager) remove(ctx context.Context) error {
 	if err != nil && !errors.Is(err, dockerapi.ErrNotFound) && !errors.Is(err, dockerapi.ErrForeignNetwork) {
 		return err
 	}
-	for _, f := range []string{configFile, credsFile} {
+	for _, f := range []string{configFile, credsFile, dirIDFile} {
 		if err := os.Remove(filepath.Join(m.dir, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return refuse("the tunnel's files could not be removed from ServerDock's data directory")
 		}
@@ -343,8 +395,18 @@ func (m *Manager) writeFiles(w *agentops.TunnelWanted) (string, error) {
 	if err := datadir.WriteAtomic(filepath.Join(m.dir, credsFile), creds, 0o600); err != nil {
 		return "", err
 	}
+	id, err := os.ReadFile(filepath.Join(m.dir, dirIDFile))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(id) == 0 {
+		var b [16]byte
+		_, _ = rand.Read(b[:])
+		id = []byte(hex.EncodeToString(b[:]))
+		err = datadir.WriteAtomic(filepath.Join(m.dir, dirIDFile), id, 0o600)
+	}
+	if err != nil {
+		return "", err
+	}
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%s\n%s\n%s\n%d:%d %d %d %d\n", m.image, strings.Join(m.cmd, " "), config, creds,
+	fmt.Fprintf(h, "%s\n%s\n%s\n%s\n%s\n%d:%d %d %d %d\n", id, m.image, strings.Join(m.cmd, " "), config, creds,
 		m.uid, m.gid, dockerapi.TunnelMemory, dockerapi.TunnelNanoCPUs, dockerapi.TunnelPids)
 	return hex.EncodeToString(h.Sum(nil)[:16]), nil
 }

@@ -665,7 +665,7 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 		steps = append(steps, step{name: "tunnel", fn: func() error {
 			instance := e.installID()
 			e.logf("remove the tunnel's container")
-			cctx, cancel := context.WithTimeout(ctx, limitBinary)
+			cctx, cancel := context.WithTimeout(ctx, limitTunnel)
 			defer cancel()
 			if err := e.Life.RemoveTunnel(cctx, e.p(instData), instance); err != nil {
 				// The rest of the uninstall does not depend on it.

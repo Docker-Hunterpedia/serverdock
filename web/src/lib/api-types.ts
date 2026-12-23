@@ -3430,8 +3430,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["tunnel.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/tunnel.retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Try again to start a server's Cloudflare tunnel, or to finish its removal: what the daily run does, now. */
+        post: operations["tunnel.retry"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7629,6 +7646,8 @@ export interface components {
             /** @description a live session was closed */
             disconnected: boolean;
             name: string;
+            /** @description the server had a Cloudflare tunnel, which revoking does not end: what still runs and how to end it */
+            tunnel_warning?: string;
         };
         ServersSyncInput: {
             name: string;
@@ -12461,6 +12480,8 @@ export interface components {
             revoked: number;
         };
         TunnelCreateInput: {
+            /** @description true: you read the warning of tunnel.status and accept it */
+            accept: boolean;
             /**
              * Format: password
              * @description a second Cloudflare API token with Account: Cloudflare Tunnel Edit; used once and not stored
@@ -12472,6 +12493,8 @@ export interface components {
             zone?: string;
         };
         TunnelCreateOutput: {
+            /** @description older tunnels of this server's that ServerDock does not use, still listed in the Cloudflare account */
+            leftover: string[];
             /** @description the tunnel was created, but this is not done yet; ask tunnel.status */
             problem?: string;
             tunnel: {
@@ -12481,6 +12504,8 @@ export interface components {
                 exists: boolean;
                 name?: string;
                 reason?: string;
+                /** @description show this before a tunnel is removed with the account token */
+                remove_warning: string;
                 /** @description empty: this server */
                 server: string;
                 /** @description on, removing, or lost (its secret is gone: remove it and create a new one) */
@@ -12509,6 +12534,35 @@ export interface components {
             problem?: string;
             server: string;
         };
+        TunnelRetryInput: {
+            /** @description the enrolled server; empty: this server */
+            server?: string;
+        };
+        TunnelRetryOutput: {
+            /** @description what still does not work */
+            problem?: string;
+            tunnel: {
+                account_id?: string;
+                /** @description the names that go through the tunnel */
+                domains: string[];
+                exists: boolean;
+                name?: string;
+                reason?: string;
+                /** @description show this before a tunnel is removed with the account token */
+                remove_warning: string;
+                /** @description empty: this server */
+                server: string;
+                /** @description on, removing, or lost (its secret is gone: remove it and create a new one) */
+                state?: string;
+                /** @description connected, starting or not_connected, as the server answered just now */
+                status?: string;
+                tunnel_id?: string;
+                /** @description the cloudflared version, year.month.patch */
+                version?: string;
+                /** @description show this, unshortened, before a tunnel is created */
+                warning: string;
+            };
+        };
         TunnelStatusInput: {
             /** @description the enrolled server; empty: this server */
             server?: string;
@@ -12520,6 +12574,8 @@ export interface components {
             exists: boolean;
             name?: string;
             reason?: string;
+            /** @description show this before a tunnel is removed with the account token */
+            remove_warning: string;
             /** @description empty: this server */
             server: string;
             /** @description on, removing, or lost (its secret is gone: remove it and create a new one) */
@@ -36226,6 +36282,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["TunnelRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "tunnel.retry": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TunnelRetryInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["TunnelRetryOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
