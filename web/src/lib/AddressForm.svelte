@@ -1,0 +1,121 @@
+<script lang="ts">
+	// A server's public address (plan 0041, dns.address_set): what ServerDock's DNS records point at. Saving changes no
+	// record by itself: the records that hold another address are listed, and changed only when that is chosen.
+	import { goto } from '$app/navigation';
+	import Dialog from './Dialog.svelte';
+	import Field from './Field.svelte';
+	import StatusIcon from './StatusIcon.svelte';
+	import { ApiError, Cancelled, giveUpAfter, runAction, signedOutReason, unknownOutcome, withStepUp } from './api';
+	import { recordText, type AddressChange } from './dns';
+	import { mutationMessage } from './services';
+
+	type Props = {
+		/** An enrolled server's name; absent: the server ServerDock runs on. */
+		server?: string;
+		ipv4?: string;
+		ipv6?: string;
+		/** Said in the page's status region. */
+		onsay: (text: string) => void;
+		/** The address was saved: the page reads it again. */
+		onsaved: () => Promise<unknown>;
+	};
+	let { server, ipv4 = '', ipv6 = '', onsay, onsaved }: Props = $props();
+	const where = $derived(server ?? 'this server');
+
+	let dialog: Dialog | undefined = $state();
+	let v4 = $state('');
+	let v6 = $state('');
+	let error = $state('');
+	let busy = $state(false);
+	let change: AddressChange | undefined = $state();
+	const waiting = $derived((change?.records ?? []).filter((r) => !r.updated));
+
+	function open() {
+		v4 = ipv4;
+		v6 = ipv6;
+		error = '';
+		dialog?.open();
+	}
+	const send = (a: string, b: string, update: boolean) =>
+		withStepUp(
+			() => runAction<AddressChange>('dns.address_set', { ...(server ? { server } : {}), ipv4: a, ipv6: b, ...(update ? { update_records: true } : {}) }, giveUpAfter(60_000)),
+			`to change the address of ${where}`,
+			'Confirm'
+		);
+
+	async function run(a: string, b: string, update: boolean) {
+		if (busy) return;
+		busy = true;
+		error = '';
+		try {
+			const out = await send(a, b, update);
+			change = out;
+			const n = out.records.filter((r) => !r.updated).length;
+			const done = update ? `${out.records.length - n} of ${out.records.length} records changed.` : out.ipv4 || out.ipv6 ? `The address of ${where} is saved.` : `The address of ${where} is forgotten.`;
+			dialog?.close();
+			await onsaved();
+			onsay(n ? `${done} ${n} ${n === 1 ? 'record still holds' : 'records still hold'} another address: see below.` : done);
+		} catch (e) {
+			if (e instanceof Cancelled) error = 'Cancelled. Nothing was changed.';
+			else if (!(e instanceof ApiError)) throw e;
+			else if (e.status === 401) await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
+			else {
+				error = e.code === 'network' ? unknownOutcome('close this and look at the address before trying again') : mutationMessage(e);
+				if (e.code === 'network') await onsaved();
+			}
+			// Pressed outside the dialog (the records below): the page says it.
+			if (error && !dialog?.opened()) onsay(error);
+		} finally {
+			busy = false;
+		}
+	}
+	function save(e: SubmitEvent) {
+		e.preventDefault();
+		void run(v4.trim(), v6.trim(), false);
+	}
+</script>
+
+<dl class="kv">
+	<dt>IPv4</dt>
+	<dd>{ipv4 || 'Not entered'}</dd>
+	<dt>IPv6</dt>
+	<dd>{ipv6 || 'Not entered'}</dd>
+</dl>
+<div class="actions"><button type="button" onclick={open}>Change address<span class="sr"> of {where}</span></button></div>
+
+{#if change?.records.length}
+	<div class="stale" data-testid="stale-records">
+		<p>ServerDock's records that held another address:</p>
+		<ul>
+			{#each change.records as r (r.type + r.name + r.content)}
+				<li>{recordText(r)}: {r.updated ? 'changed' : 'not changed'}{r.note ? `. ${r.note}` : ''}</li>
+			{/each}
+		</ul>
+		{#if waiting.length}
+			<p><StatusIcon name="warn" /> Until they are changed, visitors of these names are sent to the other address.</p>
+			<div class="actions">
+				<button type="button" onclick={() => run(ipv4, ipv6, true)} aria-disabled={busy ? 'true' : undefined}>Change {waiting.length === 1 ? 'this record' : `these ${waiting.length} records`} at Cloudflare</button>
+			</div>
+		{/if}
+	</div>
+{/if}
+
+<Dialog bind:this={dialog} title="Address of {where}" dismissable={!busy}>
+	<form novalidate onsubmit={save} aria-busy={busy}>
+		<p>ServerDock's DNS records point at this public address. Saving changes no record: records that hold another address are listed, and you choose. Leave both empty to forget the address.</p>
+		<Field id="addr-v4-{server ?? ''}" label="Public IPv4 address" bind:value={v4} autocomplete="off" />
+		<Field id="addr-v6-{server ?? ''}" label="Public IPv6 address" bind:value={v6} autocomplete="off" />
+		<p role="alert" class="error">{error}</p>
+		<div class="actions">
+			<button type="button" onclick={() => dialog?.close()} aria-disabled={busy ? 'true' : undefined} disabled={busy}>Cancel</button>
+			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save address'}</button>
+		</div>
+	</form>
+</Dialog>
+
+<style>
+	.stale {
+		max-width: 44rem;
+		overflow-wrap: anywhere;
+	}
+</style>

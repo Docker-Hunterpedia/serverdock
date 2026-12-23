@@ -157,7 +157,9 @@ export const JS_TRACKS = {
 	environments: 12_900,
 	// Plan 0039 track E (people, the join page, a member's view): measured +13,283 B (380,242 -> 393,525 B) with the review fixes, rounded up to
 	// 13,300 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	people: 13_300
+	people: 13_300,
+	// Plan 0041, 41-F: Settings > DNS, the record parts of the domain, server and delete pages (measured below).
+	dns: 8_000
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
