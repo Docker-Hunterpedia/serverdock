@@ -1,0 +1,332 @@
+<script lang="ts">
+	// Settings > People (plan 0039): who can sign in, the open invitations, and what an administrator does with them. The
+	// invitation link is shown once, in its dialog, and is gone with it.
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import Alerts from '../../../../lib/Alerts.svelte';
+	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import Dialog from '../../../../lib/Dialog.svelte';
+	import Field from '../../../../lib/Field.svelte';
+	import FormDialog from '../../../../lib/FormDialog.svelte';
+	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import SettingsSection from '../../../../lib/SettingsSection.svelte';
+	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, NETWORK_MESSAGE, runAction, setAuditHandler, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import type { components } from '../../../../lib/api-types';
+	import { copyText } from '../../../../lib/copy';
+	import { me } from '../../../../lib/me.svelte';
+	import { absolute } from '../../../../lib/time';
+
+	type Members = components['schemas']['MembersListOutput'];
+	type Person = Members['people'][number];
+	type Invite = Members['invitations'][number];
+	type Made = components['schemas']['MembersInviteOutput'];
+
+	let data: Members | undefined = $state();
+	let loadFailed = $state(false);
+	let error: string | null = $state(null);
+	let status = $state('');
+	let busy = $state(false);
+	let unrecorded = false;
+	let alerts: Alerts | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	let stepWhy = '';
+	let stepVerb = 'Confirm';
+
+	let dlg: Dialog | undefined = $state();
+	let dlgAlerts: Alerts | undefined = $state();
+	let name = $state('');
+	let nameError = $state('');
+	let dlgError: string | null = $state(null);
+	let dlgStatus = $state('');
+	let made: Made | undefined = $state();
+
+	const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+	const roleWord = (r: string) => (r === 'admin' ? 'Administrator' : 'Member');
+	const WARNING = 'The change went through, but its audit record could not be written. Check the server disk and logs.';
+
+	async function load() {
+		try {
+			data = await runAction<Members>('members.list');
+			loadFailed = false;
+		} catch (e) {
+			loadFailed = !data;
+			await fail(e);
+		}
+	}
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
+		setAuditHandler(() => (unrecorded = true));
+		void load();
+	});
+	onDestroy(() => {
+		setStepUpHandler(undefined);
+		setAuditHandler(undefined);
+		made = undefined;
+	});
+	beforeNavigate(() => {
+		confirmDialog?.close();
+		formDialog?.close();
+		dlg?.close();
+	});
+
+	async function fail(e: unknown) {
+		if (e instanceof Cancelled) return said('Cancelled. Nothing was changed.');
+		if (!(e instanceof ApiError)) throw e;
+		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+		status = '';
+		error = e.code === 'network' ? NETWORK_MESSAGE : e.message;
+		await tick();
+		alerts?.focus();
+	}
+	/** Says the result where the keyboard goes, so that it is read and in view. */
+	async function said(message: string) {
+		error = unrecorded ? WARNING : null;
+		status = '';
+		await tick();
+		status = message;
+		await tick();
+		if (unrecorded) alerts?.focus();
+		else alerts?.focusStatus();
+	}
+
+	/** One change to a person or an invitation, then the list again. */
+	async function change(why: string, verb: string, action: string, input: object, done: string, confirm?: string) {
+		if (busy) return;
+		busy = true;
+		error = null;
+		unrecorded = false;
+		status = 'Sending…';
+		stepWhy = why;
+		stepVerb = verb;
+		try {
+			await withStepUp(() => runAction(action, input, undefined, confirm));
+			await load();
+			await said(done);
+		} catch (e) {
+			await fail(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	const SIGNED_OUT = 'Their sessions and API tokens end and their queued jobs are cancelled. Jobs already running finish, but a build that is running will not deploy.';
+	const KNOWN = 'What they already know keeps working: webhook addresses, secrets and server enrolment tokens that are still open. Change the ones that matter.';
+	const updates = (p: Person) => (p.auto_updates ? [`${plural(p.auto_updates, 'automatic update')} they approved ${p.auto_updates === 1 ? 'stops' : 'stop'}.`] : []);
+
+	async function setRole(p: Person) {
+		const up = p.role !== 'admin';
+		const ok = await confirmDialog?.ask({
+			title: up ? `Make ${p.username} an administrator?` : `Make ${p.username} a member?`,
+			lines: up
+				? [`${p.username} will be able to do everything you can: reveal secrets, change settings, create and delete apps, and manage people, you included.`, SIGNED_OUT]
+				: [`${p.username} will only run the apps that exist. No settings, variables, domains, secrets or people.`, SIGNED_OUT, 'Invitations they made are deleted.', ...updates(p)],
+			warnings: up ? ['An administrator holds the whole server.'] : [KNOWN],
+			confirm: up ? 'Make administrator' : 'Make member'
+		});
+		if (ok) await change(`to change the role of ${p.username}`, up ? 'Make administrator' : 'Make member', 'members.set_role', { id: p.id, role: up ? 'admin' : 'member' }, `${p.username} is now ${up ? 'an administrator' : 'a member'} and has to sign in again.`);
+	}
+	async function signOutPerson(p: Person) {
+		const ok = await confirmDialog?.ask({
+			title: `Sign ${p.username} out everywhere?`,
+			lines: ['Every session and API token of theirs ends, the jobs those queued or are running are cancelled, and the invitations they made are deleted.', 'Their password and authenticator stay: they can sign in again.'],
+			confirm: 'Sign out everywhere'
+		});
+		if (ok) await change(`to sign ${p.username} out`, 'Sign out everywhere', 'members.sign_out', { id: p.id }, `${p.username} is signed out everywhere.`);
+	}
+	async function remove(p: Person) {
+		const r = await formDialog?.ask({
+			title: `Remove ${p.username}?`,
+			lines: [
+				`${p.username} can no longer sign in. Their sessions, API tokens, passkeys, recovery codes and open invitations end, and the jobs they queued or are running are cancelled.`,
+				...updates(p),
+				`Removing does not take back what they know. ${KNOWN} A one-off command that is running goes on.`,
+				'Next, a fresh two-factor code.'
+			],
+			label: `Type ${p.username} to confirm`,
+			value: '',
+			match: p.username,
+			invalid: `Type ${p.username} exactly as shown, then choose Remove person.`,
+			confirm: 'Remove person',
+			confirmHint: 'Remove person works once the name above matches exactly.',
+			danger: true
+		});
+		if (!r?.ok) return void said('Cancelled. Nobody was removed.');
+		await change(`to remove ${p.username}`, 'Remove person', 'members.remove', { id: p.id, username: p.username }, `${p.username} was removed.`, p.username);
+	}
+	async function cancelInvite(i: Invite) {
+		const ok = await confirmDialog?.ask({ title: `Cancel the invitation of ${i.username}?`, lines: ['The link stops working. You can invite the name again.'], confirm: 'Cancel invitation', danger: true });
+		if (ok) await change(`to cancel the invitation of ${i.username}`, 'Cancel invitation', 'members.invite_cancel', { id: i.id }, `The invitation of ${i.username} was cancelled.`);
+	}
+
+	function openInvite() {
+		error = null;
+		status = '';
+		dlg?.open();
+	}
+	function wipe() {
+		made = undefined; // the link is gone with the dialog
+		name = nameError = dlgStatus = '';
+		dlgError = null;
+	}
+	async function invite(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		dlgError = null;
+		nameError = /^[A-Za-z0-9._@-]{1,64}$/.test(name.trim()) ? '' : 'Use 1 to 64 letters, digits and . _ - @ only.';
+		if (nameError) {
+			await tick();
+			return document.getElementById('invite-name')?.focus();
+		}
+		busy = true;
+		unrecorded = false;
+		dlgStatus = 'Creating the invitation…';
+		stepWhy = `to invite ${name.trim()}`;
+		stepVerb = 'Create link';
+		try {
+			made = await withStepUp(() => runAction<Made>('members.invite', { username: name.trim() }));
+			dlgStatus = unrecorded ? WARNING : 'Invitation created. The link is shown once.';
+			await tick();
+			document.getElementById('invite-link-heading')?.focus();
+			await load();
+		} catch (err) {
+			dlgStatus = '';
+			if (err instanceof Cancelled) dlgStatus = 'Cancelled. Nobody was invited.';
+			else if (err instanceof ApiError && err.status !== 401) {
+				dlgError = err.code === 'network' ? NETWORK_MESSAGE : err.message;
+				await tick();
+				dlgAlerts?.focus();
+			} else {
+				dlg?.close();
+				await fail(err);
+			}
+		} finally {
+			busy = false;
+		}
+	}
+	async function copyLink() {
+		dlgStatus = made && (await copyText(made.link)) ? 'Link copied.' : 'Could not copy. Select the link and copy it yourself.';
+	}
+</script>
+
+<SettingsSection section="People" description="Who can sign in to this panel. A member runs the apps that exist; an administrator decides what exists.">
+	<Alerts bind:this={alerts} {error} {status} />
+
+	<div class="stack">
+		<Card id="people" title="People">
+			{#snippet actions()}<button type="button" class="primary" onclick={openInvite}>Invite someone…</button>{/snippet}
+			{#if !data}
+				<p class="note">{loadFailed ? 'Status unknown: the people could not be read. Reload the page to try again.' : 'Loading…'}</p>
+			{:else}
+				<ResponsiveTable
+					caption="People"
+					hideCaption
+					cardsWhenTight
+					columns={[
+						{ key: 'name', label: 'Name' },
+						{ key: 'role', label: 'Role' },
+						{ key: 'seen', label: 'Last seen' },
+						{ key: 'access', label: 'Signed in' },
+						{ key: 'actions', label: 'Actions' }
+					]}
+					rows={data.people}
+					rowKey={(p: Person) => p.id}
+					rowLabel={(p: Person) => p.username}
+					empty="Nobody."
+				>
+					{#snippet cell(p: Person, key: string)}
+						{#if key === 'name'}<span class="wrap">{p.username}{p.username === me.username ? ' (you)' : ''}</span><span class="small">joined {absolute(p.joined).slice(0, 10)}</span>
+						{:else if key === 'role'}{roleWord(p.role)}
+						{:else if key === 'seen'}{absolute(p.last_seen_at)}
+						{:else if key === 'access'}{plural(p.sessions, 'session')}, {plural(p.tokens, 'token')}, {plural(p.passkeys, 'passkey')}
+						{:else if p.username === me.username}<span class="small">Your own sign-in is under <a href="/settings/security">Security</a>.</span>
+						{:else}
+							<span class="acts">
+								<button type="button" onclick={() => setRole(p)} aria-disabled={busy ? 'true' : undefined}>{p.role === 'admin' ? 'Make member…' : 'Make administrator…'}<span class="sr">{' '}{p.username}</span></button>
+								<button type="button" onclick={() => signOutPerson(p)} aria-disabled={busy ? 'true' : undefined}>Sign out…<span class="sr">{' '}{p.username}</span></button>
+								<button type="button" onclick={() => remove(p)} aria-disabled={busy ? 'true' : undefined}>Remove…<span class="sr">{' '}{p.username}</span></button>
+							</span>
+						{/if}
+					{/snippet}
+				</ResponsiveTable>
+			{/if}
+		</Card>
+
+		{#if data}
+			<Card id="invites" title="Open invitations">
+				<ResponsiveTable
+					caption="Open invitations"
+					hideCaption
+					cardsWhenTight
+					columns={[
+						{ key: 'name', label: 'Name' },
+						{ key: 'by', label: 'Invited by' },
+						{ key: 'expires', label: 'Expires' },
+						{ key: 'actions', label: 'Action' }
+					]}
+					rows={data.invitations}
+					rowKey={(i: Invite) => i.id}
+					rowLabel={(i: Invite) => i.username}
+					empty="Nobody is waiting to join."
+				>
+					{#snippet cell(i: Invite, key: string)}
+						{#if key === 'name'}<span class="wrap">{i.username}</span>
+						{:else if key === 'by'}<span class="wrap">{i.invited_by}</span>
+						{:else if key === 'expires'}{absolute(i.expires_at)}
+						{:else}<button type="button" onclick={() => cancelInvite(i)} aria-disabled={busy ? 'true' : undefined}>Cancel<span class="sr">{' '}the invitation of {i.username}</span></button>
+						{/if}
+					{/snippet}
+				</ResponsiveTable>
+			</Card>
+		{/if}
+	</div>
+</SettingsSection>
+
+<Dialog bind:this={dlg} title={made ? `Invitation for ${made.username}` : 'Invite someone'} onclose={wipe}>
+	<Alerts bind:this={dlgAlerts} error={dlgError} status={dlgStatus} />
+	{#if made}
+		<div role="group" aria-labelledby="invite-link-heading">
+			<h3 id="invite-link-heading" tabindex="-1">Copy the link now</h3>
+			<p>Send it to {made.username} yourself. It is shown only once and works once, until {absolute(made.expires_at)}. Whoever opens it first becomes this member.</p>
+			<div class="codeblock"><code id="invite-link">{made.link}</code><button type="button" onclick={copyLink}>Copy link</button></div>
+		</div>
+		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
+	{:else}
+		<form onsubmit={invite} aria-busy={busy} novalidate>
+			<p>They join as a <strong>member</strong>: they deploy, redeploy, roll back, restart, promote and build the apps that exist, run their jobs and turn maintenance pages on.</p>
+			<p>A member sees every project, its logs, its plain variables and config files, and the names of its secrets. They cannot reveal a secret or change settings, variables, domains or the server.</p>
+			<p>A deploy runs new code with the app's secrets, and logs can print them: whoever can push to an app's repository can read its secrets.</p>
+			<Field id="invite-name" label="Username" bind:value={name} autocomplete="off" hint="What they sign in with. To make an administrator, change the role after they joined." error={nameError} />
+			<div class="actions">
+				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Create link…</button>
+				<button type="button" onclick={() => dlg?.close()}>Cancel</button>
+			</div>
+		</form>
+	{/if}
+</Dialog>
+<ConfirmDialog bind:this={confirmDialog} />
+<FormDialog bind:this={formDialog} />
+<StepUpDialog bind:this={stepUp} />
+
+<style>
+	h3:focus {
+		outline: none;
+	}
+	.wrap {
+		overflow-wrap: anywhere;
+	}
+	.small {
+		display: block;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		font-weight: 400;
+	}
+	.acts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+</style>

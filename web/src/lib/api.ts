@@ -13,7 +13,15 @@ export type SystemInfo = {
 	audit_rows: number;
 };
 
-export type Session = { user: { id: number; username: string }; csrf: string; public_id: string };
+export type Session = {
+	user: { id: number; username: string };
+	csrf: string;
+	public_id: string;
+	/** "admin" or "member" (plan 0039). */
+	role?: string;
+	/** For a member only: the actions they may run. */
+	may?: string[];
+};
 
 export const NETWORK_MESSAGE = 'Could not reach the server. Nothing was changed.';
 
@@ -152,6 +160,16 @@ export const login = (username: string, password: string) =>
 
 export async function twoFactor(body: { code: string } | { recovery_code: string } | { passkey: import('./passkey').PasskeyAssertion }) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/2fa', { body });
+	csrf = r.csrf;
+	return r;
+}
+
+// ---- joining by an invitation (plan 0039): the token travels in the body only ----
+
+export const joinBegin = (token: string) => call<Enrollment & { username: string }>('POST', '/api/v1/join/begin', { body: { token } });
+
+export async function joinComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
+	const r = await call<SignedIn>('POST', '/api/v1/join/complete', { body });
 	csrf = r.csrf;
 	return r;
 }
