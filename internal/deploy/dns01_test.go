@@ -234,3 +234,15 @@ func TestBootPartEqualsTheFirstApply(t *testing.T) {
 		t.Errorf("boot %+v\nfirst %+v", boot.Domains, first.Domains)
 	}
 }
+
+// An uploaded certificate serves a wildcard domain through the same two steps as any name.
+func TestAnUploadedWildcardIsAddedAndUsed(t *testing.T) {
+	g := newDomRig(t)
+	g.must(g.user(true), "domains.add", DomainAddIn{Service: "p/web", Name: "*.example.com", Source: "upload"})
+	c := g.addCert("star", []string{"*.example.com"}, 90*24*time.Hour)
+	g.useCert("*.example.com", c.ID)
+	sent := g.px.calls()
+	if last := sent[len(sent)-1]; !slices.Equal(last.Uploaded, []string{"*.example.com"}) {
+		t.Errorf("sent %+v", last)
+	}
+}
