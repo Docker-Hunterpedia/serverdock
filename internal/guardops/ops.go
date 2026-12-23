@@ -23,7 +23,7 @@ type server struct {
 
 	mu         sync.Mutex // one change of the policies and their files at a time
 	unreadable map[int64]string
-	hashes     map[int64]string // of the policies that are saved as they are in force
+	hashes     map[int64]string        // of the policies that are saved as they are in force
 	remove     func(path string) error // os.Remove; a test makes it fail
 }
 

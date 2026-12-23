@@ -1,10 +1,12 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -450,4 +452,30 @@ func TestEqualPoliciesAreNotSentAgain(t *testing.T) {
 	}
 	g.routes.ForgetApplied(ctx)
 	want(t, g.send(), "read", "put 0 v1", fmt.Sprintf("put %d v1", g.svc), "apply")
+}
+
+// The rules for all apps (policy 0) have a state of their own, and what goes wrong with them
+// is logged.
+func TestTheRulesForAllAppsHaveAState(t *testing.T) {
+	g := newGuardRig(t)
+	var log bytes.Buffer
+	g.routes.log = slog.New(slog.NewTextHandler(&log, nil))
+	g.routes.ForgetApplied(context.Background())
+	g.px.fail[0] = &agent.OpError{Code: agent.CodeConflict, Msg: "no room"}
+	g.send()
+	if s, _ := g.routes.GuardState(0); s.Confirmed != 0 || !strings.Contains(s.Reason, "no room") {
+		t.Errorf("%+v", s)
+	}
+	delete(g.px.fail, 0)
+	g.send()
+	if s, ok := g.routes.GuardState(0); !ok || s.Confirmed != 1 || s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	// A stored rule that cannot be read: the last policy stays, and it says why.
+	mustExec(t, g.st, `INSERT INTO guard_rules(name, action, match_json, created_at, updated_at) VALUES ('all', 'block', '{"nope":1}', 1, 1)`)
+	log.Reset()
+	want(t, g.send())
+	if s, _ := g.routes.GuardState(0); !strings.Contains(s.Reason, "cannot be read") || !strings.Contains(log.String(), "rules for all apps") {
+		t.Errorf("%+v %s", s, log.String())
+	}
 }

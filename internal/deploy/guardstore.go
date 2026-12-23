@@ -54,6 +54,8 @@ func newAppGuard(ctx context.Context, tx *sql.Tx, service int64, now time.Time) 
 type guardSet struct {
 	apps map[int64]guardApp
 	all  *edgepolicy.Policy // policy 0: the rules for all apps and the log size
+	// allProblem says why policy 0 cannot be made; all is then nil.
+	allProblem string
 }
 
 // guardApp is one protected service. policy is nil when the stored settings cannot be made
@@ -231,7 +233,11 @@ func loadGuards(ctx context.Context, q queryer, server string, pool netip.Prefix
 		}
 	}
 
-	if problems[0] != "" || out.all.ValidateFor(0) != nil { // never send less in its place: the agent keeps the last one
+	out.allProblem = problems[0]
+	if err := out.all.ValidateFor(0); err != nil && out.allProblem == "" {
+		out.allProblem = "the rules for all apps cannot be applied: " + agent.CleanText(err.Error(), 120)
+	}
+	if out.allProblem != "" { // never send less in its place: the agent keeps the last one
 		out.all = nil
 	}
 	for id, p := range policies {
@@ -368,8 +374,12 @@ func (r *Routes) pushGuards(ctx context.Context) (after func(context.Context), e
 	}
 	r.guards = g
 	r.statusMu.Lock()
-	maps.DeleteFunc(r.guardState, func(id int64, _ GuardState) bool { _, ok := g.apps[id]; return !ok })
+	maps.DeleteFunc(r.guardState, func(id int64, _ GuardState) bool { _, ok := g.apps[id]; return !ok && id != 0 })
 	r.statusMu.Unlock()
+	if g.allProblem != "" {
+		r.log.Warn("the rules for all apps are not sent", "server", r.server, "reason", g.allProblem)
+		r.setGuardState(0, func(s *GuardState) { s.Reason = g.allProblem })
+	}
 	for id, a := range g.apps {
 		r.setGuardState(id, func(s *GuardState) {
 			s.Closed = a.closed
@@ -480,8 +490,9 @@ func (p *guardPush) read(ctx context.Context) {
 		}
 	}
 	for _, u := range out.Unreadable {
-		if _, ours := p.r.guards.apps[u.Service]; ours {
-			reason := agent.CleanText(u.Reason, 200)
+		reason := agent.CleanText(u.Reason, 200)
+		p.r.log.Warn("a server's saved protection rules are not in force", "server", p.r.server, "service", u.Service, "reason", reason)
+		if _, ours := p.r.guards.apps[u.Service]; ours || u.Service == 0 {
 			p.r.setGuardState(u.Service, func(s *GuardState) { s.Reason = reason })
 		}
 	}
