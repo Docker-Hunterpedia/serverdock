@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -12,19 +13,30 @@ import (
 // write any archive, and Docker's image load tags whatever names the archive's
 // manifest.json (RepoTags) and index.json (name annotations) carry. relayImage copies
 // the archive entry by entry into Docker's load and refuses, before the archive ends
-// (so before Docker acts on it), any name other than the build's own tag.
+// (so before Docker acts on it), anything but the one layout BuildKit writes: the files
+// below, each once, for one image with the build's own tag. Docker resolves the whole
+// path of an entry ("x/../manifest.json" is manifest.json, a link is followed), so a
+// name that is only close to one of these is refused, not compared.
 
-// maxMeta bounds manifest.json and index.json.
-const maxMeta = 1 << 20
+const (
+	// maxMeta bounds manifest.json, index.json and oci-layout.
+	maxMeta = 1 << 20
+	// maxEntries bounds the archive's entries. Docker allows 127 layers an image.
+	maxEntries = 4096
+)
 
-var errForeignName = errors.New("the image archive names an image other than this build's")
+var (
+	errForeignName = errors.New("the image archive names an image other than this build's")
+	errArchive     = errors.New("the image archive has an entry that BuildKit does not write")
+	blobRe         = regexp.MustCompile(`^blobs/sha256/[0-9a-f]{64}$`)
+)
 
 // relayImage reads a tar from src and writes the same entries to dst. It returns an
 // error (and the caller breaks the load) on a malformed archive or a foreign name.
 func relayImage(dst io.Writer, src io.Reader, tag string) error {
 	tr := tar.NewReader(src)
 	tw := tar.NewWriter(dst)
-	sawName := false
+	seen := map[string]bool{}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -33,8 +45,19 @@ func relayImage(dst io.Writer, src io.Reader, tag string) error {
 		if err != nil {
 			return err
 		}
-		name := strings.TrimPrefix(h.Name, "./")
-		if name == "manifest.json" || name == "index.json" || name == "repositories" {
+		if seen[h.Name] || len(seen) == maxEntries {
+			return errArchive
+		}
+		seen[h.Name] = true
+		// Only these fields go on: no links, no extended headers.
+		out := &tar.Header{Typeflag: h.Typeflag, Name: h.Name, Mode: h.Mode & 0o777, Size: h.Size, ModTime: h.ModTime}
+		switch name := h.Name; {
+		case h.Typeflag == tar.TypeDir && (name == "blobs/" || name == "blobs/sha256/"):
+			out.Size = 0
+			if err := tw.WriteHeader(out); err != nil {
+				return err
+			}
+		case h.Typeflag == tar.TypeReg && (name == "manifest.json" || name == "index.json" || name == "oci-layout"):
 			if h.Size > maxMeta {
 				return errors.New("the image archive's metadata is too large")
 			}
@@ -45,25 +68,25 @@ func relayImage(dst io.Writer, src io.Reader, tag string) error {
 			if err := checkNames(name, body, tag); err != nil {
 				return err
 			}
-			sawName = sawName || name != "repositories"
-			if err := tw.WriteHeader(h); err != nil {
+			if err := tw.WriteHeader(out); err != nil {
 				return err
 			}
 			if _, err := tw.Write(body); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := tw.WriteHeader(h); err != nil {
-			return err
-		}
-		if h.Typeflag == tar.TypeReg {
+		case h.Typeflag == tar.TypeReg && blobRe.MatchString(name):
+			if err := tw.WriteHeader(out); err != nil {
+				return err
+			}
 			if _, err := io.Copy(tw, tr); err != nil {
 				return err
 			}
+		default:
+			return errArchive
 		}
 	}
-	if !sawName {
+	// Docker reads one or the other, depending on its image store: both must be there.
+	if !seen["manifest.json"] || !seen["index.json"] {
 		return errors.New("the image archive has no manifest")
 	}
 	return tw.Close()
@@ -71,13 +94,12 @@ func relayImage(dst io.Writer, src io.Reader, tag string) error {
 
 // tagOK accepts the build's tag in the forms Docker and OCI write it.
 func tagOK(v, tag string) bool {
-	if v == tag || v == "docker.io/"+tag {
-		return true
-	}
-	i := strings.LastIndex(tag, ":")
-	return i > 0 && v == tag[i+1:] // org.opencontainers.image.ref.name holds the tag only
+	return fullTag(v, tag) || v == tag[strings.LastIndex(tag, ":")+1:] // org.opencontainers.image.ref.name holds the tag only
 }
 
+func fullTag(v, tag string) bool { return v == tag || v == "docker.io/"+tag }
+
+// checkNames requires a metadata file to describe exactly one image, with the build's tag.
 func checkNames(file string, body []byte, tag string) error {
 	switch file {
 	case "manifest.json":
@@ -87,12 +109,8 @@ func checkNames(file string, body []byte, tag string) error {
 		if err := json.Unmarshal(body, &m); err != nil {
 			return errors.New("the image archive's manifest.json cannot be read")
 		}
-		for _, e := range m {
-			for _, t := range e.RepoTags {
-				if t != tag && t != "docker.io/"+tag {
-					return errForeignName
-				}
-			}
+		if len(m) != 1 || len(m[0].RepoTags) != 1 || !fullTag(m[0].RepoTags[0], tag) {
+			return errForeignName
 		}
 	case "index.json":
 		var ix struct {
@@ -104,32 +122,16 @@ func checkNames(file string, body []byte, tag string) error {
 		if err := json.Unmarshal(body, &ix); err != nil {
 			return errors.New("the image archive's index.json cannot be read")
 		}
-		check := func(a map[string]string) error {
-			for _, k := range []string{"io.containerd.image.name", "org.opencontainers.image.ref.name"} {
-				if v, ok := a[k]; ok && !tagOK(v, tag) {
-					return errForeignName
-				}
+		const imageName, refName = "io.containerd.image.name", "org.opencontainers.image.ref.name"
+		if len(ix.Manifests) != 1 || !fullTag(ix.Manifests[0].Annotations[imageName], tag) {
+			return errForeignName
+		}
+		for _, a := range []map[string]string{ix.Annotations, ix.Manifests[0].Annotations} {
+			if v, ok := a[imageName]; ok && !fullTag(v, tag) {
+				return errForeignName
 			}
-			return nil
-		}
-		if err := check(ix.Annotations); err != nil {
-			return err
-		}
-		for _, m := range ix.Manifests {
-			if err := check(m.Annotations); err != nil {
-				return err
-			}
-		}
-	case "repositories":
-		var r map[string]map[string]string
-		if err := json.Unmarshal(body, &r); err != nil {
-			return errors.New("the image archive's repositories file cannot be read")
-		}
-		for repo, tags := range r {
-			for t := range tags {
-				if !tagOK(repo+":"+t, tag) {
-					return errForeignName
-				}
+			if v, ok := a[refName]; ok && !tagOK(v, tag) {
+				return errForeignName
 			}
 		}
 	}
