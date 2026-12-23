@@ -48,9 +48,19 @@ type EdgeFacts struct {
 type Visit struct {
 	Addr  netip.Addr // the visitor; the peer for ViaUndeclared; not valid for ViaUnknown
 	Peer  netip.Addr // the connection's address; not valid on the tunnel's socket
-	Local bool       // the peer is this machine, or a loopback, private or special address
+	Local bool       // the peer is this machine, or a loopback, private or special address (6to4 and Teredo are not)
 	Via   Via
 	Facts EdgeFacts
+}
+
+// publicInTunnel reports whether a is a 6to4 or Teredo address. netpolicy refuses to dial them,
+// but as a peer they can be anybody on the internet, so they are not Local.
+func publicInTunnel(a netip.Addr) bool {
+	if !a.Is6() {
+		return false
+	}
+	b := a.As16()
+	return b[0] == 0x20 && (b[1] == 0x02 || b[1] == 0x01 && b[2] == 0 && b[3] == 0) // 2002::/16, 2001::/32
 }
 
 const (
@@ -70,7 +80,7 @@ func Visitor(r *http.Request, edge ClientEdge) Visit {
 			return v
 		}
 		v.Peer = ap.Addr().WithZone("").Unmap()
-		v.Local = !netpolicy.Public(v.Peer) || v.Peer == localAddr(r)
+		v.Local = !netpolicy.Public(v.Peer) && !publicInTunnel(v.Peer) || v.Peer == localAddr(r)
 	}
 	switch {
 	case edge.Tunnel:
@@ -98,7 +108,9 @@ func Visitor(r *http.Request, edge ClientEdge) Visit {
 // from r.RemoteAddr and drops what the visitor sent.
 //
 // The headers stay for a Local peer (an own cloudflared or proxy beside ServerDock) and for an
-// unmarked Cloudflare, so an app that reads them today keeps them.
+// unmarked Cloudflare, so an app that reads them today keeps them. Caddy itself drops every
+// header name with "_" or "." before any handler (we never set expected_underscore_headers or
+// expected_dot_headers); matching "_" here is a second lock.
 func StripForged(r *http.Request, v Visit) {
 	switch v.Via {
 	case ViaCloudflare, ViaTunnel, ViaProxy:

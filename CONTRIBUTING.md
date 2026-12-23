@@ -54,6 +54,8 @@ The maintainer ticks these in the release pull request. CI cannot do them.
 
 - [ ] **Docker RC.** The `integration-rc` job of `ci.yml` (the newest Engine on Docker's `test` channel; its summary names the version, and says so when that build is older than the runner's stable engine) is green on the release branch, **or** the PR carries a written note naming the Docker bug that breaks it (with a link to the Docker issue) and what ServerDock does about it. The job is never a required check, so a red one does not stop a merge: this line is where it is read.
 - [ ] **RC on the release branch's last push.** If the last push to the release branch skipped the RC job (a docs-only push turns the whole Go scope off, and the RC with it), run the workflow by hand with `workflow_dispatch` on that branch and read the result.
+- [ ] **Own proxies can be declared (plan 0041, D).** Do not release the visitor's address change without plan 0040's trusted proxy setting: apps behind an own proxy on another public machine lose Cloudflare's visitor headers at the upgrade and have no way out without it. The release notes say this, and also that a proxy on the same machine is not seen as local when it connects to a public address the machine has only through the cloud's 1:1 NAT (point it at loopback or the private address).
+- [ ] **Cloudflare's ranges.** Compare `internal/cfranges/cloudflare-ips.txt` with <https://www.cloudflare.com/ips-v4> and <https://www.cloudflare.com/ips-v6>, and change its `Retrieved:` date. A missing range strips the headers from real Cloudflare traffic.
 
 ### Gates for a release (plan 0009 step 16)
 
