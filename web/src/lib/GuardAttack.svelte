@@ -16,7 +16,7 @@
 		if (busy) return;
 		busy = true;
 		try {
-			const out = await guardChange<{ notice?: string }>('guard.attack_set', { service, hours: h }, `to end Under attack for ${service}`, 'End it');
+			const out = await guardChange<{ notice?: string }>('guard.attack_set', { service, hours: h }, h ? `to switch on Under attack for ${service}` : `to end Under attack for ${service}`, h ? 'Switch on' : 'End it');
 			const done = h ? `Under attack was saved for ${service}.` : `The end of Under attack was saved for ${service}.`;
 			await onsaved(out.notice ? `${done} ${out.notice}` : done);
 		} catch (e) {
