@@ -548,6 +548,9 @@ func TestIntegrationRenewHubRestored(t *testing.T) {
 	r.stopHub()
 	r.restoreHubDB(copyB)
 	r.startHub()
+	// A new process: the old one's log already holds a refusal, from the first half.
+	r.killAgent(a)
+	r.startAgent(a)
 	r.waitLog(a, "agent enroll --force")
 	if code, d := r.admin.action("servers.get", map[string]any{"name": "web-1"}); code != 200 || d["connected"] != false {
 		t.Errorf("servers.get: HTTP %d, connected %v, want refused", code, d["connected"])
