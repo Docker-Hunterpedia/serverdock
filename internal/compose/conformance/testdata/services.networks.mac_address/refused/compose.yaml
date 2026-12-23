@@ -1,0 +1,6 @@
+services:
+  web:
+    image: nginx:1.27
+    networks:
+      default:
+        mac_address: "02:42:ac:11:00:02"

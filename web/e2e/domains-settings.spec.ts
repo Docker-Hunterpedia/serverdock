@@ -108,6 +108,7 @@ test.describe('Settings > Panel address', () => {
 		await save.click();
 		const dlg = page.getByRole('dialog', { name: 'Use panel.example.com as the panel address?' });
 		await expect(dlg).toContainText('Your first visit to the domain needs a new sign-in.');
+		await expect(dlg).not.toContainText('signed out.'); // the first name: nobody is signed out
 		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
 		await page.keyboard.press('Escape');
 		await expect(save).toBeFocused();
@@ -180,6 +181,7 @@ test.describe('Settings > Panel address', () => {
 		await page.getByRole('button', { name: 'Clear panel domain' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Stop using panel.example.com for the panel?' });
 		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expect(dlg).toContainText('Everyone else is signed out. You stay signed in here.');
 		await dlg.getByRole('button', { name: 'Stop using panel.example.com' }).click();
 		await typeCode(page, 'Stop using panel.example.com');
 		await expect(status(page)).toContainText('The panel no longer uses panel.example.com.');

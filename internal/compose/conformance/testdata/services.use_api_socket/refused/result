@@ -1,0 +1,2 @@
+refused
+services.web.use_api_socket: not supported by ServerDock

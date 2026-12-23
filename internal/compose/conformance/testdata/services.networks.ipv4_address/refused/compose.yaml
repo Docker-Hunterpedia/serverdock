@@ -1,0 +1,6 @@
+services:
+  web:
+    image: nginx:1.27
+    networks:
+      default:
+        ipv4_address: 10.0.0.2

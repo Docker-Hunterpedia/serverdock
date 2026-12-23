@@ -164,7 +164,7 @@ One table for every new or changed action, pinned by `rest_test.go`. "People" me
 | `domains.set_via` (also Finish) | Sensitive, session only | no | no |
 | `panel.dns_set` | Sensitive, session only | no | no |
 | `tunnel.create`, `tunnel.remove` | Sensitive, session only | no | no |
-| `servers.revoke` with `delete_dns` | as today | as today | no |
+| `servers.revoke` with `delete_dns` | as today, plus fresh 2FA inside the action, as other deletions ask | no, as today (session only) | no |
 | `dns.sweep_records`, `tunnel.ensure` | system only; the first is destructive and joins the list in `docs/security.md` | no | no |
 
 `dns.zone_set` and `tunnel.create` run inside the request and never as a job, because a job's arguments are stored. Both token fields carry `sd:"secret"`, and their characters are checked before a header is built.
@@ -275,7 +275,7 @@ One table and one lookup, on every listener, pinned by a table test:
 3. the wildcard one label up;
 4. otherwise 421, as today.
 
-- **Every exact row on that server blocks the wildcard**, also when it cannot be served: it has a route error, is hidden during the switch from test to production certificates (`domainroutes.go:304`), or is not running. It then answers the "not running" page. `build()` sends such rows with `block: true` where it skips them today, but only to a server that has a wildcard.
+- **Every exact name below a wildcard blocks it, whichever server the name's app is on** (the other servers' names, and on an enrolled server the panel's names, are sent as block rows; a change of domains sends the lists of the servers with a wildcard again; a list with no room for them is refused). A row on that server blocks also when it cannot be served: it has a route error, is hidden during the switch from test to production certificates (`domainroutes.go:304`), or is not running. It then answers the "not running" page. `build()` sends such rows with `block: true` where it skips them today, but only to a server that has a wildcard.
 - **A block row is a table value, not configuration.** `swapHosts` takes its names from the part that is already loaded (`applier.go:193-211`), so it would drop a new block row without a word. It therefore takes block rows from the wanted state directly, and `Hash()` leaves them out. That is safe: such a row can only answer "not running".
 - **`via` is compared with the listener after the lookup.** A tunnel name asked for on :443, or a direct one on the socket, gets 421 and never a second lookup. So `shop.example.com` can never fall through to another app of `*.example.com`.
 - Removing an exact name hands its visitors, cookies included, to the wildcard's app. The remove dialog says so.
@@ -659,6 +659,12 @@ After that each file has **one owner**. If a step of this plan after 40-A needs 
 - **A server's page:** its address and the tunnel card: the network warning, memory or "not measured", status, version, remove. The Revoke dialog lists its records.
 
 Every switch says what will happen before it does, and every result is announced through the existing live region.
+
+**Carried from the reviews of 41-B into 41-F** (each needs the small API addition named, then its screen):
+
+- **The list of pending deletions.** No field shows the `delete_pending` records of a removed name. 41-F adds the list to the Settings › DNS answer and shows it, with Delete now (`domains.dns_fix` on that name).
+- **`keep_dns` for environments.** `environments.delete` takes no `keep_dns`, so it always deletes the records. 41-F adds the input and the choice in its dialog.
+- **The Revoke dialog** with `delete_dns` must handle `mfa_required` (ask for the second factor, then send the same call again).
 
 ## Security notes
 

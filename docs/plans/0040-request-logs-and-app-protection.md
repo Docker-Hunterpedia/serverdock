@@ -80,6 +80,21 @@ The lines are ticked when A to G are in. The lookup half of the Cloudflare line 
 - **The hub drops any answer about a service that is not assigned to that server.**
 - The handlers are in a new package `internal/guardops`, linked by the server and the edge agent only. `TestSlimAgentDeps` (`cmd/serverdock-agent/deps_test.go`) forbids it, `internal/guard`, `internal/reqlog` and `internal/netdata` in the slim worker.
 
+**Added by the security review of the ops** (each with a test):
+
+1. A failed save or removal of a policy leaves no older file that a restart would take: the file is removed, else emptied, else the answer says that a restart brings it back.
+2. `closed` with a policy that does not restrict answers 503. When a restriction is lifted, the hub sends the route first, then the policy.
+3. One agent holds at most 512 policies and 8 MiB of them as JSON. 48 KiB is measured on the encoded form, which fits `guard_put`'s request line.
+4. A saved policy is read only from a directory of mode 0700 and a regular file of the agent's own user without group or other write, its size checked first and the number inside equal to its name; temporary files are swept at a start.
+5. Files that are not in force are listed by `guard_read` (`unreadable`).
+6. Enrolling with another hub removes `DATA/guard`: service numbers collide.
+7. No error and no log line quotes a policy.
+8. `guard_unban` takes the ban's own address form (IPv4 unmapped /32, IPv6 /64), is scoped to service and domain, and succeeds when there is nothing to remove (`edgepolicy.BanKey`).
+9. Pages of bans continue after a key, not a position; text a visitor chose is cleaned (`edgepolicy.VisitorText`).
+10. A rollback to an older agent: see "Upgrade and rollback".
+
+Track 40-C enforces "Only these" and "Only through Cloudflare" (`restrictionsEnforced` in `internal/agent/proxy/policy.go`); an app marked as restricted whose policy has not arrived stays closed.
+
 ## The visitor's address (the contract of plan 0041, track 41-D)
 
 The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the `Visit` on: `before(w, r, visit)`. This plan reads no address header and no `CF-` header itself. Country and Ray ID are `visit.Facts`.
@@ -144,7 +159,14 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 - **At most 20 error lines and 10 refused lines a second per app.** The rest are counted, so a flood of 404s cannot push an attack out of the log. Lines dropped because the disk is slow are counted too, and the page shows both numbers.
 - **One JSON line,** at most 1 KiB: time, ID, method, domain as configured (never the `Host` header as sent), path, status or `aborted`, duration, bytes, visitor address and `Via`, country, user agent (200 characters), Ray ID, the guard's decision and rule.
 - **Never:** query strings, any other header, `Referer`, cookies, bodies, logins, panel hosts.
-- **Secrets in paths.** Written as `[hidden]`: a segment of 20 characters or more that mixes letters and digits, **a random (version 4) UUID**, and everything after these prefixes: `/hooks`, `/webhook`, `/reset`, `/invite`, `/verify`, `/confirm`, `/magic`, `/token`, `/share`, `/unsubscribe`. Up to 16 more prefixes per app; UUIDs can be shown again per app. A short code elsewhere can still get in, and the page says so.
+- **Secrets in paths** (changed after the security review of 40-B: the words matched only at the start, and long runs of one kind were written). Written as `[hidden]`:
+  - everything after a segment `hooks`, `webhook`, `webhooks`, `reset`, `invite`, `invites`, `invitations`, `activate`, `verify`, `confirm`, `confirmation`, `magic`, `token`, `share` or `unsubscribe`, **at any depth** (`/api/v1/reset/[hidden]`), alone or between `-` and `_` in the segment (`/password-reset/[hidden]`), whatever the case, `;` part or encoding. So a readable page below such a word (`/blog/share/…`, or below the slug `how-to-reset-your-router`) is hidden too, though the slug itself is shown;
+  - everything after the app's own prefixes (up to 16, matched at the start of the path);
+  - **a random (version 4) UUID** (UUIDs can be shown again per app);
+  - a segment with 20 digits in a row, or 20 letters in a row in both cases;
+  - a segment of 20 characters or more that mixes letters and digits, **unless it reads as ordinary words**: pieces between `-`, `_`, `.` or spaces, at least two of them words (lower case, or one capital first), the others numbers, and at most one other piece of 8 characters or fewer (a build hash). So slugs, dates and file names with a build hash stay readable.
+
+  A short code elsewhere, or a token made of words, can still get in, and the page says so.
 - **Visitor addresses are personal data.** Per app: full, shortened (/24, /48) or none.
 
 ### The recorder
@@ -156,14 +178,14 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 ### Files and writing
 
 - `DATA/requests/<service id>/`, 0600, on the server that serves the app. Two segments of 5 MB, so 10 MB per app; **200 MB per server** (50 to 2,000), beyond which the oldest segment of the largest app goes. Kept at most 7 days (1 to 30). **Busy apps keep less:** the page shows "goes back to 14:02", not a promise of days.
-- **At most 40 logged apps per server.** Each has two 4 KiB buffers, made at its first request. The request that fills one writes it while others use the second; if both are full, the line is dropped and counted. No goroutine, no timer. **B2 tests a stalled disk at 1,000 requests a second before the buffer size is fixed.**
+- **At most 40 logged apps per server.** Each has two 4 KiB buffers, made at its first request. A full one is written by a goroutine of its own, so no request waits for the disk, while the second fills; if both are full, the line is dropped and counted. At most one such goroutine per app and 40 in all; no lasting goroutine, no timer (changed after the systems review of 40-B: the request that filled a buffer waited on a stalled disk). **B2 tests a stalled disk at 1,000 requests a second before the buffer size is fixed.**
 - One lock per app for write, rotate and flush; one per server for the total. Free disk (1 GiB, below which nothing is written) and the total are looked at only when a buffer is written or a segment rotates.
 - A normal stop writes the buffers out, for at most 2 seconds, so a hung disk cannot block it. A crash loses up to 8 KiB per app.
 - **Age is enforced on the server itself:** at start and at rotation. The daily housekeeping job sends `requests_prune` with the **full list of what to keep** (service and days), and everything else is deleted, so an app deleted while its server was offline leaves nothing behind. This joins the list of unattended destructive actions (`docs/security.md:346`) as `requests.prune`.
 
 ### Reading
 
-- `requests_read` returns pages of at most 200 lines, newest first, through one fixed 64 KiB buffer, with a cursor of segment and offset ("that part of the log is gone" when it was rotated away). One read at a time per server.
+- `requests_read` returns pages of at most 200 lines, newest first, through one fixed 64 KiB buffer, with a cursor of segment and offset ("that part of the log is gone" when it was rotated away). One read at a time per server, and the next waits its turn; one search at a time per user in the hub.
 - **The agent gets only filters on time, status, method, address and ID.** Pattern, text, path, decision and Ray ID are applied by the hub **after** it has removed the app's secret values, as `logs.search` does (`internal/deploy/livelogs.go:380-385`). The cursor counts lines read, not lines found, so nothing tells whether a secret was there. A search stops after 5,000 lines or 20 seconds and says how far it got.
 - `logs.search` gets `sources: ["output", "requests"]`; left out, it means `output`, as today.
 - **Members and API tokens see no visitor addresses,** and cannot filter by one, unless an admin switches it on for the installation. The switch names who will see them.
@@ -180,6 +202,8 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 | **Only these** | everyone else gets 403 | addresses only |
 | **Limit** | its own rate | a rate |
 | **Browser check** | see D | a path, a country or a network kind |
+
+An end time on the only "Only these" rule of an app would open it to everyone when it ends. Until the rule is saved without one, the app is closed and says why.
 
 - Conditions: addresses and CIDRs, countries (in or not in), network kind (Tor, hosting), path prefix, method, text in the user agent. All must match; values inside one are alternatives. An optional end time. 32 rules per app and 32 for all apps; 1,500 CIDRs per policy and **5,000 per server**.
 - Each rule is on, off or in **watch**, which only counts and marks the log line. That is the roadmap's "log" rule.
@@ -209,6 +233,13 @@ Caddy cleans a path only inside its matchers and rewrites. `reverse_proxy` copie
 - **Per visitor** 600 a minute, burst 100, when switched on. **Per IPv6 /48** ten times that, since one person can hold 65,536 /64 networks. Up to 8 path limits, with presets for forms: sign-in 10 a minute, password reset 5, contact form 5, search 60.
 - **The whole app** (optional) comes last, counts only what passed everything before, and keeps a quarter for visitors with a pass, so a flood does not lock out people who are already in. 429 with `Retry-After`.
 
+**What a pass counts on** (for the builder of 40-C; from the security review of D's tokens). `appPolicy.passHolder(r, visit)` (`proxy/challenge.go`) says whether the request has a pass, its `class` (1 proven, 2 claimed, 3 none), its `number` and `byNumber`. It does not change the request; `check` removes the cookie, and `stripPass(r)` does so where `check` is not called.
+
+- **Direct and Proxy** (`byNumber` false): every limit counts **on the address**, never on the pass number. A pass changes only which limit applies (no "without a pass" limit, the quarter of the whole-app limit).
+- **`Local`, Cloudflare, Tunnel, Undeclared, Unknown** (`byNumber` true): counted on the pass number, **and** every such request of a pass holder counts in a **total per domain for pass holders**, at 100 times the limit's rate, kept in the app's own state. It is on whenever a per-visitor limit is, and **always under "Under attack"**, since a new pass is nearly free and the whole-app limit is optional.
+- `check(w, r, visit)` is called after Block, "Only these" and "Only through Cloudflare" (order steps 4, 5 and 2), at the latest at step 9. **Step 1 does not answer `/.well-known/serverdock/challenge`:** `check` does, also for a visitor who is always allowed or a verified search engine, and the path never reaches the app. Apart from that path, `check` is not called for those two.
+- A matched "browser check" rule, and the sign-in detection, call `checkRule(w, r, visit, every)`, `every` for a rule with a path.
+
 ### Probe pack, strikes and bans
 
 - **The pack:** literal paths scanners ask for (`/.env`, `/wp-login.php`, `/.git/config`…), 404 and one strike. Each path can be switched off. **Sensitive paths** (16 prefixes, presets for sign-in pages): Tor, hosting networks and known tool user agents get 403 there, without a strike.
@@ -229,6 +260,8 @@ Caddy cleans a path only inside its matchers and rewrites. `reverse_proxy` copie
 
 Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (or `frame-ancestors`), `Permissions-Policy` from a few presets, and HSTS **only on HTTPS**, with a warning before a long time. A header the app sets itself is never changed.
 
+**As built (40-C):** HSTS is added only where this server ends TLS itself, so not behind the tunnel or an own proxy that does. The detections (C4) were built with the track, before the load test. `make guard-load` hands the requests to the handler in one process (no connections), with a country rule and the log, once more with a disk that takes no write until the end. Result (2026-12-23, 4 cores, load 10 to 20): resident memory after the run over "off" +1.7 MB core, +2.0 MB full, +2.4 MB with the blocked disk; peak +15, +12 and +18 MB; the app's limit held within 3 %; visitors with a pass were all answered. The check of a rule that restricts paths also looks past a `.php` script segment. The sign-in check needs 5 of its 20 networks to be proven ones or visitors of this server's tunnel, so an app reached only through names marked as behind Cloudflare does not get it. "Under attack" lasts until its end and at most 25 hours from the agent's receipt of the policy (monotonic clock). A request up to 10 seconds behind another one counts at the later time; further back is a clock set back.
+
 ### Detections (C4, built last, after the load test)
 
 - **Distributed sign-in abuse:** 100 answers of 401 or 403 from the app, from 20 or more networks, on a sensitive path in 10 minutes. An alert, and the browser check on that path for 30 minutes when bans are on.
@@ -240,11 +273,11 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 **Under attack** is one button with an end: 1 hour by default, 24 at most, compared on each request. It switches on, whatever is configured: the check for the whole app, the default limits for everyone, excluded prefixes and pass holders included, and 60 requests a minute for visitors without a pass. A `Local` address without a pass gets ten times that, 600, since a whole site may stand behind it.
 
 - **For the whole app, only page views see the check:** GET and HEAD with `Sec-Fetch-Mode: navigate` or `text/html` in `Accept`, over HTTPS or the tunnel. API calls, webhooks, `Authorization`, WebSockets and the excluded prefixes (`/api/`, `/webhook`, `/hooks/`) do not see the page, **but the limits always count them**, because a visitor chooses these headers.
-- **For one path** (a rule, or the sign-in detection), **every method** without a pass is refused: 403 with a link to the page. Otherwise password stuffing, which is a POST, would never meet it.
+- **For one path** (a rule, or the sign-in detection), **every method** without a pass is refused: 403 with a link to the page. (As built: a page view gets the check page itself with that 403, so a person needs no extra click.) Otherwise password stuffing, which is a POST, would never meet it.
 - **Never asked:** Always allow, verified search engines. On the Cloudflare path the latter only within their one shared bucket (C).
 - **The public port:** a pass needs HTTPS. While the check or Under attack is on for an app that has a domain, its public port answers 403, and the form says so before saving. An app with only a port cannot have the check; Under attack then means the strict limits.
 
-**The page** answers 503 with `Retry-After`, `noindex` and `Cache-Control: no-store`. About 3 KB, nothing from outside. CSP: `default-src 'none'`, the script by its hash, `form-action 'self'`, `frame-ancestors 'none'`. A short SHA-256 proof of work, at most 2 seconds on a cheap phone, posted to `/.well-known/serverdock/challenge`.
+**The page** answers 503 with `Retry-After`, `noindex` and `Cache-Control: no-store`. About 3 KB, nothing from outside. CSP: `default-src 'none'`, the script by its hash, `form-action 'self'`, `frame-ancestors 'none'`. A short SHA-256 proof of work, on average at most 2 seconds on a cheap phone (the time varies; some visitors wait several times that), posted to `/.well-known/serverdock/challenge`.
 
 **Without JavaScript:** a **Continue** button in a plain form that works 8 seconds after the page was made; pressed earlier, it says how long to wait. 5 passes per network and 20 per /48 in 10 minutes. Undeclared and Unknown visitors have no network of their own and share 60 per app in 10 minutes. One app may use at most half of the 1,024 places. No picture and no puzzle: the W3C describes how those shut people out [3]. A script can take this path too; the quota and the limits are the answer to that.
 
@@ -253,6 +286,32 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 **The pass:** `__Host-sd_pass`, Secure, HttpOnly, SameSite=Lax, today's and yesterday's day accepted, removed before the app sees the request.
 
 **Accessible:** a real heading, a live region with the state, no movement, zoom and high contrast, focus never moved.
+
+**Another site cannot steer through the check** (security review). `?to=` counts only when `Sec-Fetch-Site` is `same-origin` or `none`, else "/", and there is no page at the check's path while nothing is asked. A check page for any other request (also from a browser that does not send that header) is served with `Content-Security-Policy: sandbox allow-scripts allow-forms`: what it leads to then counts as another site's request, so the app's `SameSite=Strict` cookies stay away and `Sec-Fetch-Site` says `cross-site`.
+
+### The tokens (design of track 40-D, for the security review)
+
+**Key.** One key per process (server or edge agent), not per app: 32 bytes of `crypto/rand`, made at the first token and held in memory only. Service and host are inside every MAC, so a token of one app or name is worthless at another. There is no rotation while the process runs: the short life below bounds a token, and a restart or an update makes a new key. All seeds, form tokens and passes then stop being valid, and visitors are checked again. A change of policy, a proxy reload and a route switch keep the key.
+
+**MAC.** HMAC-SHA-256, full 32 bytes, over a label and then each field, every one of them length-prefixed (2 bytes). The labels are `sd seed v1`, `sd form v1` and `sd pass v1`. It covers **every field of the token** (version, time or day, pass number, return path) and, beside them: **service** (8 bytes, 0 for an app that only has rules for all apps), **host** (the requested name, normalised; the cookie is per name anyway), **`attack_until`** (8 bytes, 0 while "Under attack" is off) and **visitor**: one class byte, then the network. Class 1 is an address that proved itself (Direct, Proxy, `Local`), class 2 a claimed one (Cloudflare, Tunnel), both with the **/24** (IPv4) or /64 (IPv6); class 3 is Undeclared and Unknown, with no address. So a claim never yields a pass for the direct way. Because of `attack_until`, passes, seeds and form tokens made before are **not accepted while "Under attack" is on** (or after its end changes, until the next change). Passes from before an attack work again after it, within their day; passes earned during it do not.
+
+**Seed and form token** are `base64url(version | issued (4 bytes, unix seconds) | pass number (16 random bytes) | return path | MAC)`. Both are made for one page, with the same number, time and path. They are valid for 1 hour (more than 60 seconds in the future is refused). The form token is not accepted until 8 seconds after `issued`. The return path is the request's escaped path and query, at most 1,024 bytes, else `/`. It is checked when the token is made **and** when it is redeemed: it starts with one `/` not followed by `/` or `\`, and has no control character, space or `\`.
+
+**Proof of work.** The puzzle `c` is the first 16 bytes of the seed's MAC in base64url, so it cannot be computed before the page was served. The answer `n` is 1 to 16 decimal digits such that SHA-256 of `c + ":" + n` starts with 16 zero bits. Checking it costs two HMACs and one hash.
+
+**Pass.** `base64url(version | day (4 bytes, days since 1970 UTC) | pass number | MAC)`, 71 characters. `day` is that of the token's `issued`; today and yesterday are accepted, so a pass lives 24 to 48 hours. Its limit is counted on the pass number.
+
+**Replay and sharing.** Nothing is stored per visitor before the check, and a used token is not remembered. A replay gains nothing, because the pass number comes from the token: the same solved seed or the same form token always yields the same pass, with the same number and so the same limit. One served page is at most one pass number. A pass that is copied works only from the same /24 or /64 (classless visitors: see above), for the same name. **A pass is cheap to make, so it never opens a fresh limit** (section C, "What a pass counts on"). Passes by the form are also counted against its quota, on the address (/32 or /64, and the /48), not the /24.
+
+**A changed address.** A pass cookie that is sent and not accepted, or an answer whose token does not match, gets a fresh page that says why (the address changed, or the site tightened its check). The script solves such a page by itself once; on the second one in a row (within 10 minutes, counted in the tab's `sessionStorage`; also when that cannot be read) it explains and waits for the button. So nothing loops.
+
+**The POST** (`/.well-known/serverdock/challenge`) is answered only **after Block, "Only these" and "Only through Cloudflare"**, and has its own limit: 30 a minute per /32 or /64, 300 per /48, 600 per app for visitors without an address. Its table has 1,024 places and, when full, lets the request through: verifying is cheap, and a full table must not shut people out. The body is at most 2 KiB.
+
+**Plain HTTP behind a hop.** When the tunnel, Cloudflare or the admin's own proxy says the visitor came over `http` (`X-Forwarded-Proto`, `CF-Visitor`), no pass could be kept: a page view is sent to `https://` once (marked by a 20 second cookie), and after that, or for anything else, a plain message says that HTTPS is needed. An app with no HTTPS at all shows the browser's connection error after the redirect. The form without JavaScript gives claimed addresses at most half of its 1,024 places. An app without any protection is not looked at, so a `__Host-sd_pass` left over from before reaches it; the value is of no use to it or anywhere else.
+
+**Cookie.** `__Host-sd_pass=<pass>; Path=/; Max-Age=<to the end of tomorrow, UTC>; Secure; HttpOnly; SameSite=Lax`. A request with more than one of this name has none, and the length is checked before any HMAC. It is removed from the request before the app sees it, also while the check is off. Every MAC is compared with `hmac.Equal`. No token or cookie value is logged or put in an error.
+
+**What it does not stop.** The check **stops only simple scripts; a browser-driven bot passes**, and a script that solves the puzzle does so far faster than a phone. The screens and the guide say so in these words. With claimed addresses a forger can get passes without end, since each claimed network is new; the domain's total for pass holders is what holds then. The solving time is an average, not a maximum. A script that does not pose as a page view is never asked: it meets only the limits.
 
 ## E. Network data
 
@@ -295,6 +354,12 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 - **Limits:** 20 lookups a minute here, against Cloudflare's 300 per 5 minutes [16]; after a 429, 5 minutes of quiet. An answer with HTTP 200 can still hold errors, so they are always read.
 - **Honest wording:** "sampled by Cloudflare". Nothing found reads "Cloudflare has no security event for this Ray ID. That does not prove that the request reached your server", with a link to the request log.
 - **The client** uses 41-A's transport in `internal/cloudflare` (fixed host, public addresses, **no redirect**, 10 seconds, 1 MiB) and never passes on Cloudflare's error text. Only when a person presses the button.
+- **Unconfirmed until a real account is tried** (40-F is built from the documentation and a fake):
+  - the field names (`rayName`, `ruleId`, `clientRequestHTTPMethodName`, and the filters on Ray ID, address, host and action) and the action names (`managedchallenge` or `managed_challenge`; both are asked for);
+  - the format of `availableFields`;
+  - how `clientRequestPath` is escaped;
+  - that the token's permission is enough;
+  - how sampling looks in an answer.
 
 ## G. Screens, step-up, alerts, console
 
@@ -465,7 +530,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
 | Rate buckets, with the country | 8,192 × 32 B | 256 KB | the one of its set with most requests left is replaced |
 | /48 buckets | 2,048 × 32 B | 64 KB | the same |
 | Bans, "Slowed" ones included | 4,096 × 64 B, **at most half for one app** | 256 KB | the ban nearest its end that is not "still trying" is replaced; else no new ban, and an alert |
-| Strikes, with two 128-bit maps of path hashes (one hour, 24 hours) that count different paths, slightly too low | 8,192 × 64 B | 512 KB | the oldest of its set is replaced |
+| Strikes, with two 128-bit maps of path hashes (one hour, 24 hours) that count different paths, slightly too low: 27 bits stand for 30 pages, 48 for 60 | 8,192 × 64 B | 512 KB | the oldest of its set is replaced |
 | Quota of the form without JavaScript | 1,024 × 24 B, at most half for one app | 24 KB | no pass by this way until one ends |
 | Rules, compiled: CIDRs as sorted, merged ranges | 5,000 ranges a server | 160 KB | refused when saving |
 | Other settings and counters per app, the shared bucket and the totals of its domains included | about 2 KB | 200 KB at 100 apps | |
@@ -484,7 +549,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
   | Benchmark | Time | Allocations |
   |---|---|---|
   | `BenchmarkGuardOff` | one nil check, one comparison | 0 |
-  | `BenchmarkRequestIDOnly` | ≤ 1 µs | ≤ 3 |
+  | `BenchmarkRequestIDOnly`, over the base path (`BenchmarkGuardOff/domain`) | ≤ 1 µs | ≤ 2 |
   | `BenchmarkGuardOn` (core) | ≤ 5 µs | ≤ 1 |
   | `BenchmarkGuardFull`, with 64 rules and 1,500 CIDRs | ≤ 6 µs | ≤ 2 |
 
@@ -529,6 +594,8 @@ Every file has one owner. A file of another plan is changed only in the step nam
 - **The manual way back is the dangerous one:** `state restore` of an older copy, or `upgrade --downgrade-to`. The older hub knows no policies and would open restricted apps to everyone, also on enrolled servers. So both commands **list the apps that are "Only these" or "Only through Cloudflare", say that they will be open to everyone, and ask to type `open`.** `--yes` does not skip this. The list comes from `DATA/restricted-apps.json` (0600), which the hub rewrites whenever the set changes, because the restored database does not know it. A missing file means none; an unreadable one counts as "could not be checked" and asks too.
 - The page of "Only these" says the same in one sentence, and `docs/install.md` is corrected.
 - **An agent rolled back** refuses a version 3 state file, so all its apps wait until the hub connects, not only the restricted ones. Site logins work that way today (`internal/agentops/proxystate.go:33-37`). The downgrade text says it.
+- **A state that cannot be saved takes the older one with it.** When the new state is version 2 or 3 and `proxy-state.json` cannot be written (a full disk, or a configuration that did not load), the older file is removed or emptied, and the result says so. The cost: after a restart of that agent its apps are not served until the hub has sent them again. If the file cannot be removed or emptied either, the reason says that a restart would serve it. A version 1 state (no closed app, no login, no new kind of name) keeps the older file, also when it names guards. The boot part of this server needs no such rule: it serves every name as not running.
+- **`guard` without `closed` does not raise the state version.** An agent rolled back to before this plan reads such a file, ignores the field and serves the app without its rules, limits, bans and headers until the agent is updated. An older **hub** sends a newer agent no guard, so each app's own policy stops applying from the first sync; the rules for all apps that the agent has saved **stay active** there, and nothing in the older hub can change or remove them (delete `guard/0.json` in the agent's data directory and restart the agent). Only apps that are `closed` are protected against this. The confirmation of 40-G's rollback commands says so, next to the list of restricted apps: "Other protection (blocks, limits, bans, headers) stops applying too."
 - Policy, log and data files stay on disk, unused. The guide names them.
 
 ## Security notes

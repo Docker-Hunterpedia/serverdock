@@ -292,7 +292,7 @@ func SetPublicCertCheck(f func(string) bool) { publicCert = f }
 func ValidName(s string) error { return validName(s, domains.ParseName) }
 
 // ValidDomainName is ValidName for an app domain of the edge proxy, which may be a wildcard
-// once domains.ParseDomainName takes one (plan 0041).
+// (domains.ParseDomainName, plan 0041).
 func ValidDomainName(s string) error { return validName(s, domains.ParseDomainName) }
 
 func validName(s string, parse func(string) (domains.Name, error)) error {
@@ -362,7 +362,7 @@ func (p TLSPart) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, d := range p.Domains {
-		if err := ValidName(d.Host); err != nil {
+		if err := ValidDomainName(d.Host); err != nil {
 			return err
 		}
 		if seen[d.Host] {
@@ -450,7 +450,7 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 		up[u] = true
 	}
 	for _, d := range p.Domains {
-		if ValidName(d.Host) != nil {
+		if ValidDomainName(d.Host) != nil {
 			left = append(left, d.Host)
 			continue
 		}
@@ -481,7 +481,7 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 func (p TLSPart) UploadedNames(skip map[string]bool) []string {
 	var out []string
 	for _, u := range p.Uploaded {
-		if ValidName(u) == nil && !skip[u] {
+		if ValidDomainName(u) == nil && !skip[u] {
 			out = append(out, u)
 		}
 	}

@@ -89,8 +89,11 @@ type SyncConfig struct {
 	// Stopping reports that the hub is shutting down: its sessions end then, which is no
 	// disconnect worth a check (nil: never).
 	Stopping func() bool
-	Now      func() time.Time
-	Log      *slog.Logger
+	// QueueNetdata is called after a sync of a server that protects apps (plan 0040): track
+	// 40-E queues netdata_refresh when the server lacks a file. It must not block. Nil: nothing.
+	QueueNetdata func(ctx context.Context, server string)
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 // SyncStatus is what the last sync of a server learned, kept in memory only: the Servers page
@@ -231,6 +234,9 @@ func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyAr
 	if !l.HasCap(agent.CapRules) {
 		args = withoutRules(args)
 	}
+	if !l.HasCap(agent.CapGuard) {
+		args = withoutGuard(args)
+	}
 	args = withoutNewNames(args, l.HasCap)
 	res, err := l.Ops.ProxyApplyArgs(ctx, args)
 	if agent.IsRequestTooLong(err) {
@@ -250,6 +256,18 @@ func (a serverApplier) ProxyApply(ctx context.Context, routes []agentops.Route, 
 	// action): with none, a second lease taken here could wait behind that caller's own gate or
 	// sync, and an unleased apply could reach a session the caller never checked (Y-5).
 	return agentops.ApplyResult{}, serr(a.srv.Name, ErrNoLease)
+}
+
+// GuardCall sends a guard op under the caller's lease (plan 0040).
+func (a serverApplier) GuardCall(ctx context.Context, op string, args, dst any) error {
+	l, ok := ctx.Value(leaseKey{}).(*Lease)
+	if !ok || l == nil {
+		return serr(a.srv.Name, ErrNoLease)
+	}
+	if !l.HasCap(agent.CapGuard) || !l.HasCap(agent.CapProxy) {
+		return errNoGuard
+	}
+	return l.Ops.GuardCall(ctx, op, args, dst)
 }
 
 // OnAttach is the hub's hook: the sync, on the session's hello goroutine.
@@ -365,6 +383,9 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	if err == nil && !st.TooOld && !st.Changed {
 		ss.syncDNS01(s.ID, lease)
 		ss.ensureTunnel(ctx, s.ID, lease)
+		if ss.cfg.QueueNetdata != nil && lease.HasCap(agent.CapGuard) { // plan 0040, 40-E
+			ss.cfg.QueueNetdata(ctx, s.ID)
+		}
 	}
 	return err
 }
@@ -456,7 +477,18 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	st.ReadAt = ss.cfg.Now()
 	st.Applied = applied
 	if !applied && st.Reason == "" {
-		st.Reason = "the routes could not be applied; nothing was removed or started"
+		why := "the routes could not be applied"
+		if errors.Is(rc.applyErr, errRequestTooLarge) {
+			why += ": update the agent of this server, which is too old for this many domain names"
+		}
+		st.Reason = why + "; nothing was removed or started"
+	}
+	// A domain changed on another server while this ran would else wait for a later apply
+	// (plan 0041): once synced, such a change sends the list itself.
+	if applied && info.HasCap(agent.CapProxy) {
+		if err := bundle.routes.RefreshNoRetry(ctx); err != nil {
+			st.Reason = "the latest routes could not be applied: " + agent.CleanText(err.Error(), 200)
+		}
 	}
 	// 6. The session is synced.
 	ss.seen(ctx, name)

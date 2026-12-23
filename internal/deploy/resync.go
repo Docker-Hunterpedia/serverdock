@@ -828,6 +828,7 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		return false, ctx.Err()
 	}
 	if err != nil {
+		rc.applyErr = err
 		rc.cfg.Log.Warn("the routes could not be applied after the server's sync; nothing is removed or started yet", "server", rc.cfg.Server, "err", agent.CleanText(err.Error(), 200))
 		return false, nil
 	}

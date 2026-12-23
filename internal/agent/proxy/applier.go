@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -73,6 +74,10 @@ type Applier struct {
 	// fallback and the restore load use the committed part with these merged in, so a
 	// name the budget paused in a failing attempt is not put back (D3, D10a).
 	pausedNow map[string]bool
+
+	// The protection policies in force and their size (plan 0040), under tableMu.
+	policies    policySet
+	policyInUse int
 }
 
 // NewApplier returns an Applier over base. base.Apps is ignored: routes come
@@ -194,7 +199,7 @@ func (a *Applier) rememberPanelLeaf() {
 func (a *Applier) swapHosts(d Desired) {
 	c := a.committed
 	if len(c.Domains) == 0 && c.PanelDomain == "" {
-		hosts.Store(nil)
+		dropHosts()
 		return
 	}
 	want := make(map[string]Domain, len(d.TLS.Domains))
@@ -210,7 +215,9 @@ func (a *Applier) swapHosts(d Desired) {
 		}
 		nd := Domain{Host: cd.Host, Test: cd.Test, Via: cd.Via}
 		if dd, ok := want[cd.Host]; ok {
+			nd.Block = dd.Block
 			nd.Upstream, nd.Static, nd.Rules, nd.Redirect, nd.Proxied = dd.Upstream, dd.Static, dd.Rules, dd.Redirect, dd.Proxied
+			nd.Guard, nd.Closed = dd.Guard, dd.Closed
 		}
 		ds = append(ds, nd)
 		served[cd.Host] = true
@@ -225,15 +232,23 @@ func (a *Applier) swapHosts(d Desired) {
 			ds = append(ds, Domain{Host: x.Host, Block: true})
 		}
 	}
+	// A wanted panel domain that is not the committed one is not answered as the panel yet:
+	// without a row, a wildcard over it would hand its visitors to an app.
+	if p := d.TLS.PanelDomain; wildcard && p != "" && p != c.PanelDomain && !served[p] {
+		ds = append(ds, Domain{Host: p, Block: true})
+	}
 	t := newHostTable(ds, c.PanelDomain, d.KeepIP)
 	t.failedAt = d.PanelFailedAt
+	if t.wild != nil {
+		t.own = panelSet(a.panelHostList())
+	}
 	// What this process saw belongs to the panel domain it saw it for: another domain
 	// (either direction) starts clean.
 	if old := hosts.Load(); (old == nil && c.PanelDomain != "") || (old != nil && old.panelDomain != c.PanelDomain) {
 		panelObtained.Store(0)
 		panelFailed.Store(0)
 	}
-	hosts.Store(t)
+	a.storeHosts(t)
 }
 
 // Stop shuts Caddy down.
@@ -241,7 +256,7 @@ func (a *Applier) Stop() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.started = false
-	hosts.Store(nil)
+	dropHosts()
 	committedUploaded.Store(nil)
 	// The apps keep serving until Caddy has stopped, and a failed stop leaves the
 	// table as it was instead of making every app answer "not running".
@@ -276,10 +291,10 @@ func (a *Applier) commit(applied []AppRoute, failed []int) {
 		a.failed[p] = true
 	}
 	if len(applied) == 0 {
-		table.Store(nil)
+		dropPorts()
 		return
 	}
-	table.Store(newTable(applied))
+	a.storePorts(newTable(applied))
 }
 
 // try loads routes' port set with the domain part tls. A successful load clears
@@ -556,6 +571,36 @@ func (a *Applier) Apply(ctx context.Context, routes []AppRoute, retryFailed bool
 	return res.Failed, nil
 }
 
+// blockUnserved adds, to a table with a wildcard, a block row for every name d wants that the
+// table has no row for. It is for the ways out of ApplyDesired that leave the tables as they
+// are: a wanted name must not reach a wildcard's app meanwhile (plan 0041).
+func blockUnserved(d Desired) {
+	tableMu.Lock()
+	defer tableMu.Unlock()
+	old := hosts.Load()
+	if old == nil || old.wild == nil {
+		return
+	}
+	t := *old
+	t.apps, t.wild = maps.Clone(old.apps), maps.Clone(old.wild)
+	names := []string{d.TLS.PanelDomain}
+	for _, x := range d.TLS.Domains {
+		names = append(names, x.Host)
+	}
+	for _, name := range names {
+		base, wildcard := strings.CutPrefix(name, "*.")
+		_, have := t.apps[name]
+		if wildcard {
+			_, have = t.wild[base]
+		}
+		if !have && name != "" && name != t.panelDomain {
+			s := NotRunning()
+			t.put(name, hostEntry{block: true, status: s.Status, body: []byte(s.Body)})
+		}
+	}
+	hosts.Store(&t)
+}
+
 // ApplyDesired makes d the proxy's state (plan 0006 D3). It always swaps the tables
 // (ports and hosts) and loads Caddy only when the config differs from the one that
 // is running: a changed port set, a changed domain part, or the retry path. A deploy
@@ -580,6 +625,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 		return Result{}, ErrNotStarted
 	}
 	if err := a.validatePart(d.TLS); err != nil {
+		blockUnserved(d)
 		return Result{}, errors.Join(ErrBadDesired, err)
 	}
 	a.loads = 0
@@ -628,6 +674,7 @@ func (a *Applier) ApplyDesired(ctx context.Context, d Desired, retryFailed bool)
 				a.attemptedHash, a.tlsFailed, a.cfgErr = h, true, cfgFail
 			}
 			a.restoreIfDue(ctx)
+			blockUnserved(d)
 			return Result{Loads: a.loads}, err
 		}
 		// Every load failed. The tables still follow the running config, and the same

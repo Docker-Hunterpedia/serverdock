@@ -1,0 +1,2 @@
+refused
+services.web.ipc: a service cannot share the host's or another container's IPC namespace

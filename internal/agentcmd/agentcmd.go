@@ -387,9 +387,42 @@ func (a Agent) enrollMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, a.Prog+" enroll:", err)
 		return 1
 	}
+	removed, err := clearPolicies(*data)
+	if removed {
+		fmt.Fprintln(stderr, "Removed the protection rules and request logs saved for the hub before.")
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, a.Prog+" enroll: warning:", err)
+	}
 	fmt.Fprintf(stderr, "Enrolled as %s. The identity is in %s; the token is used up (delete its file).\nStart the agent: %s --server %s --ca-fingerprint %s --data %s\n",
 		name, *data+"/"+agent.IdentityDir, a.Prog, shellQuote(*server), shellQuote(*fp), shellQuote(*data))
 	return 0
+}
+
+// requestLogDir is reqlog.Dir (a test keeps the two the same): the worker agent does not link
+// that package.
+const requestLogDir = "requests"
+
+// clearPolicies removes what was saved for another hub (plan 0040): the protection policies
+// and the request logs. Its service numbers name other apps than the new one's, which could
+// read another app's visitors. removed says whether there was anything.
+func clearPolicies(data string) (removed bool, err error) {
+	var failed []string
+	for _, name := range []string{agentops.GuardDir, requestLogDir} {
+		dir := filepath.Join(data, name)
+		if _, serr := os.Lstat(dir); errors.Is(serr, os.ErrNotExist) {
+			continue
+		}
+		if os.RemoveAll(dir) != nil {
+			failed = append(failed, dir)
+		} else {
+			removed = true
+		}
+	}
+	if failed != nil {
+		return removed, fmt.Errorf("the protection rules or request logs saved for the hub before could not be removed: delete %s by hand", strings.Join(failed, " and "))
+	}
+	return removed, nil
 }
 
 // enrollTokenRE is the shape of an enrollment token (servers.ValidTokenFormat; a test keeps the

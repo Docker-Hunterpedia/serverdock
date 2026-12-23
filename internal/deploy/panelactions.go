@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
@@ -51,6 +52,9 @@ type PanelStatusOut struct {
 	NoRoots             bool          `json:"no_roots,omitempty" doc:"this server has no system CA certificates, so trust cannot be confirmed"`
 	DroppedEvents       int64         `json:"dropped_events" doc:"certificate events ServerDock received and could not write; events Caddy drops are not counted"`
 	ConfigError         string        `json:"config_error,omitempty"`
+	// Records are ServerDock's DNS records of the panel domain; changing or clearing the
+	// domain deletes them.
+	Records []DomainRecordOut `json:"records,omitempty" doc:"ServerDock's DNS records of the panel domain, deleted when the domain is changed or cleared"`
 }
 
 // PanelDomainIn is the input of panel.set_domain.
@@ -72,6 +76,8 @@ type PanelDomainOut struct {
 	Changed bool   `json:"changed"`
 	Applied bool   `json:"applied" doc:"the proxy uses the new setting now"`
 	Notice  string `json:"notice,omitempty"`
+	// RecordResult says what happened to the DNS record of the domain that was replaced.
+	RecordResult *DNSResultOut `json:"record_result,omitempty" doc:"what happened to the DNS records of the domain that was changed or cleared"`
 }
 
 // KeepIPIn is the input of panel.set_keep_ip.
@@ -141,6 +147,7 @@ func (d *svcDeps) panelStatus(ctx context.Context) (PanelStatusOut, error) {
 		}
 		if o, err := d.domainOuts(ctx, []domainstore.Domain{e.Row}); err == nil && len(o) == 1 {
 			out.State, out.Code, out.Message, out.NotAfter = o[0].State, o[0].Code, o[0].Message, o[0].NotAfter
+			out.Records = o[0].Records
 		}
 	}
 	if st := d.Routes.ChecklistState(ctx); st != "" {
@@ -178,22 +185,46 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 		Name: "panel.set_domain", Summary: "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in PanelDomainIn) string { return "panel" },
-		Execute: func(ctx context.Context, _ actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
 			if err := d.needDomains(); err != nil {
 				return PanelDomainOut{}, err
 			}
 			hosts := d.Routes.dom.cfg.PanelHosts()
-			changed := false
+			changed, signedOut, keep, old := false, false, "", ""
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-					var err error
+					old = ""
+					err := tx.QueryRowContext(ctx, `SELECT name FROM domains WHERE kind = 'panel'`).Scan(&old)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
+					err = nil
 					if in.Domain == "" {
 						changed, err = d.DomainStore.ClearPanelTx(ctx, tx)
 					} else if err = checkPanelName(ctx, tx, in.Domain); err == nil {
-						_, changed, err = d.DomainStore.SetPanelTx(ctx, tx, in.Domain, hosts)
+						var row domainstore.Domain
+						row, changed, err = d.DomainStore.SetPanelTx(ctx, tx, in.Domain, hosts)
+						if err == nil && d.DNS != nil {
+							// A record of this name that waits to be deleted is needed again.
+							err = domainstore.RetakeDNSRecordsTx(ctx, tx, row.Name, row.ID, "", d.Now())
+						}
 					}
 					if err != nil {
 						return err
+					}
+					signedOut, keep = changed && old != "", ""
+					if signedOut {
+						// The caller stays signed in only if the request is known not to have come
+						// through the old name, nor the one the proxy still runs on.
+						if h := c.Actor.Host(); h != "" && h != old && h != d.Routes.PanelDomain() {
+							keep = c.Actor.SessionID()
+						}
+						if err := endSessionsTx(ctx, tx, keep); err != nil {
+							return err
+						}
+						if err := setMetaTx(ctx, tx, metaPanelLeft, keep); err != nil {
+							return err
+						}
 					}
 					if changed {
 						return resetChecklistTx(ctx, tx)
@@ -205,6 +236,11 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 				return PanelDomainOut{}, err
 			}
 			out := PanelDomainOut{Changed: changed, Applied: applied, Notice: notice}
+			if changed && old != "" && d.DNS != nil && d.DNS.DB != nil {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+				out.RecordResult = d.DNS.removedName(rctx, old)
+				cancel()
+			}
 			if row, ok, gerr := d.DomainStore.GetPanel(ctx); gerr == nil && ok {
 				out.Domain = row.Name
 				if changed {
@@ -213,6 +249,13 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 					}
 					out.Notice += panelSetNotice
 				}
+			}
+			if signedOut {
+				why := "Everyone else was signed out, because the old name may be given to an app later."
+				if keep == "" {
+					why = "Everyone was signed out, you too, because the old name may be given to an app later. Sign in again."
+				}
+				out.Notice = strings.TrimSpace(out.Notice + " " + why)
 			}
 			return out, nil
 		},

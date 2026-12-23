@@ -1,0 +1,5 @@
+x-common: &c
+  restart: unless-stopped
+services:
+  web:
+    image: nginx:1.27

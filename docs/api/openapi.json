@@ -2553,6 +2553,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -2589,6 +2632,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -5115,6 +5162,85 @@
         ],
         "type": "object"
       },
+      "DnsAddressSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "ipv4": {
+            "type": "string"
+          },
+          "ipv6": {
+            "description": "both empty forgets the address",
+            "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this one",
+            "type": "string"
+          },
+          "update_records": {
+            "description": "also change ServerDock's records that hold another address",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "DnsAddressSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "ipv4": {
+            "type": "string"
+          },
+          "ipv6": {
+            "type": "string"
+          },
+          "records": {
+            "description": "ServerDock's records that held another address",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "server": {
+                  "description": "the server the record points at; absent: this one",
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "updated": {
+                  "description": "changed at Cloudflare (or deleted: the server has no address of that kind now)",
+                  "type": "boolean"
+                },
+                "zone": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "zone",
+                "name",
+                "type",
+                "content",
+                "updated"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "type": "object"
+      },
       "DnsConfirmMachineInput": {
         "additionalProperties": false,
         "properties": {
@@ -6303,6 +6429,27 @@
       "DomainsAddInput": {
         "additionalProperties": false,
         "properties": {
+          "dns": {
+            "additionalProperties": false,
+            "properties": {
+              "accept_deep_name": {
+                "description": "proxied: accept that Cloudflare's free certificate does not cover a name this deep",
+                "type": "boolean"
+              },
+              "create": {
+                "description": "make the DNS record in the stored Cloudflare zone, with the address entered for the server",
+                "type": "boolean"
+              },
+              "proxied": {
+                "description": "the name is behind Cloudflare's proxy (needs a signed-in session with fresh two-factor confirmation)",
+                "type": "boolean"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "name": {
             "description": "the domain name; Unicode names are converted",
             "type": "string"
@@ -6455,6 +6602,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -6492,6 +6682,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -6504,6 +6698,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -6711,6 +7028,721 @@
         ],
         "type": "object"
       },
+      "DomainsDnsFixInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "DomainsDnsFixOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "additionalProperties": false,
+            "description": "what DNS answers now",
+            "properties": {
+              "addrs": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "addr": {
+                      "type": "string"
+                    },
+                    "family": {
+                      "description": "ipv4 or ipv6",
+                      "type": "string"
+                    },
+                    "verdict": {
+                      "description": "this_server, private_here, reaches, elsewhere, cloudflare, not_tested or unknown",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "addr",
+                    "family",
+                    "verdict"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "caa": {
+                "additionalProperties": false,
+                "properties": {
+                  "blocked": {
+                    "type": "boolean"
+                  },
+                  "cas": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "zone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "blocked"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "checked_at": {
+                "type": "string"
+              },
+              "cloudflare_list": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "happened": {
+                      "type": "string"
+                    },
+                    "heading": {
+                      "description": "the state symbol and word",
+                      "type": "string"
+                    },
+                    "todo": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "heading",
+                    "happened",
+                    "todo"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "provider": {
+                "additionalProperties": false,
+                "properties": {
+                  "help_url": {
+                    "description": "the provider's help page for adding a DNS record (a fixed address)",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "the DNS provider, from the domain's name servers",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "help_url"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "served": {
+                "additionalProperties": false,
+                "properties": {
+                  "covers": {
+                    "type": "boolean"
+                  },
+                  "sans": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "covers"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "server_addrs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "stored": {
+                "description": "the result was saved on the domain and domains.list shows it",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "checked_at",
+              "code",
+              "message",
+              "findings",
+              "stored"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "record_result"
+        ],
+        "type": "object"
+      },
+      "DomainsDnsSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_deep_name": {
+            "description": "accept that Cloudflare's free certificate does not cover a name this deep",
+            "type": "boolean"
+          },
+          "dns01": {
+            "description": "on another server: get the certificate by a DNS check there too",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxied": {
+            "description": "the name is behind Cloudflare's proxy",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "proxied"
+        ],
+        "type": "object"
+      },
+      "DomainsDnsSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "redirect_permanent": {
+                "type": "boolean"
+              },
+              "redirect_to": {
+                "description": "the domain of the same service this one sends its visitors to; absent: it serves the app",
+                "type": "string"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
       "DomainsListInput": {
         "additionalProperties": false,
         "properties": {
@@ -6860,6 +7892,49 @@
                   "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                   "type": "boolean"
                 },
+                "proxied": {
+                  "description": "marked as behind Cloudflare's proxy",
+                  "type": "boolean"
+                },
+                "records": {
+                  "description": "ServerDock's DNS records of this name, as last seen",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked_at": {
+                        "description": "when the state was last read or written",
+                        "type": "string"
+                      },
+                      "content": {
+                        "type": "string"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "proxied": {
+                        "type": "boolean"
+                      },
+                      "state": {
+                        "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "name",
+                      "content",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "redirect_permanent": {
                   "type": "boolean"
                 },
@@ -6896,6 +7971,10 @@
                 },
                 "unicode": {
                   "description": "the Unicode form, when it differs from the ASCII one",
+                  "type": "string"
+                },
+                "zone": {
+                  "description": "the stored Cloudflare zone this name is in",
                   "type": "string"
                 }
               },
@@ -7068,6 +8147,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -7105,6 +8227,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -7117,6 +8243,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -7134,6 +8383,10 @@
       "DomainsRemoveInput": {
         "additionalProperties": false,
         "properties": {
+          "keep_dns": {
+            "description": "keep ServerDock's DNS records at Cloudflare; they stop being ServerDock's (default false: they are deleted)",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -7272,6 +8525,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -7309,6 +8605,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -7321,6 +8621,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -7476,6 +8899,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -7513,6 +8979,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -7525,6 +8995,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -7690,6 +9283,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -7727,6 +9363,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -7739,6 +9379,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -7898,6 +9661,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -7935,6 +9741,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -7947,6 +9757,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -8102,6 +10035,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -8139,6 +10115,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -8151,6 +10131,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -8311,6 +10414,49 @@
                 "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                 "type": "boolean"
               },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "redirect_permanent": {
                 "type": "boolean"
               },
@@ -8348,6 +10494,10 @@
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
               }
             },
             "required": [
@@ -8360,6 +10510,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "warnings": {
             "items": {
@@ -9905,6 +12178,13 @@
             },
             "type": "array"
           },
+          "sources": {
+            "description": "output (the containers' output, the default) and/or requests (the request log; not for AI clients)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "tail": {
             "description": "how many of each container's most recent lines to search, 1 to 5000 (default 1000)",
             "type": "integer"
@@ -9926,6 +12206,10 @@
                   "type": "string"
                 },
                 "service": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "requests for a line of the request log; empty for the container's output",
                   "type": "string"
                 }
               },
@@ -9950,6 +12234,10 @@
                   "type": "integer"
                 },
                 "service": {
+                  "type": "string"
+                },
+                "source": {
+                  "description": "requests for the request log",
                   "type": "string"
                 }
               },
@@ -11068,6 +13356,327 @@
         ],
         "type": "object"
       },
+      "PanelDnsSetInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "PanelDnsSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "additionalProperties": false,
+            "description": "what DNS answers now",
+            "properties": {
+              "addrs": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "addr": {
+                      "type": "string"
+                    },
+                    "family": {
+                      "description": "ipv4 or ipv6",
+                      "type": "string"
+                    },
+                    "verdict": {
+                      "description": "this_server, private_here, reaches, elsewhere, cloudflare, not_tested or unknown",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "addr",
+                    "family",
+                    "verdict"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "caa": {
+                "additionalProperties": false,
+                "properties": {
+                  "blocked": {
+                    "type": "boolean"
+                  },
+                  "cas": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "zone": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "blocked"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "checked_at": {
+                "type": "string"
+              },
+              "cloudflare_list": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "findings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "happened": {
+                      "type": "string"
+                    },
+                    "heading": {
+                      "description": "the state symbol and word",
+                      "type": "string"
+                    },
+                    "todo": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "heading",
+                    "happened",
+                    "todo"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              },
+              "provider": {
+                "additionalProperties": false,
+                "properties": {
+                  "help_url": {
+                    "description": "the provider's help page for adding a DNS record (a fixed address)",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "the DNS provider, from the domain's name servers",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "help_url"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "served": {
+                "additionalProperties": false,
+                "properties": {
+                  "covers": {
+                    "type": "boolean"
+                  },
+                  "sans": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "covers"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "server_addrs": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "stored": {
+                "description": "the result was saved on the domain and domains.list shows it",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "checked_at",
+              "code",
+              "message",
+              "findings",
+              "stored"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "record_result"
+        ],
+        "type": "object"
+      },
       "PanelSetDomainInput": {
         "additionalProperties": false,
         "properties": {
@@ -11093,6 +13702,129 @@
           },
           "notice": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records of the domain that was changed or cleared",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -11252,6 +13984,45 @@
           "not_after": {
             "description": "when the panel domain's certificate ends (RFC 3339); left out when the proxy does not know the date or no panel domain is set",
             "type": "string"
+          },
+          "records": {
+            "description": "ServerDock's DNS records of the panel domain, deleted when the domain is changed or cleared",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "checked_at": {
+                  "description": "when the state was last read or written",
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "proxied": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "name",
+                "content",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "state": {
             "description": "the certificate state of the panel domain",
@@ -12096,6 +14867,10 @@
       "ServersRevokeInput": {
         "additionalProperties": false,
         "properties": {
+          "delete_dns": {
+            "description": "also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -12111,6 +14886,17 @@
           "disconnected": {
             "description": "a live session was closed",
             "type": "boolean"
+          },
+          "dns_notice": {
+            "description": "what happened to them",
+            "type": "string"
+          },
+          "dns_records": {
+            "description": "ServerDock's DNS records that pointed at the server: type, name and address",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "name": {
             "type": "string"
@@ -13741,6 +16527,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -13777,6 +16606,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -14160,6 +16993,10 @@
           },
           "forget": {
             "description": "for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)",
+            "type": "boolean"
+          },
+          "keep_dns": {
+            "description": "keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)",
             "type": "boolean"
           },
           "service": {
@@ -15074,6 +17911,49 @@
                   "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                   "type": "boolean"
                 },
+                "proxied": {
+                  "description": "marked as behind Cloudflare's proxy",
+                  "type": "boolean"
+                },
+                "records": {
+                  "description": "ServerDock's DNS records of this name, as last seen",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked_at": {
+                        "description": "when the state was last read or written",
+                        "type": "string"
+                      },
+                      "content": {
+                        "type": "string"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "proxied": {
+                        "type": "boolean"
+                      },
+                      "state": {
+                        "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "name",
+                      "content",
+                      "state"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "redirect_permanent": {
                   "type": "boolean"
                 },
@@ -15110,6 +17990,10 @@
                 },
                 "unicode": {
                   "description": "the Unicode form, when it differs from the ASCII one",
+                  "type": "string"
+                },
+                "zone": {
+                  "description": "the stored Cloudflare zone this name is in",
                   "type": "string"
                 }
               },
@@ -15875,6 +18759,49 @@
                         "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                         "type": "boolean"
                       },
+                      "proxied": {
+                        "description": "marked as behind Cloudflare's proxy",
+                        "type": "boolean"
+                      },
+                      "records": {
+                        "description": "ServerDock's DNS records of this name, as last seen",
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "checked_at": {
+                              "description": "when the state was last read or written",
+                              "type": "string"
+                            },
+                            "content": {
+                              "type": "string"
+                            },
+                            "detail": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "proxied": {
+                              "type": "boolean"
+                            },
+                            "state": {
+                              "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "name",
+                            "content",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
                       "redirect_permanent": {
                         "type": "boolean"
                       },
@@ -15911,6 +18838,10 @@
                       },
                       "unicode": {
                         "description": "the Unicode form, when it differs from the ASCII one",
+                        "type": "string"
+                      },
+                      "zone": {
+                        "description": "the stored Cloudflare zone this name is in",
                         "type": "string"
                       }
                     },
@@ -17087,6 +20018,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -17123,6 +20097,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -18227,6 +21205,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -18263,6 +21284,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -19161,6 +22186,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -19197,6 +22265,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -20100,6 +23172,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -20136,6 +23251,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -21226,6 +24345,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -21262,6 +24424,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -22263,6 +25429,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -22299,6 +25508,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -23154,6 +26367,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -23190,6 +26446,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -24074,6 +27334,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -24110,6 +27413,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -25118,6 +28425,49 @@
                       "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
                       "type": "boolean"
                     },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "redirect_permanent": {
                       "type": "boolean"
                     },
@@ -25154,6 +28504,10 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
                     }
                   },
@@ -39147,6 +42501,185 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/dns.address_set": {
+      "post": {
+        "operationId": "dns.address_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DnsAddressSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DnsAddressSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "dns"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/dns.confirm_machine": {
       "post": {
         "operationId": "dns.confirm_machine",
@@ -40962,6 +44495,367 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.dns_fix": {
+      "post": {
+        "operationId": "domains.dns_fix",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsDnsFixInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsDnsFixOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.dns_set": {
+      "post": {
+        "operationId": "domains.dns_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsDnsSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsDnsSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/domains.list": {
@@ -50568,6 +54462,185 @@
         "x-sd-session-only": true
       }
     },
+    "/api/v1/actions/panel.dns_set": {
+      "post": {
+        "operationId": "panel.dns_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelDnsSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PanelDnsSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "panel"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/panel.set_domain": {
       "post": {
         "operationId": "panel.set_domain",
@@ -53087,7 +57160,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Revoke a server: its certificate and any unused token stop working now, and its session is closed.",
+        "summary": "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation.",
         "tags": [
           "servers"
         ],
