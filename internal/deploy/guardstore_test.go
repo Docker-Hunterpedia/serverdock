@@ -305,7 +305,7 @@ func TestLoadGuards(t *testing.T) {
 	}
 	// A proxy inside the container networks is not used.
 	mustExec(t, g.st, `UPDATE app_guard SET proxy_cidrs_json = '["10.250.3.0/24"]' WHERE service_id = ?`, g.svc)
-	if a := load().apps[g.svc]; a.policy == nil || a.policy.Proxy != nil || !strings.Contains(a.problem, "overlaps") {
+	if a := load().apps[g.svc]; a.policy == nil || a.policy.Proxy != nil || !strings.Contains(a.warning, "overlaps") {
 		t.Errorf("%+v", a)
 	}
 	// Nor one in a project's network, or in the pool new ones come from.
@@ -477,5 +477,30 @@ func TestTheRulesForAllAppsHaveAState(t *testing.T) {
 	want(t, g.send())
 	if s, _ := g.routes.GuardState(0); !strings.Contains(s.Reason, "cannot be read") || !strings.Contains(log.String(), "rules for all apps") {
 		t.Errorf("%+v %s", s, log.String())
+	}
+}
+
+// A setting left out stays said after the policy is confirmed, and never stands in for a rule
+// that cannot be read.
+func TestAWarningIsNotAProblem(t *testing.T) {
+	g := newGuardRig(t)
+	mustExec(t, g.st, protect, g.svc)
+	mustExec(t, g.st, `UPDATE app_guard SET proxy_header = 'X-Real-IP', proxy_cidrs_json = '["10.250.3.0/24"]' WHERE service_id = ?`, g.svc)
+	g.routes.ForgetApplied(context.Background())
+	for range 2 { // sent, then skipped as equal
+		g.send()
+		if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || !strings.Contains(s.Reason, "not used") {
+			t.Fatalf("%+v", s)
+		}
+	}
+	mustExec(t, g.st, `INSERT INTO guard_rules(service_id, name, action, match_json, created_at, updated_at) VALUES (?, 'b', 'block', '{"nope":1}', 1, 1)`, g.svc)
+	mustExec(t, g.st, `UPDATE app_guard SET version = 2 WHERE service_id = ?`, g.svc)
+	for _, c := range g.send() {
+		if strings.HasPrefix(c, fmt.Sprintf("put %d ", g.svc)) {
+			t.Errorf("sent without its block rule: %s", c)
+		}
+	}
+	if s, _ := g.routes.GuardState(g.svc); s.Confirmed != 1 || !strings.Contains(s.Reason, "cannot be read") {
+		t.Errorf("%+v", s)
 	}
 }
