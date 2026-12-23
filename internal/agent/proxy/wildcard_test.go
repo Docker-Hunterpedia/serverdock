@@ -200,3 +200,26 @@ func TestWantedPanelDomainIsNotTheWildcards(t *testing.T) {
 		t.Errorf("%+v %v", e, ok)
 	}
 }
+
+// A --panel-host name is never a wildcard's, on any listener (the tunnel socket's handler has
+// no panel route before it).
+func TestAWildcardNeverAnswersAPanelHost(t *testing.T) {
+	f := &fakeLoad{}
+	ap := fakeApplier(f)
+	ap.base.Panel = &Panel{Hosts: []string{"admin.example.com"}}
+	ap.committed.Domains = []Domain{{Host: "*.example.com"}}
+	old := hosts.Load()
+	t.Cleanup(func() { hosts.Store(old) })
+	ap.swapHosts(Desired{TLS: TLSPart{Domains: []Domain{{Host: "*.example.com", Upstream: "10.0.0.2:80"}}}})
+	for host, want := range map[string]int{"admin.example.com": 421, "Admin.Example.Com:8443": 421, "app.example.com": 200} {
+		r := httptest.NewRequest("GET", "https://"+host+"/", nil)
+		r = r.WithContext(context.WithValue(r.Context(), caddyhttp.VarsCtxKey, map[string]any{}))
+		r.Header.Set("Cookie", "session=secret")
+		w := httptest.NewRecorder()
+		reached := false
+		err := serveHost(w, r, caddyhttp.HandlerFunc(func(http.ResponseWriter, *http.Request) error { reached = true; return nil }), false)
+		if err != nil || w.Code != want || reached != (want == 200) {
+			t.Errorf("%s: %d, reached %v, %v", host, w.Code, reached, err)
+		}
+	}
+}

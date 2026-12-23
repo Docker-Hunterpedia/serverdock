@@ -38,6 +38,8 @@ type hostTable struct {
 	apps map[string]hostEntry // key: the domain's ASCII name
 	// wild holds the wildcards, keyed by the name under the star (nil: none).
 	wild map[string]hostEntry
+	// own are the --panel-host names, which no wildcard answers (set beside wild).
+	own map[string]bool
 	// panelDomain is the panel's own name ("" = none) and keepIP is the break-glass
 	// switch (D14). Neither is a config input of its own: the panel domain also
 	// sits in the TLS part (certificate, HSTS), keepIP is table-only.
@@ -89,11 +91,11 @@ func (t *hostTable) put(name string, e hostEntry) {
 
 // lookup is the one rule of which entry a normalised Host gets, on every listener (plan 0041):
 // the exact name, else the wildcard one label up, else none. A wildcard covers one label, never
-// the name under its star, and never the panel's domain (the panel's hosts are answered before
-// this table). It allocates nothing.
+// the name under its star, and never the panel's domain or a --panel-host name. It allocates
+// nothing.
 func (t *hostTable) lookup(key string) (hostEntry, bool) {
 	e, ok := t.apps[key]
-	if ok || t.wild == nil || key == t.panelDomain {
+	if ok || t.wild == nil || key == t.panelDomain || t.own[key] {
 		return e, ok
 	}
 	if i := strings.IndexByte(key, '.'); i > 0 {
