@@ -326,13 +326,19 @@ func TestServersRevokeAndItsDNSRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := actions.New(al, nil, actions.WithClock(e.clk.Now))
-	Register(r, Deps{Registry: e.fixture.reg, CAFingerprint: "x", Records: func(_ context.Context, name string, del bool) ([]string, string, error) {
+	Register(r, Deps{Registry: e.fixture.reg, Now: e.clk.Now, CAFingerprint: "x", Records: func(_ context.Context, name string, del bool) ([]string, string, error) {
 		asked = append(asked, del)
 		return []string{"A shop.example.com 93.184.216.34"}, "The records were deleted.", fail
 	}})
 	res, err := r.Invoke(ctx, e.fresh(), "servers.revoke", []byte(`{"name":"web-1","delete_dns":true}`), actions.Options{})
 	if o, _ := res.Out.(RevokeOut); err != nil || len(o.DNSRecords) != 1 || o.DNSNotice == "" || len(asked) != 1 || !asked[0] {
 		t.Fatalf("%+v %v %v", res.Out, asked, err)
+	}
+	stale := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeAdmin, e.clk.Now().Add(-time.Minute))
+	_, err = r.Invoke(ctx, stale, "servers.revoke", []byte(`{"name":"web-1","delete_dns":true}`), actions.Options{})
+	var de *actions.DeniedError
+	if !errors.As(err, &de) || de.Code != "mfa_required" || len(asked) != 1 {
+		t.Fatal("delete_dns without a fresh second factor:", err, asked)
 	}
 	fail = errors.New("the database is busy")
 	res, err = r.Invoke(ctx, e.fresh(), "servers.revoke", []byte(`{"name":"web-1"}`), actions.Options{})

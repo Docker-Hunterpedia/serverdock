@@ -164,7 +164,7 @@ One table for every new or changed action, pinned by `rest_test.go`. "People" me
 | `domains.set_via` (also Finish) | Sensitive, session only | no | no |
 | `panel.dns_set` | Sensitive, session only | no | no |
 | `tunnel.create`, `tunnel.remove` | Sensitive, session only | no | no |
-| `servers.revoke` with `delete_dns` | as today | as today | no |
+| `servers.revoke` with `delete_dns` | as today, plus fresh 2FA inside the action, as other deletions ask | no, as today (session only) | no |
 | `dns.sweep_records`, `tunnel.ensure` | system only; the first is destructive and joins the list in `docs/security.md` | no | no |
 
 `dns.zone_set` and `tunnel.create` run inside the request and never as a job, because a job's arguments are stored. Both token fields carry `sd:"secret"`, and their characters are checked before a header is built.
@@ -659,6 +659,12 @@ After that each file has **one owner**. If a step of this plan after 40-A needs 
 - **A server's page:** its address and the tunnel card: the network warning, memory or "not measured", status, version, remove. The Revoke dialog lists its records.
 
 Every switch says what will happen before it does, and every result is announced through the existing live region.
+
+**Carried from the reviews of 41-B into 41-F** (each needs the small API addition named, then its screen):
+
+- **The list of pending deletions.** No field shows the `delete_pending` records of a removed name. 41-F adds the list to the Settings › DNS answer and shows it, with Delete now (`domains.dns_fix` on that name).
+- **`keep_dns` for environments.** `environments.delete` takes no `keep_dns`, so it always deletes the records. 41-F adds the input and the choice in its dialog.
+- **The Revoke dialog** with `delete_dns` must handle `mfa_required` (ask for the second factor, then send the same call again).
 
 ## Security notes
 

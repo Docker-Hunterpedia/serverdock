@@ -2410,7 +2410,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them. */
+        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation. */
         post: operations["servers.revoke"];
         delete?: never;
         options?: never;
@@ -8309,7 +8309,7 @@ export interface components {
             name: string;
         };
         ServersRevokeInput: {
-            /** @description also delete ServerDock's DNS records that point at this server */
+            /** @description also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation */
             delete_dns?: boolean;
             name: string;
         };

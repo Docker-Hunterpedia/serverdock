@@ -28,6 +28,8 @@ type Session struct {
 
 // Deps wires the actions.
 type Deps struct {
+	// Now is the clock of the fresh two-factor window (nil: time.Now).
+	Now      func() time.Time
 	Registry *Registry
 	// Sessions lists the hub's remote sessions; Disconnect closes one (any case).
 	Sessions   func() []Session
@@ -246,7 +248,7 @@ type RevokeOut struct {
 // RevokeIn is the input of servers.revoke.
 type RevokeIn struct {
 	Name      string `json:"name"`
-	DeleteDNS bool   `json:"delete_dns,omitempty" doc:"also delete ServerDock's DNS records that point at this server"`
+	DeleteDNS bool   `json:"delete_dns,omitempty" doc:"also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation"`
 }
 
 // Validate implements actions.Validator.
@@ -345,10 +347,19 @@ func Register(r *actions.Registry, d Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{
-		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them.",
+		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
 		Target: func(in RevokeIn) string { return in.Name },
-		Execute: func(ctx context.Context, _ actions.Call, in RevokeIn) (RevokeOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in RevokeIn) (RevokeOut, error) {
+			// Revoking always runs; deleting records is destructive. Refused before anything is
+			// done, so that the same call can be made again after confirming.
+			now := time.Now
+			if d.Now != nil {
+				now = d.Now
+			}
+			if in.DeleteDNS && !c.Actor.MFAFreshUntil().After(now()) {
+				return RevokeOut{}, &actions.DeniedError{Reason: "fresh two-factor confirmation required to delete DNS records", Code: "mfa_required"}
+			}
 			name, err := d.Registry.Revoke(ctx, in.Name)
 			if errors.Is(err, ErrNotFound) {
 				return RevokeOut{}, actions.NotFound("no server named %q", in.Name)
