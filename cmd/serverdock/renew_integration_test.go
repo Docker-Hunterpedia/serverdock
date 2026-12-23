@@ -362,3 +362,86 @@ func TestIntegrationAgentRenews(t *testing.T) {
 	}
 	r.noNextFiles(b)
 }
+
+// ---- E2 ----
+
+// pauseRenewal starts Renew now and returns once the hub stands between the install and the use of
+// the new certificate. The returned function releases the hub and waits for the call to end; its
+// answer is not looked at, because the test takes the agent away meanwhile.
+func (r *remoteRig) pauseRenewal(a *rigAgent) (release func()) {
+	r.t.Helper()
+	const point = "renew:installed"
+	r.arm(point)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.admin.action("servers.renew", map[string]any{"name": a.name})
+	}()
+	r.waitPaused(point, 60*time.Second)
+	for _, f := range []string{"agent.key.next", "agent.crt.next"} {
+		if _, err := os.Stat(identityPath(a, f)); err != nil {
+			r.t.Fatalf("at the pause: %v", err)
+		}
+	}
+	return func() {
+		r.t.Helper()
+		r.release(point)
+		select {
+		case <-done:
+		case <-time.After(60 * time.Second):
+			r.t.Fatal("servers.renew did not return after the release")
+		}
+	}
+}
+
+// TestIntegrationRenewKillNine: an agent killed in the middle of a renewal ends with the new
+// certificate in place.
+func TestIntegrationRenewKillNine(t *testing.T) {
+	r := newRenewRig(t, true)
+	a := r.addAgent("web-1", false)
+
+	// After the new certificate is on disk, before it is used.
+	r.waitStable("web-1")
+	before := r.certRow("web-1").Serial
+	release := r.pauseRenewal(a)
+	next := r.diskSerial(a, "agent.crt.next")
+	r.killAgent(a)
+	release()
+	r.startAgent(a)
+	r.waitLog(a, "the renewed certificate is in use")
+	r.waitSynced("web-1", 60*time.Second)
+	if row := r.certRow("web-1"); row.Serial != next || row.Serial == before || row.Next != "" {
+		t.Errorf("the row was not promoted: serial %s (before %s, next %s), next %q", row.Serial, before, next, row.Next)
+	}
+	if got := r.diskSerial(a, "agent.crt"); got != next {
+		t.Errorf("agent.crt has serial %s, want %s", got, next)
+	}
+	r.noNextFiles(a)
+
+	// Between the two renames: the key has moved, the certificate has not. Made by hand.
+	r.waitStable("web-1")
+	old, err := os.ReadFile(identityPath(a, "agent.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.renewNow("web-1")
+	eventually(t, 60*time.Second, "the second renewal in use", func() bool {
+		return strings.Count(a.proc.Logs(), "the renewed certificate is in use") == 2
+	})
+	r.waitSynced("web-1", 60*time.Second)
+	want := r.certRow("web-1").Serial
+	r.killAgent(a)
+	r.waitDisconnected("web-1")
+	if err := os.Rename(identityPath(a, "agent.crt"), identityPath(a, "agent.crt.next")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(identityPath(a, "agent.crt"), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.startAgent(a)
+	r.waitSynced("web-1", 60*time.Second)
+	if got := r.diskSerial(a, "agent.crt"); got != want {
+		t.Errorf("agent.crt has serial %s, want %s", got, want)
+	}
+	r.noNextFiles(a)
+}
