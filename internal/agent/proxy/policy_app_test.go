@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +56,10 @@ func TestSetPolicyBindsTheTables(t *testing.T) {
 	if entry(t, "plain.example.com").app != nil {
 		t.Error("the log size alone switched something on")
 	}
+	// The recorder of an app with a policy of its own sees the log size, rules or not.
+	if p := entry(t, "a.example.com").app; p.all == nil || p.all.LogMB != 200 {
+		t.Errorf("no log size: %+v", p.all)
+	}
 	_ = a.SetPolicy(0, &edgepolicy.Policy{Version: 2, LogMB: 200, Rules: rules})
 	if p := entry(t, "plain.example.com").app; p == nil || p.all == nil || p.own != nil || p.service != 0 {
 		t.Fatalf("rules for all apps: %+v", p)
@@ -84,9 +90,9 @@ func TestARestrictedAppStaysClosed(t *testing.T) {
 		closed bool
 	}{
 		"closed, none":           {nil, true},
-		"closed, older version":  {policySet{3: open}, true},
-		"closed, restricting":    {policySet{3: only}, true},
-		"restricting, not named": {policySet{3: only}, false},
+		"closed, older version":  {policySet{3: {policy: open}}, true},
+		"closed, restricting":    {policySet{3: {policy: only}}, true},
+		"restricting, not named": {policySet{3: {policy: only}}, false},
 	} {
 		p := c.s.bind(3, c.closed)
 		if p == nil || p.refuse == restrictionsEnforced && name != "closed, none" && name != "closed, older version" {
@@ -96,7 +102,7 @@ func TestARestrictedAppStaysClosed(t *testing.T) {
 			t.Errorf("%s: served", name)
 		}
 	}
-	if (policySet{3: open}).bind(3, false).refuse {
+	if (policySet{3: {policy: open}}).bind(3, false).refuse {
 		t.Error("an open app is refused")
 	}
 }
@@ -212,5 +218,36 @@ func TestPoliciesBeforeRoutesAndAnOlderHub(t *testing.T) {
 	a.storeHosts(newHostTable([]Domain{{Host: "a.example.com"}, {Host: "b.example.com"}}, "", false))
 	if entry(t, "a.example.com").app != nil || entry(t, "b.example.com").app != nil {
 		t.Error("an app the hub does not name has a guard")
+	}
+}
+
+func TestAPolicyIsCompiledOnceAndReleased(t *testing.T) {
+	old := compileGuard
+	t.Cleanup(func() { compileGuard = old })
+	var calls []string
+	compileGuard = func(service int64, p *edgepolicy.Policy) any {
+		calls = append(calls, fmt.Sprint(service, p != nil))
+		return service + 100
+	}
+	a := testApplier(t, Domain{Host: "a.example.com", Guard: 3}, Domain{Host: "b.example.com", Guard: 3})
+	p := &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate}
+	for _, id := range []int64{3, 0} {
+		if err := a.SetPolicy(id, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.storeHosts(newHostTable([]Domain{{Host: "a.example.com", Guard: 3}, {Host: "b.example.com", Guard: 3}}, "", false))
+	for _, h := range []string{"a.example.com", "b.example.com"} {
+		if app := entry(t, h).app; app.ownState != int64(103) || app.allState != int64(100) {
+			t.Errorf("%s: %v %v", h, app.ownState, app.allState)
+		}
+	}
+	for _, id := range []int64{3, 9} {
+		if err := a.SetPolicy(id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"3 true", "0 true", "3 false"}; !slices.Equal(calls, want) {
+		t.Errorf("calls %v, want %v", calls, want)
 	}
 }

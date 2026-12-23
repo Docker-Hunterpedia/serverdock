@@ -26,8 +26,10 @@ import (
 type appPolicy struct {
 	service int64 // 0: an app with no policy of its own, under the rules for all apps
 	own     *edgepolicy.Policy
-	all     *edgepolicy.Policy // the policy of all apps, when it has rules
+	all     *edgepolicy.Policy // the policy of all apps: the log size, and rules if it has any
 	refuse  bool               // closed: nothing here can tell who may visit
+	// What compileGuard made of own and all, once each: nil without the policy.
+	ownState, allState any
 
 	// The admin's own proxy, for Visitor: only for names that are neither proxied nor in a
 	// tunnel.
@@ -66,28 +68,34 @@ const bodyClosed = "This app is closed until its protection rules reach this ser
 const restrictionsEnforced = false
 
 // policySet are the policies in force by service, 0 for all apps. It is never modified.
-type policySet map[int64]*edgepolicy.Policy
+type policySet map[int64]heldPolicy
+
+// heldPolicy is one policy in force: what was made of it once, and its size as JSON.
+type heldPolicy struct {
+	policy *edgepolicy.Policy
+	state  any
+	size   int
+}
 
 // bind is the appPolicy of an entry, nil for none. An entry is closed when the route says so
 // or the policy restricts, and then it is served only by a policy that restricts too: an
 // older version that does not, or none, leaves it closed.
 func (s policySet) bind(service int64, closed bool) *appPolicy {
-	var own, all *edgepolicy.Policy
+	var own heldPolicy
 	if service > 0 {
 		own = s[service]
 	}
-	if a := s[0]; a != nil && len(a.Rules) > 0 {
-		all = a
-	}
-	restricts := closed || own.Restricts()
-	refuse := restricts && (!restrictionsEnforced || !own.Restricts())
-	if !refuse && own.Empty() && all == nil {
+	all := s[0]
+	restricts := closed || own.policy.Restricts()
+	refuse := restricts && (!restrictionsEnforced || !own.policy.Restricts())
+	// The policy of all apps alone switches nothing on unless it has rules.
+	if !refuse && own.policy.Empty() && (all.policy == nil || len(all.policy.Rules) == 0) {
 		return nil
 	}
-	p := &appPolicy{service: service, own: own, all: all, refuse: refuse}
-	if own != nil && own.Proxy != nil {
-		if t, err := own.Proxy.Prefixes(); err == nil {
-			p.trusted, p.header = t, http.CanonicalHeaderKey(own.Proxy.Header)
+	p := &appPolicy{service: service, own: own.policy, all: all.policy, refuse: refuse, ownState: own.state, allState: all.state}
+	if o := own.policy; o != nil && o.Proxy != nil {
+		if t, err := o.Proxy.Prefixes(); err == nil {
+			p.trusted, p.header = t, http.CanonicalHeaderKey(o.Proxy.Header)
 		}
 	}
 	return p
@@ -192,10 +200,9 @@ func (a *Applier) bindPorts(t, old *appTable) {
 var ErrTooManyPolicies = errors.New("proxy: too many protection policies")
 
 // SetPolicy puts the policy of a service (0: all apps) in force at once, nil removes it. The
-// caller has checked it and does not change it afterwards.
+// caller has checked it and does not change it afterwards. compileGuard is told of every
+// change and removal, once.
 func (a *Applier) SetPolicy(service int64, p *edgepolicy.Policy) error {
-	tableMu.Lock()
-	defer tableMu.Unlock()
 	size := 0
 	if p != nil {
 		b, err := json.Marshal(p)
@@ -203,27 +210,27 @@ func (a *Applier) SetPolicy(service int64, p *edgepolicy.Policy) error {
 			return err
 		}
 		size = len(b)
-		if _, ok := a.policies[service]; !ok && len(a.policies) >= edgepolicy.MaxHeld || a.policyInUse-a.policyBytes[service]+size > edgepolicy.MaxHeldBytes {
-			return ErrTooManyPolicies
-		}
 	}
-	if a.policyBytes == nil {
-		a.policyBytes = map[int64]int{}
+	tableMu.Lock()
+	defer tableMu.Unlock()
+	old, had := a.policies[service]
+	if p == nil && !had {
+		return nil
 	}
-	a.policyInUse += size - a.policyBytes[service]
-	if a.policyBytes[service] = size; p == nil {
-		delete(a.policyBytes, service)
+	if p != nil && (!had && len(a.policies) >= edgepolicy.MaxHeld || a.policyInUse-old.size+size > edgepolicy.MaxHeldBytes) {
+		return ErrTooManyPolicies
 	}
 	next := maps.Clone(a.policies)
 	if next == nil {
 		next = policySet{}
 	}
+	state := compileGuard(service, p)
 	if p == nil {
 		delete(next, service)
 	} else {
-		next[service] = p
+		next[service] = heldPolicy{policy: p, state: state, size: size}
 	}
-	a.policies = next
+	a.policies, a.policyInUse = next, a.policyInUse-old.size+size
 	if t := hosts.Load(); t != nil {
 		a.bindHosts(t, t)
 	}
@@ -239,7 +246,8 @@ func (a *Applier) Policies() []edgepolicy.Held {
 	defer tableMu.Unlock()
 	out := make([]edgepolicy.Held, 0, len(a.policies))
 	for _, id := range slices.Sorted(maps.Keys(a.policies)) {
-		out = append(out, edgepolicy.Held{Service: id, Version: a.policies[id].Version, Restricts: a.policies[id].Restricts()})
+		p := a.policies[id].policy
+		out = append(out, edgepolicy.Held{Service: id, Version: p.Version, Restricts: p.Restricts()})
 	}
 	return out
 }
