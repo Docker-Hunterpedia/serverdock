@@ -118,7 +118,7 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
   func CheckEdgeChange(ctx context.Context, tx *sql.Tx, service int64, host string, to EdgeKind) error // EdgeProxied, EdgeTunnel
   ```
 
-  Called by `domains.dns_set` (proxied on), `domains.add` (proxied or tunnel) and `domains.set_via` (before the state `moving`).
+  Called by `domains.dns_set` (proxied on), `domains.add` (proxied or tunnel), `domains.set_via` (before the state `moving`) and `domains.move` (a proxied or tunnel name to an app that has such a rule).
 - **An app with a direct and a proxied domain** counts as proxied, whole. The rule says who may reach the **app**. On the proxied name it could only refuse everyone or be an open side door. The two clean ways are named in the refusal: an access rule at Cloudflare for the proxied name, or a second app for the private name.
 - **If both ever meet** (an old state, a race), the agent stays closed: a claimed address satisfies no list.
 - **An "Always allow" rule for all apps** may be saved, but by address it does nothing on the Cloudflare path or through a tunnel. The form names the apps where that is so. `CheckEdgeChange` looks only at the app's own rules.
