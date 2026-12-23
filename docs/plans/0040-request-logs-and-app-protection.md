@@ -160,11 +160,11 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 - **One JSON line,** at most 1 KiB: time, ID, method, domain as configured (never the `Host` header as sent), path, status or `aborted`, duration, bytes, visitor address and `Via`, country, user agent (200 characters), Ray ID, the guard's decision and rule.
 - **Never:** query strings, any other header, `Referer`, cookies, bodies, logins, panel hosts.
 - **Secrets in paths** (changed after the security review of 40-B: the words matched only at the start, and long runs of one kind were written). Written as `[hidden]`:
-  - everything after a segment `hooks`, `webhook`, `webhooks`, `reset`, `invite`, `verify`, `confirm`, `magic`, `token`, `share` or `unsubscribe`, **at any depth** (`/api/v1/reset/[hidden]`), whatever the case, `;` part or encoding. So a readable page below such a word (`/blog/share/…`) is hidden too;
+  - everything after a segment `hooks`, `webhook`, `webhooks`, `reset`, `invite`, `invites`, `invitations`, `activate`, `verify`, `confirm`, `confirmation`, `magic`, `token`, `share` or `unsubscribe`, **at any depth** (`/api/v1/reset/[hidden]`), alone or between `-` and `_` in the segment (`/password-reset/[hidden]`), whatever the case, `;` part or encoding. So a readable page below such a word (`/blog/share/…`, or below the slug `how-to-reset-your-router`) is hidden too, though the slug itself is shown;
   - everything after the app's own prefixes (up to 16, matched at the start of the path);
   - **a random (version 4) UUID** (UUIDs can be shown again per app);
   - a segment with 20 digits in a row, or 20 letters in a row in both cases;
-  - a segment of 20 characters or more that mixes letters and digits, **unless it reads as ordinary words**: pieces between `-`, `_`, `.` or spaces, at least two of them words (lower case, or one capital first), the others numbers, and at most one other piece of 12 characters or fewer (a build hash). So slugs, dates and file names with a build hash stay readable.
+  - a segment of 20 characters or more that mixes letters and digits, **unless it reads as ordinary words**: pieces between `-`, `_`, `.` or spaces, at least two of them words (lower case, or one capital first), the others numbers, and at most one other piece of 8 characters or fewer (a build hash). So slugs, dates and file names with a build hash stay readable.
 
   A short code elsewhere, or a token made of words, can still get in, and the page says so.
 - **Visitor addresses are personal data.** Per app: full, shortened (/24, /48) or none.

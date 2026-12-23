@@ -1,6 +1,7 @@
 package reqlog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -53,6 +54,23 @@ func TestHidePath(t *testing.T) {
 		"/private-area/reset/q":         "/private-area/[hidden]",
 		"/users/password/reset":         "/users/password/reset",
 		"/api/tokens/list":              "/api/tokens/list",
+		// The words between "-" or "_" too; a slug that holds one hides what follows it, not
+		// itself.
+		"/reset-password/q1":                "/reset-password/[hidden]",
+		"/password-reset/q1":                "/password-reset/[hidden]",
+		"/verify-email/q1":                  "/verify-email/[hidden]",
+		"/accept_invite/q1":                 "/accept_invite/[hidden]",
+		"/magic-link/q1":                    "/magic-link/[hidden]",
+		"/invitations/q1":                   "/invitations/[hidden]",
+		"/invites/q1":                       "/invites/[hidden]",
+		"/activate/q1":                      "/activate/[hidden]",
+		"/confirmation/q1":                  "/confirmation/[hidden]",
+		"/blog/how-to-reset-your-router/":   "/blog/how-to-reset-your-router/",
+		"/blog/how-to-reset-your-router/p2": "/blog/how-to-reset-your-router/[hidden]",
+		"/blog/resetting-a-router/p2":       "/blog/resetting-a-router/p2",
+		// Hashes over 8 characters.
+		"/files/invoice-march-9f8e7d6c5b4a.pdf": "/files/[hidden]",
+		"/dl/kdjfhs-qpwoei-83kd92jfk1":          "/dl/[hidden]",
 		// Long runs of one kind.
 		"/d/12345678901234567890":              "/d/[hidden]",
 		"/d/1234567890123456789":               "/d/1234567890123456789",
@@ -366,7 +384,7 @@ func TestAStalledDisk(t *testing.T) {
 // A normal stop loses nothing: it waits for the write that is running and writes the rest.
 func TestCloseLosesNothing(t *testing.T) {
 	r := newRig(t)
-	r.write = func(f *os.File, b []byte) (int, error) { time.Sleep(50 * time.Millisecond); return f.Write(b) }
+	r.write = func(f *os.File, b []byte) (int, error) { time.Sleep(100 * time.Millisecond); return f.Write(b) }
 	line := (&Entry{Time: time.Now().UnixMilli(), Status: 200, Path: "/" + strings.Repeat("p", 900)}).AppendLine(nil)
 	const apps = 40
 	for id := range int64(apps) {
@@ -376,9 +394,18 @@ func TestCloseLosesNothing(t *testing.T) {
 		}
 	}
 	r.Close()
+	// The disk is looked at as it is: a read would write what Close left behind.
 	for id := range int64(apps) {
-		if got := r.everything(t, ReadArgs{Service: id + 1}); len(got) != 7 {
-			t.Fatalf("app %d: %d lines", id+1, len(got))
+		got := 0
+		for _, seq := range r.segments(id + 1) {
+			b, err := os.ReadFile(r.segmentPath(id+1, seq))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got += bytes.Count(b, []byte("\n"))
+		}
+		if got != 7 {
+			t.Fatalf("app %d: %d lines", id+1, got)
 		}
 	}
 }

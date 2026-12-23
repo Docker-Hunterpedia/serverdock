@@ -312,9 +312,11 @@ func (s *Store) Close() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		var wg sync.WaitGroup // side by side: a slow disk's time is not shared out among the apps
 		for _, a := range s.all() {
-			s.flush(ctx, a)
+			wg.Go(func() { s.flush(ctx, a) })
 		}
+		wg.Wait()
 	}()
 	select {
 	case <-done:

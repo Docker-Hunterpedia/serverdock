@@ -24,23 +24,35 @@ const (
 	maxPathOut = 768
 )
 
-// secretWords are the segments after which everything is a secret, at any depth.
+// secretWords are the words after whose segment everything is a secret, at any depth. A
+// segment holds one alone or between "-" and "_" ("password-reset").
 var secretWords = map[string]bool{"hooks": true, "webhook": true, "webhooks": true, "reset": true, "invite": true,
-	"verify": true, "confirm": true, "magic": true, "token": true, "share": true, "unsubscribe": true}
+	"invites": true, "invitations": true, "activate": true, "verify": true, "confirm": true, "confirmation": true,
+	"magic": true, "token": true, "share": true, "unsubscribe": true}
 
-// afterWord looks for the first of secretWords that has something after it; a segment ends
-// at ";". n is how many of parts may be shown.
+// afterWord looks for the first segment with one of secretWords that has something after it;
+// a segment ends at ";". n is how many of parts may be shown.
 func afterWord(parts []string) (n int, found bool) {
 	for i, s := range parts {
 		s, _, _ = strings.Cut(s, ";")
-		if secretWords[strings.ToLower(s)] {
+		if holdsSecretWord(s) {
 			if slices.ContainsFunc(parts[i+1:], func(r string) bool { return r != "" }) {
 				return i + 1, true
 			}
+			// Nothing follows: there is nothing to hide.
 			return 0, false
 		}
 	}
 	return 0, false
+}
+
+func holdsSecretWord(segment string) bool {
+	for w := range strings.FieldsFuncSeq(segment, func(r rune) bool { return r == '-' || r == '_' }) {
+		if secretWords[strings.ToLower(w)] {
+			return true
+		}
+	}
+	return false
 }
 
 // Clean is edgepolicy.VisitorText's cleaning with another bound: control and format
@@ -207,7 +219,7 @@ func secretSegment(s string, showUUIDs bool) bool {
 }
 
 // maxHashPiece is the longest build hash a file name of words may hold.
-const maxHashPiece = 12
+const maxHashPiece = 8
 
 // ordinaryWords: pieces between "-", "_", "." and " " of which at least two are words
 // (lower case, or one capital first) and the others numbers, but for one short piece of
