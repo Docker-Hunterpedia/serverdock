@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"regexp"
 	"strings"
 )
 
@@ -28,8 +27,13 @@ const (
 var (
 	errForeignName = errors.New("the image archive names an image other than this build's")
 	errArchive     = errors.New("the image archive has an entry that BuildKit does not write")
-	blobRe         = regexp.MustCompile(`^blobs/sha256/[0-9a-f]{64}$`)
 )
+
+// isBlob reports whether name is blobs/sha256/ and 64 lower-case hex characters.
+func isBlob(name string) bool {
+	d, ok := strings.CutPrefix(name, "blobs/sha256/")
+	return ok && len(d) == 64 && strings.Trim(d, "0123456789abcdef") == ""
+}
 
 // relayImage reads a tar from src and writes the same entries to dst. It returns an
 // error (and the caller breaks the load) on a malformed archive or a foreign name.
@@ -74,7 +78,7 @@ func relayImage(dst io.Writer, src io.Reader, tag string) error {
 			if _, err := tw.Write(body); err != nil {
 				return err
 			}
-		case h.Typeflag == tar.TypeReg && blobRe.MatchString(name):
+		case h.Typeflag == tar.TypeReg && isBlob(name):
 			if err := tw.WriteHeader(out); err != nil {
 				return err
 			}
