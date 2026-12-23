@@ -461,6 +461,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			f.AgentKnown = false
 		}
 		s := domains.Derive(f)
+		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
+			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
+		}
 		o.State, o.Code, o.DaysLeft = s.Kind, s.Code, s.DaysLeft
 		if r.AcmePaused && r.PausedUntil != "" {
 			o.PausedUntil = r.PausedUntil
@@ -474,6 +477,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			}
 		}
 		o.Message = domainMessage(o, r, s, stat.ConfigError)
+		if r.RouteError != "" {
+			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
+		}
 		if res := decodeStoredCheck(r.DNSCheckJSON); res != nil {
 			o.DNS = &DNSSummaryOut{CheckedAt: res.CheckedAt, Code: res.Code, Message: res.Message}
 		}
@@ -536,6 +542,8 @@ func mapDomainErr(err error) error {
 		return actions.NotFound("no such service")
 	case errors.Is(err, domainstore.ErrTooManyForService), errors.Is(err, domainstore.ErrTooMany):
 		return actions.Conflict("%s", strings.TrimPrefix(err.Error(), "domainstore: "))
+	case errors.Is(err, domainstore.ErrNameNeedsGate):
+		return actions.Conflict("another server's DNS check covers this name: adding it needs a fresh two-factor confirmation, which ServerDock can't ask for yet")
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
 		return actions.Conflict("this domain doesn't use an uploaded certificate")
 	}
@@ -552,7 +560,7 @@ func (d *svcDeps) applyDomainChange(ctx context.Context, mutate func() error, st
 // applyDomainChangeSend is applyDomainChange that also says whether the apply itself
 // failed (an error from the proxy after the change was saved).
 func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error, staged string) (applied bool, notice string, sendErr error, err error) {
-	routes := d.Routes
+	routes, ctx0 := d.Routes, ctx // ctx0: without the lease of the changed server
 	if server := domainServerOf(ctx); server != "" {
 		// A domain of a service on another server goes into THAT server's route list, applied
 		// through its own proxy_apply under a lease bound to its session (plan 0031 D9).
@@ -571,6 +579,7 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 		}
 		d.ensureRoutes(ctx)
 	}
+	before := d.domainPlaces(ctx)
 	var routeErr error
 	if staged != "" {
 		routeErr = routes.ApplyRoutesStaged(ctx, mutate, staged)
@@ -581,6 +590,14 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	if errors.As(routeErr, &me) {
 		return false, "", nil, mapDomainErr(me.Err)
 	}
+	// The change is saved: the wildcard of another server must keep from a new name too.
+	added, removed := changedNames(before, d.domainPlaces(ctx0))
+	behind := d.applyWildcardServers(ctx0, domainServerOf(ctx0), added, removed)
+	defer func() {
+		if behind != "" {
+			notice = strings.TrimSpace(notice + " " + behind)
+		}
+	}()
 	switch {
 	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !routes.Ready()):
 		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil

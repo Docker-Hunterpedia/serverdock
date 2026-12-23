@@ -222,6 +222,23 @@ test.describe('Stored certificates on a domain (real server)', () => {
 		expect(server.query('SELECT 1 FROM domains WHERE name = ? AND certificate_id IS NOT NULL', 'cdn.example.com')).toHaveLength(1);
 	});
 
+	test('a lost answer while saving a certificate never says that nothing changed', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		const { chain, key } = makeCert('cdn.example.com');
+		await page.goto(`${server.baseURL}/settings/certificates`);
+		await page.getByRole('button', { name: 'Add certificate' }).first().click();
+		const dlg = page.getByRole('dialog', { name: 'Add a certificate' });
+		await dlg.getByLabel('Name').fill('cdn');
+		await dlg.getByLabel('Certificate chain (PEM)', { exact: true }).fill(chain);
+		await dlg.getByLabel('Private key (PEM)', { exact: true }).fill(key);
+		await page.route('**/api/v1/actions/certificates.add', (r) => r.abort());
+		await dlg.getByRole('button', { name: /Save certificate/ }).click();
+		await expect(dlg.getByRole('alert')).toContainText('The request may or may not have gone through');
+		await expect(dlg).not.toContainText('Nothing was changed');
+		await expectNoText(page, body(key), 'after a lost answer');
+	});
+
 	test('a certificate that does not cover the domain is refused and the key box is emptied', async ({ page, server, admin }) => {
 		seedApi(server);
 		await signIn(page, server, admin);

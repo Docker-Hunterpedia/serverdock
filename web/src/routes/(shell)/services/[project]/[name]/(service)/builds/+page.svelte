@@ -33,12 +33,14 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
-	import { deployPath, loadErrorMessage, mutationMessage } from '../../../../../../../lib/services';
+	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../../lib/me.svelte';
+	import { deployPath, loadErrorMessage, mutationMessage, notDone } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
 	const svc = $derived(ctx.service!);
 	const git = $derived(svc.git ?? undefined);
+	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 
 	let builds: BuildItem[] | undefined = $state();
 	let buildsError: string | null = $state(null);
@@ -97,6 +99,7 @@
 	}
 	async function loadChoices() {
 		// What the form offers: a convenience. Without them the form still opens and the server checks.
+		if (!can('services.set_git_source')) return;
 		const [t, g] = await Promise.allSettled([listGitTokens(), getGithubStatus()]);
 		if (t.status === 'fulfilled') tokens = t.value;
 		if (g.status === 'fulfilled') github = g.value;
@@ -156,7 +159,7 @@
 				if (ctx.ref === ref) await ctx.fail(e);
 				return undefined;
 			}
-			return `Not saved: ${mutationMessage(e)}`;
+			return notDone('Not saved: ', e);
 		} finally {
 			saving = false;
 			end();
@@ -238,7 +241,7 @@
 						return undefined;
 					}
 					const msg = mutationMessage(e);
-					if (closed && ctx.ref === ref) await ctx.alert(`Not switched: ${msg}`);
+					if (closed && ctx.ref === ref) await ctx.alert(notDone('Not switched: ', e));
 					return msg;
 				}
 			}
@@ -276,23 +279,31 @@
 			<dd data-testid="git-auto"><span aria-hidden="true">{git.auto_deploy ? '●' : '○'}</span> {git.auto_deploy ? 'On' : 'Off'}</dd>
 		</dl>
 		{#if git.token_lost}
-			<p class="warn" data-testid="token-lost"><StatusIcon name="error" /> The stored token was lost with the master key, so builds fail. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
+			<p class="warn" data-testid="token-lost"><StatusIcon name="error" /> The stored token was lost with the master key, so builds fail. {#if isAdmin()}Save the token again in <a href="/settings/builds">Settings, Builds</a>.{:else}An administrator has to save the token again.{/if}</p>
 		{/if}
 		{#if git.status_token_lost}
-			<p class="warn"><StatusIcon name="error" /> The status token was lost with the master key, so no commit status is sent. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
+			<p class="warn"><StatusIcon name="error" /> The status token was lost with the master key, so no commit status is sent. {#if isAdmin()}Save the token again in <a href="/settings/builds">Settings, Builds</a>.{:else}An administrator has to save the token again.{/if}</p>
 		{/if}
-		<div class="actions">
-			<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
-			<button type="button" onclick={toImage}>Switch to an image</button>
-		</div>
-		<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
+		{#if isAdmin()}
+			<div class="actions">
+				<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
+				<button type="button" onclick={toImage}>Switch to an image</button>
+			</div>
+			<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
+		{:else}
+			<p class="hint">Changing the source and its webhook needs an administrator.</p>
+		{/if}
 	{:else}
 		<div data-testid="source-empty">
 			<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
-			<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
-			<div class="actions">
-				<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
-			</div>
+			{#if isAdmin()}
+				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
+				<div class="actions">
+					<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
+				</div>
+			{:else}
+				<p class="hint">Building from a git repository instead needs an administrator to add the source.</p>
+			{/if}
 			<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
 		</div>
 	{/if}
@@ -301,8 +312,9 @@
 {#if git}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
 		{#snippet actions()}
-			<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>
+			{#if !folder}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
 		{/snippet}
+		{#if folder}<p class="hint">{FOLDER_REASON}</p>{/if}
 		{#if buildsError}
 			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the builds. {buildsError}</p>
 			<p><button type="button" onclick={() => void loadBuilds()}>Try again</button></p>
@@ -311,7 +323,7 @@
 		{:else if builds.length === 0}
 			<div data-testid="builds-empty">
 				<p>No build has run yet.</p>
-				<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>
+				{#if !folder}<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>{/if}
 				<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
 			</div>
 		{:else}
@@ -370,7 +382,7 @@
 		{/if}
 	</Card></div>
 
-	<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>
+	{#if isAdmin()}<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>{/if}
 {/if}
 
 <style>

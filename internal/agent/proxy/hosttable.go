@@ -39,6 +39,8 @@ type hostTable struct {
 	apps map[string]hostEntry // key: the domain's ASCII name
 	// wild holds the wildcards, keyed by the name under the star (nil: none).
 	wild map[string]hostEntry
+	// own are the --panel-host names, which no wildcard answers (set beside wild).
+	own map[string]bool
 	// panelDomain is the panel's own name ("" = none) and keepIP is the break-glass
 	// switch (D14). Neither is a config input of its own: the panel domain also
 	// sits in the TLS part (certificate, HSTS), keepIP is table-only.
@@ -91,11 +93,11 @@ func (t *hostTable) put(name string, e hostEntry) {
 
 // lookup is the one rule of which entry a normalised Host gets, on every listener (plan 0041):
 // the exact name, else the wildcard one label up, else none. A wildcard covers one label, never
-// the name under its star, and never the panel's domain (the panel's hosts are answered before
-// this table). It allocates nothing.
+// the name under its star, and never the panel's domain or a --panel-host name. It allocates
+// nothing.
 func (t *hostTable) lookup(key string) (hostEntry, bool) {
 	e, ok := t.apps[key]
-	if ok || t.wild == nil || key == t.panelDomain {
+	if ok || t.wild == nil || key == t.panelDomain || t.own[key] {
 		return e, ok
 	}
 	if i := strings.IndexByte(key, '.'); i > 0 {
@@ -115,6 +117,20 @@ func (e hostEntry) on(tunnel bool) bool {
 		return e.via == proxyspec.ViaTunnel
 	}
 	return e.via != proxyspec.ViaTunnel
+}
+
+// BlockWanted keeps the names of a request that was refused before it reached ApplyDesired from
+// a wildcard's app (plan 0041): those the table has no row for are answered "not running".
+func (a *Applier) BlockWanted(names []string) {
+	var d Desired
+	for _, name := range names {
+		if n, err := domains.ParseDomainName(name); err == nil && n.ASCII == name {
+			d.TLS.Domains = append(d.TLS.Domains, Domain{Host: name})
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	blockUnserved(d)
 }
 
 // serveHost is the serverdock_app handler in host mode (route B on :443): a

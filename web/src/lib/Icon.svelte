@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type NavIcon = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk';
+	export type NavIcon = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people';
 </script>
 
 <script lang="ts">
@@ -76,6 +76,8 @@
 		<rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
 	{:else if name === 'refresh'}
 		<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5" />
+	{:else if name === 'people'}
+		<circle cx="9" cy="8" r="3.5" /><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a5 5 0 0 1 3 4.5v1" />
 	{:else if name === 'disk'}
 		<rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5 13 7.5 5h9L19 13M16.5 16.5h.01" />
 	{:else}

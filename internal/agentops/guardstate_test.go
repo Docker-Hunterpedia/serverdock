@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,6 +138,25 @@ func TestAnUnsavedProtectedStateRemovesTheOlderFile(t *testing.T) {
 			t.Error(name, len(b), err)
 		}
 	}
+	// A wildcard or a block row alone keeps the older file (block keeps it safe, plan 0041);
+	// with a protected app beside them it goes, so nothing is served after a restart.
+	names := []DomainSpec{{Host: "*.example.com", Challenge: "dns-01"}, {Host: "b.example.com", Block: true}}
+	s = older()
+	s.MarkStale(ApplyArgs{Domains: names})
+	if _, found, err := s.load(); !found || err != nil {
+		t.Error("names alone:", found, err)
+	}
+	for app, keeps := range map[DomainSpec]bool{
+		{Host: "c.example.com", Guard: 1}:               true, // closes nothing
+		{Host: "c.example.com", Guard: 1, Closed: true}: false,
+		{Host: "c.example.com", Via: "tunnel"}:          false,
+	} {
+		s = older()
+		s.MarkStale(ApplyArgs{Domains: append(slices.Clone(names), app)})
+		if _, found, _ := s.load(); found != keeps {
+			t.Error("mixed:", app, found)
+		}
+	}
 	// Neither removable nor emptiable: said so. A directory in the file's place.
 	s = older()
 	s.remove = busy
@@ -145,5 +165,29 @@ func TestAnUnsavedProtectedStateRemovesTheOlderFile(t *testing.T) {
 	}
 	if ok, why := s.Save(closed); ok || !strings.Contains(why, "could not be removed") {
 		t.Error(ok, why)
+	}
+}
+
+// An apply that timed out or was cancelled may have landed: the older file must not open the
+// app after a restart.
+func TestAnUnfinishedProtectedApplyRemovesTheOlderFile(t *testing.T) {
+	for _, failed := range []error{context.DeadlineExceeded, context.Canceled} {
+		for _, closed := range []bool{false, true} {
+			dir := t.TempDir()
+			r := newStateRig(t, dir)
+			guard := fakeGuard{own: map[string]agent.Handler{agent.OpGuardPut: func(context.Context, json.RawMessage, *agent.Out) (any, error) { return Empty{}, nil }}}
+			h := &handlers{Deps: Deps{Remote: true, Proxy: r.ap, ProxyStore: r.store, Guard: guard, Log: slog.New(slog.DiscardHandler)}}
+			if ok, why := r.store.Save(ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Page: PageNotRunning}}}); !ok {
+				t.Fatal(why)
+			}
+			r.ap.err = failed
+			raw, _ := json.Marshal(ApplyArgs{Domains: []DomainSpec{{Host: "a.example.com", Page: PageNotRunning, Guard: 7, Closed: closed}}})
+			if _, err := h.proxyApply(context.Background(), raw, nil); err == nil {
+				t.Fatal("applied")
+			}
+			if _, found, _ := r.store.load(); found == closed {
+				t.Errorf("%v, closed %v: the older file is there: %v", failed, closed, found)
+			}
+		}
 	}
 }

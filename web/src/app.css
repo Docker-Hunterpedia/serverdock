@@ -675,6 +675,19 @@ a.primary:hover {
 	background: var(--accent);
 	opacity: 0.88;
 }
+/* Forced colours: a filled button's label disappears behind the browser's backplate, so it is an ordinary button there.
+   After the rules above, which have the same weight. */
+@media (forced-colors: active) {
+	button.primary,
+	a.primary,
+	button.primary:hover,
+	a.primary:hover {
+		color: ButtonText;
+		background: ButtonFace;
+		border: 2px solid ButtonText;
+		opacity: 1;
+	}
+}
 /* Disabled: dashed, as in the mockups. The button stays focusable (aria-disabled) and says why. */
 button[aria-disabled='true'],
 button:disabled {

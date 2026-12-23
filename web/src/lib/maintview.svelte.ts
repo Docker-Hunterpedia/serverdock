@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { tick } from 'svelte';
 import { ApiError, Cancelled, signedOutReason } from './api';
 import { getMaintenance, jobWords, type Maintenance } from './maintenance';
-import { mutationMessage } from './services';
+import { notDone } from './services';
 
 export class MaintView {
 	m: Maintenance | undefined = $state();
@@ -64,7 +64,7 @@ export class MaintView {
 			this.reloading = true;
 			await this.load().finally(() => (this.reloading = false));
 		}
-		await this.stop(prefix + mutationMessage(e) + (e.status === 409 ? ' Reloaded.' : ''));
+		await this.stop(notDone(prefix, e) + (e.status === 409 ? ' Reloaded.' : ''));
 	}
 	/** Runs one action with the page busy; the result sentence comes from f, a refusal goes to the alert. */
 	async run(start: string, f: () => Promise<string | undefined>, prefix: string) {

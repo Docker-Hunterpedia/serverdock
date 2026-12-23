@@ -1,22 +1,21 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, NETWORK_MESSAGE, runAction, setStepUpHandler, setupComplete, setupEnroll, withStepUp, type Enrollment, type SignedIn } from '../../../lib/api';
+	import { ApiError, Cancelled, NETWORK_MESSAGE, UNREACHABLE, runAction, setStepUpHandler, setupComplete, setupEnroll, withStepUp, type Enrollment, type SignedIn } from '../../../lib/api';
 	import { Countdown, humanDuration } from '../../../lib/countdown.svelte';
 	import { copyText } from '../../../lib/copy';
 	import { flash } from '../../../lib/flow.svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import DnsResult from '../../../lib/DnsResult.svelte';
 	import Field from '../../../lib/Field.svelte';
-	import OtpInput from '../../../lib/OtpInput.svelte';
+	import EnrollStep from '../../../lib/EnrollStep.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import PasswordField from '../../../lib/PasswordField.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import Stepper from '../../../lib/Stepper.svelte';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	import { checkDomain, checkFailure, dnsAnnouncement, recordsHint, rememberAddrs, type DnsCheck, type PanelSet } from '../../../lib/domains';
-	import { passwordStrength } from '../../../lib/password';
-	import Qr from '../../../lib/Qr.svelte';
+	import PasswordStrength from '../../../lib/PasswordStrength.svelte';
 	import RecoveryCodes from '../../../lib/RecoveryCodes.svelte';
 
 	let { data } = $props();
@@ -69,11 +68,9 @@
 			done: 'ServerDock is ready'
 		}[stage]
 	);
-	const strength = $derived(passwordStrength(password, username));
 	const expires = $derived(st?.token_expires_at ? new Date(st.token_expires_at) : null);
 	const utc = (d: Date) => d.toISOString().slice(11, 16) + ' UTC';
 	const utcSeconds = (iso: string) => iso.slice(11, 19) + ' UTC';
-	const grouped = $derived((enrollment?.secret ?? '').replace(/\s/g, '').replace(/(.{4})/g, '$1 ').trim());
 	const locked = $derived(busy || countdown.active);
 	/** A locked submit does nothing, but says why: the time left during a back-off. */
 	function refuse(): boolean {
@@ -220,8 +217,6 @@
 		}
 	}
 
-	const clipboardHint = 'Clipboard history apps may keep a copy of what you copy here. Typing the key into your app is safer.';
-
 	async function copy(text: string, what: string) {
 		status = (await copyText(text)) ? `${what} copied.` : `Could not copy. Select the text and copy it yourself.`;
 	}
@@ -249,7 +244,7 @@
 			status = dnsAnnouncement(r);
 		} catch (e) {
 			status = '';
-			await fail(e instanceof ApiError ? checkFailure(e) : NETWORK_MESSAGE);
+			await fail(e instanceof ApiError ? checkFailure(e) : UNREACHABLE);
 		} finally {
 			checking = false;
 		}
@@ -345,19 +340,7 @@
 			describedby="pw-strength pw-rules"
 			error={fieldError.password}
 		/>
-		<div class="strength" aria-hidden="true">
-			{#each [1, 2, 3, 4] as n (n)}<i class:on={strength.segments >= n}></i>{/each}
-		</div>
-		<p class="hint" id="pw-strength">{#if strength.count}<b>{strength.word}:</b> {strength.count} {strength.count === 1 ? 'character' : 'characters'}.{' '}{/if}A few ordinary words work well.</p>
-		<ul class="rules" role="list" id="pw-rules" aria-label="Password rules">
-			{#each strength.rules as r (r.text)}
-				<li class:met={r.met}>
-					{#if r.met}<StatusIcon name="ok" />{:else}<span class="g" aria-hidden="true">○</span>{/if}
-					{r.text} <span class="s">{r.met ? 'Met' : 'Not yet'}</span>
-				</li>
-			{/each}
-		</ul>
-		<p class="hint">No other rules.</p>
+		<PasswordStrength {password} {username} />
 		<div class="actions">
 			<button type="button" onclick={() => go('token')}>Back</button>
 			<button type="submit" class="primary" aria-disabled={locked}>Continue</button>
@@ -365,27 +348,7 @@
 	</form>
 {:else if stage === 'enroll' && enrollment}
 	<form onsubmit={submitCode} aria-busy={busy} novalidate>
-		<p>Any app that shows 6-digit codes works, including most password managers.</p>
-		<div class="enroll">
-			<Qr text={enrollment.otpauth_uri} label="QR code for your authenticator app. It holds the same key as the text below." />
-			<ol class="howto">
-				<li>In your app, add an account and scan this QR code.</li>
-				<li>Can't scan? Type the key below instead.</li>
-				<li>Enter the 6-digit code the app shows.</li>
-			</ol>
-		</div>
-		<p id="key-label" class="hint">Setup key for {username}</p>
-		<div class="codeblock" role="group" aria-labelledby="key-label">
-			<code>{grouped}</code>
-			<button type="button" onclick={() => copy(enrollment!.secret, 'Key')}>Copy key</button>
-		</div>
-		<p class="hint">{clipboardHint}</p>
-		<p>
-			On this device? <a href={enrollment.otpauth_uri}>Open in authenticator app on this device</a>
-		</p>
-		<OtpInput id="code" label="Code from your authenticator" bind:value={code} invalid={!!fieldError.code} describedby={fieldError.code ? 'code-error code-hint' : 'code-hint'} />
-		{#if fieldError.code}<p id="code-error" class="error center">{fieldError.code}</p>{/if}
-		<p id="code-hint" class="hint center">Nothing is sent until you press Create account.</p>
+		<EnrollStep {enrollment} {username} bind:code error={fieldError.code} submit="Create account" oncopy={copy} />
 		<p class="hint">Want a passkey too? Passkeys work only at the panel's domain. Once you have one (step 5, or later), add a passkey in Settings › Security.</p>
 		<div class="actions">
 			<button type="button" onclick={() => go('account')}>Back</button>
@@ -450,41 +413,11 @@
 {/if}
 
 <style>
-	.strength {
-		display: grid;
-		grid-template-columns: repeat(4, 1fr);
-		gap: 4px;
-		margin-top: 0.5rem;
-	}
-	.strength i {
-		height: 6px;
-		border-radius: 3px;
-		background: var(--bg);
-		border: 1px solid var(--muted);
-	}
-	.strength i.on {
-		background: var(--text);
-		border-color: var(--text);
-	}
-	.rules,
 	.summary {
 		list-style: none;
 		padding: 0;
 		display: grid;
 		gap: 0.25rem;
-	}
-	.rules li {
-		display: flex;
-		gap: 0.5rem;
-		align-items: center;
-	}
-	.rules .g {
-		width: 1rem;
-		text-align: center;
-	}
-	.rules .s {
-		margin-left: auto;
-		font-weight: 600;
 	}
 	.summary {
 		gap: 0;
@@ -511,18 +444,6 @@
 		display: block;
 		color: var(--muted);
 	}
-	.enroll {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		gap: 1rem;
-		align-items: start;
-	}
-	.howto {
-		display: grid;
-		gap: 0.5rem;
-		padding-left: 1.25rem;
-		margin: 0;
-	}
 	fieldset {
 		border: 0;
 		padding: 0;
@@ -537,10 +458,5 @@
 	.choice input {
 		width: 1.25rem;
 		height: 1.25rem;
-	}
-	@media (max-width: 30rem) {
-		.enroll {
-			grid-template-columns: 1fr;
-		}
 	}
 </style>

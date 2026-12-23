@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isAdmin } from '../../../lib/me.svelte';
 	import { serverPath, statusMark } from '../../../lib/servers';
 	import Mark from '../../../lib/Mark.svelte';
 	import { afterNavigate } from '$app/navigation';
@@ -201,7 +202,7 @@
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		<a class="primary" href="/services/new">New service</a>
+		{#if isAdmin()}<a class="primary" href="/services/new">New service</a>{/if}
 	</div>
 </div>
 
@@ -232,7 +233,7 @@
 	<Card id="empty" title="No services yet">
 		<div class="cardtext">
 			<p>A service is one app that ServerDock runs from a Docker image, keeps healthy and updates without taking it offline.</p>
-			<p><a class="primary" href="/services/new">Deploy an image</a></p>
+			{#if isAdmin()}<p><a class="primary" href="/services/new">Deploy an image</a></p>{:else}<p>Creating one needs an administrator.</p>{/if}
 			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 		</div>
 	</Card>

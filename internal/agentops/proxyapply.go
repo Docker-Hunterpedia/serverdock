@@ -200,11 +200,17 @@ func rulesAt(rules []proxyspec.SiteRules, i int) (*proxyspec.SiteRules, error) {
 	return &rules[i-1], nil
 }
 
-func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (reply any, refusal error) {
 	var a ApplyArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	// Deferred before applyMu is taken, so it runs after it is free again.
+	defer func() {
+		if res, ok := reply.(ApplyResult); refusal != nil || ok && res.ConfigError != "" {
+			h.blockRefused(ctx, a)
+		}
+	}()
 	if h.Remote {
 		if err := checkRemoteApply(a, h.acmeExtra); err != nil {
 			return nil, err
@@ -291,8 +297,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
+		h.markStale(ctx, a, &ApplyResult{}) // it may have landed: an older file must not open an app
 		return nil, opErr(agent.CodeTimeout, "timed out")
 	case errors.Is(err, context.Canceled):
+		h.markStale(ctx, a, &ApplyResult{})
 		return nil, opErr(agent.CodeCancelled, "cancelled")
 	case errors.Is(err, proxyspec.ErrNotStarted):
 		return nil, opErr(agent.CodeConflict, "the proxy is not running on this server")

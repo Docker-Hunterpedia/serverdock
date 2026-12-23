@@ -10,7 +10,7 @@
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, getAcme, listDomains, rememberAddrs, serverAddrs, type AcmeInfo, type AcmeSet, type DnsCheck, type DomainList } from '../../../../lib/domains';
-	import { mutationMessage } from '../../../../lib/services';
+	import { notDone } from '../../../../lib/services';
 
 	let info: AcmeInfo | undefined = $state();
 	let list: DomainList | undefined = $state();
@@ -37,7 +37,7 @@
 	async function handle(e: unknown, prefix = '') {
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-		await stop(prefix + mutationMessage(e));
+		await stop(notDone(prefix, e));
 	}
 
 	async function loadAll() {

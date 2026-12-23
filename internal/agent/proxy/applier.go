@@ -239,6 +239,9 @@ func (a *Applier) swapHosts(d Desired) {
 	}
 	t := newHostTable(ds, c.PanelDomain, d.KeepIP)
 	t.failedAt = d.PanelFailedAt
+	if t.wild != nil {
+		t.own = panelSet(a.panelHostList())
+	}
 	// What this process saw belongs to the panel domain it saw it for: another domain
 	// (either direction) starts clean.
 	if old := hosts.Load(); (old == nil && c.PanelDomain != "") || (old != nil && old.panelDomain != c.PanelDomain) {

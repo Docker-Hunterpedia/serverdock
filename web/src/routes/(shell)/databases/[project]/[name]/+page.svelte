@@ -3,6 +3,7 @@
 	// One database (plan 0008): how to connect, the backup schedule, the backups and restores. A restore is
 	// destructive: it needs the typed <project>/<service> and a fresh authenticator code, and a verified backup is
 	// taken first. States are a glyph and a word; a size that was not recorded says unknown.
+	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
@@ -14,11 +15,13 @@
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
-	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
+	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
 	import { loadErrorMessage } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 	import { takeDbCreated } from '../../../../../lib/flow.svelte';
 
+	// A member reads the backups; the schedule and the buttons are an administrator's.
+	const may = isAdmin();
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
 	let list: BackupList | undefined = $state();
@@ -204,7 +207,7 @@
 				{#if db.db_name}<dt>Database</dt><dd><code>{db.db_name}</code></dd>{/if}
 				{#if db.user}<dt>User</dt><dd><code>{db.user}</code></dd>{/if}
 				<dt>Password</dt>
-				<dd>In the secret variable <code>{db.password_variable}</code>: <a href="/services/{ref}/environment">reveal it on the service's Environment page</a></dd>
+				<dd>In the secret variable <code>{db.password_variable}</code>: {#if may}<a href="/services/{ref}/environment">reveal it on the service's Environment page</a>{:else}showing it needs an administrator{/if}</dd>
 				<dt>Connection string</dt>
 				<dd><code class="wrap">{db.url}</code></dd>
 			</dl>
@@ -213,8 +216,12 @@
 
 	<Card id="schedule" title="Backup schedule">
 		{#if list && !list.target}
-			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. <a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.</p>
+			<p><StatusIcon name="warn" /> No S3 target is saved, so backups cannot run. {#if may}<a href="/settings/backups/storage">Set one in Settings › Backups › Storage</a>.{:else}An administrator has to set one.{/if}</p>
 		{/if}
+		{#if !may}
+			{#if list}<p>{list.schedule ? `${scheduleWords(list.schedule)} (${list.timezone || 'UTC'}), keeping ${list.keep}.` : 'No schedule.'}{list.next_run ? ` Next scheduled backup: ${absolute(list.next_run)}.` : ''}</p>{/if}
+			<p class="hint">Changing the schedule, backing up now, testing and restoring need an administrator.</p>
+		{:else}
 		<form onsubmit={saveSchedule} novalidate>
 			<fieldset class="when">
 				<legend>When to back up</legend>
@@ -237,15 +244,18 @@
 				<button type="button" onclick={() => queue('backups.run')} aria-disabled={busy || (list && !list.target) ? 'true' : undefined}>Back up now</button>
 			</div>
 		</form>
+		{/if}
 	</Card>
 
 	<Card id="backups" title="Backups">
 		{#if list}
 			{@const t = list.restore_test}
 			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>
-			<div class="actions">
-				<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
-			</div>
+			{#if may}
+				<div class="actions">
+					<button type="button" onclick={() => queue('backups.test_restore')} aria-disabled={busy || !list.target ? 'true' : undefined}>Test a restore now</button>
+				</div>
+			{/if}
 			<ResponsiveTable
 				caption="Backups"
 				hideCaption
@@ -255,7 +265,7 @@
 					{ key: 'kind', label: 'Kind' },
 					{ key: 'size', label: 'Size' },
 					{ key: 'when', label: 'Started' },
-					{ key: 'action', label: 'Action' }
+					...(may ? [{ key: 'action', label: 'Action' }] : [])
 				]}
 				rows={list.backups}
 				rowKey={(b) => b.id}
