@@ -88,7 +88,9 @@ func BenchmarkGuardOn(b *testing.B) { benchGuard(b, benchPolicy(0, 0), nil, nil)
 
 func BenchmarkGuardTenRules(b *testing.B) { benchGuard(b, benchPolicy(0, 10), nil, nil) }
 
-func BenchmarkGuardFull(b *testing.B) { benchGuard(b, benchPolicy(750, 30), rulesOnly(benchPolicy(750, 30)), nil) }
+func BenchmarkGuardFull(b *testing.B) {
+	benchGuard(b, benchPolicy(750, 30), rulesOnly(benchPolicy(750, 30)), nil)
+}
 
 func BenchmarkGuardFullBanTable(b *testing.B) {
 	benchGuard(b, benchPolicy(0, 0), nil, fillBans)
