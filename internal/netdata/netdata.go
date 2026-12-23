@@ -5,6 +5,7 @@ package netdata
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 )
 
@@ -28,6 +29,10 @@ type Answer struct {
 // ErrUnavailable: the lookup itself failed (no data, too many at once, a slow disk). That
 // passes, unlike an unknown country.
 var ErrUnavailable = errors.New("netdata: the lookup is not available now")
+
+// ErrNotDownloaded: the list that would answer was never downloaded. It is an
+// ErrUnavailable, and never "not listed".
+var ErrNotDownloaded = fmt.Errorf("%w: not downloaded", ErrUnavailable)
 
 // Source looks addresses up. It is safe for concurrent use.
 type Source interface {
