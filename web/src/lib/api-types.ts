@@ -6797,6 +6797,8 @@ export interface components {
             query: string;
             /** @description <project>/<service> names; empty means every service (at most 20) */
             services?: string[];
+            /** @description output (the containers' output, the default) and/or requests (the request log; not for AI clients) */
+            sources?: string[];
             /** @description how many of each container's most recent lines to search, 1 to 5000 (default 1000) */
             tail?: number;
         };
@@ -6804,6 +6806,8 @@ export interface components {
             matches: {
                 line: string;
                 service: string;
+                /** @description requests for a line of the request log; empty for the container's output */
+                source?: string;
             }[];
             services: {
                 /** @description why it was not searched or was searched in part */
@@ -6811,6 +6815,8 @@ export interface components {
                 /** @description lines read */
                 searched: number;
                 service: string;
+                /** @description requests for the request log */
+                source?: string;
             }[];
             /** @description more lines matched than the 500 returned */
             truncated: boolean;
