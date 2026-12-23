@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -148,6 +150,21 @@ func (t opTable) lookup(name string) (OpSpec, bool) {
 
 type opTable map[string]opEntry
 
+// requestLimit is the limit of a v1 request line that starts with start.
+func (t opTable) requestLimit(start []byte) int {
+	for name, e := range t {
+		if e.spec.MaxRequest == 0 {
+			continue
+		}
+		for v := 1; v <= ProtocolVersion; v++ {
+			if bytes.HasPrefix(start, []byte(requestPrefix+strconv.Itoa(v)+`,"op":"`+name+`",`)) {
+				return e.spec.MaxRequest
+			}
+		}
+	}
+	return MaxRequestLine
+}
+
 func (c Config) hello(ctx context.Context, args json.RawMessage, o *Out) (any, error) {
 	r, err := c.helloResult(ctx, args, o)
 	if err == nil && c.Mode == ModeEnrolled && c.OnHello != nil {
@@ -230,12 +247,14 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 	defer st.Close()
 	_ = st.SetReadDeadline(time.Now().Add(opReadTimeout))
 	br := bufio.NewReaderSize(st, 4096)
-	line, err := ReadLine(br, MaxRequestLine)
+	// Only a line that starts as MarshalRequest writes an op with a larger limit is read past
+	// MaxRequestLine, so nothing else a peer sends costs more memory than before.
+	line, err := readLine(br, MaxRequestLine, table.requestLimit)
 	if err != nil {
 		if errors.Is(err, ErrLineTooLong) {
 			// Too long for either protocol: a v1-style reply is the only
 			// well-formed one, and a v0 hub ignores it.
-			writeResult(st, nil, &OpError{Code: CodeInvalid, Msg: "request line too long"})
+			writeResult(st, nil, &OpError{Code: CodeInvalid, Msg: msgRequestTooLong})
 		}
 		return
 	}

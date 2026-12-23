@@ -584,6 +584,8 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	switch {
 	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !routes.Ready()):
 		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil
+	case errors.Is(routeErr, errRequestTooLarge):
+		return false, oldAgentNotice(routeErr), routeErr, nil
 	case routeErr != nil:
 		d.Log.Warn("applying the domain change failed", "err", routeErr.Error())
 		return false, "Saved, but the proxy could not apply the change; the previous configuration keeps running. Use Try again.", routeErr, nil
@@ -592,6 +594,16 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 		return false, ConfigErrorMessage(reason), nil, nil
 	}
 	return true, "", nil, nil
+}
+
+// oldAgentNotice is what a person reads when the server's agent cannot take the route list.
+func oldAgentNotice(err error) string {
+	server := "this server"
+	var se *ServerError
+	if errors.As(err, &se) {
+		server = agent.CleanText(se.Server, 64)
+	}
+	return "Saved, but not applied: update the agent of this server (" + server + "). It is too old for this many domain names, so the previous configuration keeps running."
 }
 
 func (d *svcDeps) serviceID(ctx context.Context, ref string) (svcRow, error) {

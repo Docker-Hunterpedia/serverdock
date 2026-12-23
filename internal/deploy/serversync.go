@@ -232,7 +232,11 @@ func (a serverApplier) ProxyApplyArgs(ctx context.Context, args agentops.ApplyAr
 		args = withoutRules(args)
 	}
 	args = withoutNewNames(args, l.HasCap)
-	return l.Ops.ProxyApplyArgs(ctx, args)
+	res, err := l.Ops.ProxyApplyArgs(ctx, args)
+	if agent.IsRequestTooLong(err) {
+		err = serr(a.srv.Name, errRequestTooLarge)
+	}
+	return res, err
 }
 
 func (a serverApplier) ProxyApply(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
