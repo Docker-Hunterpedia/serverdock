@@ -6,14 +6,18 @@ package main
 // tests): the rig of the M10b tests, with a stable time of 15 s through a test hook.
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/pem"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +26,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
+	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
 // renewStableForTest is the hub's stable time in these tests.
@@ -444,4 +449,123 @@ func TestIntegrationRenewKillNine(t *testing.T) {
 		t.Errorf("agent.crt has serial %s, want %s", got, want)
 	}
 	r.noNextFiles(a)
+}
+
+// ---- E3 ----
+
+// hubDBCopy stops the hub, keeps its database as it is now and starts it again.
+func (r *remoteRig) hubDBCopy() []byte {
+	r.t.Helper()
+	r.stopHub()
+	db := filepath.Join(r.hubData, "serverdock.db")
+	if fi, err := os.Stat(db + "-wal"); err == nil && fi.Size() > 0 {
+		r.t.Fatalf("the stopped hub left %d bytes of write-ahead log: a copy of the database alone would be incomplete", fi.Size())
+	}
+	b, err := os.ReadFile(db)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.startHub()
+	return b
+}
+
+// restoreHubDB puts a copy back under a stopped hub.
+func (r *remoteRig) restoreHubDB(b []byte) {
+	r.t.Helper()
+	db := filepath.Join(r.hubData, "serverdock.db")
+	for _, f := range []string{db + "-wal", db + "-shm"} {
+		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+			r.t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(db, b, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// identityFiles is the names and contents of the agent's identity directory.
+func (r *remoteRig) identityFiles(a *rigAgent) map[string]string {
+	r.t.Helper()
+	ents, err := os.ReadDir(identityPath(a, ""))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range ents {
+		b, err := os.ReadFile(identityPath(a, e.Name()))
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		out[e.Name()] = hex.EncodeToString(sum[:])
+	}
+	return out
+}
+
+// TestIntegrationRenewHubRestored: the hub's database goes back to before a renewal. An agent that had
+// not switched goes on with its old certificate; one that had must be enrolled again.
+func TestIntegrationRenewHubRestored(t *testing.T) {
+	r := newRenewRig(t, true)
+	a := r.addAgent("web-1", false)
+	r.waitSynced("web-1", 60*time.Second)
+
+	// Not switched yet. This covers 0033's "the next pair is deleted only after the current
+	// certificate was accepted".
+	copyA := r.hubDBCopy()
+	r.waitStable("web-1")
+	old := r.certRow("web-1").Serial
+	release := r.pauseRenewal(a)
+	r.killAgent(a)
+	release()
+	r.stopHub()
+	r.restoreHubDB(copyA)
+	r.startHub()
+	r.startAgent(a)
+	r.waitLog(a, "the hub did not know the renewed certificate")
+	r.waitSynced("web-1", 60*time.Second)
+	if got := r.diskSerial(a, "agent.crt"); got != old {
+		t.Errorf("agent.crt has serial %s, want the old %s", got, old)
+	}
+	r.noNextFiles(a)
+
+	// Switched: the restored hub knows only the certificate from before.
+	copyB := r.hubDBCopy()
+	r.waitStable("web-1")
+	r.renewNow("web-1")
+	eventually(t, 60*time.Second, "the renewal in use", func() bool { return r.diskSerial(a, "agent.crt") != old })
+	r.waitSynced("web-1", 60*time.Second)
+	r.noNextFiles(a)
+	files := r.identityFiles(a)
+	r.stopHub()
+	r.restoreHubDB(copyB)
+	r.startHub()
+	r.waitLog(a, "agent enroll --force")
+	if code, d := r.admin.action("servers.get", map[string]any{"name": "web-1"}); code != 200 || d["connected"] != false {
+		t.Errorf("servers.get: HTTP %d, connected %v, want refused", code, d["connected"])
+	}
+	if got := r.identityFiles(a); !maps.Equal(got, files) {
+		t.Errorf("the refused agent changed its identity files: %v, were %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(files)))
+	}
+
+	// A new token with that command brings it back.
+	r.killAgent(a)
+	r.admin.reauth()
+	tok, _ := r.admin.must("servers.add", map[string]any{"name": "web-1", "reenroll": true})["token"].(string)
+	if tok == "" {
+		t.Fatal("no token")
+	}
+	r.addSecret("re-enrollment token", tok)
+	tokFile := filepath.Join(r.dir, "token-again")
+	if err := os.WriteFile(tokFile, []byte(tok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := testbin.Run(t, testbin.Options{Args: []string{"agent", "enroll", "--force", "--data", a.data, "--server", r.agentURL(), "--ca-fingerprint", r.fp, "--enroll-token-file", tokFile}})
+	if err := os.Remove(tokFile); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != 0 {
+		t.Fatalf("agent enroll --force exited %d:\n%s%s", res.Code, r.redact(res.Stdout), r.redact(res.Stderr))
+	}
+	r.startAgent(a)
+	r.waitSynced("web-1", 60*time.Second)
 }
