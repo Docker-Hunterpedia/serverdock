@@ -58,7 +58,7 @@ func newRemoteDomRig(t *testing.T) *remoteDomRig {
 
 func (g *remoteDomRig) call(name string, in any) (any, error) {
 	raw, _ := json.Marshal(in)
-	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
+	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
 	return res.Out, err
 }
 

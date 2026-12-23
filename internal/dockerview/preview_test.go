@@ -432,12 +432,12 @@ func TestPreviewPolicy(t *testing.T) {
 	reg := actions.New(g.al, quiet())
 	RegisterReads(reg, g.v)
 	raw := json.RawMessage(`{"kind":"containers"}`)
-	if _, err := reg.Invoke(t.Context(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "docker.prune_preview", raw, actions.Options{}); err != nil {
+	if _, err := reg.Invoke(t.Context(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "docker.prune_preview", raw, actions.Options{}); err != nil {
 		t.Fatalf("admin: %v", err)
 	}
 	for name, a := range map[string]actions.Actor{
-		"read token": actions.TokenActor("t", actions.ScopeRead), "write token": actions.TokenActor("t", actions.ScopeWrite),
-		"mcp": actions.MCPActor("t"), "webhook": actions.WebhookActor("h", "x"),
+		"read token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), "write token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite),
+		"mcp": actions.MCPActor("t", actions.RoleAdmin), "webhook": actions.WebhookActor("h", "x"),
 	} {
 		for _, act := range []string{"docker.prune_preview", "docker.volume_sizes"} {
 			in := raw
@@ -449,7 +449,7 @@ func TestPreviewPolicy(t *testing.T) {
 			}
 		}
 	}
-	if _, err := reg.Invoke(t.Context(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "docker.prune_preview", json.RawMessage(`{"kind":"everything"}`), actions.Options{}); err == nil {
+	if _, err := reg.Invoke(t.Context(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "docker.prune_preview", json.RawMessage(`{"kind":"everything"}`), actions.Options{}); err == nil {
 		t.Error("a bad kind was accepted")
 	}
 }

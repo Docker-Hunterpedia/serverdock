@@ -31,7 +31,7 @@ func seedSession(t *testing.T, g *svcRig, public string) actions.Actor {
 	mustExec(t, g.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
 	mustExec(t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 		VALUES (?, ?, 1, 1, 1, 9, 9, 9, 'ip', 'ua')`, []byte(strings.Repeat(public[:1], 32)), public)
-	return actions.UserSessionActor("1", public, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	return actions.UserSessionActor("1", public, actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 }
 
 func TestServicesDeployQueuesAJobAsTheCaller(t *testing.T) {
@@ -134,7 +134,7 @@ func TestServicesDeployWithoutAQueueIsUnavailable(t *testing.T) {
 func TestEnqueueMapsASignedOutSessionToSignInAgain(t *testing.T) {
 	g := newDeployRig(t)
 	g.create("p", "web", nil)
-	gone := actions.UserSessionActor("1", "sess-gone", actions.ScopeAdmin, time.Now().Add(time.Hour)) // no sessions row
+	gone := actions.UserSessionActor("1", "sess-gone", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)) // no sessions row
 	_, err := callAs[DeployOut](g, gone, "services.deploy", m{"service": "p/web"})
 	wantKind(t, err, actions.ErrDenied)
 	if !strings.Contains(err.Error(), "your session was signed out; sign in again") {

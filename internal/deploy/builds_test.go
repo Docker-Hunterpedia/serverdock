@@ -396,7 +396,7 @@ func TestWebhookSecretShownOnce(t *testing.T) {
 	if _, err := callAs[WebhookCreateOut](g.svcRig, adminTok, "webhooks.create", m{"service": "p/web"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := callAs[WebhookCreateOut](g.svcRig, stale, "webhooks.create", m{"service": "p/web"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale session: %v", err)
 	}

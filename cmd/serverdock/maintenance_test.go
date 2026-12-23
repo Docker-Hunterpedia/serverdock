@@ -13,7 +13,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
-func admin() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Time{}) }
+func admin() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
+}
 
 func maintStatus(t *testing.T, a serverAddrs) housekeeping.MaintenanceOut {
 	t.Helper()
@@ -56,7 +58,7 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The passphrase action keeps the public key and the sealed MAC key (M1).
-	if _, err := a.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "state.set_passphrase", json.RawMessage(`{"passphrase":`+strconv.Quote(testPass)+`,"accept_weak":true}`), actions.Options{}); err != nil {
+	if _, err := a.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "state.set_passphrase", json.RawMessage(`{"passphrase":`+strconv.Quote(testPass)+`,"accept_weak":true}`), actions.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	var sealedMAC string
@@ -98,7 +100,7 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 	}
 	// Turning the update check off works through the action.
 	// (housekeeping.set_task needs a fresh two-factor code since plan 0018.)
-	fresh := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	fresh := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := a.reg.Invoke(context.Background(), fresh, "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{}); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +152,7 @@ func TestSetPassphraseRules(t *testing.T) {
 	withVersion(t, suOld)
 	a, stop := startServer(t, suConfig(t, installedData(t), f, selfCheckOK(suNew)))
 	defer stop()
-	fresh := actions.UserSessionActor("1", "sess", actions.ScopeAdmin, time.Now().Add(time.Minute))
+	fresh := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Minute))
 	inv := func(actor actions.Actor, raw string) (housekeeping.SetPassphraseOut, error) {
 		res, err := a.reg.Invoke(context.Background(), actor, "state.set_passphrase", json.RawMessage(raw), actions.Options{})
 		if err != nil {
@@ -168,10 +170,10 @@ func TestSetPassphraseRules(t *testing.T) {
 	if out, err := inv(fresh, `{"passphrase":"password1234","accept_weak":true}`); err != nil || !out.Set {
 		t.Fatalf("weak accepted: %+v %v", out, err)
 	}
-	if _, err := inv(actions.TokenActor("t", actions.ScopeAdmin), `{"passphrase":"plum Kettle 7 river-orbit"}`); err == nil {
+	if _, err := inv(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), `{"passphrase":"plum Kettle 7 river-orbit"}`); err == nil {
 		t.Error("a token set the passphrase")
 	}
-	stale := actions.UserSessionActor("1", "sess", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := inv(stale, `{"passphrase":"plum Kettle 7 river-orbit"}`); err == nil {
 		t.Error("a session without fresh 2FA set the passphrase")
 	}

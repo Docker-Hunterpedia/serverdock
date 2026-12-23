@@ -290,7 +290,7 @@ func TestRollbackRedeployAndRestartMakeZeroCaddyLoads(t *testing.T) {
 	RegisterServiceActions(reg, ServiceDeps{DB: x.st, Routes: x.rt, Jobs: storeQueue{x.js}, Log: log})
 	// An admin token: the fixture service's image_ref is not the test image's repository,
 	// and a write token may not roll back across repositories (that is tested apart).
-	writer := actions.TokenActor("1", actions.ScopeAdmin)
+	writer := actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin)
 	invoke := func(name string, in any) any {
 		t.Helper()
 		raw, _ := json.Marshal(in)

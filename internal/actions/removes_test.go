@@ -39,7 +39,7 @@ func TestRemovesAccessActionRunsWhenTheAuditLogIsDown(t *testing.T) {
 		Execute: func(context.Context, Call, in) (string, error) { ran.Add(1); return "revoked", nil }})
 	Register(r, Def[in, string]{Name: "t.grant", Summary: "x", Risk: RiskMutate, Scope: ScopeWrite, Target: target,
 		Execute: func(context.Context, Call, in) (string, error) { ran.Add(1); return "granted", nil }})
-	actor := UserActor("1", ScopeAdmin, e.fresh())
+	actor := UserActor("1", RoleAdmin, ScopeAdmin, e.fresh())
 
 	// Log up: both run and are audited.
 	if res, err := r.Invoke(ctx, actor, "t.revoke", raw("a"), Options{}); err != nil || !res.Audited || !res.AuditOutcomeRecorded {
@@ -57,7 +57,7 @@ func TestRemovesAccessActionRunsWhenTheAuditLogIsDown(t *testing.T) {
 		t.Fatalf("revoke with the log down: %+v %v ran %d", res, err, ran.Load())
 	}
 	// Policy still applies: a token with too little scope cannot revoke.
-	if _, err := r.Invoke(ctx, TokenActor("t", ScopeRead), "t.revoke", raw("a"), Options{}); !errors.Is(err, ErrDenied) {
+	if _, err := r.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "t.revoke", raw("a"), Options{}); !errors.Is(err, ErrDenied) {
 		t.Errorf("%v", err)
 	}
 	// RemovesAccess is for mutate or destructive actions.
@@ -87,7 +87,7 @@ func TestExecutionErrorsAreRedactedBeforeInvokeReturnsThem(t *testing.T) {
 			return "", errors.New("read failed for " + i.Pass)
 		}})
 	for _, name := range []string{"t.leaky", "t.leakyread"} {
-		_, err := r.Invoke(ctx, UserActor("1", ScopeAdmin, e.fresh()), name, []byte(`{"name":"n","pass":"hunter2-sentinel"}`), Options{})
+		_, err := r.Invoke(ctx, UserActor("1", RoleAdmin, ScopeAdmin, e.fresh()), name, []byte(`{"name":"n","pass":"hunter2-sentinel"}`), Options{})
 		if err == nil || strings.Contains(err.Error(), "hunter2-sentinel") {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -111,7 +111,7 @@ func TestValidateErrorsAreRedactedBeforeTheyAreWrapped(t *testing.T) {
 	Register(r, Def[echoIn, string]{Name: "t.echo", Summary: "x", Risk: RiskMutate, Scope: ScopeWrite,
 		Target:  func(i echoIn) string { return i.Name },
 		Execute: func(context.Context, Call, echoIn) (string, error) { return "", nil }})
-	_, err := r.Invoke(ctx, UserActor("1", ScopeAdmin, e.fresh()), "t.echo", []byte(`{"name":"n","pass":"hunter2-sentinel"}`), Options{})
+	_, err := r.Invoke(ctx, UserActor("1", RoleAdmin, ScopeAdmin, e.fresh()), "t.echo", []byte(`{"name":"n","pass":"hunter2-sentinel"}`), Options{})
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("%v", err)
 	}

@@ -99,7 +99,14 @@ func (f *fakeOps) ContainerInspect(_ context.Context, id string) (agentops.Conta
 
 type refresher struct{}
 
+// As the real one does, it gives people and tokens their role: a job's actor has none.
 func (refresher) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time) (actions.Actor, error) {
+	switch a.Kind() {
+	case actions.KindToken:
+		return actions.TokenActor(a.ID(), actions.RoleAdmin, a.Scope()), nil
+	case actions.KindUser:
+		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+	}
 	return a, nil
 }
 
@@ -114,7 +121,9 @@ type rig struct {
 	now   time.Time
 }
 
-var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+var admin = func() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
@@ -249,7 +258,7 @@ func TestTargetIsSealedAndNeverReturned(t *testing.T) {
 	if err != nil || tg.SecretKey != secretSentinel || tg.Bucket != "other" {
 		t.Fatalf("%v %v", err, tg.Bucket)
 	}
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "backups.target_set", map[string]any{"endpoint": "https://x.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"}); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "backups.target_set", map[string]any{"endpoint": "https://x.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
 	for _, bad := range []map[string]any{
@@ -416,10 +425,10 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 	if _, err := g.call(admin(), "backups.restore", in); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("no confirm: %v", err)
 	}
-	if _, err := g.call(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute)), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute)), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale 2FA: %v", err)
 	}
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
 	if _, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 99}, "shop/db"); !errors.Is(err, actions.ErrNotFound) {

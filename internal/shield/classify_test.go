@@ -453,7 +453,7 @@ func TestAllowlistChangesAlwaysStepUp(t *testing.T) {
 			t.Errorf("%s: sensitive=%v session-only=%v", name, info.Sensitive, info.SessionOnly)
 		}
 	}
-	stale := actions.UserSessionActor("u1", "s1", actions.ScopeAdmin, r.clk.now().Add(-time.Hour)).WithPeer(netip.MustParseAddr("203.0.113.7"))
+	stale := actions.UserSessionActor("u1", "s1", actions.RoleAdmin, actions.ScopeAdmin, r.clk.now().Add(-time.Hour)).WithPeer(netip.MustParseAddr("203.0.113.7"))
 	_, err := reg.Invoke(context.Background(), stale, "access.set", json.RawMessage(`{"entries":[{"cidr":"203.0.113.7"}]}`), actions.Options{})
 	var de *actions.DeniedError
 	if err == nil || !errors.As(err, &de) || de.Code != "mfa_required" {

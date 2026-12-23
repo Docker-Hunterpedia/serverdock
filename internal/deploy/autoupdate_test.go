@@ -179,13 +179,13 @@ func TestAutoUpdateScopes(t *testing.T) {
 	g := newAURig(t)
 	g.svc("web", "nginx:1.27.3", nil)
 	in := m{"service": "shop/web", "level": "patch"}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Hour))
 	_, err := callAs[AutoUpdateChangeOut](g.svcRig, stale, "services.auto_update_set", in)
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Fatalf("no fresh two-factor: %v", err)
 	}
-	for _, a := range []actions.Actor{readTok, writeTok, adminTok, actions.MCPActor("9"), actions.WebhookActor("h", "shop/web")} {
+	for _, a := range []actions.Actor{readTok, writeTok, adminTok, actions.MCPActor("9", actions.RoleAdmin), actions.WebhookActor("h", "shop/web")} {
 		for name, in := range map[string]m{"services.auto_update_set": in, "services.auto_update_resume": {"service": "shop/web"}} {
 			if _, err := callAs[AutoUpdateChangeOut](g.svcRig, a, name, in); !errors.Is(err, actions.ErrDenied) {
 				t.Errorf("%s as %s: %v", name, a.Kind(), err)
@@ -196,7 +196,7 @@ func TestAutoUpdateScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	off := m{"service": "shop/web"}
-	for _, a := range []actions.Actor{readTok, actions.MCPActor("9")} {
+	for _, a := range []actions.Actor{readTok, actions.MCPActor("9", actions.RoleAdmin)} {
 		if _, err := callAs[AutoUpdateChangeOut](g.svcRig, a, "services.auto_update_off", off); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("off as %s: %v", a.Kind(), err)
 		}
@@ -210,7 +210,7 @@ func TestAutoUpdateScopes(t *testing.T) {
 		t.Fatalf("alerts %+v", n)
 	}
 	// MCP and a read token can read the object.
-	for _, a := range []actions.Actor{readTok, actions.MCPActor("9")} {
+	for _, a := range []actions.Actor{readTok, actions.MCPActor("9", actions.RoleAdmin)} {
 		o, err := callAs[ServiceOut](g.svcRig, a, "services.get", m{"service": "shop/web"})
 		if err != nil || o.AutoUpdate == nil || o.AutoUpdate.Level != "patch" {
 			t.Fatalf("read as %s: %v %+v", a.Kind(), err, o.AutoUpdate)

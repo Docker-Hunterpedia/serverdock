@@ -275,7 +275,7 @@ func TestServersRenewActionAndView(t *testing.T) {
 		}
 		return RenewOut{Name: name, Installed: true}, nil
 	}})
-	if _, err := e.run(actions.TokenActor("t", actions.ScopeWrite), "servers.renew", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
+	if _, err := e.run(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite), "servers.renew", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("a write token: %v", err)
 	}
 	_, err = e.run(e.fresh(), "servers.renew", `{"name":"web-1"}`)

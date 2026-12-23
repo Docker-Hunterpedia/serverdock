@@ -37,7 +37,7 @@ func (sink) Append(context.Context, audit.Entry) (int64, error) { return 1, nil 
 func (sink) Denied(context.Context, audit.Entry) (bool, error)  { return false, nil }
 
 func call() actions.Call {
-	return actions.Call{Actor: actions.UserSessionActor("1", "pub", actions.ScopeAdmin, time.Time{})}
+	return actions.Call{Actor: actions.UserSessionActor("1", "pub", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})}
 }
 
 func TestEmptyServerIsAllZeroAndAvailable(t *testing.T) {

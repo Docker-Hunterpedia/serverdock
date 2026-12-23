@@ -173,13 +173,13 @@ func TestRemoveVersionsPolicy(t *testing.T) {
 	g := versionsFixture(t)
 	in := m{"service": "shop/api", "image_ids": []string{himg(3)}}
 	// Every token (admin included), MCP and a webhook are denied.
-	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1")} {
+	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := g.removeVersions(a, in, "shop/api"); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// A session without a fresh 2FA code.
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	var de *actions.DeniedError
 	if _, err := g.removeVersions(stale, in, "shop/api"); !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Fatalf("stale: %v", err)

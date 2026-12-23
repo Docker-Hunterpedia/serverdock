@@ -70,7 +70,7 @@ func TestHostActionsPolicy(t *testing.T) {
 		}
 	}
 	// MCP and webhook actors are denied every action that acts, lists packages or shows output.
-	for _, a := range []actions.Actor{actions.MCPActor("m"), actions.WebhookActor("h", "app:x")} {
+	for _, a := range []actions.Actor{actions.MCPActor("m", actions.RoleAdmin), actions.WebhookActor("h", "app:x")} {
 		for _, name := range []string{"host.updates_packages", "host.updates_log", "host.updates_check", "host.updates_upgrade", "host.reboot"} {
 			if _, err := f.reg.Invoke(context.Background(), a, name, []byte(hostBody(name)), actions.Options{Confirm: "testhost"}); err == nil {
 				t.Errorf("%s was allowed for a %s actor", name, a.Kind())

@@ -136,7 +136,7 @@ func TestIntegrationServiceActionsAgainstDockerAndCaddy(t *testing.T) {
 	loopback := netip.MustParseAddr("127.0.0.1")
 	RegisterServiceActions(reg, ServiceDeps{DB: st, Routes: routes, Boot: booter.Run, Policy: policy.Options{AllowLoopbackRegistry: true},
 		ReservedPorts: reserved, Exposure: cl, PanelAddrs: func() []netip.Addr { return []netip.Addr{loopback} }, Log: quiet})
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	call := func(name string, in any) (any, error) {
 		raw, _ := json.Marshal(in)
 		res, err := reg.Invoke(ctx, admin, name, raw, actions.Options{})

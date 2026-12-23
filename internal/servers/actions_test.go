@@ -34,7 +34,7 @@ func newActEnv(t *testing.T, fp string) *actEnv {
 }
 
 func (e *actEnv) fresh() actions.Actor {
-	return actions.UserSessionActor("1", "s1", actions.ScopeAdmin, e.clk.Now().Add(time.Minute))
+	return actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeAdmin, e.clk.Now().Add(time.Minute))
 }
 
 func (e *actEnv) run(a actions.Actor, name, in string) (any, error) {
@@ -44,10 +44,10 @@ func (e *actEnv) run(a actions.Actor, name, in string) (any, error) {
 
 func TestServersAddIsSensitiveSessionOnly(t *testing.T) {
 	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
-	stale := actions.UserSessionActor("1", "s1", actions.ScopeAdmin, e.clk.Now().Add(-time.Minute))
-	low := actions.UserSessionActor("1", "s1", actions.ScopeWrite, e.clk.Now().Add(time.Minute))
-	for name, a := range map[string]actions.Actor{"stale 2FA": stale, "write scope": low, "admin token": actions.TokenActor("t", actions.ScopeAdmin),
-		"mcp": actions.MCPActor("m"), "webhook": actions.WebhookActor("h", "web-1")} {
+	stale := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeAdmin, e.clk.Now().Add(-time.Minute))
+	low := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeWrite, e.clk.Now().Add(time.Minute))
+	for name, a := range map[string]actions.Actor{"stale 2FA": stale, "write scope": low, "admin token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp": actions.MCPActor("m", actions.RoleAdmin), "webhook": actions.WebhookActor("h", "web-1")} {
 		if _, err := e.run(a, "servers.add", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -110,7 +110,7 @@ func TestServersListConnectedOnlyWithCurrentCert(t *testing.T) {
 	a, _ := e.fixture.reg.Add(ctx, "web-1", 0, false)
 	en, _ := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "203.0.113.9")
 	e.sessions = []Session{{Name: "WEB-1", Serial: "00", Since: e.clk.Now()}}
-	out, err := e.run(actions.TokenActor("t", actions.ScopeRead), "servers.list", `{}`)
+	out, err := e.run(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), "servers.list", `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestServersListConnectedOnlyWithCurrentCert(t *testing.T) {
 		t.Fatalf("a session on another certificate shows as connected: %+v", l)
 	}
 	e.sessions[0].Serial = en.Cert.Serial
-	out, _ = e.run(actions.TokenActor("t", actions.ScopeRead), "servers.list", `{}`)
+	out, _ = e.run(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), "servers.list", `{}`)
 	if l := out.(ListOut); !l.Servers[1].Connected || l.Servers[1].EnrolledFrom != "203.0.113.9" {
 		t.Fatalf("%+v", l)
 	}
@@ -127,7 +127,7 @@ func TestServersListConnectedOnlyWithCurrentCert(t *testing.T) {
 func TestServersRevokeRemovesAccess(t *testing.T) {
 	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
 	e.fixture.reg.Add(ctx, "web-1", 0, false)
-	if _, err := e.run(actions.TokenActor("t", actions.ScopeAdmin), "servers.revoke", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
+	if _, err := e.run(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "servers.revoke", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token revoke: %v", err)
 	}
 	out, err := e.run(e.fresh(), "servers.revoke", `{"name":"WEB-1"}`)
@@ -155,8 +155,8 @@ func TestServersSyncAction(t *testing.T) {
 	if _, err := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "x"); err != nil {
 		t.Fatal(err)
 	}
-	w := actions.TokenActor("t", actions.ScopeWrite)
-	if _, err := e.run(actions.TokenActor("t", actions.ScopeRead), "servers.sync", `{"name":"web-1"}`); err == nil || len(asked) != 0 {
+	w := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite)
+	if _, err := e.run(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), "servers.sync", `{"name":"web-1"}`); err == nil || len(asked) != 0 {
 		t.Fatalf("a read token ran the sync: %v", err)
 	}
 	out, err := e.run(w, "servers.sync", `{"name":"WEB-1"}`)
@@ -223,7 +223,7 @@ func TestServersListHasLocalRowAndGetShowsFacts(t *testing.T) {
 	if err := e.fixture.reg.RecordInfo(ctx, "web-1", `{"caps":["proxy/1"],"docker":{"engine":"27.0"},"docker_root_free_bytes":12345,"proxy_state":{"saved":true}}`); err != nil {
 		t.Fatal(err)
 	}
-	tok := actions.TokenActor("t", actions.ScopeRead)
+	tok := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead)
 	out, err := e.run(tok, "servers.list", `{}`)
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestServerStatusUsesTheCurrentSessionsSync(t *testing.T) {
 	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
 	Register(e.reg, Deps{Registry: e.fixture.reg, Sessions: func() []Session { return e.sessions },
 		Live: func(_ string, seq uint64) (Live, bool) { l, ok := status[seq]; return l, ok }})
-	tok := actions.TokenActor("t", actions.ScopeRead)
+	tok := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead)
 	row := func() ServerOut {
 		t.Helper()
 		out, err := e.run(tok, "servers.list", `{}`)
@@ -299,7 +299,7 @@ func TestSyncedSessionStaysConnectedAfterAFailedCheck(t *testing.T) {
 	e.reg = actions.New(mustAudit(t, e), nil, actions.WithClock(e.clk.Now))
 	Register(e.reg, Deps{Registry: e.fixture.reg, Sessions: func() []Session { return e.sessions },
 		Live: func(string, uint64) (Live, bool) { return failed, true }})
-	tok := actions.TokenActor("t", actions.ScopeRead)
+	tok := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead)
 	out, err := e.run(tok, "servers.list", `{}`)
 	if err != nil {
 		t.Fatal(err)

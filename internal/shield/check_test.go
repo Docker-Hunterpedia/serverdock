@@ -197,7 +197,7 @@ func checkRegistry(t *testing.T, c *checkRig) *actions.Registry {
 }
 
 func (c *checkRig) actor(peer string) actions.Actor {
-	return actions.UserSessionActor("1", "mine", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithPeer(netip.MustParseAddr(peer))
+	return actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithPeer(netip.MustParseAddr(peer))
 }
 
 func TestSetNeedsAckWhileWarnings(t *testing.T) {
@@ -235,7 +235,7 @@ func TestCheckIsSessionOnly(t *testing.T) {
 	if !ok || !info.SessionOnly || info.Sensitive {
 		t.Fatalf("%+v", info)
 	}
-	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.ScopeAdmin), "mcp": actions.MCPActor("m")} {
+	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "mcp": actions.MCPActor("m", actions.RoleAdmin)} {
 		_, err := reg.Invoke(context.Background(), actor, "access.check", json.RawMessage(`{"entries":[{"cidr":"203.0.113.0/24"}]}`), actions.Options{})
 		if !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)

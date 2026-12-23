@@ -162,7 +162,7 @@ func TestAlertRecordsItsDeliveryOutcome(t *testing.T) {
 	}
 	reg := actions.New(al, slog.New(slog.DiscardHandler))
 	Register(reg, st)
-	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeRead, time.Now().Add(time.Hour)), "alerts.recent", []byte(`{}`), actions.Options{})
+	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeRead, time.Now().Add(time.Hour)), "alerts.recent", []byte(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
