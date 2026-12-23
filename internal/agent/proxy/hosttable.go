@@ -31,6 +31,7 @@ type hostEntry struct {
 	proxied    bool   // the name is marked as behind Cloudflare
 	via        string // "" direct, "tunnel" or "moving" (plan 0041)
 	block      bool   // only keeps a wildcard from answering for the name (plan 0041)
+	guardRef          // plan 0040
 }
 
 // hostTable is never modified after it is stored.
@@ -54,7 +55,8 @@ var hosts atomic.Pointer[hostTable]
 func newHostTable(ds []Domain, panelDomain string, keepIP bool) *hostTable {
 	t := &hostTable{apps: make(map[string]hostEntry, len(ds)), panelDomain: panelDomain, keepIP: keepIP}
 	for _, d := range ds {
-		e := hostEntry{test: d.Test, rules: newSiteRules(d.Rules), redirect: d.Redirect, proxied: d.Proxied, via: d.Via}
+		e := hostEntry{test: d.Test, rules: newSiteRules(d.Rules), redirect: d.Redirect, proxied: d.Proxied, via: d.Via,
+			guardRef: newGuardRef(d.Guard, d.Closed)}
 		switch {
 		case d.Block: // no app, rules or redirect, whatever the row holds
 			s := NotRunning()
@@ -130,6 +132,33 @@ func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, t
 		return nil
 	}
 	visit := Visitor(r, ClientEdge{Proxied: e.proxied, Tunnel: tunnel}) // once per request
+	if e.app != nil {
+		return serveGuardedHost(w, r, next, e, visit)
+	}
+	return answerHost(w, r, next, e, visit)
+}
+
+// serveGuardedHost is answerHost behind the app's protection (plan 0040): it comes before the
+// redirects and the site rules.
+func serveGuardedHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e hostEntry, visit Visit) (err error) {
+	w2, done := e.app.before(w, r, visit)
+	if w2 == nil {
+		if done {
+			return nil
+		}
+		return answerHost(w, r, next, e, visit)
+	}
+	finished := false
+	defer func() { w2.after(err, finished) }()
+	if !done {
+		err = answerHost(w2, r, next, e, visit)
+	}
+	finished = true
+	return err
+}
+
+// answerHost is what the name answers with: its redirect, its site rules, its page or its app.
+func answerHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e hostEntry, visit Visit) error {
 	if e.redirect != nil {
 		redirectTo(w, r, e.redirect.Host, askedPort(r.Host), redirectCode(e.redirect.Permanent))
 		return nil

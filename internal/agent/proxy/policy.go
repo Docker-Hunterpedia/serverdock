@@ -3,9 +3,29 @@ package proxy
 import "net/http"
 
 // One app's state in the proxy (plan 0040). A host entry holds a pointer to it; nil is off
-// and costs that one check. This is the skeleton of step 40-S: nothing sets the pointer yet.
+// and costs that one check. The pointer is set when the tables are built.
 
-type appPolicy struct{}
+type appPolicy struct {
+	refuse bool // the app is closed and nothing here can tell who may visit
+}
+
+// guardRef is the protection of one entry of the host and port tables. app is nil for an app
+// without one: the request path pays that one check.
+type guardRef struct {
+	guard  int64 // the protected service, 0: none
+	closed bool  // without its policy nobody is let in
+	app    *appPolicy
+}
+
+func newGuardRef(guard int64, closed bool) guardRef {
+	g := guardRef{guard: guard, closed: closed}
+	if closed { // until the policies arrive (step A1) a closed app stays closed
+		g.app = &appPolicy{refuse: true}
+	}
+	return g
+}
+
+const bodyClosed = "This app is closed until its protection rules reach this server (ServerDock)\n"
 
 // appResponse stands in for the response writer of one request that has to be seen to its
 // end.
@@ -22,6 +42,10 @@ type appResponse interface {
 func (p *appPolicy) before(w http.ResponseWriter, r *http.Request, visit Visit) (w2 appResponse, done bool) {
 	if w2 = p.record(w, r, visit); w2 != nil {
 		w = w2
+	}
+	if p.refuse {
+		writePage(w, http.StatusServiceUnavailable, []byte(bodyClosed), "30")
+		return w2, true
 	}
 	return w2, p.guard(w, r, visit)
 }

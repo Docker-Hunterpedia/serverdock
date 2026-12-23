@@ -36,3 +36,16 @@ type GuardDeps struct {
 // newAppGuard gives a new service the settings a new app starts with, in the transaction
 // that inserts it. It writes nothing until step 40-A.
 func newAppGuard(context.Context, *sql.Tx, int64 /*service*/, time.Time) error { return nil }
+
+// guardSet is which apps of one server are protected (plan 0040): the services whose routes
+// and domains name a policy, and whether each is closed without it.
+type guardSet struct{ closed map[int64]bool }
+
+// of is the guard and closed of a route or domain of the service.
+func (g guardSet) of(service int64) (guard int64, closed bool) {
+	c, ok := g.closed[service]
+	if !ok {
+		return 0, false
+	}
+	return service, c
+}

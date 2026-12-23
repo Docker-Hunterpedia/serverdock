@@ -340,6 +340,8 @@ type Routes struct {
 	// rules are the site rules of the list being built, read at the start of a send (guarded by
 	// the route lock).
 	rules ruleSet
+	// guards are the protected apps of the list being built (plan 0040; route lock).
+	guards guardSet
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style

@@ -189,6 +189,9 @@ func (p domainPart) hash() string {
 	sort.Slice(ds, func(i, j int) bool { return ds[i].Host < ds[j].Host })
 	for _, d := range ds {
 		fmt.Fprintf(&b, "\n%s|%s|%s|%d", d.Host, d.Upstream, d.Page, d.Rules)
+		if d.Guard != 0 {
+			fmt.Fprintf(&b, "|guard %d %t", d.Guard, d.Closed)
+		}
 		if d.Block {
 			b.WriteString("|block") // a table value: it is sent, and costs no load
 		}
@@ -356,6 +359,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		if !boot {
 			spec.Upstream, spec.Page = r.domainTarget(containers, x)
 			spec.Rules = r.rules.at[x.service]
+			spec.Guard, spec.Closed = r.guards.of(x.service)
 			if x.redirectTo != "" {
 				spec.Redirect = &proxyspec.HostRedirect{Host: x.redirectTo, Permanent: x.permanent}
 			}
