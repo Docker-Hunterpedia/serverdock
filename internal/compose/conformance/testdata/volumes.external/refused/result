@@ -1,0 +1,2 @@
+refused
+volumes.data.external: external volumes are not allowed: a stack may only use volumes ServerDock creates for it

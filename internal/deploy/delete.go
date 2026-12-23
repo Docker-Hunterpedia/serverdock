@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -116,6 +117,9 @@ type ServiceDeleteIn struct {
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
+	// KeepDNS keeps the DNS records of the service's domains at Cloudflare. Asked for each
+	// delete, like DeleteVolumes.
+	KeepDNS bool `json:"keep_dns,omitempty" doc:"keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)"`
 }
 
 // Validate implements actions.Validator.
@@ -138,14 +142,25 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	target := r.project + "/" + r.name
 	gerr := d.serverGate(ctx, r.id)
 	if in.Forget {
-		return d.forget(ctx, r, target, gerr)
+		return d.forget(ctx, r, target, gerr, in.KeepDNS)
 	}
 	if gerr != nil {
 		return DeleteOut{}, gerr
 	}
 	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes}
-	if inTx != nil {
-		n.InTx = func(ctx context.Context, tx *sql.Tx) error { return inTx(ctx, tx, r.id) }
+	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
+		if inTx != nil {
+			if err := inTx(ctx, tx, r.id); err != nil {
+				return err
+			}
+		}
+		// The job's payload is the queue's own; what was asked about the records is kept beside
+		// it until the rows go, and every new request says it again.
+		v := ""
+		if in.KeepDNS {
+			v = "1"
+		}
+		return d.setMeta(ctx, tx, keepDNSKey(r.id), v)
 	}
 	out, err := d.Jobs.EnqueueDelete(ctx, n)
 	switch {
@@ -417,6 +432,8 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			}
 		}
 	}
+	// Outside the route lock: Cloudflare can take its time.
+	r.sweepRecords(ctx)
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
 	out.Status = "deleted"
 	if len(out.Volumes) > 0 {
@@ -440,6 +457,9 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
+			return err
+		}
+		if err := dropKeptRecords(ctx, tx, service); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
@@ -652,11 +672,28 @@ func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteRe
 // forget removes a service on a revoked server from ServerDock: its rows, and its project when it
 // was the last service. Nothing is sent to the server. It is refused for any other state of the
 // server (and for a service on this server), and while a job of the service is queued or running.
-func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate error) (DeleteOut, error) {
+func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate error, keepDNS bool) (DeleteOut, error) {
 	if gate == nil || !errors.Is(gate, ErrServerRevoked) && !isRevokedConflict(gate) {
 		return DeleteOut{}, actions.Conflict("forget is only for a service on a revoked server")
 	}
+	var names []any // of the service's domains, for what the answer says about their records
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		names = nil
+		rows, err := tx.QueryContext(ctx, `SELECT name FROM domains WHERE service_id = ?`, r.id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				return err
+			}
+			names = append(names, n)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		var busy int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deploys WHERE service_id = ? AND status IN ('queued', 'running')`, r.id).Scan(&busy); err != nil {
 			return err
@@ -668,10 +705,18 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, r.id).Scan(&project); err != nil {
 			return err
 		}
+		if keepDNS {
+			if err := d.setMeta(ctx, tx, keepDNSKey(r.id), "1"); err != nil {
+				return err
+			}
+		}
+		if err := dropKeptRecords(ctx, tx, r.id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
 		return err
 	})
 	if err != nil {
@@ -681,10 +726,81 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 	if err := removeLogs(d.LogRoot, r.id); err != nil && d.Log != nil {
 		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", r.id, "err", agent.CleanText(err.Error(), 120))
 	}
-	return DeleteOut{Service: target, Status: "forgotten: the containers and volumes on the revoked server were not touched"}, nil
+	if d.DNS != nil && d.DNS.DB != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+		defer cancel()
+		if _, err := d.DNS.sweep(rctx, ""); err != nil && d.Log != nil {
+			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
+		}
+	}
+	status := "forgotten: the containers and volumes on the revoked server were not touched"
+	return DeleteOut{Service: target, Status: status + d.recordsLeft(context.WithoutCancel(ctx), names)}, nil
+}
+
+// recordsLeft names the DNS records of names that are still at Cloudflare after a forget.
+func (d *svcDeps) recordsLeft(ctx context.Context, names []any) string {
+	if d.DNS == nil || d.DNS.DB == nil || len(names) == 0 {
+		return ""
+	}
+	rows, err := domainstore.DNSRecords(ctx, d.DB.R, `name IN (?`+strings.Repeat(", ?", len(names)-1)+`)`, names...)
+	if err != nil {
+		return ""
+	}
+	var changed, pending []string
+	for _, x := range rows {
+		s := x.Type + " " + x.Name + " " + shown(x.Type, x.Content)
+		switch x.State {
+		case domainstore.RecordChangedOutside:
+			changed = append(changed, s)
+		case domainstore.RecordDeletePending:
+			pending = append(pending, s)
+		}
+	}
+	var out string
+	if len(changed) > 0 {
+		out += ". These DNS records were changed in Cloudflare and still point to the revoked server's address; delete them there: " + strings.Join(changed, ", ")
+	}
+	if len(pending) > 0 {
+		out += ". These DNS records are not deleted yet; ServerDock tries again once a day: " + strings.Join(pending, ", ")
+	}
+	return out
 }
 
 func isRevokedConflict(err error) bool {
 	var ue *actions.UserError
 	return errors.As(err, &ue) && ue.Code == "server_revoked"
+}
+
+// keepDNSKey marks a service whose delete was asked to keep its DNS records.
+func keepDNSKey(service int64) string { return "dns_keep_service:" + strconv.FormatInt(service, 10) }
+
+// dropKeptRecords forgets the records of a service's domains before they are deleted, when the
+// delete asked to keep them: the trigger on the domains would queue them otherwise.
+func dropKeptRecords(ctx context.Context, tx *sql.Tx, service int64) error {
+	res, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, keepDNSKey(service))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM dns_records WHERE kind <> 'challenge' AND domain_id IN (SELECT id FROM domains WHERE service_id = ?)`, service)
+	return err
+}
+
+// sweepRecords deletes the DNS records a service delete has queued, as the daily run would. A
+// failure leaves them for that run.
+func (r *Runner) sweepRecords(ctx context.Context) {
+	if r.cfg.Inv == nil {
+		return
+	}
+	var pending int
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE state = 'delete_pending'`).Scan(&pending); err != nil || pending == 0 {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, recordBudget)
+	defer cancel()
+	if _, err := r.cfg.Inv.Invoke(sctx, "dns.sweep_records", []byte(`{}`), actions.Options{}); err != nil {
+		r.cfg.Log.Warn("DNS records of a deleted service wait for the daily run", "err", agent.CleanText(err.Error(), 200))
+	}
 }

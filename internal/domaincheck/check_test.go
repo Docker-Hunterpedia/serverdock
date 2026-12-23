@@ -336,7 +336,7 @@ func TestNonceIsGeneratedPerProbe(t *testing.T) {
 	// There is no field a caller could put a nonce in.
 	for _, typ := range []reflect.Type{reflect.TypeOf(Input{})} {
 		for i := 0; i < typ.NumField(); i++ {
-			if f := typ.Field(i).Name; f != "Name" && f != "Upload" {
+			if f := typ.Field(i).Name; f != "Name" && f != "Upload" && f != "Remote" && f != "Cloudflare" {
 				t.Errorf("Input has a field %s", f)
 			}
 		}

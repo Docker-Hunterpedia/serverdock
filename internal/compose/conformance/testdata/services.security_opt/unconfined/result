@@ -1,0 +1,2 @@
+refused
+services.web.security_opt: security options (seccomp, AppArmor, SELinux, unconfined) cannot be changed; only no-new-privileges:true is allowed

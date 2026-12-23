@@ -1,0 +1,2 @@
+refused
+services.web.deploy.endpoint_mode: not supported by ServerDock

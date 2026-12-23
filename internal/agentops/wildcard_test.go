@@ -139,7 +139,7 @@ func TestRefusedNamesNeverGetTheWildcardsAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	ap, apply = start()
-	if !RestoreProxyState(context.Background(), store, apply, slog.New(slog.DiscardHandler)) {
+	if !RestoreProxyState(context.Background(), store, apply, slog.New(slog.NewTextHandler(t.Output(), nil))) {
 		t.Fatal("the saved state was not applied")
 	}
 	check("restarted")

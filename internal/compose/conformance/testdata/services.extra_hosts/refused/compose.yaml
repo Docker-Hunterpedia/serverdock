@@ -1,0 +1,4 @@
+services:
+  web:
+    image: nginx:1.27
+    extra_hosts: ["a:1.2.3.4"]

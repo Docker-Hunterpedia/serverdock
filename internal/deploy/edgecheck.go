@@ -19,6 +19,12 @@ const (
 
 // CheckEdgeChange refuses a way in that would get round what protects the service. It runs in
 // the transaction that writes the change. It refuses nothing until plan 0040 builds the rule.
-func CheckEdgeChange(_ context.Context, _ *sql.Tx, _ /*service*/ int64, _ /*host*/ string, _ /*to*/ EdgeKind) error {
+func CheckEdgeChange(ctx context.Context, tx *sql.Tx, service int64, host string, to EdgeKind) error {
+	if edgeCheckTest != nil {
+		return edgeCheckTest(ctx, tx, service, host, to)
+	}
 	return nil
 }
+
+// edgeCheckTest is set only by tests, to see the question asked and to refuse.
+var edgeCheckTest func(context.Context, *sql.Tx, int64, string, EdgeKind) error

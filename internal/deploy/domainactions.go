@@ -718,7 +718,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
-			if err := newNameGate(in.Name, false); err != nil {
+			if err := newNameGate("", false); err != nil {
 				return DomainChangeOut{}, err
 			}
 			sv, err := d.serviceID(ctx, in.Service)
@@ -753,7 +753,8 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 				ctx = withDomainServer(ctx, server)
 			}
-			if err := d.DNS.CheckAdd(ctx, in); err != nil {
+			warnings, err := d.checkDNSAdd(ctx, c, in)
+			if err != nil {
 				return DomainChangeOut{}, err
 			}
 			var row domainstore.Domain
@@ -777,6 +778,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, err
 			}
 			res := DomainChangeOut{Domain: out, Applied: applied, Notice: notice}
+			res.Warnings = append(res.Warnings, warnings...)
 			d.DNS.AfterAdd(ctx, row.Name, &res)
 			return res, nil
 		},
