@@ -11,10 +11,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
-// pendingMemberActions are names the plan lists whose actions are not registered yet: track B
-// of plan 0039 adds them to member.go together with the actions, so this stays empty.
-var pendingMemberActions = map[string]bool{}
-
 // Plan 0039: the member list, held against the server's actions. Each name must exist and be
 // harmless enough to be there, and authorize is asked for each as a member's session and as a
 // member's write token (the REST matrix runs only reads).
@@ -48,9 +44,7 @@ func TestMemberListAgainstTheRegistry(t *testing.T) {
 	for _, name := range append(apps, own...) {
 		info, ok := infos[name]
 		if !ok {
-			if !pendingMemberActions[name] {
-				t.Errorf("%s is in member.go and no action has that name", name)
-			}
+			t.Errorf("%s is in member.go and no action has that name", name)
 			continue
 		}
 		if info.Risk == actions.RiskDestructive || info.ConsoleOnly {
