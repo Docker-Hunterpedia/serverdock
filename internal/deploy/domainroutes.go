@@ -190,6 +190,9 @@ func (p domainPart) hash() string {
 	sort.Slice(ds, func(i, j int) bool { return ds[i].Host < ds[j].Host })
 	for _, d := range ds {
 		fmt.Fprintf(&b, "\n%s|%s|%s|%d", d.Host, d.Upstream, d.Page, d.Rules)
+		if d.Guard != 0 {
+			fmt.Fprintf(&b, "|guard %d %t", d.Guard, d.Closed)
+		}
 		if d.Block {
 			b.WriteString("|block") // a table value: it is sent, and costs no load
 		}
@@ -363,6 +366,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		if !boot {
 			spec.Upstream, spec.Page = r.domainTarget(containers, x)
 			spec.Rules = r.rules.at[x.service]
+			spec.Guard, spec.Closed = r.guards.of(x.service)
 			if x.redirectTo != "" {
 				spec.Redirect = &proxyspec.HostRedirect{Host: x.redirectTo, Permanent: x.permanent}
 			}
@@ -952,6 +956,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	if err != nil {
 		return err
 	}
+	if r.noGuard { // plan 0040
+		part.specs = withoutGuard(agentops.ApplyArgs{Domains: part.specs}).Domains
+	}
 	h := hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
 	troubled := r.hasFailed() || d.configError() != ""
 	if h == r.lastHash && !(retry && troubled) {
@@ -989,7 +996,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		}
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
-	r.lastHash = h
+	r.lastHash, r.configRefused = h, res.ConfigError != ""
 	d.lastPorts, d.lastTLS = ports, part.tlsKey()
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {

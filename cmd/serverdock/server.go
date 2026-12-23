@@ -923,7 +923,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		alertEngine.TaskFinished(deploy.TaskAlertKey(ev.Kind, id), ev.Service, ev.Name, ev.Reason, ev.Failed)
 	}
 	cronJobs := deploy.NewCron(deploy.CronConfig{Resolver: resolver, OnTask: taskEnded, Log: log})
-	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now} // plan 0041
+	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, Install: installID, Notice: alertEngine.Notice, Resolve: alertEngine.Resolve} // plan 0041
+	// A hold after a restore with nothing to protect ends here; one that stands raises its alert.
+	if err := dnsSide.AtStart(ctx); err != nil {
+		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
+	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
@@ -996,6 +1000,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return fmt.Errorf("--project-pool: %w", err)
 		}
 	}
+	routes.ProjectPool = pool // plan 0040
 	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log})
 	projectLocks := &deploy.ProjectLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
@@ -1017,6 +1022,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
+	// Set below, once the guard's dependencies exist (plan 0040).
+	var guardSync atomic.Pointer[deploy.GuardDeps]
 	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
 		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
@@ -1024,7 +1031,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
-		}, OnSynced: cronJobs.SweepServer, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+		}, OnSynced: cronJobs.SweepServer,
+		QueueNetdata: func(ctx context.Context, server string) {
+			if g := guardSync.Load(); g != nil {
+				g.AfterSync(ctx, server)
+			}
+		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
 	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
@@ -1051,7 +1063,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	builds.engine.Disk = diskUse
 	dailyHK := &deploy.Housekeeping{DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
-		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+		Daily: dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, log), dnsSide, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
 	afterAutoUpdate = dailyHK.AfterAutoUpdate
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
@@ -1113,6 +1125,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Plan 0040: each registers nothing until its track fills it.
 	guardDeps := &deploy.GuardDeps{DB: st, Box: box, Data: cfg.Data, Log: log, Routes: routes, Servers: ss, Ops: opsClient,
 		Live: liveLogs, Jobs: sched, Alerts: alertEngine, Outbound: notifyPolicy(st, docker)}
+	guardSync.Store(guardDeps)
 	dailyHK.Guard = guardDeps
 	deploy.RegisterGuardActions(reg, guardDeps)
 	deploy.RegisterRequestActions(reg, guardDeps)

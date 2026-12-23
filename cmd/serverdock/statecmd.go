@@ -169,6 +169,9 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	fmt.Fprintln(stdout, "Everyone was signed out, queued jobs were cancelled and open invitations deleted. Every API token was revoked: make new ones. Unused server enrolment tokens were cleared.")
 	fmt.Fprintf(stdout, "Everyone has the password, authenticator, passkeys and recovery codes of %s. Changes and removals since then are undone: make them again. Do the same for webhook secrets, site logins, and git and registry credentials.\n",
 		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"))
+	if res.Ended.CloudflareHold {
+		fmt.Fprintln(stdout, "Cloudflare changes are on hold: if the old machine still runs, both would change the same DNS records. ServerDock changes nothing at Cloudflare until an administrator confirms in Settings > DNS that this machine replaces the old one.")
+	}
 	// Open the restored database the way a start would (migrations with their backup),
 	// then record the restore in its audit log.
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))

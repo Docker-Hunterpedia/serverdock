@@ -170,6 +170,7 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 		default:
 			return nil, opErr(agent.CodeInvalid, "route port %d: unknown page", r.Port)
 		}
+		out[len(out)-1].Guard, out[len(out)-1].Closed = r.Guard, r.Closed
 	}
 	return out, nil
 }
@@ -317,7 +318,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			}
 			sort.Ints(failed)
 			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
-			h.markStale(ctx, &out)
+			h.markStale(ctx, a, &out)
 			return out, nil
 		}
 		return nil, opErr(agent.CodeConflict, "the proxy could not apply the routes; the previous routes keep running")
@@ -333,8 +334,11 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			// fail the apply; the result says so.
 			saved, why := h.ProxyStore.Save(a)
 			out.Saved, out.SaveReason = &saved, why
+			if !saved {
+				h.Log.Warn("the proxy state was not saved", "reason", why)
+			}
 		} else {
-			h.markStale(ctx, &out)
+			h.markStale(ctx, a, &out)
 		}
 	}
 	return out, nil
@@ -343,12 +347,13 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 // markStale is for an apply whose tables landed but whose configuration did not load: what runs
 // is not what the file holds and the file is not rewritten with a state that did not load, so
 // the result says the saved routes are not current.
-func (h *handlers) markStale(ctx context.Context, out *ApplyResult) {
+func (h *handlers) markStale(ctx context.Context, a ApplyArgs, out *ApplyResult) {
 	if h.ProxyStore == nil || isStartup(ctx) {
 		return
 	}
-	saved, why := h.ProxyStore.MarkStale()
+	saved, why := h.ProxyStore.MarkStale(a)
 	out.Saved, out.SaveReason = &saved, why
+	h.Log.Warn("the proxy state was not saved", "reason", why)
 }
 
 // recordedSubnet is the recorded app subnet, or CodeNotFound while none is

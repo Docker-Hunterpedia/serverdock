@@ -227,6 +227,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
 	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
+	deploy.RegisterNetdataActions(reg, &deploy.GuardDeps{DB: st})
 }
 
 // ---- helpers --------------------------------------------------------------------------------

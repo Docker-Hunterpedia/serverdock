@@ -16,7 +16,7 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { copyText } from '../../../../../../../lib/copy';
 	import {
-		CONTEXT_VARS,
+		contextVars,
 		ENV_DOCS_URL,
 		ENV_RECOVER_DOCS_URL,
 		changeCount,
@@ -276,7 +276,7 @@
 		if (!ctx.error) saved = undefined;
 	}
 
-	const contextRows = CONTEXT_VARS;
+	const contextRows = $derived(contextVars(svc.environment));
 	const contextColumns = [
 		{ key: 'name', label: 'Name' },
 		{ key: 'value', label: 'Value' }
@@ -383,8 +383,8 @@
 	<Card id="env-ctx" title="Set by ServerDock" landmark={false}>
 		<p class="hint">Read-only. These are added to every container after your variables, and cannot be changed or removed. Names starting with <code>SD_</code> are reserved.</p>
 		<ResponsiveTable caption="Variables set by ServerDock" hideCaption columns={contextColumns} rows={contextRows} rowKey={(r: { name: string }) => r.name} rowLabel={(r: { name: string }) => r.name} empty="None.">
-			{#snippet cell(r: { name: string; value: string }, key: string)}
-				{#if key === 'name'}<code>{r.name}</code>{:else if r.name === 'SD_ENV'}<code>{r.value}</code>{:else}{r.value}{/if}
+			{#snippet cell(r: { name: string; value: string; note?: string }, key: string)}
+				{#if key === 'name'}<code>{r.name}</code>{:else if r.name === 'SD_ENV'}<code>{r.value}</code><span class="small">{r.note}</span>{:else}{r.value}{/if}
 			{/snippet}
 		</ResponsiveTable>
 	</Card>

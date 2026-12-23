@@ -81,7 +81,8 @@ type Housekeeping struct {
 	ServerCerts func(ctx context.Context) string
 	// DNS is the DNS provider side (plan 0041) for the daily retries; nil does nothing.
 	DNS *DNS
-	// Guard reaches the request logs of every server (plan 0040) for their daily prune.
+	// Guard reaches the request logs of every server (plan 0040) for their daily prune, and
+	// queues the downloads of network data that are due.
 	Guard *GuardDeps
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
@@ -210,6 +211,9 @@ func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 	h.mu.Unlock()
 	if h.Daily != nil {
 		h.Daily(ctx)
+	}
+	if h.Guard != nil {
+		h.Guard.NetdataDaily(ctx) // plan 0040: queue what is due
 	}
 	summary := "Certificate expiry checked; old alerts pruned."
 	if h.ServerCerts != nil {

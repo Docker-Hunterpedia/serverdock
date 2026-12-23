@@ -64,7 +64,7 @@ test('Promote the live version to another service', async ({ page, server, admin
 		return page.getByRole('dialog', { name: 'Replace the program of shop/cache?' });
 	};
 	let second = await other();
-	await expect(second).toContainText('shop/cache is set to run redis:7');
+	await expect(second).toContainText('is from another image repository than shop/cache');
 	await sound(page, 'the second dialog');
 	await second.getByRole('button', { name: 'Cancel' }).click();
 	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Cancelled. Nothing was promoted.');
@@ -104,7 +104,8 @@ test('Clone a project', async ({ page, server, admin }) => {
 	seedService(server, { project: 'shop', name: 'worker', image: 'nginx:1.27' });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services`);
-	await page.getByRole('link', { name: 'Clone project shop' }).click();
+	await page.getByRole('link', { name: 'Environments of shop' }).click();
+	await page.getByRole('link', { name: 'Clone shop as a separate project…' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Clone shop' })).toBeFocused();
 	await expect(page.getByRole('radio', { name: /^Leave them out/ })).toBeChecked();
 	await sound(page, 'the clone form');

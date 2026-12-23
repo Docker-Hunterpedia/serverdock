@@ -2,7 +2,8 @@
 # Source: https://www.cloudflare.com/ips/ (ips-v4 and ips-v6)
 # Retrieved: 2026-12-02
 # Cloudflare changes this list rarely and announces it; ServerDock embeds a dated copy
-# (D8: nothing is fetched at run time).
+# (D8: nothing is fetched at run time). Compare it with the source before every release and
+# change the date below: an outdated list judges a real Cloudflare address as a visitor.
 173.245.48.0/20
 103.21.244.0/22
 103.22.200.0/22

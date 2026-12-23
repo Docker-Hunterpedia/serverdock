@@ -209,7 +209,7 @@ A state archive holds the whole database, the install id included, so a restored
 
 - `statebackup.Restore` writes `cloudflare_hold` into the **extracted copy before it is moved into place** (`restore.go:401-440`), not in the audit step after it: a crash in between must not leave a restored database without it. The audit row and the console output mention it.
 - While it is set, ServerDock makes **no DNS write, no sweep, no DNS-01 answer and no tunnel start or stop**. Reads work; sites and existing certificates are not touched. A cloudflared container that already runs on this machine is left alone. DNS-01 names report `dns_hold`.
-- Needs attention says: "This panel was restored from a backup. If the old machine still runs, both would change the same DNS records." **This machine replaces the old one** (`dns.confirm_machine`) asks for this server's address again and ends the hold. Its dialog first lists the `delete_pending` records, because the next sweep deletes them. With no zone and no tunnel in the database, the hold ends by itself at start.
+- Needs attention says: "This panel was restored from a backup. If the old machine still runs, both would change the same DNS records." **This machine replaces the old one** (`dns.confirm_machine`) asks for this server's address again and ends the hold. Its dialog first lists the `delete_pending` records, because the next sweep deletes them. A restore of an archive with no zone and no tunnel sets no hold; a hold that is set ends only by `dns.confirm_machine`, never by itself (removing the zones under the hold must not end it).
 - **Not covered: a copy of `DATA` made by hand** (a VPS snapshot, `cp -a`). ServerDock cannot tell it from the original. The guide says so.
 
 ## 41-B. Records: create, fix, proxied, remove
@@ -447,7 +447,7 @@ The first row that fits wins:
 
 The socket server's own `reverse_proxy` sets the constant `X-Forwarded-Proto: https`.
 
-**Cloudflare's own headers towards the app** are `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` and `Cf-Ray`, also when spelled with underscores, which some app servers read as the same name. **An upgrade must not break an app that reads them today:**
+**Cloudflare's own headers towards the app** are `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` and `Cf-Ray`. Spellings with `_` or `.`, which some app servers read as the same name, reach no app on any way in: Caddy drops them before our handler (we never set `expected_underscore_headers` or `expected_dot_headers`; a test through `Load` fails if someone does). The table is about the dashed names. **An upgrade must not break an app that reads them today:**
 
 | Request | Headers |
 |---|---|
@@ -462,6 +462,10 @@ The socket server's own `reverse_proxy` sets the constant `X-Forwarded-Proto: ht
 - **A `Local` peer can still forge them towards an app:** another container on this server, a machine on the private network, and every visitor of an own proxy that passes such headers through. This is as today. The answer is plan 0040's trusted proxy setting, whose address the app then gets in `X-Forwarded-For`.
 - **Another Cloudflare customer can send an address of their choice** to any name and any public port, marked or not (rule 1). So behind Cloudflare the `X-Forwarded-For` that the app gets is a claim too.
 - So an app must not grant rights because of these headers. ServerDock itself never does.
+
+- **`Forwarded` and `X-Real-IP` are left as sent, on every way in.** Caddy replaces the `X-Forwarded-For` of an own proxy, so on another public machine these two are the only way it still tells the app the visitor, and removing them would break that common nginx setup. A direct visitor can forge them, as today.
+- **6to4 and Teredo peers are not `Local`:** they can be anybody on the internet.
+- **Cloud 1:1 NAT:** where the public address is not on an interface, a proxy on the same machine that connects to that address is not seen as `Local`, if the cloud shows it with the public address. It then loses the five headers; pointing it at loopback or the private address keeps them.
 
 All this needs no new placeholder and no change of the configuration, unlike header operations.
 

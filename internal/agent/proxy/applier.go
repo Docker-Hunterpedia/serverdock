@@ -74,6 +74,10 @@ type Applier struct {
 	// fallback and the restore load use the committed part with these merged in, so a
 	// name the budget paused in a failing attempt is not put back (D3, D10a).
 	pausedNow map[string]bool
+
+	// The protection policies in force and their size (plan 0040), under tableMu.
+	policies    policySet
+	policyInUse int
 }
 
 // NewApplier returns an Applier over base. base.Apps is ignored: routes come
@@ -195,7 +199,7 @@ func (a *Applier) rememberPanelLeaf() {
 func (a *Applier) swapHosts(d Desired) {
 	c := a.committed
 	if len(c.Domains) == 0 && c.PanelDomain == "" {
-		hosts.Store(nil)
+		dropHosts()
 		return
 	}
 	want := make(map[string]Domain, len(d.TLS.Domains))
@@ -213,6 +217,7 @@ func (a *Applier) swapHosts(d Desired) {
 		if dd, ok := want[cd.Host]; ok {
 			nd.Block = dd.Block
 			nd.Upstream, nd.Static, nd.Rules, nd.Redirect, nd.Proxied = dd.Upstream, dd.Static, dd.Rules, dd.Redirect, dd.Proxied
+			nd.Guard, nd.Closed = dd.Guard, dd.Closed
 		}
 		ds = append(ds, nd)
 		served[cd.Host] = true
@@ -243,7 +248,7 @@ func (a *Applier) swapHosts(d Desired) {
 		panelObtained.Store(0)
 		panelFailed.Store(0)
 	}
-	hosts.Store(t)
+	a.storeHosts(t)
 }
 
 // Stop shuts Caddy down.
@@ -251,7 +256,7 @@ func (a *Applier) Stop() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.started = false
-	hosts.Store(nil)
+	dropHosts()
 	committedUploaded.Store(nil)
 	// The apps keep serving until Caddy has stopped, and a failed stop leaves the
 	// table as it was instead of making every app answer "not running".
@@ -286,10 +291,10 @@ func (a *Applier) commit(applied []AppRoute, failed []int) {
 		a.failed[p] = true
 	}
 	if len(applied) == 0 {
-		table.Store(nil)
+		dropPorts()
 		return
 	}
-	table.Store(newTable(applied))
+	a.storePorts(newTable(applied))
 }
 
 // try loads routes' port set with the domain part tls. A successful load clears
@@ -570,6 +575,8 @@ func (a *Applier) Apply(ctx context.Context, routes []AppRoute, retryFailed bool
 // table has no row for. It is for the ways out of ApplyDesired that leave the tables as they
 // are: a wanted name must not reach a wildcard's app meanwhile (plan 0041).
 func blockUnserved(d Desired) {
+	tableMu.Lock()
+	defer tableMu.Unlock()
 	old := hosts.Load()
 	if old == nil || old.wild == nil {
 		return

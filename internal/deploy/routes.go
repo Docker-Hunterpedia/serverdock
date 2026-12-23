@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -340,6 +342,21 @@ type Routes struct {
 	// rules are the site rules of the list being built, read at the start of a send (guarded by
 	// the route lock).
 	rules ruleSet
+	// Plan 0040, under the route lock: the protection of the list being built, what the agent
+	// is known to hold, whether that has to be read again and whether it can protect at all.
+	// guardState is read under statusMu.
+	guards     guardSet
+	sent       map[int64]sentPolicy
+	reread     bool
+	noGuard    bool
+	guardState map[int64]GuardState
+	// The agent took the last list but not its configuration (route lock), and whether the
+	// routes it serves may not be the saved ones (statusMu): nothing is confirmed then.
+	configRefused bool
+	routeRefused  bool
+	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
+	// be in it. Set before the first apply.
+	ProjectPool netip.Prefix
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -366,6 +383,7 @@ func (r *Routes) ForgetApplied(ctx context.Context) {
 		return
 	}
 	r.lastHash = ""
+	r.forgetGuards()
 	r.release()
 }
 
@@ -572,9 +590,27 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 		return fmt.Errorf("reading the site rules: %w", err)
 	}
 	r.rules = rules
-	if r.dom != nil {
-		return r.sendDomains(ctx, retry)
+	// Plan 0040: the policies, then the routes, then what the routes no longer need.
+	after, err := r.pushGuards(ctx)
+	if err != nil {
+		return err
 	}
+	if r.dom != nil {
+		err = r.sendDomains(ctx, retry)
+	} else {
+		err = r.sendPorts(ctx, retry)
+	}
+	if err == nil {
+		after(ctx)
+	}
+	r.statusMu.Lock()
+	r.routeRefused = err != nil || r.configRefused
+	r.statusMu.Unlock()
+	return err
+}
+
+// sendPorts is send without the domain part.
+func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 	routes, err := r.build(ctx)
 	if err != nil {
 		return err
@@ -591,7 +627,7 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 		r.lastHash = ""
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
-	r.lastHash = h
+	r.lastHash, r.configRefused = h, res.ConfigError != ""
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {
 		failed[p] = true
@@ -612,12 +648,13 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 // applyRoutesOnly sends a list with no domain part. Site rules need the full request: a proxy
 // client that cannot carry them must not be sent a protected app without its logins.
 func (r *Routes) applyRoutesOnly(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
-	if len(r.rules.list) == 0 {
+	guarded := slices.ContainsFunc(routes, func(x agentops.Route) bool { return x.Guard != 0 })
+	if len(r.rules.list) == 0 && !guarded {
 		return r.px.ProxyApply(ctx, routes, retry)
 	}
 	px, ok := r.px.(ArgsApplier)
 	if !ok {
-		return agentops.ApplyResult{}, errors.New("this proxy client cannot carry site rules")
+		return agentops.ApplyResult{}, errors.New("this proxy client cannot carry site rules or app protection")
 	}
 	return px.ProxyApplyArgs(ctx, agentops.ApplyArgs{Routes: routes, RetryFailed: retry, Rules: r.rules.list})
 }
@@ -630,7 +667,7 @@ func (r *Routes) applyRoutesOnly(ctx context.Context, routes []agentops.Route, r
 // retry). The error is an apply error: the map is loaded either way, so the boot
 // gate is open when Load returns (ErrRoutesNotReady cannot happen after it).
 func (r *Routes) Load(ctx context.Context, all []Container, retry bool, keep map[int64]bool) error {
-	return r.apply(ctx, func() error { r.state.replaceKeeping(all, keep, true); return nil }, retry, false)
+	return r.apply(ctx, func() error { r.state.replaceKeeping(all, keep, true); r.forgetGuards(); return nil }, retry, false)
 }
 
 // LoadStateOnly replaces the state map and applies nothing, leaving the boot gate
@@ -823,14 +860,15 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 	out := make([]agentops.Route, 0, len(rows))
 	for _, x := range rows {
 		rules := r.rules.at[x.service]
+		guard, closed := r.guards.of(x.service)
 		deploy, ip, port := x.deploy, x.ip, x.containerPort
 		if o, ok := r.overrideOf(x.service); ok {
 			switch o.Kind {
 			case OverrideMaintenance:
-				out = append(out, agentops.Route{Port: x.port, Rules: rules, Page: agentops.PageMaintenance})
+				out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageMaintenance})
 				continue
 			case OverrideNotRunning:
-				out = append(out, agentops.Route{Port: x.port, Rules: rules, Page: agentops.PageNotRunning})
+				out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageNotRunning})
 				continue
 			case OverrideUpstream:
 				deploy, ip = o.Deploy, o.IP
@@ -840,12 +878,15 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 			}
 		}
 		if deploy > 0 && port > 0 && ownRunningContainer(containers, x.service, deploy, ip) {
-			out = append(out, agentops.Route{Port: x.port, Rules: rules, Upstream: ip + ":" + strconv.Itoa(port)})
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Upstream: ip + ":" + strconv.Itoa(port)})
 		} else {
-			out = append(out, agentops.Route{Port: x.port, Rules: rules, Page: agentops.PageNotRunning})
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageNotRunning})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	if r.noGuard {
+		return withoutGuard(agentops.ApplyArgs{Routes: out}).Routes, nil
+	}
 	return out, nil
 }
 
@@ -871,6 +912,9 @@ func hashRoutes(routes []agentops.Route) string {
 	var b strings.Builder
 	for _, r := range routes {
 		fmt.Fprintf(&b, "%d|%s|%s|%d\n", r.Port, r.Upstream, r.Page, r.Rules)
+		if r.Guard != 0 {
+			fmt.Fprintf(&b, "guard %d %t\n", r.Guard, r.Closed)
+		}
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])

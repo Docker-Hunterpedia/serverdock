@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -364,8 +365,24 @@ type RestoreConfig struct {
 	KnownSchema int
 	Now         func() time.Time
 	FreeSpace   func(string) (uint64, error)
-	// beforeDatabase, set by a test, stops the restore before the database is put in place.
-	beforeDatabase func() error
+	// atStep, set by a test, is called at each point of the restore where it can stop.
+	atStep func(step string) error
+}
+
+// The points at which a test stops a restore.
+const (
+	stepPrepared       = "prepared"
+	stepKeysMoved      = "keys_moved"
+	stepKeysPlaced     = "keys_placed"
+	stepBeforeDatabase = "before_database"
+	stepDone           = "done"
+)
+
+func (c RestoreConfig) step(name string) error {
+	if c.atStep == nil {
+		return nil
+	}
+	return c.atStep(name)
 }
 
 // Restored is the result of Restore.
@@ -389,6 +406,9 @@ type Ended struct {
 	Tokens      int64 `json:"tokens_revoked"`
 	Jobs        int64 `json:"jobs_cancelled"`
 	Enrolments  int64 `json:"enrolments_cleared"`
+	// CloudflareHold: the archive has a Cloudflare zone or a tunnel, and ServerDock changes
+	// nothing at Cloudflare until an administrator confirms this machine (plan 0041).
+	CloudflareHold bool `json:"cloudflare_hold,omitempty"`
 }
 
 // RaiseNewIDs raises the counters of the tables that the migrations after the
@@ -459,6 +479,9 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if err != nil {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
 	}
+	if err := cfg.step(stepPrepared); err != nil {
+		return Restored{Facts: facts}, err
+	}
 	// Keep what is replaced.
 	kept := filepath.Join(cfg.Data, "backups", "pre-restore-"+now.UTC().Format(nameTime))
 	moved := false
@@ -486,6 +509,9 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 			return Restored{Facts: facts}, err
 		}
 	}
+	if err := cfg.step(stepKeysMoved); err != nil {
+		return Restored{Facts: facts}, err
+	}
 	for _, n := range []string{"keys", "pki"} {
 		p := filepath.Join(src, n)
 		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
@@ -494,6 +520,9 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 		if err := os.Rename(p, filepath.Join(cfg.Data, n)); err != nil {
 			return Restored{Facts: facts}, fmt.Errorf("statebackup: putting the archive's %s in place: %w", n, err)
 		}
+	}
+	if err := cfg.step(stepKeysPlaced); err != nil {
+		return Restored{Facts: facts}, err
 	}
 	// A second name for the old database, which RestoreSnapshot then renames over. A
 	// file system without hard links gets the rename.
@@ -514,10 +543,8 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 			return Restored{Facts: facts}, err
 		}
 	}
-	if cfg.beforeDatabase != nil {
-		if err := cfg.beforeDatabase(); err != nil {
-			return Restored{Facts: facts}, err
-		}
+	if err := cfg.step(stepBeforeDatabase); err != nil {
+		return Restored{Facts: facts}, err
 	}
 	if err := store.RestoreSnapshot(cfg.Data, filepath.Join(src, dbName)); err != nil {
 		return Restored{Facts: facts}, err
@@ -526,6 +553,9 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if moved {
 		out.Kept = kept
 		_ = store.SyncDir(filepath.Dir(kept))
+	}
+	if err := cfg.step(stepDone); err != nil {
+		return out, err
 	}
 	return out, nil
 }
@@ -558,6 +588,11 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if ended, err = endOldAccess(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("ending old sessions, tokens and jobs: %w", err)
 	}
+	held, err := holdCloudflare(ctx, tx, now)
+	if err != nil {
+		return ended, nil, fmt.Errorf("holding the Cloudflare changes: %w", err)
+	}
+	ended.CloudflareHold = held
 	if err := tx.Commit(); err != nil {
 		return ended, nil, err
 	}
@@ -568,6 +603,40 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 		return ended, nil, fmt.Errorf("a write-ahead log was left beside the copy (%v)", err)
 	}
 	return ended, raised, nil
+}
+
+// holdCloudflare sets the hold of plan 0041 in the copy, before it is put in place: a restore
+// that stops at any point leaves either the old database or a held one. A copy passes every
+// ownership check of the live install, so it must not change that install's records. An
+// archive with no zone and no tunnel has nothing to change and gets no hold (a hold it carried
+// is dropped). used says whether the hold is set, for the console and the audit row.
+func holdCloudflare(ctx context.Context, tx *sql.Tx, now time.Time) (used bool, err error) {
+	has := func(table string) (bool, error) {
+		var there bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
+		return there, err
+	}
+	if ok, err := has("meta"); err != nil || !ok {
+		return false, err
+	}
+	for _, table := range []string{"dns_zones", "tunnels"} {
+		ok, err := has(table)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			continue
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil {
+			return false, err
+		}
+		used = used || n > 0
+	}
+	if !used {
+		return false, domainstore.EndHoldTx(ctx, tx)
+	}
+	return true, domainstore.SetHoldTx(ctx, tx, now)
 }
 
 // raiseIDs raises every AUTOINCREMENT counter and returns what it set. Docker names
