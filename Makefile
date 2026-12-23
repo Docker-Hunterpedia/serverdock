@@ -44,10 +44,10 @@ guard-bench:
 	go test -run '^$$' -bench '^BenchmarkGuardHeap$$' -benchtime=3x ./internal/agent/proxy
 
 # The load test of the app protection (plan 0040): one process per phase, so that the
-# memory of "off" can be taken from the others. Takes about four minutes.
+# memory of "off" can be taken from the others. Takes about five minutes.
 guard-load:
-	@for phase in off core full; do \
-		SERVERDOCK_GUARD_LOAD=$$phase go test -count=1 -run '^TestGuardLoad$$' -v ./internal/agent/proxy | grep -E 'phase |FAIL|guard_load_test|^ok' || exit 1; \
+	@for phase in off core full blocked; do \
+		SERVERDOCK_GUARD_LOAD=$$phase go test -tags testhooks -count=1 -run '^TestGuardLoad$$' -v ./internal/agent/proxy | grep -E 'phase |FAIL|guard_load_test|^ok' || exit 1; \
 	done
 
 # Regenerate docs/api/openapi.json (the golden file TestOpenAPIGolden compares against).
