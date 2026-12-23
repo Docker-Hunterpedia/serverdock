@@ -7,6 +7,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Security
 - **An app that uses folders of the server (bind mounts):** changing its start command now needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could do it.
 - **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
+- **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
 
 ### Fixed
 - **Private repositories on a Git server with its own port** (such as `git.example.com:3000`) now build. ServerDock gave the builder the access token under the host name without the port, so it was never sent. The same happened when the host was typed with capital letters.
