@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/netip"
 	"os"
@@ -187,7 +188,7 @@ func TestCountryAgainstAPlainList(t *testing.T) {
 		}
 		return list[i].cc
 	}
-	db, _ := f.data(Country)
+	db := f.data(Country).country
 	for i := range 20_000 {
 		m := list[r.IntN(len(list))]
 		a := []netip.Addr{m.from, m.to, m.from.Prev(), m.to.Next()}[i%4]
@@ -220,10 +221,11 @@ func TestCountryWorstCaseStaysUnderTheCap(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	st, _ := os.Stat(p)
-	db, _, _, err := open(p, Country)
+	d, _, err := open(p, Country)
 	if err != nil {
 		t.Fatal(err)
 	}
+	db := d.country
 	if st.Size() > MaxCountryBytes || st.Size() != headerLen+2*n*v6Width || len(db.v6.index) != 5557 {
 		t.Errorf("%d bytes, %d keys", st.Size(), len(db.v6.index))
 	}
@@ -249,11 +251,12 @@ func TestRealCountryFile(t *testing.T) {
 	}
 	took := time.Since(start)
 	start = time.Now()
-	db, _, _, err := open(p, Country)
+	d, _, err := open(p, Country)
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded := time.Since(start)
+	db := d.country
+	took2 := time.Since(start)
 	start = time.Now()
 	const n = 10_000
 	r := rand.New(rand.NewPCG(3, 4))
@@ -270,7 +273,7 @@ func TestRealCountryFile(t *testing.T) {
 	var ru syscall.Rusage
 	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
 	t.Logf("%d CSV rows, %d IPv4 and %d IPv6 rows, %d bytes, converted in %v, loaded in %v, %v a lookup, index %d keys, heap %d KiB, peak RSS %d KiB",
-		rows, db.v4.rows, db.v6.rows, st.Size(), took, loaded, each, len(db.v4.index)+len(db.v6.index), ms.HeapAlloc>>10, ru.Maxrss)
+		rows, db.v4.rows, db.v6.rows, st.Size(), took, took2, each, len(db.v4.index)+len(db.v6.index), ms.HeapAlloc>>10, ru.Maxrss)
 	for _, a := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
 		cc, err := db.lookup(netip.MustParseAddr(a))
 		t.Log(a, cc, err)
@@ -486,21 +489,77 @@ func TestRanges(t *testing.T) {
 	}
 }
 
-// The lists of the release are lists; without data they hold nothing.
-func TestEmbeddedLists(t *testing.T) {
-	for name, l := range map[string]string{"hosting": hostingList, "search": searchList} {
-		if _, _, err := rangeCounts(l); err != nil {
-			t.Error(name, err)
-		}
-	}
-	if len(hostingList) > 150<<10 {
-		t.Error("hosting networks:", len(hostingList))
+// The release carries Google's ranges only; everything else says "not downloaded" until it is.
+func TestSearchAndHosting(t *testing.T) {
+	if _, _, err := decodeSpans(searchList); err != nil || emptyList(searchList) {
+		t.Fatal("the embedded list", err)
 	}
 	f := newFiles(t.TempDir())
-	for _, k := range []Kind{Hosting, Search} {
-		if got, err := lookup(t, f, k, "192.168.1.1"); err != nil || got.Listed {
-			t.Error(k, got, err)
+	google, bingbot, aws, other := "66.249.66.1", "157.55.39.1", "3.5.140.1", "9.9.9.9"
+	if got, err := lookup(t, f, Search, google); err != nil || !got.Listed {
+		t.Error("Google", got, err)
+	}
+	for _, c := range []struct {
+		k Kind
+		a string
+	}{{Search, bingbot}, {Hosting, aws}, {Hosting, other}, {Country, other}, {Tor, other}} {
+		got, err := lookup(t, f, c.k, c.a)
+		if !errors.Is(err, ErrNotDownloaded) || !errors.Is(err, ErrUnavailable) || got != (Answer{}) {
+			t.Error("without a file", c.k, c.a, got, err)
 		}
+	}
+	list := func(p ...string) []byte {
+		var x []netip.Prefix
+		for _, s := range p {
+			x = append(x, netip.MustParsePrefix(s))
+		}
+		b, err := EncodeRanges(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// Bing's address is a hosting one too (it is at Azure and others): Search answers first.
+	b, err := EncodeDownloaded(list("3.5.140.0/22", "157.55.0.0/16"), list("157.55.39.0/24"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, f, "hosting", b)
+	for _, c := range []struct {
+		k    Kind
+		a    string
+		want bool
+	}{{Search, bingbot, true}, {Search, google, true}, {Search, aws, false}, {Hosting, bingbot, true}, {Hosting, aws, true}, {Hosting, other, false}} {
+		if got, err := lookup(t, f, c.k, c.a); err != nil || got.Listed != c.want {
+			t.Error(c.k, c.a, got, err)
+		}
+	}
+	// A source that was never downloaded stays "not downloaded".
+	only, err := EncodeDownloaded(list("3.5.140.0/22"), list())
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, f, "hosting", only)
+	if _, err := lookup(t, f, Search, bingbot); !errors.Is(err, ErrNotDownloaded) {
+		t.Error(err)
+	}
+	for name, bad := range map[string][]byte{
+		"short":   only[:len(only)-1],
+		"magic":   append([]byte("XXXXX"), only[5:]...),
+		"length":  append(append([]byte(downloadedMagic), 0xff, 0xff, 0xff, 0xff), only[9:]...),
+		"private": append(append([]byte(downloadedMagic), 0, 0, 0, 20), append(list("10.0.0.0/8"), list()...)...),
+	} {
+		if _, err := parseDownloaded(bad); err == nil {
+			t.Error(name, "accepted")
+		}
+	}
+	var many []netip.Prefix
+	for i := range 20_000 {
+		many = append(many, netip.PrefixFrom(netip.AddrFrom4([4]byte{45, byte(i >> 8), byte(i), 0}), 32))
+	}
+	large, _ := EncodeRanges(many)
+	if _, err := EncodeDownloaded(large, list()); err == nil {
+		t.Error("more than 150 KiB was accepted")
 	}
 	if Shared("x") != Shared("x") {
 		t.Error("two Files for one directory")
@@ -508,36 +567,86 @@ func TestEmbeddedLists(t *testing.T) {
 }
 
 func TestSourceParsers(t *testing.T) {
-	type parse = func(string) ([]netip.Prefix, error)
-	of := func(f func(r *strings.Reader) ([]netip.Prefix, error)) parse {
-		return func(s string) ([]netip.Prefix, error) { return f(strings.NewReader(s)) }
-	}
-	list := of(func(r *strings.Reader) ([]netip.Prefix, error) { return ParsePrefixList(r, 1) })
-	aws := of(func(r *strings.Reader) ([]netip.Prefix, error) { return ParseAWS(r, 1) })
-	oracle := of(func(r *strings.Reader) ([]netip.Prefix, error) { return ParseOracle(r, 1) })
-	azure := of(func(r *strings.Reader) ([]netip.Prefix, error) { return ParseAzure(r, 1) })
+	type parser = func(io.Reader, int64, int) ([]netip.Prefix, error)
 	for name, c := range map[string]struct {
-		p    parse
+		p    parser
 		in   string
 		want int
 	}{
-		"list":            {list, `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"},{"ipv6Prefix":"2600::/32"}]}`, 2},
-		"list private":    {list, `{"prefixes":[{"ipv4Prefix":"10.0.0.0/8"}]}`, 0},
-		"list everything": {list, `{"prefixes":[{"ipv4Prefix":"0.0.0.0/0"}]}`, 0},
-		"list host bits":  {list, `{"prefixes":[{"ipv4Prefix":"8.8.4.1/24"}]}`, 0},
-		"list wrong kind": {list, `{"prefixes":[{"ipv4Prefix":"2600::/32"}]}`, 0},
-		"list one bad":    {list, `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"},{}]}`, 0},
-		"list trailing":   {list, `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"}]}x`, 0},
-		"list html":       {list, `<html>`, 0},
-		"aws":             {aws, `{"prefixes":[{"ip_prefix":"3.0.0.0/15","service":"EC2"},{"ip_prefix":"10.0.0.0/8","service":"S3"}],"ipv6_prefixes":[{"ipv6_prefix":"2600:1f00::/40","service":"EC2"}]}`, 2},
-		"oracle":          {oracle, `{"regions":[{"cidrs":[{"cidr":"40.233.0.0/19"}]}]}`, 1},
-		"azure":           {azure, `{"values":[{"name":"ActionGroup","properties":{"addressPrefixes":["4.0.0.0/24"]}},{"name":"AzureCloud","properties":{"addressPrefixes":["4.1.0.0/24","10.0.0.0/8","2603:1000::/40"]}}]}`, 2},
+		"list":            {ParsePrefixList, `{"syncToken":"1","prefixes":[{"ipv4Prefix":"8.8.4.0/24"},{"ipv6Prefix":"2600::/32"}]}`, 2},
+		"list private":    {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"10.0.0.0/8"}]}`, 0},
+		"list everything": {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"0.0.0.0/0"}]}`, 0},
+		"list host bits":  {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"8.8.4.1/24"}]}`, 0},
+		"list wrong kind": {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"2600::/32"}]}`, 0},
+		"list one bad":    {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"},{}]}`, 0},
+		"list trailing":   {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"}]}x`, 0},
+		"list cut":        {ParsePrefixList, `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"}`, 0},
+		"list not array":  {ParsePrefixList, `{"prefixes":{}}`, 0},
+		"list array":      {ParsePrefixList, `[]`, 0},
+		"list html":       {ParsePrefixList, `<html>`, 0},
+		"aws":             {ParseAWS, `{"prefixes":[{"ip_prefix":"3.0.0.0/15","service":"EC2"},{"ip_prefix":"10.0.0.0/8","service":"S3"}],"ipv6_prefixes":[{"ipv6_prefix":"2600:1f00::/40","service":"EC2"}]}`, 2},
+		"oracle":          {ParseOracle, `{"regions":[{"region":"x","cidrs":[{"cidr":"40.233.0.0/19"}]}]}`, 1},
 	} {
-		got, err := c.p(c.in)
+		got, err := c.p(strings.NewReader(c.in), 1<<20, 1)
 		if len(got) != c.want || (err == nil) != (c.want > 0) {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
 	}
+	in := `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"}]}`
+	if _, err := ParsePrefixList(strings.NewReader(in), int64(len(in))-1, 1); err == nil || !strings.Contains(err.Error(), "larger") {
+		t.Error("cap", err)
+	}
+	if _, err := ParsePrefixList(strings.NewReader(in), int64(len(in)), 2); err == nil {
+		t.Error("minimum count")
+	}
+}
+
+// NETDATA_SRC=/dir with the saved files converts the real lists and reports the numbers.
+func TestRealLists(t *testing.T) {
+	dir := os.Getenv("NETDATA_SRC")
+	if dir == "" {
+		t.Skip("NETDATA_SRC is not set")
+	}
+	var lists [][]byte
+	var bing []byte
+	for _, c := range []struct {
+		file string
+		p    func(io.Reader, int64, int) ([]netip.Prefix, error)
+		max  int64
+	}{{"aws.json", ParseAWS, MaxAWS}, {"gcloud.json", ParsePrefixList, MaxGoogleCloud}, {"oracle.json", ParseOracle, MaxOracle}, {"bingbot.json", ParsePrefixList, MaxCrawlers}} {
+		f, err := os.Open(filepath.Join(dir, c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := c.p(f, c.max, 1)
+		f.Close()
+		if err != nil {
+			t.Fatal(c.file, err)
+		}
+		l, err := EncodeRanges(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.file == "bingbot.json" {
+			bing = l
+		} else {
+			lists = append(lists, l)
+		}
+		t.Logf("%s: %d prefixes, %d bytes", c.file, len(p), len(l))
+	}
+	h, err := MergeRanges(lists...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := EncodeDownloaded(h, bing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	var ru syscall.Rusage
+	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
+	t.Logf("the file: %d bytes; allocated in all %d KiB, heap from the system %d KiB, peak RSS %d KiB", len(b), ms.TotalAlloc>>10, ms.HeapSys>>10, ru.Maxrss)
 }
 
 func FuzzCompileCountry(f *testing.F) {
@@ -554,10 +663,11 @@ func FuzzCompileCountry(f *testing.F) {
 		if _, err := CompileCountry(strings.NewReader(csv), out, time.Unix(1, 0), 1); err != nil {
 			return
 		}
-		db, _, _, err := open(p, Country)
+		d, _, err := open(p, Country)
 		if err != nil {
 			t.Fatalf("what was written is refused: %v", err)
 		}
+		db := d.country
 		for _, a := range []string{"0.0.0.0", "255.255.255.255", "::", "ffff:ffff:ffff:ffff::"} {
 			if _, err := db.lookup(netip.MustParseAddr(a)); err != nil {
 				t.Fatal(a, err)
@@ -580,7 +690,10 @@ func FuzzStoredAndListParsers(f *testing.F) {
 		_, _ = parseTor(b)
 		inRanges(string(b), netip.MustParseAddr("8.8.8.8"))
 		inRanges(string(b), netip.MustParseAddr("2600::1"))
-		if p, err := ParsePrefixList(bytes.NewReader(b), 1); err == nil {
+		_, _ = parseDownloaded(b)
+		_, _ = ParseAWS(bytes.NewReader(b), 1<<20, 1)
+		_, _ = ParseOracle(bytes.NewReader(b), 1<<20, 1)
+		if p, err := ParsePrefixList(bytes.NewReader(b), 1<<20, 1); err == nil {
 			if _, err := EncodeRanges(p); err != nil {
 				t.Fatal(err)
 			}

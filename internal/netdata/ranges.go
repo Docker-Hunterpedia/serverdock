@@ -1,6 +1,7 @@
 package netdata
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -8,10 +9,12 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
-// The lists that come with the release: sorted, merged ranges, searched where they lie in the
-// binary, without a copy in memory. build/netdata-gen writes them; sources.txt names them.
+// Sorted, merged ranges. The release carries Google's crawler ranges (search.bin, written by
+// build/netdata-gen, searched where it lies in the binary); the hub downloads the others.
 //
 // The format: "SDR1", the number of IPv4 and of IPv6 ranges, then the ranges as first and
 // last key, 4 bytes each for IPv4 and 8 bytes (the /64) each for IPv6.
@@ -22,10 +25,11 @@ const (
 
 var errRanges = errors.New("netdata: not a range list")
 
+type span struct{ from, to uint64 }
+
 // EncodeRanges sorts and merges the prefixes. An IPv6 prefix longer than /64 covers its
 // whole /64.
 func EncodeRanges(prefixes []netip.Prefix) ([]byte, error) {
-	type span struct{ from, to uint64 }
 	var v4, v6 []span
 	for _, p := range prefixes {
 		if !p.IsValid() || p.Addr().Is4In6() {
@@ -42,16 +46,25 @@ func EncodeRanges(prefixes []netip.Prefix) ([]byte, error) {
 		from := binary.BigEndian.Uint64(b[:8])
 		v6 = append(v6, span{from, from | math.MaxUint64>>min(p.Bits(), 64)})
 	}
+	return encodeSpans(v4, v6), nil
+}
+
+// MergeRanges joins stored lists into one, checking each.
+func MergeRanges(lists ...[]byte) ([]byte, error) {
+	var v4, v6 []span
+	for _, l := range lists {
+		a, b, err := decodeSpans(string(l))
+		if err != nil {
+			return nil, err
+		}
+		v4, v6 = append(v4, a...), append(v6, b...)
+	}
+	return encodeSpans(v4, v6), nil
+}
+
+func encodeSpans(v4, v6 []span) []byte {
 	merge := func(s []span) []span {
-		slices.SortFunc(s, func(a, b span) int {
-			switch {
-			case a.from < b.from:
-				return -1
-			case a.from > b.from:
-				return 1
-			}
-			return 0
-		})
+		slices.SortFunc(s, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 		out := s[:0]
 		for _, r := range s {
 			if n := len(out); n > 0 && (out[n-1].to == math.MaxUint64 || r.from <= out[n-1].to+1) {
@@ -74,8 +87,85 @@ func EncodeRanges(prefixes []netip.Prefix) ([]byte, error) {
 		out = binary.BigEndian.AppendUint64(out, r.from)
 		out = binary.BigEndian.AppendUint64(out, r.to)
 	}
+	return out
+}
+
+// decodeSpans reads a stored list again: in order, without overlaps, public addresses only.
+func decodeSpans(list string) (v4, v6 []span, err error) {
+	n4, n6, err := rangeCounts(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	at := rangesHeaderLen
+	read := func(n, w int, addr func(uint64) netip.Addr) ([]span, error) {
+		out := make([]span, n)
+		for i := range out {
+			out[i] = span{be(list[at : at+w]), be(list[at+w : at+2*w])}
+			at += 2 * w
+			if out[i].to < out[i].from || (i > 0 && out[i].from <= out[i-1].to) ||
+				!netpolicy.Public(addr(out[i].from)) || !netpolicy.Public(addr(out[i].to)) {
+				return nil, errRanges
+			}
+		}
+		return out, nil
+	}
+	if v4, err = read(n4, 4, func(k uint64) netip.Addr {
+		return netip.AddrFrom4([4]byte{byte(k >> 24), byte(k >> 16), byte(k >> 8), byte(k)})
+	}); err != nil {
+		return nil, nil, err
+	}
+	v6, err = read(n6, 8, func(k uint64) netip.Addr {
+		var b [16]byte
+		binary.BigEndian.PutUint64(b[:8], k)
+		return netip.AddrFrom16(b)
+	})
+	return v4, v6, err
+}
+
+// The downloaded file: "SDHL\x01", the length of the first list, the hosting networks, then
+// Bing's crawlers. It carries no date, so that unchanged lists give an unchanged file.
+const (
+	// MaxHostingBytes caps the file (plan 0040: at most 150 KB of hosting networks).
+	MaxHostingBytes = 150 << 10
+
+	downloadedMagic     = "SDHL\x01"
+	downloadedHeaderLen = 5 + 4
+)
+
+// EncodeDownloaded joins the two stored lists into the file a server keeps.
+func EncodeDownloaded(hosting, bing []byte) ([]byte, error) {
+	out := append(make([]byte, 0, downloadedHeaderLen+len(hosting)+len(bing)), downloadedMagic...)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(hosting)))
+	out = append(append(out, hosting...), bing...)
+	if len(out) > MaxHostingBytes {
+		return nil, fmt.Errorf("netdata: the lists are larger than %d KiB", MaxHostingBytes>>10)
+	}
 	return out, nil
 }
+
+// downloadedSet is the file in memory; the lists are searched where they lie.
+type downloadedSet struct{ hosting, bing string }
+
+func parseDownloaded(b []byte) (*downloadedSet, error) {
+	if len(b) < downloadedHeaderLen || len(b) > MaxHostingBytes || string(b[:5]) != downloadedMagic {
+		return nil, errRanges
+	}
+	n := int(binary.BigEndian.Uint32(b[5:]))
+	if n < 0 || n > len(b)-downloadedHeaderLen {
+		return nil, errRanges
+	}
+	s := string(b[downloadedHeaderLen:])
+	set := &downloadedSet{hosting: s[:n], bing: s[n:]}
+	for _, l := range []string{set.hosting, set.bing} {
+		if _, _, err := decodeSpans(l); err != nil {
+			return nil, err
+		}
+	}
+	return set, nil
+}
+
+// emptyList: the source of this list was never downloaded.
+func emptyList(l string) bool { return len(l) <= rangesHeaderLen }
 
 // rangeCounts checks the header and returns the number of ranges of each family.
 func rangeCounts(list string) (n4, n6 int, err error) {

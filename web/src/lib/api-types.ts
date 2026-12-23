@@ -1968,7 +1968,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue a download of the Tor exit list or the country file now. The answer says queued, not done. */
+        /** Queue a download of the Tor exit list, the country file or the hosting networks and Bing now. The answer says queued, not done. */
         post: operations["netdata.refresh"];
         delete?: never;
         options?: never;
@@ -1985,7 +1985,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete the downloaded Tor exit list or country file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. */
+        /** Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. */
         post: operations["netdata.remove"];
         delete?: never;
         options?: never;
@@ -2002,7 +2002,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch the automatic download of the Tor exit list (daily) or the country file (monthly) on or off. Switching on contacts the source. */
+        /** Switch the automatic download of the Tor exit list (daily), the country file (monthly) or the hosting networks and Bing (weekly) on or off. Switching on contacts the source. */
         post: operations["netdata.set"];
         delete?: never;
         options?: never;
@@ -2019,7 +2019,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The downloaded network data (country file and Tor exit list): age, size, the last error and which servers have it. */
+        /** The downloaded network data (country file, Tor exit list, hosting networks and Bing): age, size, the last error and which servers have it. */
         post: operations["netdata.status"];
         delete?: never;
         options?: never;
@@ -6837,23 +6837,23 @@ export interface components {
             note?: string;
         };
         NetdataRefreshInput: {
-            /** @description tor or country */
+            /** @description tor, country or hosting (hosting networks and Bing) */
             kind: string;
         };
         NetdataRefreshOutput: {
             queued: boolean;
         };
         NetdataRemoveInput: {
-            /** @description tor or country */
+            /** @description tor, country or hosting (hosting networks and Bing) */
             kind: string;
         };
         NetdataRemoveOutput: {
             queued: boolean;
         };
         NetdataSetInput: {
-            /** @description update by itself: Tor daily, country monthly */
+            /** @description update by itself: Tor daily, country monthly, hosting weekly */
             auto: boolean;
-            /** @description tor or country */
+            /** @description tor, country or hosting (hosting networks and Bing) */
             kind: string;
         };
         NetdataSetOutput: {
@@ -6869,6 +6869,14 @@ export interface components {
                 fetched_at?: number;
                 kind: string;
                 list_date?: string;
+                not_included?: string[];
+                parts?: {
+                    entries?: number;
+                    error?: string;
+                    fetched_at?: number;
+                    name: string;
+                    url: string;
+                }[];
                 pending?: boolean;
                 present: boolean;
                 refused?: {

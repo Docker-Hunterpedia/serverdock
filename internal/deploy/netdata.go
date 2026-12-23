@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,10 +27,11 @@ import (
 )
 
 // Downloading network data and sending it to the servers (plan 0040, section E; ADR 0022
-// point 7). The job netdata_refresh runs netdata.run_refresh. It exists only while a switch
-// is on, something was asked for, or a server lacks a file: there is no timer of its own.
+// point 7). The job netdata_refresh runs netdata.run_refresh. It is queued only while a
+// switch is on, something was asked for, or a server lacks a file: there is no timer of its
+// own. The weekly refresh of the hosting networks and Bing is queued by the daily run.
 
-// The two sources, compiled in and never a setting.
+// The sources, compiled in and never a setting (hostingSources has the others).
 const (
 	torListURL     = "https://check.torproject.org/torbulkexitlist"
 	countryListURL = "https://download.db-ip.com/free/dbip-country-lite-%s.csv.gz"
@@ -47,7 +50,38 @@ const (
 	askedFor = 0
 )
 
-var netdataKinds = []netdata.Kind{netdata.Country, netdata.Tor}
+var netdataKinds = []netdata.Kind{netdata.Country, netdata.Tor, netdata.Hosting}
+
+// hostingSource is one publisher of the "Hosting networks and Bing" data.
+type hostingSource struct {
+	key, name, url string
+	bing           bool // Bing's crawlers, not hosting networks
+	max            int64
+	min            int
+	parse          func(io.Reader, int64, int) ([]netip.Prefix, error)
+}
+
+// hostingSources gives the final addresses: no redirect is followed. Microsoft Azure is not
+// among them, because its file's name changes every week.
+func hostingSources() []hostingSource {
+	return []hostingSource{
+		{key: "aws", name: "AWS", url: "https://ip-ranges.amazonaws.com/ip-ranges.json", max: netdata.MaxAWS, min: 1000, parse: netdata.ParseAWS},
+		{key: "gcloud", name: "Google Cloud", url: "https://www.gstatic.com/ipranges/cloud.json", max: netdata.MaxGoogleCloud, min: 200, parse: netdata.ParsePrefixList},
+		{key: "oracle", name: "Oracle Cloud", url: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json", max: netdata.MaxOracle, min: 100, parse: netdata.ParseOracle},
+		{key: "bing", name: "Bing", url: "https://www.bing.com/toolbox/bingbot.json", bing: true, max: netdata.MaxCrawlers, min: 10, parse: netdata.ParsePrefixList},
+	}
+}
+
+var hostingNotIncluded = []string{"Microsoft Azure"}
+
+const (
+	hostingTimeout = time.Minute
+	// A week, and a day after a failure; a little less, so that the daily run that is due finds it.
+	hostingEvery = 7*24*time.Hour - 2*time.Hour
+	hostingRetry = 22 * time.Hour
+	// metaHosting holds the state: the netdata table has rows for Tor and country only.
+	metaHosting = "netdata_hosting"
+)
 
 // netdataHub is the hub's side; the fields other than g are replaced by tests only.
 type netdataHub struct {
@@ -56,6 +90,7 @@ type netdataHub struct {
 	client             func(context.Context, time.Duration) *http.Client
 	torURL, countryURL string
 	minTor, minCountry int
+	hosting            []hostingSource
 	now                func() time.Time
 	// mu allows one download or change of the files at a time.
 	mu sync.Mutex
@@ -63,7 +98,7 @@ type netdataHub struct {
 
 func newNetdataHub(g *GuardDeps) *netdataHub {
 	h := &netdataHub{g: g, torURL: torListURL, countryURL: countryListURL,
-		minTor: netdata.MinTorEntries, minCountry: netdata.MinCountryRows, now: time.Now}
+		minTor: netdata.MinTorEntries, minCountry: netdata.MinCountryRows, hosting: hostingSources(), now: time.Now}
 	h.client = func(ctx context.Context, timeout time.Duration) *http.Client {
 		c := g.Outbound(ctx).HTTPClient(timeout)
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -80,6 +115,9 @@ type NetdataSource struct {
 }
 
 func netdataSource(k netdata.Kind) NetdataSource {
+	if k == netdata.Hosting {
+		return NetdataSource{Name: "AWS, Google Cloud, Oracle Cloud and Bing, from their own addresses"}
+	}
 	if k == netdata.Country {
 		return NetdataSource{Name: "IP to Country Lite by DB-IP", URL: "https://db-ip.com", Licence: "CC BY 4.0"}
 	}
@@ -101,6 +139,16 @@ type NetdataRefused struct {
 	FetchedAt int64 `json:"fetched_at"`
 }
 
+// NetdataPart is one source of "Hosting networks and Bing". An error leaves the list it gave
+// before in force.
+type NetdataPart struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Entries   int64  `json:"entries,omitempty"`
+	FetchedAt int64  `json:"fetched_at,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
 // NetdataItem is one kind of downloaded data.
 type NetdataItem struct {
 	Kind    string `json:"kind"`
@@ -116,7 +164,10 @@ type NetdataItem struct {
 	Error     string          `json:"error,omitempty"`
 	Refused   *NetdataRefused `json:"refused,omitempty"`
 	Source    NetdataSource   `json:"source"`
-	Servers   []NetdataServer `json:"servers"`
+	// Parts and NotIncluded: hosting networks and Bing only.
+	Parts       []NetdataPart   `json:"parts,omitempty"`
+	NotIncluded []string        `json:"not_included,omitempty"`
+	Servers     []NetdataServer `json:"servers"`
 }
 
 // NetdataStatus is what netdata.status returns.
@@ -126,21 +177,21 @@ type NetdataStatus struct {
 
 // NetdataKindIn names one kind of downloaded data.
 type NetdataKindIn struct {
-	Kind string `json:"kind" doc:"tor or country"`
+	Kind string `json:"kind" doc:"tor, country or hosting (hosting networks and Bing)"`
 }
 
 // Validate implements actions.Validator.
 func (in NetdataKindIn) Validate() error {
 	if _, ok := netdata.ParseKind(in.Kind); !ok {
-		return errors.New("kind is tor or country")
+		return errors.New("kind is tor, country or hosting")
 	}
 	return nil
 }
 
 // NetdataSetIn switches the automatic update of one kind.
 type NetdataSetIn struct {
-	Kind string `json:"kind" doc:"tor or country"`
-	Auto bool   `json:"auto" doc:"update by itself: Tor daily, country monthly"`
+	Kind string `json:"kind" doc:"tor, country or hosting (hosting networks and Bing)"`
+	Auto bool   `json:"auto" doc:"update by itself: Tor daily, country monthly, hosting weekly"`
 }
 
 // Validate implements actions.Validator.
@@ -166,12 +217,12 @@ func RegisterNetdataActions(r *actions.Registry, g *GuardDeps) { newNetdataHub(g
 
 func (h *netdataHub) register(r *actions.Registry) {
 	actions.Register(r, actions.Def[actions.None, NetdataStatus]{
-		Name: "netdata.status", Summary: "The downloaded network data (country file and Tor exit list): age, size, the last error and which servers have it.",
+		Name: "netdata.status", Summary: "The downloaded network data (country file, Tor exit list, hosting networks and Bing): age, size, the last error and which servers have it.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (NetdataStatus, error) { return h.status(ctx) },
 	})
 	actions.Register(r, actions.Def[NetdataSetIn, NetdataQueued]{
-		Name: "netdata.set", Summary: "Switch the automatic download of the Tor exit list (daily) or the country file (monthly) on or off. Switching on contacts the source.",
+		Name: "netdata.set", Summary: "Switch the automatic download of the Tor exit list (daily), the country file (monthly) or the hosting networks and Bing (weekly) on or off. Switching on contacts the source.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in NetdataSetIn) string { return in.Kind },
 		Execute: func(ctx context.Context, _ actions.Call, in NetdataSetIn) (NetdataQueued, error) {
@@ -179,18 +230,19 @@ func (h *netdataHub) register(r *actions.Registry) {
 		},
 	})
 	actions.Register(r, actions.Def[NetdataKindIn, NetdataQueued]{
-		Name: "netdata.refresh", Summary: "Queue a download of the Tor exit list or the country file now. The answer says queued, not done.",
+		Name: "netdata.refresh", Summary: "Queue a download of the Tor exit list, the country file or the hosting networks and Bing now. The answer says queued, not done.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in NetdataKindIn) string { return in.Kind },
 		Execute: func(ctx context.Context, _ actions.Call, in NetdataKindIn) (NetdataQueued, error) {
-			if err := h.exec(ctx, `UPDATE netdata SET tried_at = ? WHERE kind = ?`, askedFor, in.Kind); err != nil {
+			k, _ := netdata.ParseKind(in.Kind)
+			if err := h.change(ctx, k, func(r *netdataRow) { r.tried = sql.NullInt64{Int64: askedFor, Valid: true} }); err != nil {
 				return NetdataQueued{}, err
 			}
 			return h.queue(ctx)
 		},
 	})
 	actions.Register(r, actions.Def[NetdataKindIn, NetdataQueued]{
-		Name: "netdata.remove", Summary: "Delete the downloaded Tor exit list or country file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching.",
+		Name: "netdata.remove", Summary: "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in NetdataKindIn) string { return in.Kind },
 		Execute: func(ctx context.Context, _ actions.Call, in NetdataKindIn) (NetdataQueued, error) {
@@ -208,7 +260,7 @@ func (h *netdataHub) register(r *actions.Registry) {
 	actions.Register(r, actions.Def[actions.None, NetdataRan]{
 		Name: "netdata.run_refresh", Summary: "System only (the netdata job): download what is due or was asked for, and send the files to the servers that need them.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
-		System: "downloads only from the two addresses in the binary, and only what an admin switched on or asked for",
+		System: "downloads only from the addresses in the binary, and only what an admin switched on or asked for",
 		Target: func(actions.None) string { return "netdata" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (NetdataRan, error) {
 			return NetdataRan{Ran: true}, h.run(ctx)
@@ -223,20 +275,89 @@ type netdataRow struct {
 	entries                  int64
 	fetchedAt                int64
 	tried                    sql.NullInt64
+	parts                    map[string]hostingPart // hosting only
 }
 
 func (r netdataRow) requested() bool { return r.tried.Valid && r.tried.Int64 == askedFor }
 
-func (h *netdataHub) row(ctx context.Context, k netdata.Kind) (netdataRow, error) {
-	r := netdataRow{kind: k}
-	err := h.g.DB.R.QueryRowContext(ctx, `SELECT auto, ifnull(list_date, ''), ifnull(entries, 0), ifnull(sha256, ''), ifnull(fetched_at, 0), tried_at, last_error FROM netdata WHERE kind = ?`, k.Name()).
-		Scan(&r.auto, &r.listDate, &r.entries, &r.sha, &r.fetchedAt, &r.tried, &r.lastError)
-	return r, err
+type hostingPart struct {
+	Entries   int64  `json:"entries,omitempty"`
+	FetchedAt int64  `json:"fetched_at,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
-func (h *netdataHub) exec(ctx context.Context, q string, args ...any) error {
+// hostingState is the row of the hosting data as meta keeps it.
+type hostingState struct {
+	Auto      bool                   `json:"auto"`
+	ListDate  string                 `json:"list_date,omitempty"`
+	SHA       string                 `json:"sha256,omitempty"`
+	Error     string                 `json:"error,omitempty"`
+	Entries   int64                  `json:"entries,omitempty"`
+	FetchedAt int64                  `json:"fetched_at,omitempty"`
+	Tried     *int64                 `json:"tried_at,omitempty"`
+	Parts     map[string]hostingPart `json:"parts,omitempty"`
+}
+
+type querier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func readNetdataRow(ctx context.Context, q querier, k netdata.Kind) (netdataRow, error) {
+	r := netdataRow{kind: k, parts: map[string]hostingPart{}}
+	if k != netdata.Hosting {
+		err := q.QueryRowContext(ctx, `SELECT auto, ifnull(list_date, ''), ifnull(entries, 0), ifnull(sha256, ''), ifnull(fetched_at, 0), tried_at, last_error FROM netdata WHERE kind = ?`, k.Name()).
+			Scan(&r.auto, &r.listDate, &r.entries, &r.sha, &r.fetchedAt, &r.tried, &r.lastError)
+		return r, err
+	}
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaHosting).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, nil
+	}
+	var st hostingState
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &st)
+	}
+	if err != nil {
+		return r, fmt.Errorf("reading the state of the hosting data: %w", err)
+	}
+	r.auto, r.listDate, r.sha, r.lastError, r.entries, r.fetchedAt = st.Auto, st.ListDate, st.SHA, st.Error, st.Entries, st.FetchedAt
+	if st.Tried != nil {
+		r.tried = sql.NullInt64{Int64: *st.Tried, Valid: true}
+	}
+	if st.Parts != nil {
+		r.parts = st.Parts
+	}
+	return r, nil
+}
+
+func (h *netdataHub) row(ctx context.Context, k netdata.Kind) (netdataRow, error) {
+	return readNetdataRow(ctx, h.g.DB.R, k)
+}
+
+// change reads a row, alters it and writes it back in one transaction.
+func (h *netdataHub) change(ctx context.Context, k netdata.Kind, alter func(*netdataRow)) error {
 	return h.g.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, q, args...)
+		r, err := readNetdataRow(ctx, tx, k)
+		if err != nil {
+			return err
+		}
+		alter(&r)
+		if k != netdata.Hosting {
+			_, err = tx.ExecContext(ctx, `UPDATE netdata SET auto = ?, list_date = nullif(?, ''), entries = CASE WHEN ? = '' THEN NULL ELSE ? END,
+				sha256 = nullif(?, ''), fetched_at = nullif(?, 0), tried_at = ?, last_error = ? WHERE kind = ?`,
+				r.auto, r.listDate, r.sha, r.entries, r.sha, r.fetchedAt, r.tried, r.lastError, k.Name())
+			return err
+		}
+		st := hostingState{Auto: r.auto, ListDate: r.listDate, SHA: r.sha, Error: r.lastError, Entries: r.entries, FetchedAt: r.fetchedAt, Parts: r.parts}
+		if r.tried.Valid {
+			st.Tried = &r.tried.Int64
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaHosting, string(raw))
 		return err
 	})
 }
@@ -266,7 +387,8 @@ func (h *netdataHub) queue(ctx context.Context) (NetdataQueued, error) {
 }
 
 func (h *netdataHub) set(ctx context.Context, in NetdataSetIn) (NetdataQueued, error) {
-	if err := h.exec(ctx, `UPDATE netdata SET auto = ? WHERE kind = ?`, in.Auto, in.Kind); err != nil {
+	k, _ := netdata.ParseKind(in.Kind)
+	if err := h.change(ctx, k, func(r *netdataRow) { r.auto = in.Auto }); err != nil {
 		return NetdataQueued{}, err
 	}
 	if !in.Auto {
@@ -281,12 +403,17 @@ func (h *netdataHub) remove(ctx context.Context, in NetdataKindIn) (NetdataQueue
 		return NetdataQueued{}, actions.Conflict("a download is running; try again when it ended")
 	}
 	defer h.mu.Unlock()
-	if err := h.exec(ctx, `UPDATE netdata SET auto = 0, list_date = NULL, entries = NULL, sha256 = NULL, fetched_at = NULL, tried_at = NULL, last_error = '' WHERE kind = ?`, in.Kind); err != nil {
+	if err := h.change(ctx, k, func(r *netdataRow) { *r = netdataRow{kind: k} }); err != nil {
 		return NetdataQueued{}, err
 	}
 	paths := []string{netdata.Path(h.dir(), k)}
-	if k == netdata.Tor {
+	switch k {
+	case netdata.Tor:
 		paths = append(paths, h.refusedPath())
+	case netdata.Hosting:
+		for _, src := range h.hosting {
+			paths = append(paths, h.partPath(src))
+		}
 	}
 	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -339,8 +466,9 @@ func (h *netdataHub) install(ctx context.Context, k netdata.Kind, from, listDate
 	if err := os.Rename(from, netdata.Path(h.dir(), k)); err != nil {
 		return err
 	}
-	return h.exec(ctx, `UPDATE netdata SET list_date = ?, entries = ?, sha256 = ?, fetched_at = ?, last_error = '' WHERE kind = ?`,
-		listDate, entries, sha, fetched, k.Name())
+	return h.change(ctx, k, func(r *netdataRow) {
+		r.listDate, r.entries, r.sha, r.fetchedAt, r.lastError = listDate, entries, sha, fetched, ""
+	})
 }
 
 func fileSHA256(path string) (string, error) {
@@ -517,6 +645,153 @@ func (h *netdataHub) countryMonth(ctx context.Context, prev netdataRow, month st
 	return nil
 }
 
+// ---- hosting networks and Bing ----
+
+func (h *netdataHub) partPath(s hostingSource) string {
+	return filepath.Join(h.dir(), "hosting-"+s.key+".src")
+}
+
+// replace writes a new file and puts it where path is.
+func (h *netdataHub) replace(path string, data []byte) error {
+	f, err := h.temp()
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// hostingList downloads one source and returns its ranges and how many entries it had.
+func (h *netdataHub) hostingList(ctx context.Context, s hostingSource) (list []byte, n int, err error) {
+	err = h.fetch(ctx, s.url, hostingTimeout, s.max+1, func(r io.Reader) error {
+		p, err := s.parse(r, s.max, s.min)
+		if err == nil {
+			n = len(p)
+			list, err = netdata.EncodeRanges(p)
+		}
+		if err != nil {
+			return netdataError("refused: " + strings.TrimPrefix(err.Error(), "netdata: "))
+		}
+		return nil
+	})
+	return list, n, err
+}
+
+// refreshHosting downloads each source. One that fails keeps what it gave before and is
+// named; the others are not spoiled by it.
+func (h *netdataHub) refreshHosting(ctx context.Context, prev netdataRow) error {
+	now := h.now()
+	parts := prev.parts
+	var failed []string
+	fail := func(s hostingSource, why string) {
+		p := parts[s.key]
+		p.Error = why
+		parts[s.key] = p
+		failed = append(failed, s.name+": "+why)
+	}
+	fresh := false
+	for _, s := range h.hosting {
+		list, n, err := h.hostingList(ctx, s)
+		if err == nil {
+			if _, serr := os.Stat(h.partPath(s)); serr == nil && int64(n)*2 < parts[s.key].Entries {
+				err = netdataError("refused: shrank by more than 50 %")
+			}
+		}
+		if err == nil && h.replace(h.partPath(s), list) != nil {
+			err = netdataError("the list could not be stored")
+		}
+		if err != nil {
+			fail(s, err.Error()) // hostingList gives ServerDock's own words
+			continue
+		}
+		parts[s.key] = hostingPart{Entries: int64(n), FetchedAt: now.Unix()}
+		fresh = true
+	}
+	// The kept parts are parsed again, each by itself.
+	var hosting, bing [][]byte
+	var entries int64
+	for _, s := range h.hosting {
+		b, err := os.ReadFile(h.partPath(s))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			_, err = netdata.MergeRanges(b)
+		}
+		if err != nil {
+			_ = os.Remove(h.partPath(s))
+			fail(s, "the kept list was damaged")
+			continue
+		}
+		entries += parts[s.key].Entries
+		if s.bing {
+			bing = append(bing, b)
+		} else {
+			hosting = append(hosting, b)
+		}
+	}
+	save := func() error {
+		return h.change(ctx, netdata.Hosting, func(r *netdataRow) { r.parts = parts })
+	}
+	if err := save(); err != nil {
+		return err
+	}
+	if fresh {
+		if err := h.installHosting(ctx, hosting, bing, entries, now); err != nil {
+			return err
+		}
+	}
+	if len(failed) > 0 {
+		return netdataError(strings.Join(failed, "; "))
+	}
+	return nil
+}
+
+func (h *netdataHub) installHosting(ctx context.Context, hosting, bing [][]byte, entries int64, now time.Time) error {
+	hl, err := netdata.MergeRanges(hosting...)
+	if err != nil {
+		return netdataError("the data could not be stored")
+	}
+	bl, err := netdata.MergeRanges(bing...)
+	if err != nil {
+		return netdataError("the data could not be stored")
+	}
+	data, err := netdata.EncodeDownloaded(hl, bl)
+	if err != nil {
+		return netdataError("refused: " + strings.TrimPrefix(err.Error(), "netdata: "))
+	}
+	tmp := netdata.Path(h.dir(), netdata.Hosting) + ".new"
+	if err := h.replace(tmp, data); err != nil {
+		return netdataError("the data could not be stored")
+	}
+	defer os.Remove(tmp)
+	if err := h.install(ctx, netdata.Hosting, tmp, now.UTC().Format(time.DateOnly), entries, now.Unix()); err != nil {
+		return netdataError("the data could not be stored")
+	}
+	return nil
+}
+
+// NetdataDaily queues the job when something is due; the daily run calls it.
+func (g *GuardDeps) NetdataDaily(ctx context.Context) {
+	if g.Jobs == nil {
+		return
+	}
+	h := newNetdataHub(g)
+	for _, k := range netdataKinds {
+		r, err := h.row(ctx, k)
+		if err == nil && (r.requested() || (r.auto && !h.dueAt(r).After(h.now()))) {
+			_, _, err = g.Jobs.EnqueueSystem(ctx, jobs.KindNetdataRefresh, h.now())
+		}
+		if err != nil && g.Log != nil {
+			g.Log.Warn("the network data download could not be queued", "kind", k.Name(), "err", err.Error())
+		}
+	}
+}
+
 // ---- the job ----
 
 // dueAt is when an automatic kind is to be downloaded next; zero: now.
@@ -524,7 +799,13 @@ func (h *netdataHub) dueAt(r netdataRow) time.Time {
 	if !r.tried.Valid || r.requested() || (r.sha != "" && r.lastError == "" && h.master(r) == 0) {
 		return time.Time{}
 	}
-	at := time.Unix(r.tried.Int64, 0).Add(netdataEvery)
+	every := netdataEvery
+	if r.kind == netdata.Hosting {
+		if every = hostingEvery; r.lastError != "" {
+			every = hostingRetry
+		}
+	}
+	at := time.Unix(r.tried.Int64, 0).Add(every)
 	if r.kind == netdata.Country && r.sha != "" {
 		// This month's file is here: nothing to do before the next one.
 		n := h.now().UTC()
@@ -573,13 +854,17 @@ func (h *netdataHub) download(ctx context.Context) error {
 		if !r.requested() && !(r.auto && !h.dueAt(r).After(h.now())) {
 			continue
 		}
-		if err := h.exec(ctx, `UPDATE netdata SET tried_at = ? WHERE kind = ?`, h.now().Unix(), k.Name()); err != nil {
+		tried := sql.NullInt64{Int64: h.now().Unix(), Valid: true}
+		if err := h.change(ctx, k, func(r *netdataRow) { r.tried = tried }); err != nil {
 			return err
 		}
-		if k == netdata.Tor {
+		switch k {
+		case netdata.Tor:
 			err = h.refreshTor(ctx, r)
-		} else {
+		case netdata.Country:
 			err = h.refreshCountry(ctx, r)
+		default:
+			err = h.refreshHosting(ctx, r)
 		}
 		if err != nil {
 			var own netdataError
@@ -587,20 +872,23 @@ func (h *netdataHub) download(ctx context.Context) error {
 				own = "the download failed"
 				h.g.Log.Warn("a network data download failed", "kind", k.Name(), "err", err.Error())
 			}
-			if err := h.exec(ctx, `UPDATE netdata SET last_error = ? WHERE kind = ?`, string(own), k.Name()); err != nil {
+			if err := h.change(ctx, k, func(r *netdataRow) { r.lastError = string(own) }); err != nil {
 				return err
 			}
 			// One alert per episode: the key names the last good file.
 			h.g.Alerts.ShieldEpisode(fmt.Sprintf("netdata:%s:%d", k.Name(), r.fetchedAt), "The "+netdataTitle(k)+" could not be updated",
-				"The list before it stays in use. Cause: "+string(own))
+				"What was downloaded before stays in use. Cause: "+string(own))
 		}
 	}
 	return nil
 }
 
 func netdataTitle(k netdata.Kind) string {
-	if k == netdata.Country {
+	switch k {
+	case netdata.Country:
 		return "country data"
+	case netdata.Hosting:
+		return "list of hosting networks and Bing"
 	}
 	return "Tor exit list"
 }
@@ -623,7 +911,7 @@ func (h *netdataHub) requeue(ctx context.Context, retry bool) error {
 		}
 		if r.requested() {
 			want(h.now())
-		} else if r.auto {
+		} else if r.auto && k != netdata.Hosting { // the daily run queues that one
 			if at := h.dueAt(r); at.After(h.now()) {
 				want(at)
 			} else {
@@ -648,14 +936,17 @@ func (h *netdataHub) requeue(ctx context.Context, retry bool) error {
 // and an enrolled one with an app that has a rule or the setting that reads the data, or all
 // of them once there is a rule for all apps.
 func (h *netdataHub) needs(ctx context.Context, k netdata.Kind) ([]string, error) {
-	setting := "g.log_country"
-	if k == netdata.Tor {
-		setting = "g.sensitive_tor"
+	setting := "g.log_country = 1"
+	switch k {
+	case netdata.Tor:
+		setting = "g.sensitive_tor = 1"
+	case netdata.Hosting: // Bing's crawlers are never banned
+		setting = "(g.sensitive_hosting = 1 OR g.bans <> 'off' OR g.probes <> 'off')"
 	}
 	rows, err := h.g.DB.R.QueryContext(ctx, `SELECT name FROM servers WHERE state = 'enrolled' AND (
 		EXISTS (SELECT 1 FROM guard_rules WHERE service_id IS NULL AND state <> 'off')
 		OR name IN (SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id
-			WHERE EXISTS (SELECT 1 FROM app_guard g WHERE g.service_id = s.id AND `+setting+` = 1)
+			WHERE EXISTS (SELECT 1 FROM app_guard g WHERE g.service_id = s.id AND `+setting+`)
 			OR EXISTS (SELECT 1 FROM guard_rules r WHERE r.service_id = s.id AND r.state <> 'off'))) ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -803,6 +1094,13 @@ func (h *netdataHub) status(ctx context.Context) (NetdataStatus, error) {
 		}
 		it := NetdataItem{Kind: k.Name(), Auto: r.auto, Present: h.master(r) > 0, Pending: r.requested(), ListDate: r.listDate,
 			Entries: r.entries, FetchedAt: r.fetchedAt, TriedAt: r.tried.Int64, Error: r.lastError, Source: netdataSource(k), Servers: []NetdataServer{}}
+		if k == netdata.Hosting {
+			it.NotIncluded = hostingNotIncluded
+			for _, src := range h.hosting {
+				p := r.parts[src.key]
+				it.Parts = append(it.Parts, NetdataPart{Name: src.name, URL: src.url, Entries: p.Entries, FetchedAt: p.FetchedAt, Error: p.Error})
+			}
+		}
 		if k == netdata.Tor {
 			it.Expired = it.Present && h.now().Sub(time.Unix(r.fetchedAt, 0)) > netdata.TorMaxAge
 			it.Refused, _ = h.refused()
@@ -824,16 +1122,24 @@ func (h *netdataHub) status(ctx context.Context) (NetdataStatus, error) {
 // QueueNetdata queues the job when there is a file to send: call it after a server's sync,
 // and when an app or a rule that needs the data reaches a server.
 func (g *GuardDeps) QueueNetdata(ctx context.Context) error {
-	var n int
-	if err := g.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM netdata WHERE sha256 IS NOT NULL`).Scan(&n); err != nil || n == 0 || g.Jobs == nil {
-		return err
+	if g.Jobs == nil {
+		return nil
 	}
-	_, _, err := g.Jobs.EnqueueSystem(ctx, jobs.KindNetdataRefresh, time.Now())
-	return err
+	for _, k := range netdataKinds {
+		r, err := readNetdataRow(ctx, g.DB.R, k)
+		if err != nil {
+			return err
+		}
+		if r.sha != "" {
+			_, _, err = g.Jobs.EnqueueSystem(ctx, jobs.KindNetdataRefresh, time.Now())
+			return err
+		}
+	}
+	return nil
 }
 
-// NetdataOnServer says whether a server has the current data of a kind ("tor" or
-// "country"); "" is this server. ok is false when nothing was downloaded.
+// NetdataOnServer says whether a server has the current data of a kind ("tor", "country" or
+// "hosting"); "" is this server. ok is false when nothing was downloaded.
 func (g *GuardDeps) NetdataOnServer(ctx context.Context, server, kind string) (state NetdataServer, ok bool, err error) {
 	k, known := netdata.ParseKind(kind)
 	if !known {

@@ -10034,7 +10034,7 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
-            "description": "tor or country",
+            "description": "tor, country or hosting (hosting networks and Bing)",
             "type": "string"
           }
         },
@@ -10059,7 +10059,7 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
-            "description": "tor or country",
+            "description": "tor, country or hosting (hosting networks and Bing)",
             "type": "string"
           }
         },
@@ -10084,11 +10084,11 @@
         "additionalProperties": false,
         "properties": {
           "auto": {
-            "description": "update by itself: Tor daily, country monthly",
+            "description": "update by itself: Tor daily, country monthly, hosting weekly",
             "type": "boolean"
           },
           "kind": {
-            "description": "tor or country",
+            "description": "tor, country or hosting (hosting networks and Bing)",
             "type": "string"
           }
         },
@@ -10142,6 +10142,40 @@
                 },
                 "list_date": {
                   "type": "string"
+                },
+                "not_included": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "parts": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "entries": {
+                        "type": "integer"
+                      },
+                      "error": {
+                        "type": "string"
+                      },
+                      "fetched_at": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "pending": {
                   "type": "boolean"
@@ -47821,7 +47855,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Queue a download of the Tor exit list or the country file now. The answer says queued, not done.",
+        "summary": "Queue a download of the Tor exit list, the country file or the hosting networks and Bing now. The answer says queued, not done.",
         "tags": [
           "netdata"
         ],
@@ -48000,7 +48034,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete the downloaded Tor exit list or country file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching.",
+        "summary": "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching.",
         "tags": [
           "netdata"
         ],
@@ -48179,7 +48213,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Switch the automatic download of the Tor exit list (daily) or the country file (monthly) on or off. Switching on contacts the source.",
+        "summary": "Switch the automatic download of the Tor exit list (daily), the country file (monthly) or the hosting networks and Bing (weekly) on or off. Switching on contacts the source.",
         "tags": [
           "netdata"
         ],
@@ -48358,7 +48392,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "The downloaded network data (country file and Tor exit list): age, size, the last error and which servers have it.",
+        "summary": "The downloaded network data (country file, Tor exit list, hosting networks and Bing): age, size, the last error and which servers have it.",
         "tags": [
           "netdata"
         ],

@@ -35,6 +35,8 @@ func (k Kind) Name() string {
 		return "country"
 	case Tor:
 		return "tor"
+	case Hosting:
+		return "hosting" // hosting networks and Bing
 	}
 	return ""
 }
@@ -46,6 +48,8 @@ func ParseKind(name string) (Kind, bool) {
 		return Country, true
 	case "tor":
 		return Tor, true
+	case "hosting":
+		return Hosting, true
 	}
 	return 0, false
 }
@@ -54,10 +58,20 @@ func ParseKind(name string) (Kind, bool) {
 func Path(dir string, k Kind) string { return filepath.Join(dir, k.Name()+".bin") }
 
 func maxFileBytes(k Kind) int64 {
-	if k == Country {
+	switch k {
+	case Country:
 		return MaxCountryBytes
+	case Hosting:
+		return MaxHostingBytes
 	}
 	return maxTorBytes
+}
+
+// loaded is a checked file in memory (the country file: its index).
+type loaded struct {
+	country *countryDB
+	tor     *torSet
+	ranges  *downloadedSet
 }
 
 // slot is one kind's state: what is in memory, if anything was read yet.
@@ -65,14 +79,13 @@ type slot struct {
 	load sync.Mutex // one reader of the file at a time
 
 	// Below: guarded by Files.mu.
-	read    bool // the file was looked at; country or tor is nil when it was not usable
-	gen     int  // rises with every change of the file
-	sha     string
-	country *countryDB
-	tor     *torSet
+	read bool // the file was looked at; data is empty when it was not usable
+	gen  int  // rises with every change of the file
+	sha  string
+	data loaded
 }
 
-// Files is the network data of one server: the embedded lists and the downloaded files in one
+// Files is the network data of one server: the embedded list and the downloaded files in one
 // directory. Nothing is read until the first lookup that needs it.
 type Files struct {
 	dir  string
@@ -80,7 +93,7 @@ type Files struct {
 	busy chan struct{}
 
 	mu    sync.Mutex
-	slots [2]slot // Country, Tor
+	slots [3]slot // Country, Tor, Hosting
 
 	put sync.Mutex
 }
@@ -104,58 +117,79 @@ func newFiles(dir string) *Files {
 }
 
 func (f *Files) slot(k Kind) *slot {
-	if k == Country {
+	switch k {
+	case Country:
 		return &f.slots[0]
+	case Tor:
+		return &f.slots[1]
 	}
-	return &f.slots[1]
+	return &f.slots[2]
 }
 
-// Lookup implements Source. ErrUnavailable: no data, a Tor list older than 7 days, too many
-// lookups at once or a disk that did not answer in time.
+// Lookup implements Source. ErrNotDownloaded: no file for this kind. ErrUnavailable
+// otherwise: a Tor list older than 7 days, too many lookups at once or a disk that did not
+// answer in time.
+//
+// Search is Google's ranges from the release, then Bing's from the downloaded file.
 func (f *Files) Lookup(kind Kind, addr netip.Addr) (Answer, error) {
 	addr = addr.Unmap().WithZone("")
-	switch kind {
-	case Hosting:
-		return Answer{Listed: inRanges(hostingList, addr)}, nil
-	case Search:
-		return Answer{Listed: inRanges(searchList, addr)}, nil
-	case Country, Tor:
-	default:
-		return Answer{}, ErrUnavailable
-	}
 	if !addr.IsValid() {
 		return Answer{}, ErrUnavailable
 	}
-	if kind == Tor { // in memory once read: no wait, no goroutine
+	file := kind
+	switch kind {
+	case Search:
+		if inRanges(searchList, addr) {
+			return Answer{Listed: true}, nil
+		}
+		file = Hosting
+	case Country, Tor, Hosting:
+	default:
+		return Answer{}, ErrUnavailable
+	}
+	if file != Country { // in memory once read: no wait, no goroutine
 		f.mu.Lock()
-		s := f.slot(Tor)
-		read, set := s.read, s.tor
+		s := f.slot(file)
+		read, data := s.read, s.data
 		f.mu.Unlock()
 		if read {
-			return f.torAnswer(set, addr)
+			return f.answer(kind, data, addr)
 		}
 	}
-	return f.bounded(func() (Answer, error) {
-		country, tor := f.data(kind)
-		if kind == Tor {
-			return f.torAnswer(tor, addr)
+	return f.bounded(func() (Answer, error) { return f.answer(kind, f.data(file), addr) })
+}
+
+func (f *Files) answer(kind Kind, d loaded, addr netip.Addr) (Answer, error) {
+	switch kind {
+	case Country:
+		if d.country == nil {
+			return Answer{}, ErrNotDownloaded
 		}
-		if country == nil {
-			return Answer{}, ErrUnavailable
-		}
-		cc, err := country.lookup(addr)
+		cc, err := d.country.lookup(addr)
 		if err != nil {
 			return Answer{}, ErrUnavailable
 		}
 		return Answer{Country: cc}, nil
-	})
-}
-
-func (f *Files) torAnswer(set *torSet, addr netip.Addr) (Answer, error) {
-	if set == nil || f.now().Sub(set.fetched) > TorMaxAge {
-		return Answer{}, ErrUnavailable
+	case Tor:
+		if d.tor == nil {
+			return Answer{}, ErrNotDownloaded
+		}
+		if f.now().Sub(d.tor.fetched) > TorMaxAge {
+			return Answer{}, ErrUnavailable
+		}
+		return Answer{Listed: d.tor.has(addr)}, nil
 	}
-	return Answer{Listed: set.has(addr)}, nil
+	if d.ranges == nil {
+		return Answer{}, ErrNotDownloaded
+	}
+	list := d.ranges.hosting
+	if kind == Search {
+		list = d.ranges.bing
+	}
+	if emptyList(list) {
+		return Answer{}, ErrNotDownloaded
+	}
+	return Answer{Listed: inRanges(list, addr)}, nil
 }
 
 // bounded runs work that may touch the disk: at most 8 at a time, each waited for at most
@@ -188,30 +222,31 @@ func (f *Files) bounded(work func() (Answer, error)) (Answer, error) {
 
 // data returns what is loaded of a kind, reading the file the first time. A file that is
 // missing or refused is remembered and not read again until it changes.
-func (f *Files) data(k Kind) (*countryDB, *torSet) {
+func (f *Files) data(k Kind) loaded {
 	s := f.slot(k)
 	s.load.Lock()
 	defer s.load.Unlock()
 	f.mu.Lock()
-	read, gen, c, t := s.read, s.gen, s.country, s.tor
+	read, gen, d := s.read, s.gen, s.data
 	f.mu.Unlock()
 	if read {
-		return c, t
+		return d
 	}
-	c, t, sha, _ := open(Path(f.dir, k), k)
+	d, sha, _ := open(Path(f.dir, k), k)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if s.gen == gen {
-		s.read, s.sha, s.country, s.tor = true, sha, c, t
+		s.read, s.sha, s.data = true, sha, d
 	}
-	return c, t
+	return d
 }
 
 // open reads and checks a stored file and returns its SHA-256.
-func open(path string, k Kind) (*countryDB, *torSet, string, error) {
+func open(path string, k Kind) (loaded, string, error) {
+	var none loaded
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, nil, "", err
+		return none, "", err
 	}
 	keep := false
 	defer func() {
@@ -222,29 +257,34 @@ func open(path string, k Kind) (*countryDB, *torSet, string, error) {
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(file, maxFileBytes(k)+1))
 	if err != nil {
-		return nil, nil, "", err
+		return none, "", err
 	}
 	if n > maxFileBytes(k) {
-		return nil, nil, "", errors.New("netdata: the file is too large")
+		return none, "", errors.New("netdata: the file is too large")
 	}
 	sha := hex.EncodeToString(h.Sum(nil))
 	if k == Country {
 		db, err := openCountry(file)
 		if err != nil {
-			return nil, nil, "", err
+			return none, "", err
 		}
 		keep = true
-		return db, nil, sha, nil
+		return loaded{country: db}, sha, nil
 	}
 	b := make([]byte, n)
 	if _, err := file.ReadAt(b, 0); err != nil {
-		return nil, nil, "", err
+		return none, "", err
 	}
-	set, err := parseTor(b)
+	var d loaded
+	if k == Tor {
+		d.tor, err = parseTor(b)
+	} else {
+		d.ranges, err = parseDownloaded(b)
+	}
 	if err != nil {
-		return nil, nil, "", err
+		return none, "", err
 	}
-	return nil, set, sha, nil
+	return d, sha, nil
 }
 
 // Hash is the SHA-256 of the usable file of a kind, "" when there is none. It reads the file.
@@ -252,7 +292,7 @@ func (f *Files) Hash(k Kind) string {
 	if k.Name() == "" {
 		return ""
 	}
-	_, _, sha, _ := open(Path(f.dir, k), k)
+	_, sha, _ := open(Path(f.dir, k), k)
 	return sha
 }
 
@@ -265,7 +305,7 @@ func (f *Files) Release(k Kind) {
 	defer f.mu.Unlock()
 	s := f.slot(k)
 	s.gen++
-	s.read, s.sha, s.country, s.tor = false, "", nil, nil
+	s.read, s.sha, s.data = false, "", loaded{}
 }
 
 // PutArgs is one netdata_put: a piece of the file whose SHA-256 and size are named. A call
@@ -348,7 +388,7 @@ func (f *Files) Put(a PutArgs) (PutResult, error) {
 	if have < a.Size {
 		return PutResult{Have: have}, nil
 	}
-	country, tor, got, err := open(part, k)
+	d, got, err := open(part, k)
 	if err != nil || got != a.SHA256 {
 		os.Remove(part)
 		return none, bad("the file that arrived is damaged")
@@ -357,14 +397,14 @@ func (f *Files) Put(a PutArgs) (PutResult, error) {
 		os.Remove(part)
 		return none, err
 	}
-	f.adopt(k, got, country, tor)
+	f.adopt(k, got, d)
 	return PutResult{Have: have, Done: true}, nil
 }
 
 // inForce reports whether the stored file is the named one, and makes lookups read it when
 // memory holds another. The hub writes this server's file into the same directory.
 func (f *Files) inForce(k Kind, sha string) bool {
-	country, tor, got, err := open(Path(f.dir, k), k)
+	d, got, err := open(Path(f.dir, k), k)
 	if err != nil || got != sha {
 		return false
 	}
@@ -373,19 +413,19 @@ func (f *Files) inForce(k Kind, sha string) bool {
 	stale := s.read && s.sha != sha
 	f.mu.Unlock()
 	if stale {
-		f.adopt(k, got, country, tor)
+		f.adopt(k, got, d)
 	}
 	return true
 }
 
 // adopt puts a checked file in force. A kind nothing has asked for stays unread.
-func (f *Files) adopt(k Kind, sha string, country *countryDB, tor *torSet) {
+func (f *Files) adopt(k Kind, sha string, d loaded) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := f.slot(k)
 	s.gen++
 	if s.read {
-		s.sha, s.country, s.tor = sha, country, tor
+		s.sha, s.data = sha, d
 	}
 }
 

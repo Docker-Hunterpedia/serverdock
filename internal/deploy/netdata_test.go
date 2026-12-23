@@ -3,6 +3,7 @@ package deploy
 import (
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +38,7 @@ type fakeSources struct {
 	status   int               // answer everything with this instead
 	location string
 	asked    []string
+	files    map[string]string // path -> body
 }
 
 func (s *fakeSources) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,6 +50,8 @@ func (s *fakeSources) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.location, http.StatusFound)
 	case s.status != 0:
 		w.WriteHeader(s.status)
+	case s.files[r.URL.Path] != "":
+		_, _ = io.WriteString(w, s.files[r.URL.Path])
 	case r.URL.Path == "/tor":
 		_, _ = io.WriteString(w, s.tor)
 	default:
@@ -111,6 +116,10 @@ func newNetRig(t *testing.T, st *store.Store, ss *ServerSync) *netRig {
 		return c
 	}
 	g.h.torURL, g.h.countryURL = srv.URL+"/tor", srv.URL+"/country/%s"
+	g.src.files = map[string]string{}
+	for i := range g.h.hosting {
+		g.h.hosting[i].url, g.h.hosting[i].min = srv.URL+"/"+g.h.hosting[i].key, 2
+	}
 	g.h.minTor, g.h.minCountry = 5, 5
 	g.h.now = func() time.Time { return g.now }
 	al, err := audit.New(st, log)
@@ -248,7 +257,9 @@ func TestNetdataTorDownloadRules(t *testing.T) {
 	}
 	// The minimum count.
 	g.src.tor = torText(4)
-	g.h.exec(context.Background(), `UPDATE netdata SET entries = 1 WHERE kind = 'tor'`)
+	if err := g.h.change(context.Background(), netdata.Tor, func(r *netdataRow) { r.entries = 1 }); err != nil {
+		t.Fatal(err)
+	}
 	g.press("netdata.refresh", m{"kind": "tor"})
 	if r := g.row(netdata.Tor); !strings.Contains(r.lastError, "fewer than") || r.entries != 1 {
 		t.Fatalf("%+v", r)
@@ -322,6 +333,11 @@ func TestNetdataClientIsGuarded(t *testing.T) {
 	if c.CheckRedirect(nil, nil) != http.ErrUseLastResponse || c.Transport.(*http.Transport).Proxy != nil || c.Timeout != time.Second {
 		t.Error("redirects, proxy or timeout")
 	}
+	for i, src := range hostingSources() {
+		if h.hosting[i].url != src.url || !strings.HasPrefix(src.url, "https://") || src.min < 10 || src.max < 1 {
+			t.Error("hosting source", src.name)
+		}
+	}
 	if h.torURL != torListURL || h.countryURL != countryListURL || h.minCountry != netdata.MinCountryRows || h.minTor != netdata.MinTorEntries {
 		t.Error("defaults")
 	}
@@ -338,7 +354,7 @@ func TestNetdataActionsAreForAdminSessions(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []any{m{"kind": "hosting"}, m{"kind": "../tor"}, m{}} {
+	for _, bad := range []any{m{"kind": "azure"}, m{"kind": "../tor"}, m{}} {
 		if _, err := g.call(adminActor(), "netdata.refresh", bad); !errors.Is(err, actions.ErrInvalidInput) {
 			t.Error(bad, err)
 		}
@@ -486,4 +502,159 @@ func localCall(t *testing.T, h map[string]agent.Handler, caps ...string) inProce
 	t.Helper()
 	h[agent.OpServerInfo] = hubtest.InfoHandler(hubtest.Instance, caps...)
 	return h
+}
+
+// prefixes is a list of n /24 networks from 45.first.0.0 on, in each source's own shape.
+func prefixes(shape string, first, n int) string {
+	var e []string
+	for i := range n {
+		p := fmt.Sprintf("45.%d.%d.0/24", first, i*2)
+		switch shape {
+		case "aws":
+			e = append(e, fmt.Sprintf(`{"ip_prefix":%q,"service":"EC2"}`, p))
+		case "oracle":
+			e = append(e, fmt.Sprintf(`{"cidr":%q}`, p))
+		default:
+			e = append(e, fmt.Sprintf(`{"ipv4Prefix":%q}`, p))
+		}
+	}
+	list := strings.Join(e, ",")
+	switch shape {
+	case "aws":
+		return `{"prefixes":[` + list + `],"ipv6_prefixes":[]}`
+	case "oracle":
+		return `{"regions":[{"cidrs":[` + list + `]}]}`
+	}
+	return `{"prefixes":[` + list + `]}`
+}
+
+func TestNetdataHostingSources(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	good := map[string]string{"/aws": prefixes("aws", 1, 10), "/gcloud": prefixes("list", 2, 10), "/oracle": prefixes("oracle", 3, 10), "/bing": prefixes("list", 4, 10)}
+	// Off: nothing is asked, not by the job and not by the daily run.
+	g.h.g.NetdataDaily(context.Background())
+	g.run()
+	if len(g.src.asked) != 0 || !g.queued().IsZero() {
+		t.Fatal(g.src.asked, g.queued())
+	}
+	// One source is broken from the start: the others are not spoiled, and it is named.
+	g.src.files = map[string]string{"/aws": good["/aws"], "/gcloud": "<html>", "/oracle": good["/oracle"], "/bing": good["/bing"]}
+	g.press("netdata.set", m{"kind": "hosting", "auto": true})
+	r := g.row(netdata.Hosting)
+	if r.entries != 30 || !strings.HasPrefix(r.lastError, "Google Cloud: refused") || strings.Contains(r.lastError, "AWS") || r.sha == "" {
+		t.Fatalf("%+v", r)
+	}
+	files := netdata.Shared(g.h.dir())
+	listed := func(k netdata.Kind, a string) bool {
+		t.Helper()
+		got, err := files.Lookup(k, netip.MustParseAddr(a))
+		if err != nil {
+			t.Fatal(a, err)
+		}
+		return got.Listed
+	}
+	// The probe of the server makes it read the new file.
+	reload := func() {
+		files.Release(netdata.Hosting)
+	}
+	if !listed(netdata.Hosting, "45.1.0.1") || listed(netdata.Hosting, "45.2.0.1") || !listed(netdata.Search, "45.4.0.1") || listed(netdata.Hosting, "45.4.0.1") {
+		t.Fatal("the lists")
+	}
+	g.src.files = good
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	reload()
+	before := g.row(netdata.Hosting)
+	if before.entries != 40 || before.lastError != "" || !listed(netdata.Hosting, "45.2.0.1") {
+		t.Fatalf("%+v", before)
+	}
+	// Weekly: the daily run queues nothing for six days, then does.
+	g.now = g.now.Add(6 * 24 * time.Hour)
+	mustExec(t, g.st, `DELETE FROM jobs`)
+	g.h.g.NetdataDaily(context.Background())
+	if !g.queued().IsZero() {
+		t.Error("queued after 6 days")
+	}
+	// (NetdataDaily reads the real clock; make the stored try a week old.)
+	old := sql.NullInt64{Int64: time.Now().Add(-7 * 24 * time.Hour).Unix(), Valid: true}
+	if err := g.h.change(context.Background(), netdata.Hosting, func(r *netdataRow) { r.tried = old }); err != nil {
+		t.Fatal(err)
+	}
+	g.h.g.NetdataDaily(context.Background())
+	if g.queued().IsZero() {
+		t.Error("not queued after a week")
+	}
+	// Each failing way keeps that source's last list.
+	for name, c := range map[string]struct {
+		body, want string
+	}{
+		"shrank":   {prefixes("aws", 1, 4), "AWS: refused: shrank"},
+		"too few":  {prefixes("aws", 1, 1), "AWS: refused: the list has 1"},
+		"bad line": {strings.Replace(prefixes("aws", 1, 20), "45.1.0.0/24", "10.0.0.0/8", 1), "AWS: refused"},
+		"too big":  {prefixes("aws", 1, 20) + strings.Repeat(" ", netdata.MaxAWS), "AWS: refused: the list is larger"},
+	} {
+		g.src.files = map[string]string{"/aws": c.body, "/gcloud": good["/gcloud"], "/oracle": good["/oracle"], "/bing": good["/bing"]}
+		g.press("netdata.refresh", m{"kind": "hosting"})
+		reload()
+		r := g.row(netdata.Hosting)
+		if !strings.HasPrefix(r.lastError, c.want) || r.entries != 40 || r.sha != before.sha || !listed(netdata.Hosting, "45.1.18.1") {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	// A redirect and a source that is gone, all at once: everything stays.
+	g.src.location = "/elsewhere"
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	g.src.location = ""
+	r = g.row(netdata.Hosting)
+	if r.sha != before.sha || !strings.Contains(r.lastError, "Bing: refused: the source answered with a redirect") || r.fetchedAt == 0 {
+		t.Fatalf("%+v", r)
+	}
+	// A kept part is parsed again.
+	if err := os.WriteFile(g.h.partPath(g.h.hosting[1]), []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.src.files = map[string]string{"/aws": good["/aws"], "/oracle": good["/oracle"], "/bing": good["/bing"]}
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	if r := g.row(netdata.Hosting); !strings.Contains(r.lastError, "Google Cloud: the kept list was damaged") || r.entries != 30 {
+		t.Fatalf("%+v", r)
+	}
+	out, err := g.call(adminActor(), "netdata.status", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := out.(NetdataStatus).Items[2]
+	if it.Kind != "hosting" || !it.Present || fmt.Sprint(it.NotIncluded) != "[Microsoft Azure]" || len(it.Parts) != 4 || it.Parts[1].Name != "Google Cloud" || it.Parts[1].Error == "" || it.Parts[0].Entries != 10 {
+		t.Fatalf("%+v", it)
+	}
+	g.press("netdata.remove", m{"kind": "hosting"})
+	if left, _ := os.ReadDir(g.h.dir()); len(left) != 0 {
+		t.Error("files stay", left)
+	}
+	if r := g.row(netdata.Hosting); r.auto || r.sha != "" || len(r.parts) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// NETDATA_SRC=/dir: the saved files of the publishers through the whole download.
+func TestNetdataRealSources(t *testing.T) {
+	dir := os.Getenv("NETDATA_SRC")
+	if dir == "" {
+		t.Skip("NETDATA_SRC is not set")
+	}
+	g := newNetRig(t, openStore(t), nil)
+	for i, src := range hostingSources() {
+		g.h.hosting[i].min = src.min
+	}
+	for key, file := range map[string]string{"aws": "aws.json", "gcloud": "gcloud.json", "oracle": "oracle.json", "bing": "bingbot.json"} {
+		b, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.src.files["/"+key] = string(b)
+	}
+	g.press("netdata.refresh", m{"kind": "hosting"})
+	r := g.row(netdata.Hosting)
+	if r.lastError != "" || r.sha == "" {
+		t.Fatalf("%+v", r)
+	}
+	t.Logf("%d prefixes %+v, file %d bytes", r.entries, r.parts, g.h.master(r))
 }

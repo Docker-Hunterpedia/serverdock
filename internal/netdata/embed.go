@@ -2,10 +2,8 @@ package netdata
 
 import _ "embed"
 
-// The embedded lists; build/netdata-gen writes them with sources.txt.
-var (
-	//go:embed hosting.bin
-	hostingList string
-	//go:embed search.bin
-	searchList string
-)
+// Google's crawler ranges, CC BY 4.0 (see sources.txt and NOTICE); build/netdata-gen writes
+// them.
+//
+//go:embed search.bin
+var searchList string
