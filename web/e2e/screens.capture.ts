@@ -742,6 +742,7 @@ test.describe('desktop views', () => {
 			await mockAction(page, 'databases.list', DATABASES);
 			await mockAction(page, 'system.panel_cert', PANEL_CERT);
 			await mockAction(page, 'overview.setup', SETUP);
+			await mockAction(page, 'changes.list', { pending: 0, requests: [] });
 			await mockAction(page, 'auth.passkeys_list', PASSKEYS);
 			const secrets = await open(page, server);
 			await page.goto(`${server.baseURL}/`);
@@ -874,6 +875,7 @@ test.describe('desktop views', () => {
 		try {
 			await guardActions(page);
 			await mockShell(page);
+			await mockAction(page, 'services.list', SERVICES); // where a version can be promoted to
 			await mockAction(page, 'services.get', service('api'));
 			await mockAction(page, 'deploys.list', HISTORY);
 			await mockAction(page, 'metrics.service', METRICS);
@@ -894,6 +896,7 @@ test.describe('desktop views', () => {
 		try {
 			await guardActions(page);
 			await mockShell(page);
+			await mockAction(page, 'services.list', SERVICES); // where a version can be promoted to
 			await mockAction(page, 'services.get', service('api'));
 			await mockAction(page, 'deploys.list', HISTORY);
 			await mockAction(page, 'metrics.service', METRICS);

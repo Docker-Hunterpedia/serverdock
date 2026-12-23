@@ -308,7 +308,8 @@ func TestE2EStopDuringMigration(t *testing.T) {
 	done := make(chan result, 1)
 	go func() { done <- h.upgrade("--version", relset.Cap, "--yes") }()
 	if !h.waitFor("the migration to be running", 4*time.Minute, time.Second, func() bool {
-		return strings.Contains(h.systemctlShow("StatusText")["StatusText"], "migrating")
+		// "migrating 1 of 1", not "backing up the database before migrating": the backup must be there.
+		return strings.Contains(h.systemctlShow("StatusText")["StatusText"], "migrating 1 of")
 	}) {
 		t.FailNow()
 	}
