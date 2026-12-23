@@ -11,7 +11,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
-// The parsers of the published lists, used by the hub's downloads and, for Google's, by
+// The parsers of the published lists (what they may cover: Limits), used by the hub's downloads and, for Google's, by
 // build/netdata-gen. They read the JSON as a stream, one entry at a time. One bad entry
 // refuses the whole file.
 
@@ -75,15 +75,6 @@ func eachEntry(r io.Reader, max int64, want map[string]func(*json.Decoder) error
 	return nil
 }
 
-// The caps of the published lists (December 2026: AWS 2.8 MB, Oracle 0.25, Google Cloud 0.12,
-// Googlebot 0.02, Bing 0.002).
-const (
-	MaxAWS         = 8 << 20
-	MaxOracle      = 2 << 20
-	MaxGoogleCloud = 2 << 20
-	MaxCrawlers    = 512 << 10
-)
-
 const maxPrefixes = 100_000
 
 // prefixList collects prefixes; public addresses only.
@@ -102,7 +93,7 @@ func (l *prefixList) add(s string, v6 bool) {
 		l.err = fmt.Errorf("netdata: entry %d is not a prefix", len(l.out)+1)
 		return
 	}
-	if !netpolicy.Public(p.Addr()) || !netpolicy.Public(lastOf(p)) {
+	if !netpolicy.PublicRange(p.Addr(), lastOf(p)) {
 		l.err = fmt.Errorf("netdata: %v is not public address space", p)
 		return
 	}
@@ -113,12 +104,9 @@ func (l *prefixList) add(s string, v6 bool) {
 	l.out = append(l.out, p)
 }
 
-func (l *prefixList) done(min int) ([]netip.Prefix, error) {
+func (l *prefixList) done() ([]netip.Prefix, error) {
 	if l.err != nil {
 		return nil, l.err
-	}
-	if len(l.out) < min {
-		return nil, fmt.Errorf("netdata: the list has %d entries, fewer than %d", len(l.out), min)
 	}
 	return l.out, nil
 }
@@ -134,7 +122,7 @@ func lastOf(p netip.Prefix) netip.Addr {
 
 // ParsePrefixList reads the form Google Cloud, Googlebot and Bingbot publish:
 // {"prefixes":[{"ipv4Prefix":"…"},{"ipv6Prefix":"…"}]}.
-func ParsePrefixList(r io.Reader, max int64, min int) ([]netip.Prefix, error) {
+func ParsePrefixList(r io.Reader, max int64) ([]netip.Prefix, error) {
 	var l prefixList
 	err := eachEntry(r, max, map[string]func(*json.Decoder) error{"prefixes": func(dec *json.Decoder) error {
 		var e struct {
@@ -157,11 +145,11 @@ func ParsePrefixList(r io.Reader, max int64, min int) ([]netip.Prefix, error) {
 	if err != nil {
 		return nil, err
 	}
-	return l.done(min)
+	return l.done()
 }
 
 // ParseAWS reads ip-ranges.json and keeps the service EC2: what customers rent.
-func ParseAWS(r io.Reader, max int64, min int) ([]netip.Prefix, error) {
+func ParseAWS(r io.Reader, max int64) ([]netip.Prefix, error) {
 	var l prefixList
 	entry := func(v6 bool) func(*json.Decoder) error {
 		return func(dec *json.Decoder) error {
@@ -188,11 +176,11 @@ func ParseAWS(r io.Reader, max int64, min int) ([]netip.Prefix, error) {
 	if err != nil {
 		return nil, err
 	}
-	return l.done(min)
+	return l.done()
 }
 
 // ParseOracle reads public_ip_ranges.json.
-func ParseOracle(r io.Reader, max int64, min int) ([]netip.Prefix, error) {
+func ParseOracle(r io.Reader, max int64) ([]netip.Prefix, error) {
 	var l prefixList
 	err := eachEntry(r, max, map[string]func(*json.Decoder) error{"regions": func(dec *json.Decoder) error {
 		var reg struct {
@@ -211,5 +199,5 @@ func ParseOracle(r io.Reader, max int64, min int) ([]netip.Prefix, error) {
 	if err != nil {
 		return nil, err
 	}
-	return l.done(min)
+	return l.done()
 }

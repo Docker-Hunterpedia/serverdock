@@ -118,7 +118,7 @@ func newNetRig(t *testing.T, st *store.Store, ss *ServerSync) *netRig {
 	g.h.torURL, g.h.countryURL = srv.URL+"/tor", srv.URL+"/country/%s"
 	g.src.files = map[string]string{}
 	for i := range g.h.hosting {
-		g.h.hosting[i].url, g.h.hosting[i].min = srv.URL+"/"+g.h.hosting[i].key, 2
+		g.h.hosting[i].url, g.h.hosting[i].lim.Min = srv.URL+"/"+g.h.hosting[i].key, 2
 	}
 	g.h.minTor, g.h.minCountry = 5, 5
 	g.h.now = func() time.Time { return g.now }
@@ -334,7 +334,7 @@ func TestNetdataClientIsGuarded(t *testing.T) {
 		t.Error("redirects, proxy or timeout")
 	}
 	for i, src := range hostingSources() {
-		if h.hosting[i].url != src.url || !strings.HasPrefix(src.url, "https://") || src.min < 10 || src.max < 1 {
+		if h.hosting[i].url != src.url || !strings.HasPrefix(src.url, "https://") || src.lim.Min < 10 || src.lim.Download < 1 {
 			t.Error("hosting source", src.name)
 		}
 	}
@@ -588,9 +588,9 @@ func TestNetdataHostingSources(t *testing.T) {
 		body, want string
 	}{
 		"shrank":   {prefixes("aws", 1, 4), "AWS: refused: shrank"},
-		"too few":  {prefixes("aws", 1, 1), "AWS: refused: the list has 1"},
+		"too few":  {prefixes("aws", 1, 1), "AWS: refused: the list has 1 ranges"},
 		"bad line": {strings.Replace(prefixes("aws", 1, 20), "45.1.0.0/24", "10.0.0.0/8", 1), "AWS: refused"},
-		"too big":  {prefixes("aws", 1, 20) + strings.Repeat(" ", netdata.MaxAWS), "AWS: refused: the list is larger"},
+		"too big":  {prefixes("aws", 1, 20) + strings.Repeat(" ", int(netdata.LimitsAWS.Download)), "AWS: refused: the list is larger"},
 	} {
 		g.src.files = map[string]string{"/aws": c.body, "/gcloud": good["/gcloud"], "/oracle": good["/oracle"], "/bing": good["/bing"]}
 		g.press("netdata.refresh", m{"kind": "hosting"})
@@ -642,7 +642,7 @@ func TestNetdataRealSources(t *testing.T) {
 	}
 	g := newNetRig(t, openStore(t), nil)
 	for i, src := range hostingSources() {
-		g.h.hosting[i].min = src.min
+		g.h.hosting[i].lim = src.lim
 	}
 	for key, file := range map[string]string{"aws": "aws.json", "gcloud": "gcloud.json", "oracle": "oracle.json", "bing": "bingbot.json"} {
 		b, err := os.ReadFile(filepath.Join(dir, file))

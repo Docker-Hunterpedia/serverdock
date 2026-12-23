@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 )
 
 // A slow disk must not stop the sites (plan 0040, section E).
@@ -164,6 +166,10 @@ func (f *Files) answer(kind Kind, d loaded, addr netip.Addr) (Answer, error) {
 	case Country:
 		if d.country == nil {
 			return Answer{}, ErrNotDownloaded
+		}
+		// The file may label special space; a private address has no country.
+		if !netpolicy.Public(addr) {
+			return Answer{}, nil
 		}
 		cc, err := d.country.lookup(addr)
 		if err != nil {

@@ -23,9 +23,6 @@ import (
 
 const published = "https://developers.google.com/static/crawling/ipranges/common-crawlers.json"
 
-// minEntries is the smallest list that is believed.
-const minEntries = 50
-
 func main() {
 	out := flag.String("out", "internal/netdata", "directory of the netdata package")
 	date := flag.String("date", time.Now().UTC().Format(time.DateOnly), "the day the source was read")
@@ -42,11 +39,11 @@ func generate(from, out, date string) error {
 	if err != nil {
 		return err
 	}
-	p, err := netdata.ParsePrefixList(bytes.NewReader(b), netdata.MaxCrawlers, minEntries)
+	p, err := netdata.ParsePrefixList(bytes.NewReader(b), netdata.LimitsGoogle.Download)
 	if err != nil {
 		return err
 	}
-	list, err := netdata.EncodeRanges(p)
+	list, _, err := netdata.LimitsGoogle.Encode(p)
 	if err != nil {
 		return err
 	}
@@ -97,6 +94,6 @@ func read(from string) ([]byte, error) {
 		r = f
 	}
 	defer r.Close()
-	b, err := io.ReadAll(io.LimitReader(r, netdata.MaxCrawlers+1))
+	b, err := io.ReadAll(io.LimitReader(r, netdata.LimitsGoogle.Download+1))
 	return b, err
 }

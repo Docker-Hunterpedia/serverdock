@@ -41,6 +41,7 @@ type countryWriter struct {
 	w     *bufio.Writer
 	width int
 	rows  uint32
+	known int // merged rows that name a country
 	size  int64
 	// prevEnd is the last key a range owns, any says that there is one, cc what was written last.
 	prevEnd uint64
@@ -59,6 +60,9 @@ func (c *countryWriter) emit(key uint64, cc string) error {
 		binary.BigEndian.PutUint64(b[:], key)
 	}
 	copy(b[c.width-2:], cc)
+	if cc != unknownCC {
+		c.known++
+	}
 	c.cc, c.rows, c.size = cc, c.rows+1, c.size+int64(c.width)
 	if c.size > MaxCountryBytes-headerLen {
 		return fmt.Errorf("netdata: the country data is larger than %d MiB", MaxCountryBytes>>20)
@@ -158,9 +162,6 @@ func CompileCountry(csv io.Reader, out io.WriteSeeker, fetched time.Time, minRow
 	if limited.N <= 0 {
 		return 0, fmt.Errorf("netdata: the country list is larger than %d MB", MaxCountryCSV>>20)
 	}
-	if rows < minRows {
-		return 0, fmt.Errorf("netdata: the country list has %d rows, fewer than %d", rows, minRows)
-	}
 	if v4Open {
 		if err := v4.finish(); err != nil {
 			return 0, err
@@ -168,6 +169,10 @@ func CompileCountry(csv io.Reader, out io.WriteSeeker, fetched time.Time, minRow
 	}
 	if err := v6.finish(); err != nil {
 		return 0, err
+	}
+	// Counted after merging: neighbours of one country say one thing.
+	if n := v4.known + v6.known; n < minRows {
+		return 0, fmt.Errorf("netdata: the country list has %d ranges, fewer than %d", n, minRows)
 	}
 	if v4.size+v6.size > MaxCountryBytes-headerLen {
 		return 0, fmt.Errorf("netdata: the country data is larger than %d MiB", MaxCountryBytes>>20)

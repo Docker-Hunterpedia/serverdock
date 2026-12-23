@@ -56,19 +56,18 @@ var netdataKinds = []netdata.Kind{netdata.Country, netdata.Tor, netdata.Hosting}
 type hostingSource struct {
 	key, name, url string
 	bing           bool // Bing's crawlers, not hosting networks
-	max            int64
-	min            int
-	parse          func(io.Reader, int64, int) ([]netip.Prefix, error)
+	lim            netdata.Limits
+	parse          func(io.Reader, int64) ([]netip.Prefix, error)
 }
 
 // hostingSources gives the final addresses: no redirect is followed. Microsoft Azure is not
 // among them, because its file's name changes every week.
 func hostingSources() []hostingSource {
 	return []hostingSource{
-		{key: "aws", name: "AWS", url: "https://ip-ranges.amazonaws.com/ip-ranges.json", max: netdata.MaxAWS, min: 1000, parse: netdata.ParseAWS},
-		{key: "gcloud", name: "Google Cloud", url: "https://www.gstatic.com/ipranges/cloud.json", max: netdata.MaxGoogleCloud, min: 200, parse: netdata.ParsePrefixList},
-		{key: "oracle", name: "Oracle Cloud", url: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json", max: netdata.MaxOracle, min: 100, parse: netdata.ParseOracle},
-		{key: "bing", name: "Bing", url: "https://www.bing.com/toolbox/bingbot.json", bing: true, max: netdata.MaxCrawlers, min: 10, parse: netdata.ParsePrefixList},
+		{key: "aws", name: "AWS", url: "https://ip-ranges.amazonaws.com/ip-ranges.json", lim: netdata.LimitsAWS, parse: netdata.ParseAWS},
+		{key: "gcloud", name: "Google Cloud", url: "https://www.gstatic.com/ipranges/cloud.json", lim: netdata.LimitsGoogleCloud, parse: netdata.ParsePrefixList},
+		{key: "oracle", name: "Oracle Cloud", url: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json", lim: netdata.LimitsOracle, parse: netdata.ParseOracle},
+		{key: "bing", name: "Bing", url: "https://www.bing.com/toolbox/bingbot.json", bing: true, lim: netdata.LimitsBing, parse: netdata.ParsePrefixList},
 	}
 }
 
@@ -665,13 +664,12 @@ func (h *netdataHub) replace(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-// hostingList downloads one source and returns its ranges and how many entries it had.
+// hostingList downloads one source and returns its stored list and how many ranges it has.
 func (h *netdataHub) hostingList(ctx context.Context, s hostingSource) (list []byte, n int, err error) {
-	err = h.fetch(ctx, s.url, hostingTimeout, s.max+1, func(r io.Reader) error {
-		p, err := s.parse(r, s.max, s.min)
+	err = h.fetch(ctx, s.url, hostingTimeout, s.lim.Download+1, func(r io.Reader) error {
+		p, err := s.parse(r, s.lim.Download)
 		if err == nil {
-			n = len(p)
-			list, err = netdata.EncodeRanges(p)
+			list, n, err = s.lim.Encode(p)
 		}
 		if err != nil {
 			return netdataError("refused: " + strings.TrimPrefix(err.Error(), "netdata: "))
@@ -720,7 +718,7 @@ func (h *netdataHub) refreshHosting(ctx context.Context, prev netdataRow) error 
 			continue
 		}
 		if err == nil {
-			_, err = netdata.MergeRanges(b)
+			_, err = s.lim.Check(b)
 		}
 		if err != nil {
 			_ = os.Remove(h.partPath(s))

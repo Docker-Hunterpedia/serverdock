@@ -97,26 +97,28 @@ func decodeSpans(list string) (v4, v6 []span, err error) {
 		return nil, nil, err
 	}
 	at := rangesHeaderLen
-	read := func(n, w int, addr func(uint64) netip.Addr) ([]span, error) {
+	// addr gives the first (low 0) or the last address of a key.
+	read := func(n, w int, addr func(key, low uint64) netip.Addr) ([]span, error) {
 		out := make([]span, n)
 		for i := range out {
 			out[i] = span{be(list[at : at+w]), be(list[at+w : at+2*w])}
 			at += 2 * w
 			if out[i].to < out[i].from || (i > 0 && out[i].from <= out[i-1].to) ||
-				!netpolicy.Public(addr(out[i].from)) || !netpolicy.Public(addr(out[i].to)) {
+				!netpolicy.PublicRange(addr(out[i].from, 0), addr(out[i].to, ^uint64(0))) {
 				return nil, errRanges
 			}
 		}
 		return out, nil
 	}
-	if v4, err = read(n4, 4, func(k uint64) netip.Addr {
+	if v4, err = read(n4, 4, func(k, _ uint64) netip.Addr {
 		return netip.AddrFrom4([4]byte{byte(k >> 24), byte(k >> 16), byte(k >> 8), byte(k)})
 	}); err != nil {
 		return nil, nil, err
 	}
-	v6, err = read(n6, 8, func(k uint64) netip.Addr {
+	v6, err = read(n6, 8, func(k, low uint64) netip.Addr {
 		var b [16]byte
 		binary.BigEndian.PutUint64(b[:8], k)
+		binary.BigEndian.PutUint64(b[8:], low)
 		return netip.AddrFrom16(b)
 	})
 	return v4, v6, err
@@ -156,10 +158,11 @@ func parseDownloaded(b []byte) (*downloadedSet, error) {
 	}
 	s := string(b[downloadedHeaderLen:])
 	set := &downloadedSet{hosting: s[:n], bing: s[n:]}
-	for _, l := range []string{set.hosting, set.bing} {
-		if _, _, err := decodeSpans(l); err != nil {
-			return nil, err
-		}
+	if _, err := hostingLimits().check(set.hosting); err != nil {
+		return nil, err
+	}
+	if _, err := LimitsBing.check(set.bing); err != nil {
+		return nil, err
 	}
 	return set, nil
 }

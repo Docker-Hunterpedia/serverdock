@@ -555,7 +555,7 @@ func TestSearchAndHosting(t *testing.T) {
 	}
 	var many []netip.Prefix
 	for i := range 20_000 {
-		many = append(many, netip.PrefixFrom(netip.AddrFrom4([4]byte{45, byte(i >> 8), byte(i), 0}), 32))
+		many = append(many, netip.PrefixFrom(netip.AddrFrom4([4]byte{45, byte(i >> 7), byte(i << 1), 0}), 32))
 	}
 	large, _ := EncodeRanges(many)
 	if _, err := EncodeDownloaded(large, list()); err == nil {
@@ -567,7 +567,7 @@ func TestSearchAndHosting(t *testing.T) {
 }
 
 func TestSourceParsers(t *testing.T) {
-	type parser = func(io.Reader, int64, int) ([]netip.Prefix, error)
+	type parser = func(io.Reader, int64) ([]netip.Prefix, error)
 	for name, c := range map[string]struct {
 		p    parser
 		in   string
@@ -587,18 +587,16 @@ func TestSourceParsers(t *testing.T) {
 		"aws":             {ParseAWS, `{"prefixes":[{"ip_prefix":"3.0.0.0/15","service":"EC2"},{"ip_prefix":"10.0.0.0/8","service":"S3"}],"ipv6_prefixes":[{"ipv6_prefix":"2600:1f00::/40","service":"EC2"}]}`, 2},
 		"oracle":          {ParseOracle, `{"regions":[{"region":"x","cidrs":[{"cidr":"40.233.0.0/19"}]}]}`, 1},
 	} {
-		got, err := c.p(strings.NewReader(c.in), 1<<20, 1)
+		got, err := c.p(strings.NewReader(c.in), 1<<20)
 		if len(got) != c.want || (err == nil) != (c.want > 0) {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
 	}
 	in := `{"prefixes":[{"ipv4Prefix":"8.8.4.0/24"}]}`
-	if _, err := ParsePrefixList(strings.NewReader(in), int64(len(in))-1, 1); err == nil || !strings.Contains(err.Error(), "larger") {
+	if _, err := ParsePrefixList(strings.NewReader(in), int64(len(in))-1); err == nil || !strings.Contains(err.Error(), "larger") {
 		t.Error("cap", err)
 	}
-	if _, err := ParsePrefixList(strings.NewReader(in), int64(len(in)), 2); err == nil {
-		t.Error("minimum count")
-	}
+
 }
 
 // NETDATA_SRC=/dir with the saved files converts the real lists and reports the numbers.
@@ -611,28 +609,28 @@ func TestRealLists(t *testing.T) {
 	var bing []byte
 	for _, c := range []struct {
 		file string
-		p    func(io.Reader, int64, int) ([]netip.Prefix, error)
-		max  int64
-	}{{"aws.json", ParseAWS, MaxAWS}, {"gcloud.json", ParsePrefixList, MaxGoogleCloud}, {"oracle.json", ParseOracle, MaxOracle}, {"bingbot.json", ParsePrefixList, MaxCrawlers}} {
+		p    func(io.Reader, int64) ([]netip.Prefix, error)
+		lim  Limits
+	}{{"aws.json", ParseAWS, LimitsAWS}, {"gcloud.json", ParsePrefixList, LimitsGoogleCloud}, {"oracle.json", ParseOracle, LimitsOracle}, {"bingbot.json", ParsePrefixList, LimitsBing}} {
 		f, err := os.Open(filepath.Join(dir, c.file))
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := c.p(f, c.max, 1)
+		p, err := c.p(f, c.lim.Download)
 		f.Close()
 		if err != nil {
 			t.Fatal(c.file, err)
 		}
-		l, err := EncodeRanges(p)
+		l, n, err := c.lim.Encode(p)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(c.file, err)
 		}
 		if c.file == "bingbot.json" {
 			bing = l
 		} else {
 			lists = append(lists, l)
 		}
-		t.Logf("%s: %d prefixes, %d bytes", c.file, len(p), len(l))
+		t.Logf("%s: %d prefixes, %d ranges, %d bytes", c.file, len(p), n, len(l))
 	}
 	h, err := MergeRanges(lists...)
 	if err != nil {
@@ -691,12 +689,81 @@ func FuzzStoredAndListParsers(f *testing.F) {
 		inRanges(string(b), netip.MustParseAddr("8.8.8.8"))
 		inRanges(string(b), netip.MustParseAddr("2600::1"))
 		_, _ = parseDownloaded(b)
-		_, _ = ParseAWS(bytes.NewReader(b), 1<<20, 1)
-		_, _ = ParseOracle(bytes.NewReader(b), 1<<20, 1)
-		if p, err := ParsePrefixList(bytes.NewReader(b), 1<<20, 1); err == nil {
+		_, _ = ParseAWS(bytes.NewReader(b), 1<<20)
+		_, _ = ParseOracle(bytes.NewReader(b), 1<<20)
+		if p, err := ParsePrefixList(bytes.NewReader(b), 1<<20); err == nil {
 			if _, err := EncodeRanges(p); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
+}
+
+// A published list may not reach into special space, cover the internet or pass on copies.
+func TestAListCannotCoverTheInternet(t *testing.T) {
+	// Each end of these is public; what lies between is not.
+	for _, p := range []string{"100.0.0.0/8", "172.0.0.0/8", "192.0.0.0/8", "2000::/3"} {
+		in := `{"prefixes":[{"ipv4Prefix":"` + p + `"}]}`
+		if strings.Contains(p, ":") {
+			in = `{"prefixes":[{"ipv6Prefix":"` + p + `"}]}`
+		}
+		if _, err := ParsePrefixList(strings.NewReader(in), 1<<20); err == nil {
+			t.Error(p, "accepted")
+		}
+	}
+	// A stored list is held to the same.
+	wide := encodeSpans([]span{{0x64000000, 0x64ffffff}}, nil) // 100.0.0.0/8
+	if _, err := MergeRanges(wide); err == nil {
+		t.Error("a stored list over private space was accepted")
+	}
+	enc := func(l Limits, p ...string) error {
+		var x []netip.Prefix
+		for _, s := range p {
+			x = append(x, netip.MustParsePrefix(s))
+		}
+		_, _, err := l.Encode(x)
+		return err
+	}
+	one := Limits{Min: 1, List: 4 << 10, V4: 512, V6: 2}
+	for name, err := range map[string]error{
+		"addresses":  enc(one, "8.0.0.0/22"),
+		"sum":        enc(one, "8.0.0.0/24", "8.0.2.0/24", "8.0.4.0/24"),
+		"networks":   enc(one, "2600::/62"),
+		"bing":       enc(Limits{Min: 1, V4: LimitsBing.V4}, "8.0.0.0/8"),
+		"duplicates": enc(Limits{Min: 2, V4: 512}, "8.0.0.0/24", "8.0.0.0/24", "8.0.0.0/25"),
+	} {
+		if err == nil {
+			t.Error(name, "accepted")
+		}
+	}
+	if err := enc(one, "8.0.0.0/24", "8.0.2.0/24", "2600::/63"); err != nil {
+		t.Error(err)
+	}
+	// The server's file: Bing's block is tight there too.
+	bing := encodeSpans([]span{{0x08000000, 0x08ffffff}}, nil)
+	b, err := EncodeDownloaded(encodeSpans(nil, nil), bing)
+	if err == nil {
+		_, err = parseDownloaded(b)
+	}
+	if err == nil {
+		t.Error("a server took a Bing list of a /8")
+	}
+}
+
+// Country data: a private address has no country, and the minimum counts merged ranges.
+func TestCountrySpecialSpaceAndMerging(t *testing.T) {
+	f := newFiles(t.TempDir())
+	send(t, f, "country", compile(t, "8.0.0.0,11.255.255.255,DE\n"))
+	if got, err := lookup(t, f, Country, "10.1.2.3"); err != nil || got.Country != "" {
+		t.Error(got, err)
+	}
+	if got, err := lookup(t, f, Country, "9.1.2.3"); err != nil || got.Country != "DE" {
+		t.Error(got, err)
+	}
+	out, _ := os.Create(filepath.Join(t.TempDir(), "c"))
+	defer out.Close()
+	csv := "1.0.0.0,1.0.0.0,DE\n1.0.0.1,1.0.0.1,DE\n1.0.0.2,1.0.0.2,DE\n"
+	if _, err := CompileCountry(strings.NewReader(csv), out, time.Now(), 2); err == nil {
+		t.Error("three rows that are one range passed a minimum of two")
+	}
 }
