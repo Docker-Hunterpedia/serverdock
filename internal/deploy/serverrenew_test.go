@@ -2,9 +2,14 @@ package deploy
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -615,5 +620,35 @@ func TestConcurrentRenewalIsNamed(t *testing.T) {
 	defer stop()
 	if _, ok := g.ss.startRenewing("WEB1"); ok {
 		t.Fatal("a second renewal of the same server started")
+	}
+}
+
+// A request for the key the server already has is refused: a renewal replaces the key.
+func TestRenewalRefusesTheCurrentKey(t *testing.T) {
+	g := newRenewRig(t)
+	g.box.extra = map[string]agent.Handler{agent.OpIdentityCSR: func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+		raw, err := os.ReadFile(filepath.Join(g.DataOf("web1"), agent.IdentityDir, "agent.key"))
+		if err != nil {
+			return nil, err
+		}
+		blk, _ := pem.Decode(raw)
+		key, err := x509.ParseECPrivateKey(blk.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+		if err != nil {
+			return nil, err
+		}
+		return agent.IdentityCSRResult{CSR: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))}, nil
+	}}
+	s := g.startRenewing(t, "web1", false)
+	g.ahead(250)
+	done, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew)
+	if err == nil || !strings.Contains(err.Error(), "the key it already has") {
+		t.Fatalf("renewal with the current key: %v %v", done, err)
+	}
+	if row := g.row(t, "web1"); row.NextSerial != "" || row.CertSerial != s.Serial() {
+		t.Fatalf("something was issued: %+v", row)
 	}
 }

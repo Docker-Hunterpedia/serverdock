@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -230,6 +231,10 @@ func (ss *ServerSync) exchange(ctx context.Context, s *hub.Session, ops *agentop
 	blk, rest := pem.Decode([]byte(csrPEM))
 	if blk == nil || blk.Type != "CERTIFICATE REQUEST" || len(strings.TrimSpace(string(rest))) != 0 {
 		return fmt.Errorf("the agent of %s sent no usable certificate request", name)
+	}
+	// A renewal replaces the key: a certificate is never issued for the one the session already holds.
+	if req, perr := x509.ParseCertificateRequest(blk.Bytes); perr == nil && s.CertKeyIs(req.RawSubjectPublicKeyInfo) {
+		return fmt.Errorf("the agent of %s asked for a certificate for the key it already has; nothing was issued", name)
 	}
 	iss, err := ss.cfg.Renew.IssueNext(ctx, name, blk.Bytes, s.Serial(), m.ActorKind, m.ActorID)
 	switch {
