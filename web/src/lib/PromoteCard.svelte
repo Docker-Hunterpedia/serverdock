@@ -3,12 +3,10 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
-	import { ApiError, runAction, withStepUp } from './api';
-	import type { components } from './api-types';
+	import { promoteFlow } from './promote';
 	import { useService } from './servicectx.svelte';
 	import { deployPath, listServices, type Service } from './services';
 
-	type Promoted = components['schemas']['ServicesPromoteOutput'];
 	const ctx = useService();
 	let dialog: ConfirmDialog | undefined = $state();
 	let others: Service[] | undefined = $state();
@@ -20,7 +18,13 @@
 
 	onMount(async () => {
 		try {
-			others = await listServices(ctrl.signal);
+			const all = await listServices(ctrl.signal);
+			// In an environment, the production service of the same name is chosen already.
+			const mine = all.find((s) => s.service === ctx.ref);
+			const production = mine?.environment_of ? `${mine.environment_of}/${mine.name}` : '';
+			others = all;
+			await tick();
+			if (targets.some((s) => s.service === production)) to = production;
 		} catch {
 			failed = !ctrl.signal.aborted;
 		}
@@ -37,46 +41,30 @@
 		e.preventDefault();
 		const live = ctx.live;
 		const target = targets.find((s) => s.service === to);
-		if (!live || !ctx.idle()) return;
+		if (!live || !dialog || !ctx.idle()) return;
 		missing = !target;
 		if (!target) {
 			await tick(); // the error is there to be read with the field
 			return document.getElementById('promote-to')?.focus();
 		}
 		const from = ctx.ref;
-		const lines = [`${target.service} deploys the image that ${from} runs now: ${live.image_ref} (deploy #${live.number}). Nothing is built or pulled again.`, `It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.`];
-		if (!(await dialog?.ask({ title: `Promote to ${target.service}?`, lines, confirm: 'Promote' })) || ctx.ref !== from) return;
-		if (await send(from, target, false)) return;
-		const other = await dialog?.ask({
-			title: `Replace the program of ${target.service}?`,
-			lines: [`${target.service} is set to run ${target.image_ref || 'another image'}. ${from} runs ${live.image_ref}, which is another image.`],
-			warnings: [`${target.service} will run a different program with its own data and variables. If automatic updates are on for it, they are turned off.`],
-			confirm: 'Replace and deploy',
-			danger: true
-		});
-		if (ctx.ref !== from) return;
-		if (other) await send(from, target, true);
-		else ctx.say('Cancelled. Nothing was promoted.');
-	}
-
-	/** Returns false when the server asks to confirm that the image is another one. */
-	async function send(from: string, target: Service, ack: boolean): Promise<boolean> {
-		const end = ctx.begin('Promote request sent, waiting for the answer…');
-		if (!end) return true;
 		result = undefined;
-		try {
-			const r = await withStepUp(() => runAction<Promoted>('services.promote', { from, to: target.service, ack_other_image: ack }), `to promote to ${target.service}`, 'Promote');
-			if (ctx.ref !== from) return true;
-			result = { to: r.service, deploy: r.deploy, notice: r.notice };
-			ctx.say(`Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`);
-		} catch (e) {
-			if (ctx.ref !== from) return true;
-			if (!ack && e instanceof ApiError && e.code === 'other_image') return false;
-			await ctx.fail(e);
-		} finally {
-			end();
-		}
-		return true;
+		await promoteFlow({
+			dialog,
+			from,
+			to: target.service,
+			image: live.image_ref ?? '',
+			number: live.number,
+			toProduction: me?.environment_of === target.project,
+			here: () => ctx.ref === from,
+			begin: (label) => ctx.begin(label),
+			done: (r) => {
+				result = { to: r.service, deploy: r.deploy, notice: r.notice ?? '' };
+				ctx.say(`Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`);
+			},
+			cancelled: () => ctx.say('Cancelled. Nothing was promoted.'),
+			fail: (e) => ctx.fail(e)
+		});
 	}
 </script>
 

@@ -89,3 +89,16 @@ export function showingText(shown: number, total: number, active: boolean): stri
 	if (shown === 0) return 'No services match.';
 	return `Showing ${shown} of ${total} ${total === 1 ? 'service' : 'services'}`;
 }
+
+type Grouped = { project: string; environment?: string; environment_of?: string };
+
+/** The projects with the environments of a project directly after it (plan 0039): production first, then by name. */
+export function environmentOrder<T extends Grouped>(groups: [string, T[]][]): [string, T[]][] {
+	const key = ([project, rows]: [string, T[]]): [string, string] => (rows[0]?.environment_of ? [rows[0].environment_of, rows[0].environment ?? ''] : [project, '']);
+	const by = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+	return [...groups].sort((a, b) => {
+		const [x, xe] = key(a);
+		const [y, ye] = key(b);
+		return by(x, y) || by(xe, ye);
+	});
+}

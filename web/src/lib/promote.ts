@@ -1,0 +1,98 @@
+// The promote flow (plan 0038 F, plan 0039 D), shared by the service's Promote card and the Environments page:
+// name what the target lacks, confirm, and ask once more only when the server says it may be another program.
+import type ConfirmDialog from './ConfirmDialog.svelte';
+import { ApiError, runAction, withStepUp } from './api';
+import type { components } from './api-types';
+import { missingLines, withoutApiHint } from './environments';
+import { actionMessage } from './services';
+
+export type Promoted = components['schemas']['ServicesPromoteOutput'];
+type Diff = components['schemas']['EnvironmentsDiffOutput'];
+
+export type PromoteFlow = {
+	dialog: ConfirmDialog;
+	/** <project>/<service> */
+	from: string;
+	to: string;
+	/** What the source runs now, for the confirmation. */
+	image: string;
+	number: number;
+	/** The target's project is the production of the source's: the dialog says "production". */
+	toProduction: boolean;
+	/** False once the page shows something else: nothing more is asked or sent. */
+	here(): boolean;
+	/** Takes the page's action lock and says the label; null when another action runs. */
+	begin(label: string): (() => void) | null;
+	done(r: Promoted): void;
+	cancelled(): void;
+	fail(e: unknown): Promise<void>;
+};
+
+/** The names the target lacks. A failed comparison is said, never taken for "nothing is missing". */
+async function missing(f: PromoteFlow): Promise<string[]> {
+	const [fromProject, fromService] = f.from.split('/');
+	const [toProject, toService] = f.to.split('/');
+	// environments.diff compares services of the same name.
+	if (fromService !== toService) return [];
+	const target = f.toProduction ? 'production' : toProject;
+	try {
+		return missingLines(await runAction<Diff>('environments.diff', { from: fromProject, to: toProject }), toService, target);
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 401) throw e;
+		return [`ServerDock could not compare the variable and file names of the two${e instanceof ApiError ? ` (${e.message})` : ''}. Check them yourself before you go on.`];
+	}
+}
+
+export async function promoteFlow(f: PromoteFlow): Promise<void> {
+	// No message: it would still stand behind the dialog, saying a comparison is running.
+	const lock = f.begin('');
+	if (!lock) return;
+	let warnings: string[];
+	try {
+		warnings = await missing(f);
+	} catch (e) {
+		if (f.here()) await f.fail(e);
+		return;
+	} finally {
+		lock();
+	}
+	if (!f.here()) return;
+	const lines = [
+		`${f.to} deploys the image that ${f.from} runs now: ${f.image} (deploy #${f.number}). Nothing is built or pulled again.`,
+		'It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.'
+	];
+	if (!(await f.dialog.ask({ title: `Promote to ${f.to}?`, lines, warnings, confirm: 'Promote' }))) return f.cancelled();
+	if (!f.here()) return;
+	const other = await send(f, false);
+	if (other === undefined || !f.here()) return;
+	const ok = await f.dialog.ask({
+		title: `Replace the program of ${f.to}?`,
+		// The server's reason, not a guess from the image names.
+		lines: [other],
+		warnings: [`${f.to} may run a different program with its own data and variables. If automatic updates are on for it, they are turned off.`],
+		confirm: 'Replace and deploy',
+		danger: true
+	});
+	if (!f.here()) return;
+	if (ok) await send(f, true);
+	else f.cancelled();
+}
+
+/** Returns the server's reason when it asks to confirm that the program may be another one. */
+async function send(f: PromoteFlow, ack: boolean): Promise<string | undefined> {
+	const end = f.begin('Promote request sent, waiting for the answer…');
+	if (!end) return;
+	try {
+		const r = await withStepUp(() => runAction<Promoted>('services.promote', { from: f.from, to: f.to, ack_other_image: ack }), `to promote to ${f.to}`, 'Promote');
+		if (f.here()) f.done(r);
+	} catch (e) {
+		if (!f.here()) return;
+		if (!ack && e instanceof ApiError && e.code === 'other_image') {
+			const s = actionMessage(withoutApiHint(e.message));
+			return s.charAt(0).toUpperCase() + s.slice(1);
+		}
+		await f.fail(e);
+	} finally {
+		end();
+	}
+}
