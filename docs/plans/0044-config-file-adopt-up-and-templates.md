@@ -735,7 +735,7 @@ Many real containers may be refused by the strict field rule. The page names eac
 
 | Fact | Settled in |
 |---|---|
-| One file as a named Git context, with a private repository; an empty result for a missing file | 43-C1, A1 |
+| One file as a named Git context, with a private repository; an empty result for a missing file | **Proven** (43-C1 and A1: `internal/build/static_integration_test.go`; the call is in [0043, "C1: proven / not proven"](0043-app-shapes.md)). The path is given as a pattern (`serverdock.tom[l]`); a pinned commit reads that commit, not the branch head |
 | **The restart policy of a stopped container can be changed.** Docker's page speaks of running ones only (text supplied by the coordinator); it also says that `--rm` containers cannot be changed. ServerDock sets it before the stop; "go back" needs it after | D1 |
 | Whether Docker starts `on-failure` containers with the daemon | D1 |
 | Whether ServerDock's user can resolve folders in a private home; if not, they are refused | D1 |
