@@ -21,14 +21,16 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/bundle"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Limits.
 const (
 	maxPending  = 20
-	maxPerToken = 5
+	maxPerOwner = 5 // one person's, however many tokens he makes
 	keepFor     = time.Hour
 	keepSettled = 200
 	listSettled = 20
@@ -135,38 +137,63 @@ func (s *Service) get(ctx context.Context, id int64) (request, error) {
 
 // CanPropose reports whether a token may ask for changes, as the database says now.
 func (s *Service) CanPropose(ctx context.Context, token int64) (bool, error) {
-	_, why, err := s.mayAsk(ctx, s.DB.R, token)
-	return err == nil && why == "", err
+	a, err := s.mayAsk(ctx, s.DB.R, token)
+	return err == nil && a.why == "", err
 }
 
 type querier interface {
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
-// mayAsk returns a token's name and, when it may not ask (any more), why.
-func (s *Service) mayAsk(ctx context.Context, q querier, token int64) (name, why string, err error) {
-	var scope string
+// asking is a token that wants to ask: its name, its owner and, when it may not (any more), why.
+type asking struct {
+	name, why string
+	owner     int64
+	role      actions.Role // the owner's, as it is now
+}
+
+func (s *Service) mayAsk(ctx context.Context, q querier, token int64) (a asking, err error) {
+	var scope, userScope string
 	var can bool
 	var expires int64
 	var revoked sql.NullInt64
-	var owner bool // as VerifyToken asks: a token is worth nothing while its owner cannot sign in
-	err = q.QueryRowContext(ctx, `SELECT name, scope, can_propose, expires_at, revoked_at,
-		user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL) FROM api_tokens WHERE id = ?`, token).Scan(&name, &scope, &can, &expires, &revoked, &owner)
+	var canSignIn bool // as VerifyToken asks: a token is worth nothing while its owner cannot sign in
+	err = q.QueryRowContext(ctx, `SELECT t.name, t.scope, t.can_propose, t.expires_at, t.revoked_at, t.user_id, COALESCE(u.scope, ''),
+		u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, token).
+		Scan(&a.name, &scope, &can, &expires, &revoked, &a.owner, &userScope, &canSignIn)
+	a.role = auth.RoleOf(userScope)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", "its token no longer exists", nil
+		a.why, err = "its token no longer exists", nil
 	case err != nil:
-		return "", "", err
 	case revoked.Valid:
-		return name, "its token was revoked", nil
+		a.why = "its token was revoked"
 	case s.Now().Unix() >= expires:
-		return name, "its token has expired", nil
-	case !owner:
-		return name, "the owner of its token cannot sign in", nil
+		a.why = "its token has expired"
+	case !canSignIn || a.role == 0:
+		a.why = "the owner of its token cannot sign in"
 	case !can || scope != "read":
-		return name, "its token may not ask for changes", nil
+		a.why = "its token may not ask for changes"
 	}
-	return name, "", nil
+	return a, err
+}
+
+// member refuses what a member's token may not ask for, although a request may name it: a commit
+// (builds.start refuses it to the member himself, and an admin's approval must not bring it in).
+func member(action string, input json.RawMessage) error {
+	var in struct {
+		Commit string `json:"commit"`
+	}
+	if action != "builds.start" {
+		return nil
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		return err
+	}
+	if in.Commit != "" {
+		return &actions.DeniedError{Reason: deploy.MemberCommitMessage}
+	}
+	return nil
 }
 
 // ProposeIn is the input of the MCP tool propose_change.
@@ -219,8 +246,19 @@ func (s *Service) Propose(ctx context.Context, token int64, in ProposeIn) (Propo
 		reason = string([]rune(reason)[:maxReason])
 	}
 	// Read with the client's own rights: it gets nothing back that it could not read.
-	// Plan 0039 step C1 passes the token owner's role here; until then no member exists.
-	service, plan, err := s.plan(ctx, actions.MCPActor(strconv.FormatInt(token, 10), actions.RoleAdmin), in.Action, c.Input)
+	asker, err := s.mayAsk(ctx, s.DB.R, token)
+	if err != nil {
+		return ProposeOut{}, err
+	}
+	if asker.why != "" {
+		return ProposeOut{}, actions.Conflict("this token can't ask for changes: %s", asker.why)
+	}
+	if asker.role == actions.RoleMember {
+		if err := member(in.Action, c.Input); err != nil {
+			return ProposeOut{}, err
+		}
+	}
+	service, plan, err := s.plan(ctx, actions.MCPActor(strconv.FormatInt(token, 10), asker.role), in.Action, c.Input)
 	if err != nil {
 		return ProposeOut{}, err
 	}
@@ -228,12 +266,12 @@ func (s *Service) Propose(ctx context.Context, token int64, in ProposeIn) (Propo
 	out := ProposeOut{Status: "pending_approval", Summary: plan, Note: askedNote}
 	expires := now.Add(keepFor).Unix()
 	err = s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		name, why, err := s.mayAsk(ctx, tx, token)
+		a, err := s.mayAsk(ctx, tx, token)
 		if err != nil {
 			return err
 		}
-		if why != "" {
-			return actions.Conflict("this token can't ask for changes: %s", why)
+		if a.why != "" {
+			return actions.Conflict("this token can't ask for changes: %s", a.why)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE change_requests SET state = 'expired' WHERE state = 'pending' AND expires_at <= ?`, now.Unix()); err != nil {
 			return err
@@ -249,14 +287,15 @@ func (s *Service) Propose(ctx context.Context, token int64, in ProposeIn) (Propo
 			return err
 		}
 		var all, mine int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), ifnull(SUM(token_id = ?), 0) FROM change_requests WHERE state = 'pending'`, token).Scan(&all, &mine); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), ifnull(SUM(token_id IN (SELECT id FROM api_tokens WHERE user_id = ?)), 0)
+			FROM change_requests WHERE state = 'pending'`, a.owner).Scan(&all, &mine); err != nil {
 			return err
 		}
-		if mine >= maxPerToken || all >= maxPending {
-			return actions.Conflict("too many requests are waiting for a decision (at most %d of one token, %d in all); wait until some are decided", maxPerToken, maxPending)
+		if mine >= maxPerOwner || all >= maxPending {
+			return actions.Conflict("too many requests are waiting for a decision (at most %d of one person, %d in all); wait until some are decided", maxPerOwner, maxPending)
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO change_requests(token_id, token_name, action, target, service_id, risk, input_json, reason, state, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, token, name, in.Action, c.Target, service, c.Info.Risk.String(), string(c.Input), reason, now.Unix(), expires)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, token, a.name, in.Action, c.Target, service, c.Info.Risk.String(), string(c.Input), reason, now.Unix(), expires)
 		if err != nil {
 			return err
 		}
@@ -398,9 +437,11 @@ func (s *Service) look(ctx context.Context, actor actions.Actor, r request) (Pla
 	why := "its token no longer exists"
 	if r.token.Valid {
 		var err error
-		if _, why, err = s.mayAsk(ctx, s.DB.R, r.token.Int64); err != nil {
+		a, err := s.mayAsk(ctx, s.DB.R, r.token.Int64)
+		if err != nil {
 			return Plan{}, "", err
 		}
+		why = a.why
 	}
 	service, p, err := s.plan(ctx, actor, r.action, json.RawMessage(r.input))
 	switch {

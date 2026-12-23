@@ -294,3 +294,27 @@ func TestBackoffCapMustNotExceedForgetAfter(t *testing.T) {
 	}()
 	NewBackoff(1, time.Second, ForgetAfter+time.Second, nil)
 }
+
+// Names that do not exist (plan 0039): each has its own count, a full map drops the oldest one,
+// blocked or not, and a new name is never refused because it is full.
+func TestEvictingBackoffNeverRefusesANewKey(t *testing.T) {
+	c := newClock()
+	b := NewEvictingBackoff(3, 1, time.Minute, time.Hour, c.Now)
+	for _, k := range []string{"a", "b", "c"} {
+		b.Fail(k, false)
+		b.Fail(k, false) // blocked
+		c.Add(time.Second)
+	}
+	if b.Check("a", false) == 0 {
+		t.Fatal("a is not blocked")
+	}
+	if w := b.Check("d", false); w != 0 {
+		t.Fatalf("a full map refuses a new name: %v", w)
+	}
+	if _, tracked := b.Fail("d", false); !tracked || b.Len() != 3 {
+		t.Fatalf("tracked %v, %d keys", tracked, b.Len())
+	}
+	if b.Check("a", false) != 0 || b.Check("b", false) == 0 {
+		t.Error("the oldest name did not go first")
+	}
+}

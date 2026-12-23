@@ -513,13 +513,15 @@ func (d *svcDeps) cronStop(ctx context.Context, in CronRefIn) (CronOut, error) {
 	return d.cronOne(ctx, r.id, in.Name, "Stopping: the command gets 10 seconds to end.")
 }
 
-func (d *svcDeps) commandOutput(ctx context.Context, in CommandOutputIn) (CommandOutputOut, error) {
+func (d *svcDeps) commandOutput(ctx context.Context, c actions.Call, in CommandOutputIn) (CommandOutputOut, error) {
 	r, err := d.load(ctx, d.DB.R, in.Service)
 	if err != nil {
 		return CommandOutputOut{}, err
 	}
 	var out CommandOutputOut
-	out.Run, err = scanTask(d.DB.R.QueryRowContext(ctx, `SELECT `+taskCols+`, t.output, t.output_cut`+taskFrom+` WHERE t.id = ? AND t.service_id = ?`, in.Run, r.id), &out.Text, &out.Cut)
+	// A one-off command is an administrator's own line: to a member its run does not exist.
+	member := c.Actor.Role() == actions.RoleMember
+	out.Run, err = scanTask(d.DB.R.QueryRowContext(ctx, `SELECT `+taskCols+`, t.output, t.output_cut`+taskFrom+` WHERE t.id = ? AND t.service_id = ? AND NOT (? AND t.kind = 'run')`, in.Run, r.id, member), &out.Text, &out.Cut)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandOutputOut{}, actions.NotFound("no such run of %s", in.Service)
 	}
@@ -589,8 +591,8 @@ func registerCronActions(r *actions.Registry, d *svcDeps) {
 		Name: "services.command_output", Summary: "What one run of a scheduled job, of a command around a deploy or of a one-off command printed (its end, at most 32 KiB). The app's secret values were removed before it was stored. Output can still hold private data, so an API token needs write scope, and the read is audited.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite, AuditRead: true,
 		Target: func(in CommandOutputIn) string { return fmt.Sprintf("%s run %d", in.Service, in.Run) },
-		Execute: func(ctx context.Context, _ actions.Call, in CommandOutputIn) (CommandOutputOut, error) {
-			return d.commandOutput(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in CommandOutputIn) (CommandOutputOut, error) {
+			return d.commandOutput(ctx, c, in)
 		},
 	})
 }

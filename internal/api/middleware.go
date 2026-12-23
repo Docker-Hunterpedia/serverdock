@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -32,6 +33,7 @@ type TokenInfo struct {
 	ID     int64
 	UserID int64
 	Scope  string
+	Role   actions.Role // the owner's (plan 0039)
 }
 
 // TokenVerifier checks a bearer token. It returns ErrTokenExpired for an expired
@@ -56,7 +58,7 @@ func (v storeTokens) VerifyToken(ctx context.Context, token string) (TokenInfo, 
 	if err != nil {
 		return TokenInfo{}, err
 	}
-	return TokenInfo{ID: c.ID, UserID: c.UserID, Scope: c.Scope}, nil
+	return TokenInfo{ID: c.ID, UserID: c.UserID, Scope: c.Scope, Role: c.Role}, nil
 }
 
 // PrincipalKind says how a request authenticated.
@@ -312,7 +314,7 @@ func isJSON(ct string) bool {
 func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rt Route) (*Principal, bool) {
 	p := &Principal{}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket, Signature:
+	case Public, SetupOpen, JoinOpen, DebugSocket, Signature:
 		// No credential. A presented session cookie is only remembered so a handler
 		// that mints a new session can revoke it; it authenticates nothing.
 		p.OldSessionSecret = cookieValue(r, SessionCookie)

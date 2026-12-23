@@ -67,9 +67,13 @@ func tokenScope(s string) (actions.Scope, bool) {
 func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 	switch p.Kind {
 	case SessionPrincipal:
-		// One admin in M2: every session has admin scope.
-		// Plan 0039 step C1 reads the real role here and for tokens; until then no member exists.
-		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, actions.RoleAdmin, actions.ScopeAdmin, p.Session.MFAFreshUntil)
+		// An administrator's session has admin scope, anyone else's at most write: an
+		// action that asks only for the scope refuses a member too.
+		scope := actions.ScopeWrite
+		if p.Session.Role == actions.RoleAdmin {
+			scope = actions.ScopeAdmin
+		}
+		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, p.Session.Role, scope, p.Session.MFAFreshUntil)
 		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
 		if h, ok := domains.NormaliseHost(r.Host); ok {
 			a = a.WithHost(h).WithRequestHost(r.Host)
@@ -83,7 +87,7 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 		if !ok {
 			return actions.Actor{}, false
 		}
-		return actions.TokenActor(strconv.FormatInt(p.Token.ID, 10), actions.RoleAdmin, sc), true
+		return actions.TokenActor(strconv.FormatInt(p.Token.ID, 10), p.Token.Role, sc), true
 	}
 	return actions.Actor{}, false
 }

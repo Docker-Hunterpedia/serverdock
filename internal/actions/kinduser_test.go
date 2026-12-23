@@ -1,0 +1,48 @@
+package actions
+
+import (
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// Plan 0039: "is it a signed-in user?" no longer means "is it the admin?". Every comparison with
+// KindUser is counted here; a new one has to decide whether it also needs Actor.Admin(), and then
+// be added.
+func TestEveryKindUserComparisonIsKnown(t *testing.T) {
+	compare := regexp.MustCompile(`(==|!=)\s*(string\()?(actions\.)?KindUser\b|\b(actions\.)?KindUser\)?\s*(==|!=)`)
+	got := map[string]int{}
+	root := os.DirFS("../..")
+	for _, dir := range []string{"internal", "cmd"} {
+		if err := fs.WalkDir(root, dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			b, err := fs.ReadFile(root, path)
+			if n := len(compare.FindAll(b, -1)); n > 0 {
+				got[path] = n
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]int{
+		"internal/actions/jobactor.go":         1, // the fresh window travels only with a user
+		"internal/actions/policy.go":           4, // Admin, session-only, the own-account list, the fresh window
+		"internal/auth/authactions.go":         1, // own-account actions act on the person's own rows
+		"internal/deploy/autoupdate.go":        1, // a name for a record
+		"internal/deploy/autoupdate_record.go": 1, // the approver; it asks for scope 'admin' in SQL
+		"internal/deploy/domainactions.go":     1, // uploadGate: its actions are not in the member list
+		"internal/deploy/deployreads.go":       2, // names only for a signed-in session, a member\'s too
+		"internal/deploy/services.go":          1, // KeepVersions: asks for admin scope too
+		"internal/deploy/volumes.go":           2, // bindPerson and bindBuild: both ask Admin too
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("comparisons with KindUser:\n got %v\nwant %v", got, want)
+	}
+}

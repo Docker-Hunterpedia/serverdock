@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,10 +11,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -31,7 +35,8 @@ type AuditSink interface {
 type Limits struct {
 	IP64            *limits.Backoff // IPv4 address or IPv6 /64: setup token, password, 2FA and recovery codes
 	IP48            *limits.Backoff // IPv6 /48, checked alongside IP64
-	AccountPassword *limits.Backoff // per user name (one shared key for every name that does not exist)
+	AccountPassword *limits.Backoff // per user name, of people who exist
+	UnknownPassword *limits.Backoff // per hash of a typed name that does not exist, in a map of its own
 	Account2FA      *limits.Backoff // per user id: 2FA, step-up
 }
 
@@ -43,8 +48,17 @@ func NewLimits(now func() time.Time) *Limits {
 		IP64:            limits.NewBackoff(5, time.Second, 15*time.Minute, now),
 		IP48:            limits.NewBackoff(20, time.Second, 15*time.Minute, now),
 		AccountPassword: limits.NewBackoff(10, time.Second, 15*time.Minute, now),
+		UnknownPassword: newUnknownNames(now),
 		Account2FA:      limits.NewBackoff(5, 2*time.Second, time.Hour, now),
 	}
+}
+
+// maxUnknownNames bounds the back-offs of names that do not exist.
+const maxUnknownNames = 1024
+
+// The same numbers as AccountPassword: a name that does not exist answers like one that does.
+func newUnknownNames(now func() time.Time) *limits.Backoff {
+	return limits.NewEvictingBackoff(maxUnknownNames, 10, time.Second, 15*time.Minute, now)
 }
 
 // PasswordHasher is what the sign-in handler needs from auth.Hasher (an interface
@@ -66,6 +80,8 @@ type AuthDeps struct {
 	// SignInFailed, when set, hears every failed sign-in, 2FA or setup-token attempt
 	// (the ShieldDock sign-in surge alert, plan 0015 D11). It must not block.
 	SignInFailed func(ctx context.Context)
+	// Joined, when set, hears that an invited person became a member (an alert). It must not block.
+	Joined func(username string)
 	// PanelDomain is the committed panel domain ("" when none): the passkey RP ID
 	// (plan 0013). Nil means passkeys are never offered.
 	PanelDomain func() string
@@ -83,11 +99,15 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 	if d.Limits == nil {
 		d.Limits = NewLimits(nil)
 	}
+	if d.Limits.UnknownPassword == nil {
+		d.Limits.UnknownPassword = newUnknownNames(nil)
+	}
 	a := &authAPI{d}
 	return &AuthHandlers{
 		SetupStatus: http.HandlerFunc(a.setupStatus), SetupEnroll: http.HandlerFunc(a.setupEnroll), SetupComplete: http.HandlerFunc(a.setupComplete),
 		Login: http.HandlerFunc(a.login), TwoFA: http.HandlerFunc(a.twoFA), SessionInfo: http.HandlerFunc(a.sessionInfo),
 		Reauth: http.HandlerFunc(a.reauth), Logout: http.HandlerFunc(a.logout),
+		JoinBegin: http.HandlerFunc(a.joinBegin), JoinComplete: http.HandlerFunc(a.joinComplete),
 		PasskeyBegin: http.HandlerFunc(a.passkeyBegin), PasskeyLogin: http.HandlerFunc(a.passkeyLogin), TwoFAPasskeyBegin: http.HandlerFunc(a.twoFAPasskeyBegin),
 	}
 }
@@ -413,7 +433,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	real := exists && u.Admin // a reset user signs in like one that does not exist
+	real := exists && u.CanSignIn // a reset user signs in like one that does not exist
 	known := false
 	if real {
 		known, _ = a.Auth.KnownIP(ctx, u.ID, limits.ClientIP(r))
@@ -422,12 +442,15 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	if !a.checkIP(w, r, known) {
 		return
 	}
-	acct := "<unknown>" // one shared bucket for every name that does not exist
+	// A name that does not exist has a back-off of its own, so that filling one tells nothing
+	// about another; the key is a hash, whatever was typed.
+	gate, sum := a.Limits.UnknownPassword, sha256.Sum256([]byte(strings.ToLower(in.Username)))
+	acct := hex.EncodeToString(sum[:])
 	if real {
-		acct = "user:" + strings.ToLower(u.Username)
+		gate, acct = a.Limits.AccountPassword, "user:"+strings.ToLower(u.Username)
 	}
 	if !known {
-		if wait := a.Limits.AccountPassword.Check(acct, false); wait > 0 {
+		if wait := gate.Check(acct, false); wait > 0 {
 			tooMany(w, wait)
 			return
 		}
@@ -449,13 +472,13 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		a.failIP(r, known)
-		a.Limits.AccountPassword.Fail(acct, false)
+		gate.Fail(acct, false)
 		name := ""
 		if real {
 			name = u.Username
 		}
 		a.denied(ctx, "auth.login_password", name, r, "password")
-		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run serverdock admin reset.")
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask an administrator first. If none can help: Ask the server's operator to run serverdock admin reset.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.
@@ -475,7 +498,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		_ = a.Auth.RevokeSession(ctx, p.OldSessionSecret)
 		ClearCookie(w, SessionCookie)
 	}
-	a.Limits.AccountPassword.Reset(acct)
+	gate.Reset(acct)
 	SetCookie(w, PendingCookie, out.Value, int(auth.PendingTTL/time.Second))
 	WriteJSON(w, http.StatusOK, map[string]any{"two_factor_required": true, "expires_in": int(auth.PendingTTL / time.Second)})
 }
@@ -589,11 +612,23 @@ func (a *authAPI) sessionInfo(w http.ResponseWriter, r *http.Request) {
 	s := p.Session
 	name, _ := a.Auth.Username(r.Context(), s.UserID)
 	left, _ := a.Auth.RecoveryCodesLeft(r.Context(), s.UserID)
-	WriteJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"user": map[string]any{"id": s.UserID, "username": name}, "public_id": s.PublicID, "csrf": CSRFToken(p.SessionSecret),
 		"mfa_fresh_until": s.MFAFreshUntil.Format(time.RFC3339), "idle_expires_at": s.IdleExpiresAt.Format(time.RFC3339),
 		"abs_expires_at": s.AbsExpiresAt.Format(time.RFC3339), "notice": s.Notice, "recovery_codes_left": left,
-	})
+		"role": "admin",
+	}
+	// What the panel shows; the server decides in every case. An administrator gets no list.
+	if s.Role != actions.RoleAdmin {
+		apps, own := actions.MemberActions()
+		may := []string{}
+		if s.Role == actions.RoleMember {
+			may = append(apps, own...)
+			slices.Sort(may)
+		}
+		out["role"], out["may"] = "member", may
+	}
+	WriteJSON(w, http.StatusOK, out)
 }
 
 func (a *authAPI) reauth(w http.ResponseWriter, r *http.Request) {

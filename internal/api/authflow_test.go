@@ -616,24 +616,29 @@ func TestBackoffInstancesIndependentOverHTTP(t *testing.T) {
 	}
 }
 
-func TestUnknownUsernamesShareOneBucketOverHTTP(t *testing.T) {
+// Plan 0039 reversed plan 0003's one shared bucket: every name that does not exist has a back-off
+// of its own, in a map apart from the real people's.
+func TestUnknownUsernamesEachHaveTheirOwnBackoffOverHTTP(t *testing.T) {
 	f := newFlow(t)
 	f.setup()
-	// Each attempt from its own IP, each with a different non-existent name: only
-	// the shared "<unknown>" account bucket can stop them.
-	for i := 0; i < 11; i++ { // 10 free failures; the 11th starts the block
-		c := f.client(fmt.Sprintf("192.0.2.%d", i+1))
-		if r := c.do("POST", "/api/v1/auth/login", map[string]string{"username": fmt.Sprintf("nobody%d", i), "password": "x"}); r.Code != 401 {
+	try := func(name string, ip int) resp {
+		return f.client(fmt.Sprintf("192.0.2.%d", ip)).do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "x"})
+	}
+	for i := 0; i < 11; i++ {
+		if r := try(fmt.Sprintf("nobody%d", i), i+1); r.Code != 401 {
 			t.Fatalf("attempt %d: %d", i, r.Code)
 		}
 	}
-	if f.lim.AccountPassword.Len() != 1 {
-		t.Fatalf("%d account buckets for 11 different non-existent names", f.lim.AccountPassword.Len())
+	if f.lim.UnknownPassword.Len() != 11 || f.lim.AccountPassword.Len() != 0 {
+		t.Fatalf("%d unknown and %d account buckets for 11 names that do not exist", f.lim.UnknownPassword.Len(), f.lim.AccountPassword.Len())
 	}
-	if r := f.client("192.0.2.200").do("POST", "/api/v1/auth/login", map[string]string{"username": "yet-another", "password": "x"}); r.Code != 429 {
-		t.Fatalf("the 12th unknown name: %d", r.Code)
+	// One unknown name answers like a real one: 11 failures, then blocked, whatever its case.
+	for i := 0; i < 10; i++ {
+		try("NoBody0", 20+i)
 	}
-	// The real user is not in that bucket.
+	if r := try("nobody0", 40); r.Code != 429 {
+		t.Fatalf("the 12th attempt at one unknown name: %d", r.Code)
+	}
 	if r := f.client("192.0.2.201").do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": testPassword}); r.Code != 200 {
 		t.Fatalf("the real user: %d %s", r.Code, r.Raw)
 	}
@@ -717,17 +722,21 @@ func TestNoUserEnumeration(t *testing.T) {
 	f := newFlow(t)
 	f.setup()
 	f.st.W.Exec(`INSERT INTO users (username, created_at) VALUES ('resetuser', 1)`) // a reset user: no password, no TOTP
+	// Plan 0039: a removed person and an invited name answer the same too.
+	f.st.W.Exec(`INSERT INTO users (username, created_at, removed_at, removed_name) VALUES ('removed:9', 1, 1, 'gone')`)
+	f.st.W.Exec(`INSERT INTO member_invites (username, token_hash, expires_at, invited_by, created_at) VALUES ('invited', x'01', 9999999999, 1, 1)`)
 	one := func(name string, ip string) resp {
 		return f.client(ip).do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "wrong password!!"})
 	}
 	exists, missing, reset := one("admin", "192.0.2.1"), one("nobody-here", "192.0.2.2"), one("resetuser", "192.0.2.3")
-	for _, r := range []resp{missing, reset} {
+	gone, invited := one("gone", "192.0.2.4"), one("invited", "192.0.2.5")
+	for _, r := range []resp{missing, reset, gone, invited} {
 		if r.Code != exists.Code || r.code() != exists.code() || r.Body["error"].(map[string]any)["message"] != exists.Body["error"].(map[string]any)["message"] {
 			t.Fatalf("different answers: %d %s vs %d %s", exists.Code, exists.Raw, r.Code, r.Raw)
 		}
 	}
 	// One hash each: the dummy hash costs what a real one does.
-	if f.hasher.verifies.Load() != 1 || f.hasher.dummies.Load() != 2 {
+	if f.hasher.verifies.Load() != 1 || f.hasher.dummies.Load() != 4 {
 		t.Errorf("verifies %d dummies %d", f.hasher.verifies.Load(), f.hasher.dummies.Load())
 	}
 	// Blocked: the same body for a name that exists and one that does not.
@@ -1014,33 +1023,19 @@ func TestAuditIntentWaitIsBounded(t *testing.T) {
 	}
 }
 
-// Known and accepted (ADR 0010 decision 8): every non-existent name shares one
-// account bucket, so a multi-IP attacker can tell whether a name exists. Saturate
-// "<unknown>" from many IPs; then a name that does not exist is refused (429) and a
-// name that does is still answered (401). A single client sees no difference. If
-// this test fails because the behaviour changed, change the ADR and the docs too.
-func TestUnknownBucketRevealsExistenceToAMultiIPAttacker(t *testing.T) {
+// The leak that ADR 0010 decision 8 accepted for one admin is closed (plan 0039): failures of other
+// names, from many addresses, change nothing about how a probe of a name answers.
+func TestManyUnknownNamesDoNotRevealWhetherANameExists(t *testing.T) {
 	f := newFlow(t)
 	f.setup()
-	for i := 0; i < 11; i++ { // 10 free failures, then the 11th starts the block
+	for i := 0; i < 40; i++ {
 		f.client(fmt.Sprintf("192.0.2.%d", i+1)).do("POST", "/api/v1/auth/login", map[string]string{"username": fmt.Sprintf("random%d", i), "password": "x"})
 	}
 	probe := func(name, ip string) int {
 		return f.client(ip).do("POST", "/api/v1/auth/login", map[string]string{"username": name, "password": "wrong password!!"}).Code
 	}
-	if got := probe("nobody-by-that-name", "198.51.100.1"); got != 429 {
-		t.Fatalf("a non-existent name after saturating <unknown>: %d, want 429", got)
-	}
-	if got := probe("admin", "198.51.100.2"); got != 401 {
-		t.Fatalf("an existing name after saturating <unknown>: %d, want 401", got)
-	}
-	// The same probes from ONE client, without the saturation, are identical.
-	g := newFlow(t)
-	g.setup()
-	a := g.client("198.51.100.3").do("POST", "/api/v1/auth/login", map[string]string{"username": "admin", "password": "wrong password!!"})
-	b := g.client("198.51.100.4").do("POST", "/api/v1/auth/login", map[string]string{"username": "nobody-by-that-name", "password": "wrong password!!"})
-	if a.Code != b.Code || a.code() != b.code() {
-		t.Errorf("a single client can tell: %d %s vs %d %s", a.Code, a.Raw, b.Code, b.Raw)
+	if a, b := probe("admin", "198.51.100.1"), probe("nobody-by-that-name", "198.51.100.2"); a != 401 || b != 401 {
+		t.Fatalf("after many failures: %d for a name that exists, %d for one that does not", a, b)
 	}
 }
 

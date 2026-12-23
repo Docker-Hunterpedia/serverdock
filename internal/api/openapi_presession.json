@@ -704,7 +704,7 @@
      "cookieAuth": []
     }
    ],
-   "summary": "The signed-in user, the CSRF token and the sign-in notice.",
+   "summary": "The signed-in user, the CSRF token, the sign-in notice, the role (role: admin or member) and, for a member only, the names of the actions he may run (may).",
    "tags": [
     "auth"
    ]
@@ -1114,6 +1114,224 @@
    "summary": "Read-only MCP endpoint (Streamable HTTP, JSON-RPC 2.0, JSON responses). Only a bearer token with read scope.",
    "tags": [
     "mcp"
+   ]
+  }
+ },
+ "/api/v1/join/begin": {
+  "post": {
+   "operationId": "join.begin",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "token": {
+         "type": "string",
+         "format": "password"
+        }
+       },
+       "required": [
+        "token"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "enrollment_id": {
+          "type": "string"
+         },
+         "otpauth_uri": {
+          "type": "string"
+         },
+         "secret": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "enrollment_id",
+         "secret",
+         "otpauth_uri"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "The name and the enrolment."
+    },
+    "400": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_input)."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_token)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    }
+   },
+   "security": [],
+   "summary": "Open an invitation: the invited user name and a new authenticator key. The token goes in the body, never in the URL.",
+   "tags": [
+    "auth"
+   ]
+  }
+ },
+ "/api/v1/join/complete": {
+  "post": {
+   "operationId": "join.complete",
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "additionalProperties": false,
+       "properties": {
+        "token": {
+         "type": "string",
+         "format": "password"
+        },
+        "enrollment_id": {
+         "type": "string",
+         "format": "password"
+        },
+        "password": {
+         "type": "string",
+         "format": "password"
+        },
+        "code": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "token",
+        "enrollment_id",
+        "password",
+        "code"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "required": true
+   },
+   "responses": {
+    "200": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": false,
+        "properties": {
+         "audit": {
+          "type": "string"
+         },
+         "csrf": {
+          "type": "string"
+         },
+         "recovery_codes": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "username": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "username",
+         "recovery_codes",
+         "csrf"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "description": "The member was created."
+    },
+    "400": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_input)."
+    },
+    "401": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (invalid_token or invalid_code)."
+    },
+    "409": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (token_consumed or enrollment_replaced)."
+    },
+    "429": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (rate_limited)."
+    },
+    "503": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Error"
+       }
+      }
+     },
+     "description": "Error (audit_unavailable or busy)."
+    }
+   },
+   "security": [],
+   "summary": "Create the invited member: password and first authenticator code. Returns the recovery codes once and signs in.",
+   "tags": [
+    "auth"
    ]
   }
  }

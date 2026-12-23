@@ -167,7 +167,7 @@ func (d Deps) summary(ctx context.Context, c actions.Call) Out {
 	}
 	now := d.Now()
 	var o Out
-	d.run("security", &o.Security.Section, func() error { return d.security(ctx, &o.Security) })
+	d.run("security", &o.Security.Section, func() error { return d.security(ctx, c.Actor.ID(), &o.Security) })
 	d.run("sessions", &o.Sessions.Section, func() error { return d.sessions(ctx, now, c.Actor.SessionID() != "", &o.Sessions) })
 	d.run("tokens", &o.Tokens.Section, func() error { return d.tokens(ctx, now, &o.Tokens) })
 	d.run("panel", &o.Panel.Section, func() error { return d.panel(ctx, &o.Panel) })
@@ -200,17 +200,18 @@ func (d Deps) one(ctx context.Context, q string, dst *int) error {
 	return d.DB.R.QueryRowContext(ctx, q).Scan(dst)
 }
 
-func (d Deps) security(ctx context.Context, o *SecurityOut) error {
+// security is about the person who asks (the action is for a session only), not about everyone.
+func (d Deps) security(ctx context.Context, user string, o *SecurityOut) error {
 	var on sql.NullInt64
-	err := d.DB.R.QueryRowContext(ctx, `SELECT totp_confirmed_at FROM users ORDER BY id LIMIT 1`).Scan(&on)
+	err := d.DB.R.QueryRowContext(ctx, `SELECT totp_confirmed_at FROM users WHERE id = CAST(? AS INTEGER)`, user).Scan(&on)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
 	o.TOTPOn = on.Valid
-	if err := d.one(ctx, `SELECT count(*) FROM passkeys`, &o.Passkeys); err != nil {
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM passkeys WHERE user_id = CAST(? AS INTEGER)`, user).Scan(&o.Passkeys); err != nil {
 		return err
 	}
-	return d.one(ctx, `SELECT count(*) FROM recovery_codes WHERE used_at IS NULL`, &o.RecoveryCodesLeft)
+	return d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM recovery_codes WHERE used_at IS NULL AND user_id = CAST(? AS INTEGER)`, user).Scan(&o.RecoveryCodesLeft)
 }
 
 func (d Deps) sessions(ctx context.Context, now time.Time, isSession bool, o *SessionsOut) error {

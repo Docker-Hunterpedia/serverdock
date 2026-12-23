@@ -332,7 +332,7 @@ func TestNoTokenReachesASessionOnlyAction(t *testing.T) {
 				t.Errorf("%s is console-only", info.Name)
 			}
 		}
-		snapshot := fmt.Sprint(a.count(`SELECT count(*) FROM api_tokens`), a.count(`SELECT count(*) FROM sessions`), a.count(`SELECT count(*) FROM recovery_codes WHERE used_at IS NULL`))
+		snapshot := fmt.Sprint(a.count(`SELECT count(*) FROM api_tokens`), a.count(`SELECT count(*) FROM sessions`), a.count(`SELECT count(*) FROM recovery_codes WHERE used_at IS NULL`), a.count(`SELECT count(*) FROM member_invites`))
 		for _, scope := range []actions.Scope{actions.ScopeRead, actions.ScopeWrite, actions.ScopeAdmin} {
 			for _, actor := range []actions.Actor{actions.TokenActor("9", actions.RoleAdmin, scope), actions.MCPActor("m", actions.RoleAdmin), actions.WebhookActor("h", "x")} {
 				if _, err := a.inv(actor, info.Name, in); !errors.Is(err, actions.ErrDenied) {
@@ -341,7 +341,7 @@ func TestNoTokenReachesASessionOnlyAction(t *testing.T) {
 			}
 		}
 		// Nothing ran: no token, session or code changed.
-		if got := fmt.Sprint(a.count(`SELECT count(*) FROM api_tokens`), a.count(`SELECT count(*) FROM sessions`), a.count(`SELECT count(*) FROM recovery_codes WHERE used_at IS NULL`)); got != snapshot {
+		if got := fmt.Sprint(a.count(`SELECT count(*) FROM api_tokens`), a.count(`SELECT count(*) FROM sessions`), a.count(`SELECT count(*) FROM recovery_codes WHERE used_at IS NULL`), a.count(`SELECT count(*) FROM member_invites`)); got != snapshot {
 			t.Errorf("%s changed state when denied", info.Name)
 		}
 	}
@@ -702,6 +702,9 @@ func policyInputs() map[string]string {
 		"auth.session_info": `{}`, "auth.password_change": `{"current_password":"x","new_password":"yyyyyyyyyyyyy"}`, "auth.totp_reenroll_begin": `{}`,
 		"auth.totp_reenroll_confirm": `{"enrollment_id":"e","code":"123456"}`, "auth.recovery_regenerate": `{}`, "auth.sessions_list": `{}`,
 		"auth.sessions_revoke": `{"all_others":true}`, "tokens.create": `{"name":"n","scope":"read"}`, "tokens.list": `{}`, "tokens.revoke": `{"id":1}`,
+		"members.invite": `{"username":"x"}`,
+		"members.list":   `{}`, "members.invite_cancel": `{"id":1}`, "members.sign_out": `{"id":1}`,
+		"members.set_role": `{"id":1,"role":"member"}`, "members.remove": `{"id":1,"username":"x"}`,
 		"auth.passkeys_list": `{}`, "auth.passkey_register_begin": `{}`, "auth.passkey_remove": `{"id":1}`,
 		"auth.passkey_register": `{"name":"n","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`,
 	}
