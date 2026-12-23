@@ -45,7 +45,7 @@ func relayImage(dst io.Writer, src io.Reader, tag string) error {
 		if err != nil {
 			return err
 		}
-		if seen[h.Name] || len(seen) == maxEntries {
+		if seen[h.Name] || len(seen) == maxEntries || sparse(h) {
 			return errArchive
 		}
 		seen[h.Name] = true
@@ -90,6 +90,16 @@ func relayImage(dst io.Writer, src io.Reader, tag string) error {
 		return errors.New("the image archive has no manifest")
 	}
 	return tw.Close()
+}
+
+// sparse reports a sparse file: a few bytes of archive could unpack to any size.
+func sparse(h *tar.Header) bool {
+	for k := range h.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false // the old GNU form has a type of its own, which relayImage refuses
 }
 
 // tagOK accepts the build's tag in the forms Docker and OCI write it.

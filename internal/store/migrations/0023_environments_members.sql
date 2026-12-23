@@ -48,8 +48,12 @@ BEGIN
 	UPDATE deploys SET image_removed_at = NULL WHERE image_id = NEW.image_id AND image_removed_at IS NOT NULL
 		AND ifnull(server_name, '') = ifnull(NEW.server_name, '') COLLATE NOCASE;
 END;
--- An image that only deploys on enrolled servers used is not this server's to remove, and
--- nothing was ever removed there by cleanup.
-DELETE FROM managed_images WHERE image_id IN (SELECT image_id FROM deploys WHERE server_name IS NOT NULL)
+-- Once an install had another server, a row without a deploy here can be an image that only
+-- an app there used, also one that is deleted by now: it is no longer this server's to
+-- remove. Images built here carry a name nobody else can have. At worst an unused image
+-- stays on the disk.
+DELETE FROM managed_images WHERE EXISTS (SELECT 1 FROM servers)
+	AND ref NOT LIKE 'serverdock.invalid/%'
 	AND image_id NOT IN (SELECT image_id FROM deploys WHERE server_name IS NULL AND image_id IS NOT NULL);
+-- Cleanup never removed anything there.
 UPDATE deploys SET image_removed_at = NULL WHERE server_name IS NOT NULL AND image_removed_at IS NOT NULL;

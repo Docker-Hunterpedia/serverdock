@@ -129,8 +129,8 @@ func TestMigration0023ImagesPerServer(t *testing.T) {
 		exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, server_name) VALUES (?, ?, ?, 'deploy', '{}', 'succeeded', 'user', '1', 'x', ?)`, i+1, d.service, i+1, d.server)
 		exec(`UPDATE deploys SET image_id = ? WHERE id = ?`, d.image, i+1)
 	}
-	// A built image has a row and no deploy yet.
-	exec(`INSERT INTO managed_images(image_id, ref, first_seen) VALUES (?, 'built', 1)`, id("d"))
+	// A built image has a row and no deploy yet; the app that used "e" on far is deleted.
+	exec(`INSERT INTO managed_images(image_id, ref, first_seen) VALUES (?, 'serverdock.invalid/s1:b1', 1), (?, 'postgres:16', 1)`, id("d"), id("e"))
 	exec(`UPDATE deploys SET image_removed_at = 5 WHERE id IN (1, 3, 4)`)
 	s.Close()
 

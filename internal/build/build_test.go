@@ -3,6 +3,7 @@ package build
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -840,6 +841,26 @@ func TestRelayImageTakesOnlyTheLayoutBuildKitWrites(t *testing.T) {
 		if err := relayImage(io.Discard, pack(es), tag); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// GNU tar's pax form of a 50 MB file of zeros, in 10 KiB of archive: Go's reader unpacks it
+// in full, and the target's disk would take it.
+func TestRelayImageRefusesASparseFile(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(
+		"H4sIAAAAAAACA+3UzWqEMBQF4KzzFD6B3vyY6MJt21UplD5AbAO16FgSC9KnbzoMRWcxs5gyMHg+hEhuIOGaY9uPbSziu5OlKZ7c/ODdmw+xaC" +
+			"/EFigxWu/H5HgkTZaJUglpDRmZ1kmjjWTZzK7gK04upKOwbZIyu398yeOnC9Hng/sYQyP40Wy3S7PEa7uc3bnBN+3y+lx6Z7habRu862P37ZtS" +
+			"allVJLiibJi6tK2wdUXK1lTlolZGKaGr36o7WX09rkoShyrbqtUHTM1/3vf+rut9rsgY8x8/gjP5F+lZ5z+9Cssyumb+wzhOp9adq99q/vkhXc" +
+			"QF/wsabTcQGzOjBQAAAAAAAAAAAAAAAAAAADfvB02qb00AKAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := relayImage(io.Discard, zr, "serverdock.invalid/s7:b3"); !errors.Is(err, errArchive) {
+		t.Fatalf("%v", err)
 	}
 }
 
