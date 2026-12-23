@@ -247,7 +247,7 @@ var (
 	rePEMOpen = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
 	// "://user:password@host" where the password holds "/", "@" or "'": up to the LAST "@".
 	// Group 2 is what follows the user's ":".
-	reURLPassword = regexp.MustCompile(`(://[^\s/:@\[\]"'<>?#]*:)([^\s"<>]*)@`)
+	reURLPassword = regexp.MustCompile(`(://[^\s/:\[\]"'<>?#]*:)([^\s"<>]*)@`)
 	// "://token@host" and the other forms without such a password: everything before the @.
 	reUserinfo = regexp.MustCompile(`(://)[^\s/@"'<>]+@`)
 	// Go's MySQL form, "user:password@tcp(host)", which has no "://".
@@ -257,8 +257,8 @@ var (
 	// Text before a word that does not glue to it: an escaped newline or tab, a \u escape,
 	// a %XX of a URL, the end of a terminal colour code.
 	reEscapeEnd = regexp.MustCompile(`(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|\[[0-9;]*m)$`)
-	// An ANSI escape sequence: CSI, OSC or a two-byte one.
-	reANSI = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[@-_])`)
+	// An ANSI escape sequence: CSI, OSC, a character set (ESC ( B) or a two-byte one.
+	reANSI = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-_])`)
 )
 
 // StripANSI removes terminal codes, which would otherwise stand between a key and its value.
@@ -295,11 +295,13 @@ func token(pattern string, words ...string) shape {
 // The forms of key names. assign stands between a key and its value: =, :, := or =>, with
 // quotes also escaped as inside JSON.
 const (
-	quote      = `\\*["']?`
-	assignOp   = `(?::=|=>|[:=])`
-	assign     = quote + `[ \t]*` + assignOp + `[ \t]*` // on one line
-	assignWrap = quote + `\s*` + assignOp + `\s*`       // the value may be on the next line
-	secretKeys = `(?:token|password|passwd|passphrase|secret(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?)?|api[_-]?key|(?:private|encryption|access|account)[_-]?key)`
+	quote    = `\\*["']?`
+	assignOp = `(?::=|=>|%3[Dd]|[:=])`                // %3D is "=" in a URL
+	assign   = quote + `[ \t]*` + assignOp + `[ \t]*` // on one line
+	// nextElement stands between two elements of a JSON list, the second one quoted or not yet.
+	nextElement = `\\*["'][ \t]*,[ \t]*`
+	assignWrap  = quote + `\s*` + assignOp + `\s*` // the value may be on the next line
+	secretKeys  = `(?:token|password|passwd|passphrase|secret(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?(?:[_-](?:prod|production|dev|staging|test|live))?)?|api[_-]?key|(?:private|encryption|access|account)[_-]?key|client[_-]key[_-]data)`
 )
 
 // shapes are applied in this order. The headers come first: what another shape replaced
@@ -312,19 +314,30 @@ var shapes = []shape{
 	// "cookie: true" stays).
 	{words: []string{"cookie"}, fold: true, span: cookieValue, re: regexp.MustCompile(
 		`^((?i:cookie)` + assign + `)`)},
+	// A Bearer or Basic value that stands without the header name. Before the keys,
+	// or "X-Auth-Token: Bearer x" would lose the word Bearer and keep x.
+	{words: []string{"bearer", "basic"}, fold: true, span: atWordStart, re: regexp.MustCompile(
+		`^((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`)},
 	// {"name":"DB_PASSWORD","value":"x"}, also over two lines as in YAML.
 	{words: []string{"name"}, fold: true, span: keyValue, re: regexp.MustCompile(
 		`^((?i:name)` + assign + quote + `[A-Za-z0-9_.-]*(?i:pass|pwd|` + secretKeys + `)` + quote +
 			`\s*,?\s*` + quote + `(?i:value)` + assign + `)`)},
 	// A key that ends in a word that names a secret, whatever stands before it.
-	{words: []string{"token", "passw", "passphrase", "secret", "api", "private", "encryption", "access", "account"}, fold: true, span: keyValue,
+	{words: []string{"token", "passw", "passphrase", "secret", "api", "private", "encryption", "access", "account", "client"}, fold: true, span: keyValue,
 		re: regexp.MustCompile(`^((?i:` + secretKeys + `)` + assignWrap + `)`)},
+	// npm's "_auth=", but not "require_auth".
+	{words: []string{"_auth"}, fold: true, span: wordValue, re: regexp.MustCompile(
+		`^((?i:_auth)` + assign + `)`)},
+	// The value of a flag, after a space or as the next element of a JSON list.
+	{words: []string{"--"}, span: flagValue, re: regexp.MustCompile(
+		`^(--(?:[A-Za-z0-9]+[-_]){0,4}(?i:password|passwd|passphrase|pass|pwd|token|secret|secret[-_]key|api[-_]?key)` +
+			`(?:` + nextElement + `|[ \t]+))`)},
+	// "-u user:password", as curl takes it.
+	{words: []string{"-u", "--user"}, span: userValue, re: regexp.MustCompile(
+		`^((?:-u|--user)(?:` + nextElement + `|[ \t]+|=)` + quote + `[A-Za-z0-9_][A-Za-z0-9_.@\\-]*:)[^\s"']+`)},
 	// The keys "pass" and "pwd", which are also parts of ordinary words (see passValue).
 	{words: []string{"pass", "pwd"}, fold: true, span: passValue, re: regexp.MustCompile(
 		`^((?i:pass|pwd)` + assign + `)`)},
-	// A Bearer or Basic value that stands without the header name.
-	{words: []string{"bearer", "basic"}, fold: true, span: atWordStart, re: regexp.MustCompile(
-		`^((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`)},
 	// ServerDock's own tokens.
 	token(`sd_[A-Za-z0-9_-]{6,}`, "sd_"),
 	// A JSON Web Token: base64 of '{"', then two or more dot-separated parts. It runs
@@ -358,6 +371,48 @@ var shapes = []shape{
 	token(`hf_[A-Za-z0-9]{30,}`, "hf_"),
 	// SendGrid API keys.
 	token(`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`, "SG."),
+}
+
+// wordValue is the value of a key that starts a word.
+func wordValue(s string, i int, m []int) (int, int) {
+	end := i + m[3]
+	if i > 0 && (isAlnum(s[i-1]) || s[i-1] == '_') {
+		return end, end
+	}
+	return valueAt(s, end)
+}
+
+// flagValue is the value after a flag: not the next flag, and not "--secret id=name" of a
+// container build, which names a secret and holds none.
+func flagValue(s string, i int, m []int) (int, int) {
+	end := i + m[3]
+	rest := strings.TrimLeft(s[end:min(end+8, len(s))], `\"'`) // a JSON element opens with a quote
+	if strings.HasPrefix(rest, "-") || strings.HasPrefix(rest, "id=") {
+		return end, end
+	}
+	return valueAt(s, end)
+}
+
+// userValue is the password of "-u user:password". A number is a group id ("-u 1000:1000")
+// and "//" starts the address of a URL.
+func userValue(s string, i int, m []int) (int, int) {
+	from, to := i+m[3], i+m[1]
+	if (i > 0 && strings.IndexByte(" \t\n\"'[", s[i-1]) < 0) || strings.HasPrefix(s[from:to], "//") ||
+		strings.Trim(s[from:to], "0123456789") == "" {
+		return to, to
+	}
+	return from, to
+}
+
+// namedPass says whether "pass" at s[i:] ends one of the names written without a "_", which
+// are listed by name: any "...PASS" would take COMPASS along. With ":" only when written in
+// capitals or quoted, or "sshpass: command not found" would lose a word.
+func namedPass(s string, i int, sep string) bool {
+	before := asciiLower(s[max(0, i-3):i])
+	if !strings.HasSuffix(before, "db") && !strings.HasSuffix(before, "ssh") && !strings.HasSuffix(before, "pg") {
+		return false
+	}
+	return strings.EqualFold(sep[:4], "pass") && (strings.HasPrefix(sep, "PASS") || strings.ContainsAny(sep, "=\"'") || strings.Contains(sep, "%3"))
 }
 
 // glued says whether the text before s[i] is an escape that only looks like part of the word.
@@ -474,6 +529,8 @@ func passValue(s string, i int, m []int) (int, int) {
 		prefix = s[i-1]
 	case (s[i-1] >= 'a' && s[i-1] <= 'z' || s[i-1] >= '0' && s[i-1] <= '9') && s[i] == 'P':
 		prefix = 'P' // camel case
+	case namedPass(s, i, s[i:end]):
+		prefix = 'N'
 	case isAlnum(s[i-1]):
 		return no()
 	}
@@ -492,6 +549,10 @@ func passValue(s string, i int, m []int) (int, int) {
 			return no()
 		}
 	}
+	// Decided before the value is read, which may be the next key: "PASS: DB_PASS=x".
+	if rest := s[i+4 : end]; prefix == 0 && s[i:i+4] == "PASS" && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, " :")) {
+		return no()
+	}
 	from, to := valueAt(s, end)
 	if from == to || prefix != 0 {
 		return from, to
@@ -501,9 +562,6 @@ func passValue(s string, i int, m []int) (int, int) {
 			return to, to
 		}
 		return from, to
-	}
-	if rest := s[i+4 : end]; s[i:i+4] == "PASS" && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, " :")) {
-		return to, to
 	}
 	if isCount(strings.TrimRight(s[from:to], ").]}>:")) {
 		return to, to

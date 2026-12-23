@@ -75,3 +75,35 @@ func TestLogBufferDropsPrivateKeyBodies(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// A line that only mentions a BEGIN line must not take the log after it along.
+func TestLogBufferKeepsOrdinaryLinesAfterABeginLine(t *testing.T) {
+	b := NewLogBuffer(nil)
+	kept := []string{"#5 0.4 ERROR: exit code 1", "process did not complete successfully", "==> deploy failed: build"}
+	b.Line("error: file must begin with -----BEGIN PRIVATE KEY-----")
+	for _, l := range kept {
+		b.Line(l)
+	}
+	for _, l := range []string{"Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0F", "", "  MIIEfake001", "#5 0.5 MIIEfake002", "#5 0.6 -----END PRIVATE KEY-----", "done"} {
+		b.Line(l)
+	}
+	got, _ := b.Text()
+	for _, want := range append(kept, "done") {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is gone: %q", want, got)
+		}
+	}
+	for _, gone := range []string{"MIIEfake", "DEK-Info", "END PRIVATE"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("%q is still there: %q", gone, got)
+		}
+	}
+}
+
+func TestLogBufferStripsCharsetCodes(t *testing.T) {
+	b := NewLogBuffer(nil)
+	b.Line("DB_PASS\x1b(B\x1b[m=" + fakeValue)
+	if got, _ := b.Text(); strings.Contains(got, fakeValue) {
+		t.Fatalf("%q", got)
+	}
+}

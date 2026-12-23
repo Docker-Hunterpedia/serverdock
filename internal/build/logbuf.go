@@ -183,6 +183,12 @@ func (b *LogBuffer) addLocked(line string) {
 	}
 }
 
+// keyBody is a line of a private key: at most one word (also empty), a header of an
+// encrypted key, or the END line, each maybe after BuildKit's "#5 0.2 ".
+var keyBody = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:#\d+ [0-9.]+ )?\s*(?:\S*|(?:Proc-Type|DEK-Info): .*|-----END .*)$`)
+})
+
 // inKeyLocked drops the body of a private key. The redactor sees one line at a time, so it
 // replaces the BEGIN line and cannot know the lines below it. Certificates are not secret.
 func (b *LogBuffer) inKeyLocked(line string) bool {
@@ -191,7 +197,9 @@ func (b *LogBuffer) inKeyLocked(line string) bool {
 		if strings.Contains(line, "-----END ") {
 			b.keyLines = 0
 		}
-		return true
+		// Only what a key's body looks like: an error message may merely name the BEGIN
+		// line, and the lines after it must stay.
+		return keyBody().MatchString(line)
 	}
 	if i := strings.LastIndex(line, "-----BEGIN "); i >= 0 {
 		head, rest, _ := strings.Cut(line[i+len("-----BEGIN "):], "-----")
