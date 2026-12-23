@@ -138,3 +138,28 @@ test('A member reads the records and is offered nothing', async ({ page, server,
 	await expect(page.getByTestId('dns-records')).toContainText('In Cloudflare');
 	await expect(page.getByRole('button', { name: /Fix it|Create record|proxy|proxied/ })).toHaveCount(0);
 });
+
+test("The panel's record: created on request, always DNS only, and named when the domain is cleared", async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'dns.zones_list', zones());
+	const st = { applied: true, trusted: true, trusted_for_redirects: true, keep_ip: false, keep_ip_source: 'none', dropped_events: 0, domain: 'panel.example.com', state: 'secure' };
+	await mockAction(page, 'panel.status', st);
+	await page.goto(`${server.baseURL}/settings/panel`);
+	await page.getByRole('button', { name: 'Create the DNS record' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('always DNS only');
+	await mockAction(page, 'panel.dns_set', refusal('conflict', 'no address is entered for this server'), 409);
+	await dialog.getByRole('button', { name: 'Create the record' }).click();
+	await expect(alert(page)).toContainText('no address is entered');
+	await page.unroute('**/api/v1/actions/panel.dns_set');
+	await mockAction(page, 'panel.dns_set', { name: 'panel.example.com', record_result: { done: true, message: 'The record was created.' } });
+	await page.unroute('**/api/v1/actions/panel.status');
+	await mockAction(page, 'panel.status', { ...st, records: [{ ...REC, name: 'panel.example.com' }] });
+	await page.getByRole('button', { name: 'Create the DNS record' }).click();
+	await dialog.getByRole('button', { name: 'Create the record' }).click();
+	await expect(page.getByTestId('record-result')).toContainText('The record was created.');
+	await expect(page.getByTestId('dns-records')).toContainText('A panel.example.com to 93.184.216.34');
+	await sound(page, 'panel with its record');
+	await page.getByRole('button', { name: 'Clear panel domain' }).click();
+	await expect(dialog).toContainText('also deletes its DNS records at Cloudflare: A panel.example.com');
+});
