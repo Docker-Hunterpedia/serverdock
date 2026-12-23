@@ -456,7 +456,11 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	st.ReadAt = ss.cfg.Now()
 	st.Applied = applied
 	if !applied && st.Reason == "" {
-		st.Reason = "the routes could not be applied; nothing was removed or started"
+		why := "the routes could not be applied"
+		if errors.Is(rc.applyErr, errRequestTooLarge) {
+			why += ": update the agent of this server, which is too old for this many domain names"
+		}
+		st.Reason = why + "; nothing was removed or started"
 	}
 	// 6. The session is synced.
 	ss.seen(ctx, name)

@@ -934,7 +934,8 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	res, err := d.px.ProxyApplyArgs(ctx, args)
 	if err != nil {
 		r.lastHash = ""
-		if mayLoad && len(recorded) > 0 {
+		// An agent that could not take the request at all loaded nothing: there is nothing to count.
+		if mayLoad && len(recorded) > 0 && !errors.Is(err, errRequestTooLarge) {
 			// The outcome is unknown: the agent may have made its loads (a port retry, the
 			// fallback, the restore) before the reply was lost. Count the worst case for the
 			// names already recorded (D10a: over-counting is the safe side).
