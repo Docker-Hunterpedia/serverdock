@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"sort"
 	"strconv"
@@ -616,6 +617,9 @@ func (w *walker) visit(rel string, st FileInfo, wantDir bool) {
 		return
 	}
 	switch {
+	case rel == "run/tunnel/origin.sock" && st.Mode&fs.ModeSocket != 0: // the proxy's tunnel socket, by its exact name
+		w.count++
+		return
 	case st.Mode.Type() != 0 && !st.IsDir():
 		w.count++
 		w.problem(rel, "is a link or another special kind of file")

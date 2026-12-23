@@ -68,6 +68,7 @@ This page is about the hub. To add a **remote server**, use `serverdock servers 
 - **Edge (`--proxy`):** the full `serverdock` binary as `serverdock agent --proxy`, for a server that serves its own domains on ports 80 and 443.
 - Options of `--agent`: `--server URL --ca-fingerprint FP --enroll-token-file FILE [--proxy] [--force] [--install-docker] [--base-url URL] [--version V]`. The options of the hub install (`--reinstall`, `--downgrade-to`, `--skip-check`, `--allow-below-floor`, `--yes`) are refused with `--agent`.
 - A re-run keeps the identity and the recorded release address and repairs the unit. Uninstall of an agent is by hand: `systemctl disable --now serverdock-agent`, remove the unit, `/etc/serverdock-agent` and `/var/lib/serverdock-agent`, and `userdel serverdock-agent`.
+- If the server had a Cloudflare tunnel, its container keeps running without the agent, and the Cloudflare account still reaches this machine and its network. Remove it and its network, on a server that runs no ServerDock panel: `docker rm -f $(docker ps -aq --filter label=serverdock.tunnel)` and `docker network rm $(docker network ls -q --filter label=serverdock.tunnel)`. Then delete the tunnel in your Cloudflare account.
 
 The guide [Add a server](guides/add-a-server.md) has the whole flow, including upgrades.
 

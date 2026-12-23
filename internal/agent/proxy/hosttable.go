@@ -147,6 +147,9 @@ func serveHost(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, t
 		misdirected(w)
 		return nil
 	}
+	if tunnel && toHTTPS(w, r, key) {
+		return nil
+	}
 	visit := Visitor(r, e.edge(tunnel)) // once per request
 	noteCountry(e.seen, &visit)
 	if e.app != nil {

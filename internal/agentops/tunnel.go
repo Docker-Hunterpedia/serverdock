@@ -2,7 +2,9 @@ package agentops
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -34,6 +36,34 @@ func (w TunnelWanted) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte(w.String()))
 }
 
+// Validate checks the three values: a tunnel id as Cloudflare writes it (a UUID), an account id
+// (32 hex digits) and the secret (base64 of 32 to 64 bytes). No error names a value.
+func (w TunnelWanted) Validate() error {
+	hexOnly := func(s string, n int) bool {
+		if len(s) != n {
+			return false
+		}
+		for i := range n {
+			if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+		return true
+	}
+	id := w.TunnelID
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' ||
+		!hexOnly(id[:8]+id[9:13]+id[14:18]+id[19:23]+id[24:], 32) {
+		return errors.New("the tunnel id is not one")
+	}
+	if !hexOnly(w.Account, 32) {
+		return errors.New("the account id is not one")
+	}
+	if b, err := base64.StdEncoding.Strict().DecodeString(w.Secret); err != nil || len(b) < 32 || len(b) > 64 {
+		return errors.New("the tunnel secret is not one")
+	}
+	return nil
+}
+
 // TunnelApplyArgs is the tunnel_apply request. No Wanted: there must be no tunnel.
 type TunnelApplyArgs struct {
 	Wanted *TunnelWanted `json:"wanted,omitempty"`
@@ -57,6 +87,11 @@ func (h *handlers) tunnelApply(ctx context.Context, raw json.RawMessage, _ *agen
 	var a TunnelApplyArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.Wanted != nil {
+		if err := a.Wanted.Validate(); err != nil {
+			return nil, opErr(agent.CodeInvalid, "%v", err)
+		}
 	}
 	if err := h.Tunnel.Ensure(ctx, a.Wanted); err != nil {
 		return nil, h.fail(ctx, agent.OpTunnelApply, err)
