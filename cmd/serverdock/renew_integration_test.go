@@ -6,6 +6,7 @@ package main
 // tests): the rig of the M10b tests, with a stable time of 15 s through a test hook.
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
@@ -453,15 +455,22 @@ func TestIntegrationRenewKillNine(t *testing.T) {
 
 // ---- E3 ----
 
-// hubDBCopy stops the hub, keeps its database as it is now and starts it again.
+// hubDBCopy stops the hub, takes a copy of its database as one file (a stopped hub may leave part of it
+// in the write-ahead log) and starts it again.
 func (r *remoteRig) hubDBCopy() []byte {
 	r.t.Helper()
 	r.stopHub()
-	db := filepath.Join(r.hubData, "serverdock.db")
-	if fi, err := os.Stat(db + "-wal"); err == nil && fi.Size() > 0 {
-		r.t.Fatalf("the stopped hub left %d bytes of write-ahead log: a copy of the database alone would be incomplete", fi.Size())
+	st, err := store.Open(context.Background(), r.hubData)
+	if err != nil {
+		r.t.Fatal(err)
 	}
-	b, err := os.ReadFile(db)
+	out := filepath.Join(r.t.TempDir(), "serverdock.db")
+	err = st.Snapshot(context.Background(), out)
+	st.Close()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	b, err := os.ReadFile(out)
 	if err != nil {
 		r.t.Fatal(err)
 	}
