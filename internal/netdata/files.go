@@ -103,6 +103,15 @@ type Files struct {
 	slots [3]slot // Country, Tor, Hosting
 
 	put sync.Mutex
+
+	hashing sync.Mutex
+	hashes  [3]hashed // as slots
+}
+
+// hashed is the hash of a file as it was when it was read.
+type hashed struct {
+	file os.FileInfo
+	sha  string
 }
 
 var _ Source = (*Files)(nil)
@@ -123,15 +132,17 @@ func newFiles(dir string) *Files {
 	return &Files{dir: dir, now: time.Now, free: freeSpace, busy: make(chan struct{}, maxLookups)}
 }
 
-func (f *Files) slot(k Kind) *slot {
+func (k Kind) index() int {
 	switch k {
 	case Country:
-		return &f.slots[0]
+		return 0
 	case Tor:
-		return &f.slots[1]
+		return 1
 	}
-	return &f.slots[2]
+	return 2
 }
+
+func (f *Files) slot(k Kind) *slot { return &f.slots[k.index()] }
 
 // Lookup implements Source. ErrNotDownloaded: no file for this kind. ErrUnavailable
 // otherwise: a Tor list older than 7 days, too many lookups at once or a disk that did not
@@ -298,13 +309,25 @@ func open(path string, k Kind) (loaded, string, error) {
 	return d, sha, nil
 }
 
-// Hash is the SHA-256 of the usable file of a kind, "" when there is none. It reads the file.
+// Hash is the SHA-256 of the usable file of a kind, "" when there is none. The file is read
+// once: a new one comes by rename, so it is another file.
 func (f *Files) Hash(k Kind) string {
 	if k.Name() == "" {
 		return ""
 	}
-	_, sha, _ := open(Path(f.dir, k), k)
-	return sha
+	f.hashing.Lock()
+	defer f.hashing.Unlock()
+	h := &f.hashes[k.index()]
+	st, err := os.Lstat(Path(f.dir, k))
+	if err != nil {
+		*h = hashed{}
+		return ""
+	}
+	if h.file == nil || !os.SameFile(h.file, st) || h.file.Size() != st.Size() || !h.file.ModTime().Equal(st.ModTime()) {
+		_, sha, _ := open(Path(f.dir, k), k)
+		*h = hashed{file: st, sha: sha}
+	}
+	return h.sha
 }
 
 // Release drops what is in memory of a kind; the file stays.

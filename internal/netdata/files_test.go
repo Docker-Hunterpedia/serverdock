@@ -815,3 +815,34 @@ func TestPutRefusesAFullDisk(t *testing.T) {
 		t.Error("the real disk cannot be asked", n, ok)
 	}
 }
+
+// guard_read asks for the hash often: the file is read once, and a new file is noticed.
+func TestHashIsCached(t *testing.T) {
+	dir := t.TempDir()
+	f := newFiles(dir)
+	b := compile(t, madeUp)
+	send(t, f, "country", b)
+	if f.Hash(Country) != sha(b) {
+		t.Fatal("hash")
+	}
+	// Changed in place with the old size and time, which no writer of ours does: not read again.
+	p := Path(dir, Country)
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, make([]byte, len(b)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if f.Hash(Country) != sha(b) {
+		t.Error("the file was read again")
+	}
+	next := compile(t, "2.0.0.0,2.0.0.255,SY\n")
+	send(t, f, "country", next)
+	if f.Hash(Country) != sha(next) {
+		t.Error("the new file was not noticed")
+	}
+}
