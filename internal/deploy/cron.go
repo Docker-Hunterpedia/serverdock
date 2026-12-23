@@ -472,6 +472,9 @@ func (c *Cron) startOn(ctx context.Context, srv Server, id int64, s *taskSpec) (
 	rr, release := c.cfg.Runner.pick(ctx, srv)
 	defer release()
 	failed := func(reason string) (string, *taskEnd) {
+		if ctx.Err() != nil {
+			return "", &taskEnd{State: TaskCancelled, Reason: stopReason(ctx)}
+		}
 		return "", &taskEnd{State: TaskFailed, Reason: "it was not started: " + agent.CleanText(reason, 240)}
 	}
 	switch {

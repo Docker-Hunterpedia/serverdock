@@ -237,6 +237,28 @@ func TestOneOffStop(t *testing.T) {
 	}
 }
 
+// A stop that comes while Docker still makes the container leaves none behind, and the run is not called stopped before
+// its container is gone.
+func TestStoppingAOneOffThatIsStillStarting(t *testing.T) {
+	r := newCronRig(t)
+	r.forever()
+	slow := make(chan struct{})
+	r.ops.slow = slow
+	r.run()
+	id := r.runCmd("long").Run.ID
+	r.until("the start", func() bool { r.ops.tmu.Lock(); defer r.ops.tmu.Unlock(); return r.ops.slow == nil })
+	must2[RunCommandOut](t, r.rrig, "services.command_stop", m{"service": "p/web", "run": id})
+	time.Sleep(50 * time.Millisecond)
+	r.untilStates(TaskRunning)
+	close(slow)
+	r.untilStates(TaskCancelled)
+	r.until("the end", func() bool { return !r.c.Running(-id) })
+	time.Sleep(50 * time.Millisecond) // a start that was cut would make its container only now
+	if n := r.ops.left(); n != 0 || r.ops.startedN() != 1 {
+		t.Errorf("%d containers are left of %d", n, r.ops.startedN())
+	}
+}
+
 func TestADeployLeavesAOneOffAlone(t *testing.T) {
 	r := newCronRig(t)
 	r.forever()

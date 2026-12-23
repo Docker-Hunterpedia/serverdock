@@ -20,6 +20,9 @@ type fakeTasks struct {
 	ended    []string // ids that were stopped or removed
 	graces   []int
 	startErr error
+	// slow holds a start until it is closed. As with Docker, a start whose caller has gone is
+	// finished all the same.
+	slow chan struct{}
 	// script decides a started task's result; nil ends it at once with exit code 0. A result
 	// that is not Done keeps running until finish is called.
 	script func(a agentops.TaskStartArgs) agentops.TaskWaitResult
@@ -34,6 +37,28 @@ type fakeTask struct {
 }
 
 func (f *fakeTasks) TaskStart(ctx context.Context, a agentops.TaskStartArgs) (string, error) {
+	f.tmu.Lock()
+	slow := f.slow
+	f.slow = nil
+	f.tmu.Unlock()
+	if slow != nil {
+		type answer struct {
+			id  string
+			err error
+		}
+		got := make(chan answer, 1)
+		go func() {
+			<-slow
+			id, err := f.TaskStart(context.WithoutCancel(ctx), a)
+			got <- answer{id, err}
+		}()
+		select {
+		case r := <-got:
+			return r.id, r.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	f.tmu.Lock()
 	defer f.tmu.Unlock()
 	if f.trace != nil {

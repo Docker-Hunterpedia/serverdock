@@ -102,7 +102,16 @@ func (c *Cron) startOneOff(id, service int64, command []string, timeout time.Dur
 	return c.launch(j, func(ctx context.Context) {
 		spec, srv, skip, err := c.spec(ctx, j)
 		spec.Kind, spec.Cron = TaskRun, 0
+		stopped := func() bool {
+			if ctx.Err() == nil {
+				return false
+			}
+			c.finish(id, j, taskEnd{State: TaskCancelled, Reason: stopReason(ctx)})
+			return true
+		}
 		switch {
+		case stopped():
+			return
 		case skip != "":
 			c.finish(id, j, taskEnd{State: TaskFailed, Reason: "it was not started: " + skip})
 			return
@@ -120,7 +129,9 @@ func (c *Cron) startOneOff(id, service int64, command []string, timeout time.Dur
 			}
 			return err
 		}); err != nil {
-			c.finish(id, j, taskEnd{State: TaskFailed, Reason: "ServerDock could not record it, so it did not run"})
+			if !stopped() {
+				c.finish(id, j, taskEnd{State: TaskFailed, Reason: "ServerDock could not record it, so it did not run"})
+			}
 			return
 		}
 		if open == 0 {

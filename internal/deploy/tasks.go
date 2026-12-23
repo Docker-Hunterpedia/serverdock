@@ -45,6 +45,7 @@ const (
 	taskStopGrace  = 10               // seconds a command gets to end when it is stopped
 	taskEndBound   = 60 * time.Second // stopping and removing its container
 	taskStartBound = 3 * time.Minute
+	taskStartGrace = 20 * time.Second // what a start under way still gets once its run was stopped
 	// How many runs are kept: of a schedule, and of each kind of deploy command. The output
 	// is kept for fewer.
 	keepRuns    = 100
@@ -268,11 +269,14 @@ func (r *Runner) startTask(ctx context.Context, id int64, s taskSpec) (string, *
 		}
 		return "", &taskEnd{State: TaskFailed, Reason: reason}
 	}
+	if ctx.Err() != nil {
+		return fail("")
+	}
 	args, err := BuildTask(s.In, id, s.Command)
 	if err != nil {
 		return fail("it was not started: " + agent.CleanText(err.Error(), 200))
 	}
-	sctx, cancel := context.WithTimeout(ctx, taskStartBound)
+	sctx, cancel := startContext(ctx)
 	defer cancel()
 	cid, err := r.cfg.Ops.TaskStart(sctx, args)
 	if err != nil {
@@ -290,6 +294,21 @@ func (r *Runner) startTask(ctx context.Context, id int64, s taskSpec) (string, *
 		r.cfg.Log.Error("a command's container could not be recorded", "task", id, "err", err.Error())
 	}
 	return cid, nil
+}
+
+// startContext is the context of a start. A stop does not cut a start that is under way: Docker
+// may finish a call that was cut, and the container would then appear (or even run) after the
+// run was recorded as stopped. The start gets taskStartGrace to answer; waitTask then ends it.
+// When ServerDock itself stops, the start is cut and the sweep at the next start cleans up.
+func startContext(ctx context.Context) (context.Context, func()) {
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskStartBound)
+	stop := context.AfterFunc(ctx, func() {
+		if !errors.Is(context.Cause(ctx), errLeave) {
+			sleepCtx(c, taskStartGrace)
+		}
+		cancel()
+	})
+	return c, func() { stop(); cancel() }
 }
 
 // definite: the agent answered, so nothing was left behind by a refused start.
