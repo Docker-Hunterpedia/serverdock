@@ -38,6 +38,7 @@ type Limits struct {
 	AccountPassword *limits.Backoff // per user name, of people who exist
 	UnknownPassword *limits.Backoff // per hash of a typed name that does not exist, in a map of its own
 	Account2FA      *limits.Backoff // per user id: 2FA, step-up
+	Strangers       *limits.Keyed   // one bucket for all password checks from addresses not known for the name
 }
 
 // NewLimits builds the four instances: 5 free failures then 1 s doubling to 15 min
@@ -50,8 +51,13 @@ func NewLimits(now func() time.Time) *Limits {
 		AccountPassword: limits.NewBackoff(10, time.Second, 15*time.Minute, now),
 		UnknownPassword: newUnknownNames(now),
 		Account2FA:      limits.NewBackoff(5, 2*time.Second, time.Hour, now),
+		Strangers:       newStrangers(now),
 	}
 }
+
+// newStrangers allows 5 password checks a second, 20 at once, whatever the names: it bounds both
+// the hashing that strangers can cause and how fast they can probe names.
+func newStrangers(now func() time.Time) *limits.Keyed { return limits.NewKeyed(5*60, 20, 1, now) }
 
 // maxUnknownNames bounds the back-offs of names that do not exist.
 const maxUnknownNames = 1024
@@ -81,7 +87,7 @@ type AuthDeps struct {
 	// (the ShieldDock sign-in surge alert, plan 0015 D11). It must not block.
 	SignInFailed func(ctx context.Context)
 	// Joined, when set, hears that an invited person became a member (an alert). It must not block.
-	Joined func(username string)
+	Joined func(userID int64, username string)
 	// PanelDomain is the committed panel domain ("" when none): the passkey RP ID
 	// (plan 0013). Nil means passkeys are never offered.
 	PanelDomain func() string
@@ -101,6 +107,9 @@ func NewAuthHandlers(d AuthDeps) *AuthHandlers {
 	}
 	if d.Limits.UnknownPassword == nil {
 		d.Limits.UnknownPassword = newUnknownNames(nil)
+	}
+	if d.Limits.Strangers == nil {
+		d.Limits.Strangers = newStrangers(nil)
 	}
 	a := &authAPI{d}
 	return &AuthHandlers{
@@ -298,8 +307,12 @@ func (a *authAPI) setupError(w http.ResponseWriter, r *http.Request, err error, 
 	case errors.Is(err, auth.ErrBusy):
 		busy(w)
 	default:
-		a.Log.Error("setup failed", "action", action, "err", err.Error())
-		WriteError(w, http.StatusInternalServerError, "internal", "setup failed; nothing was changed")
+		what := "setup"
+		if action == "auth.join" {
+			what = "joining"
+		}
+		a.Log.Error(what+" failed", "action", action, "err", err.Error())
+		WriteError(w, http.StatusInternalServerError, "internal", what+" failed; nothing was changed")
 	}
 }
 
@@ -450,6 +463,11 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 		gate, acct = a.Limits.AccountPassword, "user:"+strings.ToLower(u.Username)
 	}
 	if !known {
+		// Before the name's own back-off, and for real and invented names alike.
+		if !a.Limits.Strangers.Take("") {
+			tooMany(w, time.Second)
+			return
+		}
 		if wait := gate.Check(acct, false); wait > 0 {
 			tooMany(w, wait)
 			return
@@ -478,7 +496,7 @@ func (a *authAPI) login(w http.ResponseWriter, r *http.Request) {
 			name = u.Username
 		}
 		a.denied(ctx, "auth.login_password", name, r, "password")
-		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask an administrator first. If none can help: Ask the server's operator to run serverdock admin reset.")
+		WriteError(w, http.StatusUnauthorized, "invalid_credentials", "Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.")
 		return
 	}
 	// Correct password: a pending-2FA token, never a session.

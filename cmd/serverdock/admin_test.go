@@ -126,7 +126,7 @@ func TestAdminResetClearsExactlyTheAdminState(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s%s", code, out, errOut)
 	}
-	for _, want := range []string{"These people will be removed: admin (admin).", "These people have to be invited again.", "people removed: admin (admin)", "1 sessions deleted", "1 pending sign-ins deleted", "2 API tokens revoked", "Audit row", "new setup token to " + a.data + "/setup-token"} {
+	for _, want := range []string{"These people will be removed: admin (admin).", "Set up the first administrator again with the new setup token, then invite the others.", "people removed: admin (admin)", "1 sessions deleted", "1 pending sign-ins deleted", "2 API tokens revoked", "Audit row", "new setup token to " + a.data + "/setup-token"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

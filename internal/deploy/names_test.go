@@ -66,3 +66,20 @@ func TestADeploySaysWhoOnlyToASession(t *testing.T) {
 		}
 	}
 }
+
+// Who joined is shown; a join that did not finish is not.
+func TestActivityShowsWhoJoined(t *testing.T) {
+	g := newActRig(t)
+	g.row("auth.join", "anonymous", "anonymous:auth.join", "zed", "ok", `{}`, "")
+	g.row("auth.join", "anonymous", "anonymous:auth.join", "yan", "error", `{}`, "no")
+	out, raw := g.items()
+	var joined []string
+	for _, it := range out.Items {
+		if it.Kind == "person_joined" {
+			joined = append(joined, it.By+" "+it.Subject+" "+it.Result)
+		}
+	}
+	if len(joined) != 1 || joined[0] != "anonymous zed ok" || strings.Contains(raw, "yan") {
+		t.Errorf("%v %s", joined, raw)
+	}
+}

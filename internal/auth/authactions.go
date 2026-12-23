@@ -29,7 +29,7 @@ type ActionDeps struct {
 	PersonJobs PersonJobCanceller
 	// OnPromoted, if set, hears that a member became an administrator (a loud alert). It must
 	// not block.
-	OnPromoted func(username string)
+	OnPromoted func(userID int64, username string)
 	// Jobs, when set, cancels the jobs a revoked session queued, in the same
 	// transaction that deletes the session (explicit auth.sessions_revoke only;
 	// signing out or expiry leaves them). The jobs scheduler implements it.

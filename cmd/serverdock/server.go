@@ -839,7 +839,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	var alertEngine *alerts.Engine // made below; the people actions raise an alert through it
-	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, PersonJobs: sched, OnPromoted: func(name string) { promotedAlert(alertEngine)(name) }, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
+	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, PersonJobs: sched, OnPromoted: func(id int64, name string) { promotedAlert(alertEngine)(id, name) }, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
 	registerLifecycleAction(reg, st)
 	if cfg.hooks.Registry != nil {
 		cfg.hooks.Registry(reg)

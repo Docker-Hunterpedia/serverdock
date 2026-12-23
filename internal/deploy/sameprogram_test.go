@@ -339,9 +339,18 @@ func TestRollbackPastABindMountToAnImageAnotherServiceBuilt(t *testing.T) {
 	mustExec(t, r.st, `UPDATE services SET image_ref = ? WHERE id = ?`, own, r.web["p"])
 	r.addBind("/srv/bind/x", "/x", false)
 	stale := actions.UserActor("1", actions.RoleMember, actions.ScopeWrite, time.Now().Add(-time.Minute))
-	for who, a := range map[string]actions.Actor{"a member": stale, "a write token": rigWrite, "an admin's token": adminTok} {
+	fresh := actions.UserActor("1", actions.RoleMember, actions.ScopeWrite, time.Now().Add(time.Hour))
+	for who, c := range map[string]struct {
+		a   actions.Actor
+		why string
+	}{
+		"a member":                   {stale, MemberBindMessage},
+		"a member with a fresh code": {fresh, MemberBindMessage},
+		"a write token":              {rigWrite, BindGateMessage},
+		"an admin's token":           {adminTok, BindGateMessage},
+	} {
 		var de *actions.DeniedError
-		if _, err := r.back(a, "p", out.Deploy); !errors.As(err, &de) || !strings.Contains(de.Reason, BindGateMessage) {
+		if _, err := r.back(c.a, "p", out.Deploy); !errors.As(err, &de) || !strings.Contains(de.Reason, c.why) {
 			t.Errorf("%s: %v", who, err)
 		}
 	}

@@ -101,6 +101,15 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		}
 	}
 	add("Live version", live, "")
+	var folders []string
+	for _, v := range sv.Volumes {
+		if v.Kind == "bind" {
+			folders = append(folders, v.Path+" as "+v.Target)
+		}
+	}
+	if len(folders) > 0 {
+		add("Uses a folder of the server", strings.Join(folders, ", "), "")
+	}
 	next := func() { // what else a deploy brings along
 		if len(sv.PendingChanges) > 0 {
 			add("Also applies", strings.ReplaceAll(strings.Join(sv.PendingChanges, ", "), "_", " "), "")

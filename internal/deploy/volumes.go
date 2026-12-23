@@ -439,6 +439,17 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 	if so.EffectiveStrategy == "stop_first" && row.strategy != "stop_first" {
 		notice += " This service has a writable volume, so its deploys stop the old version first: a short maintenance page while the new one starts."
 	}
+	// A cancelled or failed deploy leaves its image as the wanted one: whoever saves a folder
+	// is told what will first run beside it.
+	if len(binds) > 0 && row.activeDeploy.Valid {
+		var live string
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT COALESCE(json_extract(snapshot_json, '$.image_ref'), '') FROM deploys WHERE id = ?`, row.activeDeploy.Int64).Scan(&live); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if live != row.imageRef {
+			notice += " The next deploy runs " + row.imageRef + ", not the image that is running now (" + live + ")."
+		}
+	}
 	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
@@ -480,6 +491,9 @@ func (d *svcDeps) commandGate(ctx context.Context, q queryer, c actions.Call, se
 }
 
 func (d *svcDeps) bindPerson(c actions.Call) error {
+	if c.Actor.Role() == actions.RoleMember {
+		return &actions.DeniedError{Reason: MemberBindMessage}
+	}
 	if c.Actor.Kind() != actions.KindUser || !c.Actor.Admin() {
 		return &actions.DeniedError{Reason: BindGateMessage}
 	}
@@ -499,6 +513,9 @@ func bindBuild(ctx context.Context, q queryer, c actions.Call, service int64) er
 	}
 	if n == 0 || c.Actor.Kind() == actions.KindWebhook || (c.Actor.Kind() == actions.KindUser && c.Actor.Admin()) {
 		return nil
+	}
+	if c.Actor.Role() == actions.RoleMember {
+		return &actions.DeniedError{Reason: MemberBindMessage}
 	}
 	return &actions.DeniedError{Reason: BindGateMessage}
 }

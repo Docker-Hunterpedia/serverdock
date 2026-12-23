@@ -96,7 +96,7 @@ func (a *authAPI) joinComplete(w http.ResponseWriter, r *http.Request) {
 	res := out.Value
 	a.Log.Warn("a member joined", "username", res.Username, "from", req.IPKey)
 	if a.Joined != nil {
-		a.Joined(res.Username)
+		a.Joined(res.UserID, res.Username)
 	}
 	resp := map[string]any{"username": res.Username, "recovery_codes": res.RecoveryCodes, "csrf": a.startSession(w, res.SessionSecret)}
 	if err != nil {
