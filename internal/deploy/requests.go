@@ -105,6 +105,7 @@ type requestApp struct {
 	id     int64
 	server string // "" this server
 	mode   string // off, errors or all
+	days   int    // how long it keeps its log
 }
 
 func (g *GuardDeps) requestApp(ctx context.Context, ref string) (requestApp, error) {
@@ -113,9 +114,9 @@ func (g *GuardDeps) requestApp(ctx context.Context, ref string) (requestApp, err
 		return requestApp{}, actions.InvalidInput("%v", err)
 	}
 	a := requestApp{ref: ref}
-	err = g.DB.R.QueryRowContext(ctx, `SELECT s.id, ifnull(p.server_name, ''), ifnull(x.log_mode, 'off') FROM services s
+	err = g.DB.R.QueryRowContext(ctx, `SELECT s.id, ifnull(p.server_name, ''), ifnull(x.log_mode, 'off'), ifnull(x.log_days, 0) FROM services s
 		JOIN projects p ON p.id = s.project_id LEFT JOIN app_guard x ON x.service_id = s.id WHERE p.name = ? AND s.name = ?`, project, name).
-		Scan(&a.id, &a.server, &a.mode)
+		Scan(&a.id, &a.server, &a.mode, &a.days)
 	if errors.Is(err, sql.ErrNoRows) {
 		return requestApp{}, actions.NotFound("no service %s", agent.CleanText(ref, 130))
 	}
@@ -171,6 +172,7 @@ type logScan struct {
 	reached, oldest         int64
 	limited, disk           uint64
 	stoppedEarly, addresses bool
+	full                    bool
 }
 
 // scanLog reads pages, newest first, until want lines matched, the log ends, budget lines
@@ -186,7 +188,7 @@ func (g *GuardDeps) scanLog(ctx context.Context, a requestApp, args reqlog.ReadA
 		return out, err
 	}
 	defer release()
-	args.Service, args.Limit = a.id, reqlog.MaxPage
+	args.Service, args.Limit, args.Days = a.id, reqlog.MaxPage, a.days
 	if want > 0 && want < args.Limit {
 		args.Limit = want
 	}
@@ -206,6 +208,7 @@ func (g *GuardDeps) scanLog(ctx context.Context, a requestApp, args reqlog.ReadA
 		}
 		out.examined += page.Examined
 		out.reached, out.oldest, out.limited, out.disk = max(page.Reached, 0), page.Oldest, page.Limited, page.Disk
+		out.full = page.Full
 		for _, e := range page.Lines {
 			if l := requestLine(e, rd, addresses); keep == nil || keep(&l) {
 				out.lines = append(out.lines, l)
@@ -391,6 +394,8 @@ func (g *GuardDeps) searchRequests(ctx context.Context, actor actions.Actor, in 
 	out.Reached, out.Oldest, out.LimitedLines, out.DiskLines = stamp(sc.reached), stamp(sc.oldest), sc.limited, sc.disk
 	out.Logging, out.Addresses = a.mode, addresses
 	switch {
+	case sc.full:
+		out.Note = fmt.Sprintf("Nothing is written for this app: %d other apps on its server keep a log already.", reqlog.MaxApps)
 	case sc.gone:
 		out.Note = "That part of the log is gone: search again."
 	case sc.stoppedEarly:

@@ -49,10 +49,9 @@ type Store struct {
 	dir string
 
 	mu   sync.Mutex
-	apps map[int64]*app // the apps that log
+	apps map[int64]*app // the apps that have logged since the start
+	off  map[int64]bool // the apps that were switched off
 	over map[int64]bool // apps over MaxApps
-	// Counts of apps over MaxApps.
-	overDrops atomic.Uint64
 
 	tmu     sync.Mutex
 	disk    map[int64]*onDisk
@@ -92,7 +91,7 @@ type app struct {
 
 // New returns the store of dir. It touches nothing until a line is written or read.
 func New(dir string) *Store {
-	s := &Store{dir: dir, apps: map[int64]*app{}, over: map[int64]bool{}, disk: map[int64]*onDisk{},
+	s := &Store{dir: dir, apps: map[int64]*app{}, off: map[int64]bool{}, over: map[int64]bool{}, disk: map[int64]*onDisk{},
 		now: time.Now, free: freeBytes, write: (*os.File).Write, segment: SegmentBytes}
 	s.max.Store(DefaultMB << 20)
 	return s
@@ -106,30 +105,24 @@ func (s *Store) SetMax(mb int) {
 	if mb <= 0 {
 		mb = DefaultMB
 	}
-	s.max.Store(int64(mb) << 20)
+	if v := int64(mb) << 20; s.max.Load() != v {
+		s.max.Store(v)
+	}
 }
 
-// Configure says whether a service logs and for how many days. Off releases its buffers; the
-// files stay until they are pruned.
-func (s *Store) Configure(service int64, on bool, days int) {
+// Configure is told of a new or removed policy: on for an app that logs. Off releases its
+// buffers, and its lines are dropped from then on, those of requests that started before too.
+// The files stay until they are pruned. It does no disk work.
+func (s *Store) Configure(service int64, on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !on {
-		delete(s.apps, service)
-		delete(s.over, service)
+	if on {
+		delete(s.off, service)
 		return
 	}
-	a := s.apps[service]
-	if a == nil {
-		if len(s.apps) >= MaxApps {
-			s.over[service] = true
-			return
-		}
-		a = &app{service: service}
-		s.apps[service] = a
-		delete(s.over, service)
-	}
-	a.days.Store(int64(days))
+	delete(s.apps, service)
+	delete(s.over, service)
+	s.off[service] = true
 }
 
 func (s *Store) app(service int64) *app {
@@ -138,21 +131,37 @@ func (s *Store) app(service int64) *app {
 	return s.apps[service]
 }
 
-// Admit says whether a line of this kind is to be written: the service logs, the line is not
-// sampled out and not over the limit a second. sample keeps 1 in sample of the OK ones.
-func (s *Store) Admit(service int64, kind Kind, sample int) bool {
+// logging is the state of an app whose request ends now, made at its first one; nil: it logs
+// no longer, or MaxApps others do.
+func (s *Store) logging(service int64) *app {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.apps[service]
+	switch {
+	case a != nil:
+	case s.off[service]:
+	case len(s.apps) >= MaxApps:
+		s.over[service] = true
+	default:
+		a = &app{service: service}
+		s.apps[service] = a
+		delete(s.over, service)
+	}
+	return a
+}
+
+// Admit says whether a line of this kind is to be written: the app logs, the line is not
+// sampled out and not over the limit a second. sample keeps 1 in sample of the OK ones; days
+// is how long the app keeps its log.
+func (s *Store) Admit(service int64, kind Kind, sample, days int) bool {
 	if s.closed.Load() {
 		return false
 	}
-	s.mu.Lock()
-	a, over := s.apps[service], s.over[service]
-	s.mu.Unlock()
+	a := s.logging(service)
 	if a == nil {
-		if over {
-			s.overDrops.Add(1)
-		}
 		return false
 	}
+	a.days.Store(int64(days))
 	now := s.now().Unix()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -173,6 +182,13 @@ func (s *Store) Admit(service int64, kind Kind, sample int) bool {
 	}
 	*n++
 	return true
+}
+
+// Full reports whether an app's lines are dropped because MaxApps others already log.
+func (s *Store) Full(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.over[service]
 }
 
 // Job is a full buffer that the caller writes. Nil: nothing to do.

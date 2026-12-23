@@ -40,6 +40,7 @@ type ReadArgs struct {
 	Method    string `json:"method,omitempty"`
 	Address   string `json:"address,omitempty"` // an address or a range
 	ID        string `json:"id,omitempty"`
+	Days      int    `json:"days,omitempty"` // older lines are not returned
 }
 
 // Page is the answer to requests_read.
@@ -53,6 +54,7 @@ type Page struct {
 	Oldest   int64   `json:"oldest,omitempty"`  // the log goes back to
 	Limited  uint64  `json:"limited,omitempty"`
 	Disk     uint64  `json:"disk,omitempty"`
+	Full     bool    `json:"full,omitempty"` // not written: MaxApps other apps log already
 }
 
 // Keep is one app whose log stays, for Days.
@@ -81,7 +83,7 @@ func (a ReadArgs) Validate() error {
 	if a.Service < 1 || a.Service > maxService {
 		return errors.New("the service number is not valid")
 	}
-	if a.Limit < 0 || a.Limit > MaxPage || a.From < 0 || a.To < 0 || a.StatusMin < 0 || a.StatusMin > 999 || a.StatusMax < 0 || a.StatusMax > 999 {
+	if a.Limit < 0 || a.Limit > MaxPage || a.From < 0 || a.To < 0 || a.StatusMin < 0 || a.StatusMin > 999 || a.StatusMax < 0 || a.StatusMax > 999 || a.Days < 0 || a.Days > 30 {
 		return errors.New("a number is out of range")
 	}
 	if len(a.Method) > 16 || a.ID != "" && !IsID(a.ID) {
@@ -225,8 +227,9 @@ func (s *Store) Read(ctx context.Context, args ReadArgs) (Page, error) {
 	if args.Address != "" {
 		q.addr, _ = parseAddress(args.Address)
 	}
-	if a := s.app(args.Service); a != nil {
-		q.cutoff = s.now().AddDate(0, 0, -int(a.days.Load())).UnixMilli()
+	page.Full = s.Full(args.Service)
+	if args.Days > 0 {
+		q.cutoff = s.now().AddDate(0, 0, -args.Days).UnixMilli()
 	}
 	segs := s.segments(args.Service)
 	if len(segs) > 0 {

@@ -21,10 +21,7 @@ import (
 
 // The store of the request logs: none until an app logs or somebody reads. As with the
 // tables, one per process.
-var (
-	logStore atomic.Pointer[reqlog.Store]
-	logMB    atomic.Int64
-)
+var logStore atomic.Pointer[reqlog.Store]
 
 // RequestLogs is the store of the request logs below the data directory.
 func RequestLogs(data string) *reqlog.Store {
@@ -34,9 +31,7 @@ func RequestLogs(data string) *reqlog.Store {
 		if old != nil && old.Root() == dir {
 			return old
 		}
-		s := reqlog.New(dir)
-		s.SetMax(int(logMB.Load()))
-		if logStore.CompareAndSwap(old, s) {
+		if s := reqlog.New(dir); logStore.CompareAndSwap(old, s) {
 			return s
 		}
 	}
@@ -46,27 +41,6 @@ func RequestLogs(data string) *reqlog.Store {
 func CloseRequestLogs() {
 	if s := logStore.Swap(nil); s != nil {
 		s.Close()
-	}
-}
-
-// logPolicy tells the store what a new or removed policy says about the log. It does no disk
-// work.
-func logPolicy(data string, service int64, p *edgepolicy.Policy) {
-	if service == 0 {
-		mb := 0
-		if p != nil {
-			mb = p.LogMB
-		}
-		logMB.Store(int64(mb))
-		if s := logStore.Load(); s != nil {
-			s.SetMax(mb)
-		}
-		return
-	}
-	if p != nil && p.Log != nil {
-		RequestLogs(data).Configure(service, true, p.Log.Days)
-	} else if s := logStore.Load(); s != nil {
-		s.Configure(service, false, 0)
 	}
 }
 
@@ -229,7 +203,10 @@ func (rec *requestRecord) after(err error, finished bool) {
 	}
 	// The policy of a request that ends late is the one it started with: the store drops the
 	// line of an app that no longer logs.
-	if kind == reqlog.OK && l.Mode != edgepolicy.LogAll || !s.Admit(rec.p.service, kind, l.Sample) {
+	if all := rec.p.all; all != nil {
+		s.SetMax(all.LogMB)
+	}
+	if kind == reqlog.OK && l.Mode != edgepolicy.LogAll || !s.Admit(rec.p.service, kind, l.Sample, l.Days) {
 		return
 	}
 	now := time.Now()
