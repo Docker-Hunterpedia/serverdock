@@ -36,6 +36,14 @@ const (
 	// own: a service's policy is the switch, and turning the update check off leaves the
 	// policies waiting.
 	TaskAutoUpdate = "auto_update"
+	// Plan 0041, without a switch of their own: retrying record deletions, the certificate
+	// state of each connected server, and ensure for the tunnels. Each is skipped while
+	// nothing uses it.
+	TaskDNSRecords = "dns_records"
+	TaskSiteCerts  = "site_certificates"
+	TaskTunnels    = "tunnels"
+	// TaskRequestLogs (plan 0040) tells each server which request logs to keep.
+	TaskRequestLogs = "request_logs"
 	// TaskShieldDigest (plan 0018 N-2): sweeps an expired allowlist trial and quiet
 	// ShieldDock episodes, then sends the one daily digest of handled alerts. Its
 	// switch is housekeeping.set_task; turning it off weakens alert delivery.

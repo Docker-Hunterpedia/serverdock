@@ -208,11 +208,12 @@ type lookup struct {
 // Check runs one check. A name that D16 refuses returns its *domains.NameError before
 // anything is looked up.
 func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
-	n, err := domains.ParseName(in.Name)
+	n, err := domains.ParseDomainName(in.Name)
 	if err != nil {
 		return Result{}, err
 	}
 	name := n.ASCII
+	ask := domains.LookupName(name) // what is looked up and probed; results name the domain
 	dl := c.Deadline
 	if dl <= 0 {
 		dl = Deadline
@@ -244,8 +245,8 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		l4.err, l6.err = ErrNoResolver, ErrNoResolver
 	} else {
 		wg.Add(2)
-		go func() { defer wg.Done(); l4.addrs, l4.status, l4.err = c.Resolver.LookupAddrs(ctx, name, false) }()
-		go func() { defer wg.Done(); l6.addrs, l6.status, l6.err = c.Resolver.LookupAddrs(ctx, name, true) }()
+		go func() { defer wg.Done(); l4.addrs, l4.status, l4.err = c.Resolver.LookupAddrs(ctx, ask, false) }()
+		go func() { defer wg.Done(); l6.addrs, l6.status, l6.err = c.Resolver.LookupAddrs(ctx, ask, true) }()
 		wg.Wait()
 	}
 	if envDone != nil {
@@ -329,7 +330,7 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 		i := i
 		go func() {
 			defer wg.Done()
-			results[i].Verdict = c.probe(ctx, pol, all[i], name)
+			results[i].Verdict = c.probe(ctx, pol, all[i], ask)
 			if results[i].Verdict == VerdictNotTested {
 				results[i].why = "it couldn't make a test code"
 			}
@@ -338,15 +339,15 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 	go func() {
 		defer wg.Done()
 		if c.CAIssuer != "" && c.Resolver != nil && len(all) > 0 {
-			caaRes = c.caa(ctx, name)
+			caaRes = c.caa(ctx, ask)
 		}
 	}()
 	if in.Upload != nil && in.Upload.HasCert && c.Served != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if cert, err := c.Served(ctx, name); err == nil && cert != nil {
-				s := ServedResult{Covers: cert.VerifyHostname(name) == nil}
+			if cert, err := c.Served(ctx, ask); err == nil && cert != nil {
+				s := ServedResult{Covers: cert.VerifyHostname(ask) == nil}
 				for _, d := range cert.DNSNames {
 					if len(s.SANs) == 5 {
 						break
@@ -385,7 +386,7 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 	}
 	res.Message, res.Code = res.Findings[0], res.Findings[0].Code
 	if wantsProvider(res.Code) {
-		res.Provider = c.provider(ctx, name)
+		res.Provider = c.provider(ctx, ask)
 	}
 	return res, nil
 }

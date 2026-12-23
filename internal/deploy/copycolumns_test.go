@@ -52,6 +52,8 @@ var copyTables = map[string]string{
 	"domains": noted, "site_logins": noted, "auto_update_policies": noted,
 	"deploys": reset, "builds": reset, "webhooks": reset, "backups": reset, "restores": reset, "restore_tests": reset, "task_runs": reset,
 	"alerts": reset, "change_requests": reset, "image_updates": reset, "metrics_10m": reset,
+	// Plan 0040: a copy starts unprotected (its note comes with that plan's actions).
+	"app_guard": reset, "guard_rules": reset,
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {

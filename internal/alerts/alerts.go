@@ -73,6 +73,14 @@ const (
 	KindPersonJoined = "person_joined"
 	// Plan 0039: a member was made an administrator (loud).
 	KindAdminAdded = "admin_added"
+	// Plan 0041: a Cloudflare token that no longer works, records that still point at a revoked
+	// server, a server whose DNS-01 requests are refused, a tunnel that is not connected, and a
+	// server whose certificates could not be asked for a week.
+	KindDNSTokenFailed     = "dns_token_failed"
+	KindDNSRevokedServer   = "dns_revoked_server"
+	KindDNS01Refused       = "dns01_refused"
+	KindTunnelDown         = "tunnel_down"
+	KindServerCertsUnknown = "server_certs_unchecked"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -129,6 +137,14 @@ type Alert struct {
 	// failed backup), not one ongoing condition: every occurrence with a new detail is
 	// sent, behind the flap guard only.
 	Event bool
+}
+
+// ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
+// for days: a renewal that fails there would otherwise go unnoticed (plan 0041).
+func ServerCertsUnchecked(server string, days int) Alert {
+	return Alert{Key: KindServerCertsUnknown + ":" + strings.ToLower(server), Kind: KindServerCertsUnknown,
+		Title:  "Certificates on " + server + " are not being checked",
+		Detail: server + " could not be asked about its certificates for " + strconv.Itoa(days) + " days. Connect it, or a renewal that fails there will go unnoticed."}
 }
 
 // Sender is what delivers: *notify.Store.

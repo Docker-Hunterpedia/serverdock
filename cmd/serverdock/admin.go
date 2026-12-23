@@ -157,6 +157,15 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		for _, c := range rep.Channels {
 			fmt.Fprintf(stdout, "  notification channel %s (its URL, token or password; the channel is disabled)\n", c)
 		}
+		for _, z := range rep.DNSZones {
+			fmt.Fprintf(stdout, "  Cloudflare token for %s (save it again in Settings > DNS)\n", z)
+		}
+		for _, t := range rep.Tunnels {
+			fmt.Fprintf(stdout, "  secret of the tunnel %s (create the tunnel again; the old one stays listed at Cloudflare)\n", t)
+		}
+		for _, z := range rep.Lookups {
+			fmt.Fprintf(stdout, "  Cloudflare analytics token of the zone %s (add it again)\n", z)
+		}
 		if envs {
 			fmt.Fprintln(stdout, "Each of those services will be flagged \"environment lost\" and cannot be deployed until its variables are saved again. Running containers keep running.")
 		}
@@ -233,6 +242,15 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	if out.ChannelsCleared > 0 {
 		fmt.Fprintf(stdout, ", %d notification channel secret(s) cleared", out.ChannelsCleared)
+	}
+	if out.DNSTokensCleared > 0 {
+		fmt.Fprintf(stdout, ", %d Cloudflare token(s) cleared", out.DNSTokensCleared)
+	}
+	if len(out.TunnelsLost) > 0 {
+		fmt.Fprintf(stdout, ", %d tunnel secret(s) cleared (delete these at Cloudflare: %s)", len(out.TunnelsLost), strings.Join(out.TunnelsLost, ", "))
+	}
+	if out.LookupTokensCleared > 0 {
+		fmt.Fprintf(stdout, ", %d Cloudflare analytics token(s) cleared", out.LookupTokensCleared)
 	}
 	if out.KeyCreated {
 		fmt.Fprint(stdout, ", a new master key created")

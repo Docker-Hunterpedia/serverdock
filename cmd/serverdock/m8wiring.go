@@ -89,6 +89,14 @@ func rollupHook(eng *alerts.Engine, engine *deploy.Engine, dataDir string) func(
 	}
 }
 
+// withGuardRead adds the protection state of the servers to the 10-minute hook (plan 0040).
+func withGuardRead(next func(context.Context, []metrics.Average), g *deploy.GuardDeps) func(context.Context, []metrics.Average) {
+	return func(ctx context.Context, avg []metrics.Average) {
+		next(ctx, avg)
+		g.ReadGuards(ctx)
+	}
+}
+
 // dailyHook is the part of the daily run that is not an action: the certificate
 // expiry check and the pruning of old alert rows.
 func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups deploy.UploadLister, log *slog.Logger) func(ctx context.Context) {

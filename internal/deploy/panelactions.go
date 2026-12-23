@@ -189,7 +189,7 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 					var err error
 					if in.Domain == "" {
 						changed, err = d.DomainStore.ClearPanelTx(ctx, tx)
-					} else {
+					} else if err = checkPanelName(ctx, tx, in.Domain); err == nil {
 						_, changed, err = d.DomainStore.SetPanelTx(ctx, tx, in.Domain, hosts)
 					}
 					if err != nil {

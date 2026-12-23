@@ -34,6 +34,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cfanalytics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/changes"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
@@ -42,6 +43,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -921,7 +923,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		alertEngine.TaskFinished(deploy.TaskAlertKey(ev.Kind, id), ev.Service, ev.Name, ev.Reason, ev.Failed)
 	}
 	cronJobs := deploy.NewCron(deploy.CronConfig{Resolver: resolver, OnTask: taskEnded, Log: log})
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine, Cron: cronJobs,
+	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now} // plan 0041
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1046,7 +1049,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return deploy.Gated(ctx, dfGate, opsClient.DiskUsage)
 		}})
 	builds.engine.Disk = diskUse
-	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
+	dailyHK := &deploy.Housekeeping{DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
@@ -1107,8 +1110,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	maint.daily = dailyHK
 	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss}
 	deploy.RegisterLogActions(reg, liveLogs)
+	// Plan 0040: each registers nothing until its track fills it.
+	guardDeps := &deploy.GuardDeps{DB: st, Box: box, Data: cfg.Data, Log: log, Routes: routes, Servers: ss, Ops: opsClient,
+		Live: liveLogs, Jobs: sched, Alerts: alertEngine, Outbound: notifyPolicy(st, docker)}
+	dailyHK.Guard = guardDeps
+	deploy.RegisterGuardActions(reg, guardDeps)
+	deploy.RegisterRequestActions(reg, guardDeps)
+	deploy.RegisterNetdataActions(reg, guardDeps)
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log, Version: version, Outbound: guardDeps.Outbound})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
-		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
+		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
@@ -1128,7 +1139,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 		})
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, log)
+	// Plan 0040: the guard of this server's apps, with its saved policies in force before any
+	// route is applied.
+	var guard agentops.Guard
+	if applier != nil {
+		if guard = guardops.New(cfg.Data, applier, log); guard != nil {
+			guard.Load(ctx)
+			defer guard.Close()
+		}
+	}
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, guard, log)
 	if err != nil {
 		return err
 	}

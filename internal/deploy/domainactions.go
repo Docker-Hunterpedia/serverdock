@@ -59,6 +59,7 @@ type DomainOut struct {
 	// DNS is the main finding of the last domains.check on this domain; domains.list
 	// never runs one. The whole result is what domains.check returns.
 	DNS *DNSSummaryOut `json:"dns,omitempty"`
+	dnsDomainOut
 }
 
 // DNSSummaryOut is the stored result of the last domains.check, in short.
@@ -87,6 +88,7 @@ type DomainChangeOut struct {
 	Applied  bool      `json:"applied" doc:"the proxy serves this change now"`
 	Notice   string    `json:"notice,omitempty"`
 	Warnings []string  `json:"warnings,omitempty"`
+	dnsChangeOut
 }
 
 // DomainListIn is the input of domains.list.
@@ -109,6 +111,8 @@ type DomainAddIn struct {
 	Name    string `json:"name" doc:"the domain name; Unicode names are converted"`
 	Source  string `json:"source,omitempty" doc:"automatic (default) or upload"`
 	Test    bool   `json:"test_certs,omitempty" doc:"use Let's Encrypt's test service (automatic only)"`
+	dnsAddIn
+	viaAddIn
 }
 
 // Validate implements actions.Validator.
@@ -127,7 +131,7 @@ func (in DomainAddIn) Validate() error {
 	if _, err := domains.ParseName(in.Name); err != nil {
 		return errors.New("the domain name isn't valid")
 	}
-	return nil
+	return in.validateDNS()
 }
 
 // DomainRefIn names one domain.
@@ -475,6 +479,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		}
 		out = append(out, o)
 	}
+	if err := d.DNS.FillDomains(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -577,6 +584,8 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	switch {
 	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !routes.Ready()):
 		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil
+	case errors.Is(routeErr, errRequestTooLarge):
+		return false, oldAgentNotice(routeErr), routeErr, nil
 	case routeErr != nil:
 		d.Log.Warn("applying the domain change failed", "err", routeErr.Error())
 		return false, "Saved, but the proxy could not apply the change; the previous configuration keeps running. Use Try again.", routeErr, nil
@@ -587,12 +596,24 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	return true, "", nil, nil
 }
 
+// oldAgentNotice is what a person reads when the server's agent cannot take the route list.
+func oldAgentNotice(err error) string {
+	server := "this server"
+	var se *ServerError
+	if errors.As(err, &se) {
+		server = agent.CleanText(se.Server, 64)
+	}
+	return "Saved, but not applied: update the agent of this server (" + server + "). It is too old for this many domain names, so the previous configuration keeps running."
+}
+
 func (d *svcDeps) serviceID(ctx context.Context, ref string) (svcRow, error) {
 	return d.load(ctx, d.DB.R, ref)
 }
 
 func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	nameTarget := func(in DomainRefIn) string { return in.Name }
+	registerDNSRecordActions(r, d)
+	registerTunnelActions(r, d)
 	actions.Register(r, actions.Def[DomainListIn, DomainsOut]{
 		Name: "domains.list", Summary: "List the domains with their certificate states. It never looks anything up on the network and never probes.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
@@ -634,6 +655,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
+			if err := newNameGate(in.Name, false); err != nil {
+				return DomainChangeOut{}, err
+			}
 			sv, err := d.serviceID(ctx, in.Service)
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -662,10 +686,19 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 				ctx = withDomainServer(ctx, server)
 			}
+			if err := d.DNS.CheckAdd(ctx, in); err != nil {
+				return DomainChangeOut{}, err
+			}
 			var row domainstore.Domain
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				var e error
-				row, e = d.DomainStore.Add(ctx, domainstore.AddIn{Raw: in.Name, ServiceID: sv.id, Source: src, TestCerts: in.Test, PanelHosts: d.Routes.dom.cfg.PanelHosts()})
+				row, e = d.DomainStore.Add(ctx, domainstore.AddIn{Raw: in.Name, ServiceID: sv.id, Source: src, TestCerts: in.Test, PanelHosts: d.Routes.dom.cfg.PanelHosts(),
+					InTx: func(ctx context.Context, tx *sql.Tx, row domainstore.Domain) error {
+						if err := d.DNS.AddedTx(ctx, tx, row, in); err != nil {
+							return err
+						}
+						return checkEdgeTx(ctx, tx, row.Name, sv.id)
+					}})
 				return e
 			}, "")
 			if err != nil {
@@ -675,13 +708,15 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
-			return DomainChangeOut{Domain: out, Applied: applied, Notice: notice}, nil
+			res := DomainChangeOut{Domain: out, Applied: applied, Notice: notice}
+			d.DNS.AfterAdd(ctx, row.Name, &res)
+			return res, nil
 		},
 	})
-	actions.Register(r, actions.Def[DomainRefIn, DomainChangeOut]{
+	actions.Register(r, actions.Def[DomainRemoveIn, DomainChangeOut]{
 		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot).",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: nameTarget,
-		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DomainChangeOut, error) {
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainRemoveIn) string { return in.Name },
+		Execute: func(ctx context.Context, c actions.Call, in DomainRemoveIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
@@ -707,7 +742,12 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				if err := d.uploadGate(ctx, c, in.Name); err != nil {
 					return err
 				}
-				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.RemoveTx(ctx, tx, in.Name, true) })
+				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+					if err := d.DNS.BeforeRemoveTx(ctx, tx, in); err != nil {
+						return err
+					}
+					return d.DomainStore.RemoveTx(ctx, tx, in.Name, true)
+				})
 			}, "")
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -720,7 +760,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				// meets the manager's panel leaf).
 				d.Routes.dom.dropRemoved(ctx, before.Name)
 			}
-			return DomainChangeOut{Domain: before, Applied: applied, Notice: notice}, nil
+			res := DomainChangeOut{Domain: before, Applied: applied, Notice: notice}
+			d.DNS.AfterRemove(ctx, in, &res)
+			return res, nil
 		},
 	})
 	actions.Register(r, actions.Def[DomainMoveIn, DomainChangeOut]{
@@ -746,7 +788,12 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, actions.Conflict("a domain cannot be moved to a service on another server (%s)", agent.CleanText(server, 64))
 			}
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
-				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.MoveTx(ctx, tx, in.Name, sv.id) })
+				return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+					if err := checkEdgeTx(ctx, tx, in.Name, sv.id); err != nil {
+						return err
+					}
+					return d.DomainStore.MoveTx(ctx, tx, in.Name, sv.id)
+				})
 			}, "")
 			if err != nil {
 				return DomainChangeOut{}, err

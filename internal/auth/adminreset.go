@@ -53,6 +53,12 @@ type AppSecretsReport struct {
 	// Channels are the notification channels whose secret (webhook URL and key, bot
 	// token, SMTP password) the master key protects (plan 0011).
 	Channels []string
+	// DNSZones hold a Cloudflare token, and Tunnels a tunnel secret, sealed under the master
+	// key (plan 0041).
+	DNSZones []string
+	Tunnels  []string
+	// Lookups are the zones with a token for Cloudflare lookups (plan 0040).
+	Lookups []string
 }
 
 // AtRisk reports whether app ciphertexts exist and the key cannot be trusted with them.
@@ -135,7 +141,38 @@ func (s *Store) AppSecrets(ctx context.Context) (AppSecretsReport, error) {
 		}
 		rep.Channels = append(rep.Channels, n)
 	}
-	return rep, nr.Err()
+	if err := nr.Err(); err != nil {
+		return rep, err
+	}
+	if rep.DNSZones, err = textColumn(ctx, s.st.R, `SELECT name FROM dns_zones WHERE token IS NOT NULL ORDER BY name`); err != nil {
+		return rep, err
+	}
+	rep.Tunnels, err = textColumn(ctx, s.st.R, `SELECT name FROM tunnels WHERE secret IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return rep, err
+	}
+	rep.Lookups, err = textColumn(ctx, s.st.R, `SELECT label FROM cf_analytics WHERE token IS NOT NULL ORDER BY label`)
+	return rep, err
+}
+
+// textColumn reads the one text column of q.
+func textColumn(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, query string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 // RemovedPerson is somebody a reset removes.
@@ -200,6 +237,12 @@ type ResetResult struct {
 	BackupTargetDeleted int64 `json:"backup_target_deleted,omitempty"`
 	// Notification channels (plan 0011) whose sealed secret was cleared; they are disabled.
 	ChannelsCleared int64 `json:"channels_cleared,omitempty"`
+	// Cloudflare (plan 0041): zone tokens cleared, and the tunnels whose secret is gone, by
+	// name, so the operator can delete them at Cloudflare.
+	DNSTokensCleared int64    `json:"dns_tokens_cleared,omitempty"`
+	TunnelsLost      []string `json:"tunnels_lost,omitempty"`
+	// LookupTokensCleared counts the lookup tokens cleared (plan 0040).
+	LookupTokensCleared int64 `json:"lookup_tokens_cleared,omitempty"`
 }
 
 // AdminResetSystemReason is the written reason the console recovery action may run
@@ -372,6 +415,22 @@ func (s *Store) AdminReset(ctx context.Context, forgetApp bool) (ResetResult, er
 				return err
 			}
 			res.ChannelsCleared, _ = r.RowsAffected()
+			// Plan 0041: each table has a CHECK that ties the missing secret to its state.
+			if r, err = tx.ExecContext(ctx, `UPDATE dns_zones SET token = NULL, state = 'refused', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE token IS NOT NULL`); err != nil {
+				return err
+			}
+			res.DNSTokensCleared, _ = r.RowsAffected()
+			if res.TunnelsLost, err = textColumn(ctx, tx, `SELECT name FROM tunnels WHERE secret IS NOT NULL ORDER BY name`); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE tunnels SET secret = NULL, state = 'lost', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE secret IS NOT NULL`); err != nil {
+				return err
+			}
+			// Plan 0040: this table keeps times in unix seconds.
+			if r, err = tx.ExecContext(ctx, `UPDATE cf_analytics SET token = NULL, updated_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE token IS NOT NULL`); err != nil {
+				return err
+			}
+			res.LookupTokensCleared, _ = r.RowsAffected()
 		}
 		if rep.Key == secretbox.KeyOK {
 			// The key is not changing, so the recorded id stays valid.

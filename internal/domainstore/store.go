@@ -146,6 +146,8 @@ type AddIn struct {
 	Source     string // SourceACME (default) or SourceUpload
 	TestCerts  bool   // only with SourceACME
 	PanelHosts []string
+	// InTx, if set, runs in the transaction after the insert; its error undoes it.
+	InTx func(ctx context.Context, tx *sql.Tx, d Domain) error
 }
 
 // Add validates the name (D16, including "not a --panel-host name"), enforces the caps
@@ -215,7 +217,11 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	if err != nil {
 		return Domain{}, err
 	}
-	return scanDomain(tx.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE id = ?`, id))
+	d, err := scanDomain(tx.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE id = ?`, id))
+	if err == nil && in.InTx != nil {
+		err = in.InTx(ctx, tx, d)
+	}
+	return d, err
 }
 
 // checkCaps refuses a new row for serviceID when the service has MaxPerService domains

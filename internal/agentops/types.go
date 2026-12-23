@@ -301,6 +301,11 @@ type Route struct {
 	Page     string `json:"page,omitempty"`
 	// Rules is the 1-based place of the app's site rules in ApplyArgs.Rules; 0: none.
 	Rules int `json:"rules,omitempty"`
+	// Guard is the service whose protection applies (plan 0040); 0: none. Closed: that policy
+	// restricts who may visit, so without it the app answers 503. Only for an agent with
+	// agent.CapGuard.
+	Guard  int64 `json:"guard,omitempty"`
+	Closed bool  `json:"closed,omitempty"`
 }
 
 // ApplyArgs is the proxy_apply request: the complete route list.
@@ -321,6 +326,8 @@ type ApplyArgs struct {
 	// domains the app has. Sent only to an agent with agent.CapRules: an older one refuses
 	// the field.
 	Rules []proxyspec.SiteRules `json:"rules,omitempty"`
+	// Tunnel: this server has a tunnel (plan 0041). Only for an agent with agent.CapTunnel.
+	Tunnel bool `json:"tunnel,omitempty"`
 }
 
 // protects reports whether any rule asks for a login.
@@ -348,6 +355,14 @@ type DomainSpec struct {
 	// Rules is as in Route. Redirect sends the whole name to another one instead.
 	Rules    int                     `json:"rules,omitempty"`
 	Redirect *proxyspec.HostRedirect `json:"redirect,omitempty"`
+	// Plan 0041, as in proxyspec.Domain. An agent without dns01/1 gets none of them.
+	Challenge string `json:"challenge,omitempty"`
+	Via       string `json:"via,omitempty"`
+	Proxied   bool   `json:"proxied,omitempty"`
+	Block     bool   `json:"block,omitempty"`
+	// Plan 0040, as in Route.
+	Guard  int64 `json:"guard,omitempty"`
+	Closed bool  `json:"closed,omitempty"`
 }
 
 // PanelSpec is the panel's own domain and the break-glass switch.
@@ -473,6 +488,9 @@ type CertListResult struct {
 // CertStatusArgs is the cert_status request (at most MaxDomains hosts).
 type CertStatusArgs struct {
 	Hosts []string `json:"hosts"`
+	// Failures asks for each name's covering wildcard and last failure too (plan 0041). Sent only to an agent with
+	// agent.CapDNS01: an older one refuses the field.
+	Failures bool `json:"failures,omitempty"`
 }
 
 // HostCertStatus is one cert_status entry: public data only.
@@ -485,6 +503,12 @@ type HostCertStatus struct {
 	NotAfter  string `json:"not_after,omitempty"`
 	Issuer    string `json:"issuer,omitempty"`
 	SHA256    string `json:"sha256,omitempty"`
+	// CoveredBy is the wildcard whose certificate serves the name while it has none of its
+	// own (plan 0041).
+	CoveredBy string `json:"covered_by,omitempty"`
+	// FailCode and FailedAt (RFC 3339) are the last failed order, only when asked for.
+	FailCode string `json:"fail_code,omitempty"`
+	FailedAt string `json:"failed_at,omitempty"`
 }
 
 // CertStatusResult is the cert_status result.

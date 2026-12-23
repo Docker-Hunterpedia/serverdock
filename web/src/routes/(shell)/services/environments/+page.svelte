@@ -95,7 +95,12 @@
 			services = s;
 			projects = l.projects;
 			gone = false;
-			if (announce) status = 'Updated.';
+			if (announce) {
+				// A delete that did not run says so on the service: it is not queued any more. An old comparison goes too.
+				queued = queued.filter((r) => !s.find((x) => x.service === r)?.needs_attention?.startsWith('delete_'));
+				diff = undefined;
+				status = 'Updated.';
+			}
 		} catch (e) {
 			if (c !== ctrl) return;
 			if (e instanceof ApiError && e.status === 404) {
@@ -129,6 +134,14 @@
 		error = null;
 		links = [];
 		status = message;
+	}
+	/** What was done, with focus on it: the control that was used may be far below or gone. A reload that failed makes it
+	 *  part of the failure, never a plain success. */
+	async function report(message: string) {
+		if (error) return fail(`${message} The page could not be loaded again: ${error}`);
+		say(message);
+		await tick();
+		alerts?.focusStatus();
 	}
 	/** One action at a time; null (and said) while another runs. */
 	function begin(label: string): (() => void) | null {
@@ -179,8 +192,15 @@
 			begin,
 			done: (r: Promoted) => {
 				promoted = { to: r.service, deploy: r.deploy, notice: r.notice ?? '' };
-				say(`Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`);
-				void load(false);
+				const queuedText = `Deploy #${r.deploy} of ${r.service} is queued. It is not live yet.`;
+				say(queuedText);
+				// The button that was pressed can be far below: focus goes to what was said, or to why the page is not up to date.
+				const p = shown;
+				void load(false)
+					.then(tick)
+					.then(() => {
+						if (shown === p) void report(queuedText);
+					});
 			},
 			cancelled: () => say('Cancelled. Nothing was promoted.'),
 			fail: (e) => failure(e, 'Nothing was promoted.')
@@ -188,6 +208,7 @@
 	}
 
 	// ---- compare (environments.diff): names only, never a value --------------------------
+	let sameChosen = $state(false);
 	let cmpFrom = $state('');
 	let cmpTo = $state('');
 	const from = $derived(envs.find((e) => e.project === cmpFrom) ?? others[0] ?? envs[0]);
@@ -200,7 +221,8 @@
 	async function compare(e: SubmitEvent) {
 		e.preventDefault();
 		if (!from || !to) return;
-		if (from === to) return fail('Choose two different environments to compare.', [{ id: 'cmp-to', text: 'Go to the second environment' }]);
+		sameChosen = from === to;
+		if (sameChosen) return fail('Choose two different environments to compare.', [{ id: 'cmp-to', text: 'Go to the second environment' }]);
 		const names = { from: from.environment, to: to.environment };
 		const end = begin('Comparing…');
 		if (!end) return;
@@ -259,9 +281,7 @@
 			adopted = { text: `${r.project} is now the ${r.environment} environment of ${r.environment_of}.`, notice: r.notice, services: r.services ?? [] };
 			adoptName = adoptEnv = '';
 			await load(false);
-			say(adopted.text);
-			await tick();
-			alerts?.focusStatus();
+			await report(adopted.text);
 		} catch (err) {
 			if (shown === p) await failure(err);
 		} finally {
@@ -308,7 +328,7 @@
 			check: {
 				label: 'Also delete their volumes and data',
 				hint: 'Unchecked: the volumes stay on the server with their data, those removed from a service earlier too.',
-				warning: 'The data in the volumes of these services is deleted and cannot be recovered. ServerDock does not back up volumes yet.',
+				warning: 'The data in the volumes of these services is deleted and cannot be recovered. ServerDock does not back up volumes yet. Volumes removed from a service earlier are deleted too; they are not listed here.',
 				confirmChecked: `Delete ${name} and its volumes`,
 				titleChecked: `Delete the ${env.environment} environment and its data?`
 			},
@@ -335,20 +355,16 @@
 			const q = (out.queued ?? []).map((d) => d.service);
 			queued = [...queued, ...q];
 			await load(false);
-			say(
+			await report(
 				q.length
 					? `Delete queued for ${q.join(', ')}. It runs in the background: each service leaves this page when its delete is done. Use Refresh to see what is left.`
 					: `Nothing more was queued: every service of ${name} is already being deleted or gone. Use Refresh to see what is left.`
 			);
-			await tick();
-			alerts?.focusStatus();
 		} catch (e) {
 			if (shown !== p) return;
 			if (e instanceof ApiError && e.status === 404 && e.message.startsWith('no project ')) {
 				await load(false);
-				say(`${name} is already deleted.`);
-				await tick();
-				alerts?.focusStatus();
+				await report(`${name} is already deleted.`);
 				return;
 			}
 			// A delete that stopped halfway says what was queued: the list is read again so it shows what is left.
@@ -442,8 +458,8 @@
 						{#if row?.database}<span class="small">Database: not promoted</span>{/if}
 						{#if queued.includes(ref)}<span class="small"><strong>Delete queued</strong></span>
 						{:else if row?.needs_attention === 'delete_confirm_again' || row?.needs_attention === 'delete_interrupted'}<span class="small"><StatusIcon name="warn" /> A delete did not finish. Delete again.</span>{/if}
-						{#if to && !isAdmin() && usesServerFolder(byRef.get(to))}<span class="small">Promoting to production needs an administrator: that app uses a folder of the server.</span>
-						{:else if to}<button type="button" class="promote" onclick={() => c.svc && promote(c.env, c.svc, to)} aria-disabled={busy ? 'true' : undefined}>Promote to production…<span class="sr">{' '}{ref}</span></button>{/if}
+						{#if to && !queued.includes(ref) && !isAdmin() && usesServerFolder(byRef.get(to))}<span class="small">Promoting to production needs an administrator: that app uses a folder of the server.</span>
+						{:else if to && !queued.includes(ref)}<button type="button" class="promote" onclick={() => c.svc && promote(c.env, c.svc, to)} aria-disabled={busy ? 'true' : undefined}>Promote to production…<span class="sr">{' '}{ref}</span></button>{/if}
 					{/if}
 				{/if}
 			{/snippet}
@@ -463,15 +479,16 @@
 			<form novalidate onsubmit={compare} class="form">
 				<div class="field">
 					<label for="cmp-from">Compare</label>
-					<select id="cmp-from" value={from?.project} onchange={(e) => ((cmpFrom = e.currentTarget.value), (diff = undefined))}>
+					<select id="cmp-from" value={from?.project} onchange={(e) => ((cmpFrom = e.currentTarget.value), (diff = undefined), (sameChosen = false))}>
 						{#each envs as e (e.project)}<option value={e.project}>{e.environment} ({e.project})</option>{/each}
 					</select>
 				</div>
 				<div class="field">
 					<label for="cmp-to">with</label>
-					<select id="cmp-to" value={to?.project} onchange={(e) => ((cmpTo = e.currentTarget.value), (diff = undefined))}>
+					<select id="cmp-to" value={to?.project} onchange={(e) => ((cmpTo = e.currentTarget.value), (diff = undefined), (sameChosen = false))} aria-invalid={sameChosen ? 'true' : undefined} aria-describedby={sameChosen ? 'cmp-to-error' : undefined}>
 						{#each envs as e (e.project)}<option value={e.project}>{e.environment} ({e.project})</option>{/each}
 					</select>
+					{#if sameChosen}<p id="cmp-to-error" class="error">Choose another environment than the first one.</p>{/if}
 				</div>
 				<button type="submit" aria-disabled={busy ? 'true' : undefined}>Compare</button>
 			</form>
@@ -495,11 +512,11 @@
 	{/if}
 
 	{#if !isAdmin()}
-		<p class="note">Adding, adopting, cloning and deleting environments needs an administrator.</p>
+		<p class="note apart">Adding, adopting, cloning and deleting environments needs an administrator.</p>
 	{:else}
 	{#if !info.production_missing}
 		<Card id="add" title="Add an environment">
-			<p class="note">A new, standing copy of an environment, with its own variables, domains, volumes and databases.</p>
+			<p class="note">An environment is a separate copy of this project, such as staging, for trying a version before production.</p>
 			<p><a class="button" href={clonePath(info.project, '&as=environment')}>Add an environment…</a></p>
 		</Card>
 
@@ -546,6 +563,18 @@
 {/if}
 
 <style>
+	.apart {
+		margin-top: 1rem;
+	}
+	/* A name has at most 30 characters and no place to break: it may break anywhere at 320 px. */
+	.head > div {
+		min-width: 0;
+	}
+	.head :global(h1),
+	a.button,
+	.banner .acts a {
+		overflow-wrap: anywhere;
+	}
 	/* In the card layout each environment's name sits above its cell: beside it, a narrow phone leaves the version and the
 	   promote button a sliver. */
 	.envtable :global(.cards dl div) {

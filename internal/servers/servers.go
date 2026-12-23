@@ -235,6 +235,10 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 			`UPDATE servers SET instance_id = NULL, app_subnet = NULL, info_json = NULL WHERE name = ?`,
 			`UPDATE projects SET subnet = NULL WHERE server_name = ?`,
 			`DELETE FROM registry_servers WHERE server_name = ?`,
+			// Plan 0041: a new machine never gets the old address or tunnel credentials; the
+			// lost row keeps the tunnel's id, so the page can say what to delete.
+			`DELETE FROM server_addresses WHERE server_name = ?`,
+			`UPDATE tunnels SET secret = NULL, state = 'lost', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE server_name = ? AND state <> 'lost'`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, name); err != nil {
 				return err
