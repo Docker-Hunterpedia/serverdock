@@ -36,12 +36,17 @@ var errNotOurCheck = errors.New("no domain on this server is checked by that DNS
 
 // PresentTXT makes the TXT record of a DNS check for a name of this server (proxy.DNS01).
 func (s *DNS) PresentTXT(ctx context.Context, name, value string) error {
-	return s.present(ctx, "", name, value)
+	return s.present(ctx, "", name, value, nil)
 }
 
 // CleanUpTXT removes a record PresentTXT made (proxy.DNS01).
 func (s *DNS) CleanUpTXT(ctx context.Context, name, value string) error {
-	rows, err := domainstore.Challenges(ctx, s.DB.R, `server_name IS NULL AND name = ? AND content = ?`, name, value)
+	return s.cleanUp(ctx, "", name, value)
+}
+
+// cleanUp removes a record that present made for server ("" is this one), and no other.
+func (s *DNS) cleanUp(ctx context.Context, server, name, value string) error {
+	rows, err := domainstore.Challenges(ctx, s.DB.R, `ifnull(server_name, '') = ? AND name = ? AND content = ?`, server, name, value)
 	if err != nil {
 		return err
 	}
@@ -54,14 +59,18 @@ func (s *DNS) CleanUpTXT(ctx context.Context, name, value string) error {
 }
 
 // present makes the record; its error says why as one of the dns_* codes (*domains.CheckError).
-func (s *DNS) present(ctx context.Context, server, name, value string) error {
+// still, when set, is asked right before the record is made: an error refuses it.
+func (s *DNS) present(ctx context.Context, server, name, value string, still func(context.Context) error) error {
 	if err := s.RefuseUnderHold(ctx); err != nil {
 		return &domains.CheckError{Code: domains.CodeDNSHold, Err: err}
 	}
-	err := s.makeRecord(ctx, server, name, value)
+	err := s.makeRecord(ctx, server, name, value, still)
+	var ce *domains.CheckError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &ce):
+		return err
 	case errors.Is(err, errNotOurCheck):
 		return &domains.CheckError{Code: domains.CodeDNSRefused, Err: err}
 	case errors.Is(err, cloudflare.ErrRefused), errors.Is(err, cloudflare.ErrBadToken):
@@ -70,7 +79,7 @@ func (s *DNS) present(ctx context.Context, server, name, value string) error {
 	return &domains.CheckError{Code: domains.CodeDNSAPIDown, Err: err}
 }
 
-func (s *DNS) makeRecord(ctx context.Context, server, name, value string) error {
+func (s *DNS) makeRecord(ctx context.Context, server, name, value string, still func(context.Context) error) error {
 	base, ok := strings.CutPrefix(name, challengeLabel)
 	if !ok || !challengeValue(value) {
 		return errNotOurCheck
@@ -96,16 +105,28 @@ func (s *DNS) makeRecord(ctx context.Context, server, name, value string) error 
 		return err
 	}
 	// Listed first: what Cloudflare answers to an identical record is not documented.
-	recs, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{Name: name, Type: "TXT"})
+	recs, err := c.Records(ctx, z.CFZoneID, cloudflare.RecordFilter{Name: name})
 	if err != nil {
 		return fmt.Errorf("reading the DNS record of the check: %w", err)
+	}
+	for _, r := range recs {
+		// A check's record name handed to another zone by a CNAME is not followed: a record
+		// beside the CNAME would never be read.
+		if r.Type == "CNAME" && strings.EqualFold(r.Name, name) {
+			return &domains.CheckError{Code: domains.CodeDNSCNAME, Err: fmt.Errorf("%s is a CNAME record", name)}
+		}
 	}
 	for _, r := range recs {
 		if s.isChallenge(r, name, value) {
 			return s.confirmChallenge(ctx, z.ID, name, value, r.ID)
 		}
-		if strings.EqualFold(r.Name, name) && cloudflare.UnquoteTXT(r.Content) == value {
+		if r.Type == "TXT" && strings.EqualFold(r.Name, name) && cloudflare.UnquoteTXT(r.Content) == value {
 			return nil // somebody else's record with that value serves the check: it is never ours to remove
+		}
+	}
+	if still != nil {
+		if err := still(ctx); err != nil {
+			return &domains.CheckError{Code: domains.CodeDNSRefused, Err: err}
 		}
 	}
 	r, err := c.CreateRecord(ctx, z.CFZoneID, cloudflare.RecordSpec{Type: "TXT", Name: name, Content: value, TTL: challengeTTL, Comment: s.RecordComment()})
@@ -206,9 +227,3 @@ func (s *DNS) SweepChallenges(ctx context.Context) {
 		}
 	}
 }
-
-// checkPanelName refuses a panel domain that the rules for wildcard names do not allow.
-func checkPanelName(context.Context, *sql.Tx, string) error { return nil }
-
-// syncDNS01 starts or stops the question asked to a server with DNS-01 names, after its sync.
-func (ss *ServerSync) syncDNS01(string, *Lease) {}

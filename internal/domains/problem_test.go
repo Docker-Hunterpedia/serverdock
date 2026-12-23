@@ -19,7 +19,7 @@ func TestContactDefaultRecognisedInPebblesWording(t *testing.T) {
 
 // Plan 0041: each way a DNS check fails has its own sentence and something to do.
 func TestEveryCheckCodeHasItsText(t *testing.T) {
-	for _, code := range []string{CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen} {
+	for _, code := range []string{CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen, CodeDNSCNAME} {
 		m, ok := CopyFor(code, Args{"name": "a.example.com"})
 		if !ok || m.Heading == "" || m.Happened == "" || m.ToDo == "" || strings.Contains(m.Happened+m.ToDo, "<") {
 			t.Errorf("%s: %+v", code, m)

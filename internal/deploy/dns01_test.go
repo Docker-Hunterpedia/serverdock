@@ -72,7 +72,7 @@ func TestAddingAWildcard(t *testing.T) {
 	mustExec(t, x.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (9, 'far', 'web1', 'x')`)
 	addServiceTo(t, x.st, 9, "app")
 	mustExec(t, x.st, `UPDATE services SET container_port = 80 WHERE project_id = 9`)
-	refused("another server", x.user(true), DomainAddIn{Service: "far/app", Name: "*.example.com"}, "not available yet")
+	refused("another server", x.user(true), DomainAddIn{Service: "far/app", Name: "*.example.com"}, "not available here")
 
 	out := x.must(x.user(true), "domains.add", in).(DomainChangeOut)
 	d, err := x.ds.Get(context.Background(), "*.example.com")

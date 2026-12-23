@@ -5731,6 +5731,8 @@ export interface components {
             }[];
         };
         DomainsAddInput: {
+            /** @description the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description the domain name; Unicode names are converted */
             name: string;
             /** @description <project>/<service> */

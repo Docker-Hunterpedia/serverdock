@@ -10,6 +10,7 @@ const (
 	CodeDNSRefused = "dns_refused"
 	CodeDNSPort53  = "dns_port53"
 	CodeDNSNotSeen = "dns_not_seen"
+	CodeDNSCNAME   = "dns_cname"
 )
 
 const checkProblemPrefix = "urn:serverdock:"
@@ -28,7 +29,7 @@ func (e *CheckError) Unwrap() error { return e.Err }
 // reached Let's Encrypt, so it does not count against its limits.
 func IsDNSCheckCode(code string) bool {
 	switch code {
-	case CodeDNSFailed, CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen:
+	case CodeDNSFailed, CodeDNSToken, CodeDNSAPIDown, CodeDNSHubAway, CodeDNSHold, CodeDNSRefused, CodeDNSPort53, CodeDNSNotSeen, CodeDNSCNAME:
 		return true
 	}
 	return false

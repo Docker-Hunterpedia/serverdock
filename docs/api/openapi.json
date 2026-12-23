@@ -6303,6 +6303,13 @@
       "DomainsAddInput": {
         "additionalProperties": false,
         "properties": {
+          "accept_names": {
+            "description": "the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "description": "the domain name; Unicode names are converted",
             "type": "string"
