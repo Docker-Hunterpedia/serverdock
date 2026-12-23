@@ -84,7 +84,8 @@ func TestLogBufferKeepsOrdinaryLinesAfterABeginLine(t *testing.T) {
 	for _, l := range kept {
 		b.Line(l)
 	}
-	for _, l := range []string{"Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0F", "", "  MIIEfake001", "#5 0.5 MIIEfake002", "#5 0.6 -----END PRIVATE KEY-----", "done"} {
+	for _, l := range []string{"Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0F", "", "  MIIEfake001", "#5 0.5 MIIEfake002", "#5 0.6 -----END PRIVATE KEY-----", "done",
+		"app-1  | -----BEGIN PRIVATE KEY-----", "app-1  | " + strings.Repeat("MIIEfake", 8), `  12 | "` + strings.Repeat("MIIEfake", 8) + `==",`} {
 		b.Line(l)
 	}
 	got, _ := b.Text()

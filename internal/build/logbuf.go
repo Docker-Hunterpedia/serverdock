@@ -184,9 +184,10 @@ func (b *LogBuffer) addLocked(line string) {
 }
 
 // keyBody is a line of a private key: at most one word (also empty), a header of an
-// encrypted key, or the END line, each maybe after BuildKit's "#5 0.2 ".
+// encrypted key, or the END line, each maybe after BuildKit's "#5 0.2 ", or a line that ends
+// in a long base64 word ("12 | MIIE...").
 var keyBody = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^(?:#\d+ [0-9.]+ )?\s*(?:\S*|(?:Proc-Type|DEK-Info): .*|-----END .*)$`)
+	return regexp.MustCompile(`^(?:#\d+ [0-9.]+ )?\s*(?:\S*|(?:Proc-Type|DEK-Info): .*|-----END .*|.*[A-Za-z0-9+/]{40,}={0,2}\W{0,4})$`)
 })
 
 // inKeyLocked drops the body of a private key. The redactor sees one line at a time, so it

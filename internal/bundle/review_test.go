@@ -103,6 +103,7 @@ var hostileUnits = []string{
 	"authorization:x ", `password="`, `password=\\\\`, "secret:\n", "name:", "ghp_", "AKIA", "sk-", "://a:", "a:@tcp(",
 	"[1m", "api", "token=a ", "bearer ",
 	"--a", "--a-", "--token ", "--token \"", "-u a:", " -u ", "_auth=", "DBPASS: ", "PASS: ", "PASS=", "://a@:", "client", "%3Dpass%3D",
+	"curl -u a:b ", "basic password:", "bearer pass=\"x",
 }
 
 func BenchmarkRedactHostile(b *testing.B) {

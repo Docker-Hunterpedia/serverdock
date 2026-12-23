@@ -316,7 +316,7 @@ var shapes = []shape{
 		`^((?i:cookie)` + assign + `)`)},
 	// A Bearer or Basic value that stands without the header name. Before the keys,
 	// or "X-Auth-Token: Bearer x" would lose the word Bearer and keep x.
-	{words: []string{"bearer", "basic"}, fold: true, span: atWordStart, re: regexp.MustCompile(
+	{words: []string{"bearer", "basic"}, fold: true, span: bearerValue, re: regexp.MustCompile(
 		`^((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`)},
 	// {"name":"DB_PASSWORD","value":"x"}, also over two lines as in YAML.
 	{words: []string{"name"}, fold: true, span: keyValue, re: regexp.MustCompile(
@@ -332,9 +332,9 @@ var shapes = []shape{
 	{words: []string{"--"}, span: flagValue, re: regexp.MustCompile(
 		`^(--(?:[A-Za-z0-9]+[-_]){0,4}(?i:password|passwd|passphrase|pass|pwd|token|secret|secret[-_]key|api[-_]?key)` +
 			`(?:` + nextElement + `|[ \t]+))`)},
-	// "-u user:password", as curl takes it.
+	// "-u user:password" of curl; for other programs -u is a user and a group.
 	{words: []string{"-u", "--user"}, span: userValue, re: regexp.MustCompile(
-		`^((?:-u|--user)(?:` + nextElement + `|[ \t]+|=)` + quote + `[A-Za-z0-9_][A-Za-z0-9_.@\\-]*:)[^\s"']+`)},
+		`^((?:-u|--user)(?:` + nextElement + `|[ \t]+|=|)` + quote + `[A-Za-z0-9_][A-Za-z0-9_.@\\-]*:)[^\s"']+`)},
 	// The keys "pass" and "pwd", which are also parts of ordinary words (see passValue).
 	{words: []string{"pass", "pwd"}, fold: true, span: passValue, re: regexp.MustCompile(
 		`^((?i:pass|pwd)` + assign + `)`)},
@@ -393,12 +393,12 @@ func flagValue(s string, i int, m []int) (int, int) {
 	return valueAt(s, end)
 }
 
-// userValue is the password of "-u user:password". A number is a group id ("-u 1000:1000")
-// and "//" starts the address of a URL.
+// userValue is the password of "-u user:password" shortly after the word curl: "docker run
+// -u node:node" and "rsync -u host:/srv" hold none. "//" starts the address of a URL.
 func userValue(s string, i int, m []int) (int, int) {
 	from, to := i+m[3], i+m[1]
 	if (i > 0 && strings.IndexByte(" \t\n\"'[", s[i-1]) < 0) || strings.HasPrefix(s[from:to], "//") ||
-		strings.Trim(s[from:to], "0123456789") == "" {
+		!strings.Contains(asciiLower(s[max(0, i-200):i]), "curl") {
 		return to, to
 	}
 	return from, to
@@ -418,6 +418,20 @@ func namedPass(s string, i int, sep string) bool {
 // glued says whether the text before s[i] is an escape that only looks like part of the word.
 func glued(s string, i int) bool {
 	return reEscapeEnd.MatchString(s[max(0, i-16):i])
+}
+
+// reKeyWord is a word that names a secret, in "basic password: x".
+var reKeyWord = regexp.MustCompile(`(?i)(?:pass|pwd|` + secretKeys + `)=?$`)
+
+// bearerValue is atWordStart, but the word after "basic" may be the key of a value that
+// follows, as in "HTTP basic password: x": that is left to the shapes of the keys.
+func bearerValue(s string, i int, m []int) (int, int) {
+	from, to := atWordStart(s, i, m)
+	rest := s[to:]
+	if from < to && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, `"`) && !closesText(rest[1:])) && reKeyWord.MatchString(s[from:to]) {
+		return from, from
+	}
+	return from, to
 }
 
 // atWordStart keeps group 1 and replaces the rest, when a word starts at s[i].
