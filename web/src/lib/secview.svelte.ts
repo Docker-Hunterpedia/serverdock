@@ -5,6 +5,7 @@ import { tick } from 'svelte';
 import { ApiError, Cancelled, NETWORK_MESSAGE, runAction, signedOutReason, type PanelCert, type SessionInfo, type SessionRow, type TokenRow } from './api';
 import { panelStatus, type PanelStatus } from './domains';
 import { flash } from './flow.svelte';
+import { can } from './me.svelte';
 import type ConfirmDialog from './ConfirmDialog.svelte';
 
 const AUDIT_WARNING = 'The change went through, but its audit record could not be written. Check the server disk and logs.';
@@ -60,14 +61,14 @@ export class SecView {
 				runAction<SessionInfo>('auth.session_info'),
 				runAction<{ sessions: SessionRow[] }>('auth.sessions_list'),
 				runAction<{ tokens: TokenRow[] }>('tokens.list'),
-				runAction<PanelCert>('system.panel_cert')
+				can('system.panel_cert') ? runAction<PanelCert>('system.panel_cert') : undefined
 			]);
 			this.info = info;
 			this.sessions = s.sessions;
 			this.tokens = t.tokens;
 			this.cert = cert;
 			this.loaded = true;
-			this.panel = await panelStatus().catch(() => undefined);
+			if (can('panel.status')) this.panel = await panelStatus().catch(() => undefined);
 		} catch (e) {
 			await this.handle(e);
 		}

@@ -13,6 +13,7 @@
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import { certificateText, domainPath, domainsPath, recordsHint, retryAvailable, stateSub, absoluteUTC, splitHeading, type Domain, type DomainChange } from '../../../../../../../lib/domains';
 	import { takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
+	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DOCS_URL, appAddress, breakable } from '../../../../../../../lib/services';
 
@@ -100,7 +101,8 @@
 </script>
 
 <Card id="domains" title="Domains" subpage>
-	{#snippet actions()}<a class="button primary" href="{domainsPath(ref)}/new">Add domain</a>{/snippet}
+	{#snippet actions()}{#if isAdmin()}<a class="button primary" href="{domainsPath(ref)}/new">Add domain</a>{/if}{/snippet}
+	{#if !isAdmin()}<p class="hint">Adding and changing domains needs an administrator.</p>{/if}
 
 	<p class="hint">HTTPS is automatic. A certificate or DNS problem never takes a running app down; it shows here as “Needs action”.</p>
 
@@ -129,7 +131,7 @@
 			{/if}
 			<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
 			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read about domains and HTTPS (opens GitHub)</a></p>
-			<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>
+			{#if isAdmin()}<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>{/if}
 		</div>
 	{:else}
 		<ResponsiveTable caption="Domains of {ctx.name}" hideCaption {columns} {rows} rowKey={(r: Domain) => r.name} rowLabel={(r: Domain) => r.name} empty="No domains.">
@@ -142,12 +144,12 @@
 				{:else if key === 'https'}
 					<DomainState domain={d} badge />
 					{#if stateSub(d)}<span class="small">{stateSub(d)}</span>{/if}
-					{#if retryAvailable(d)}
+					{#if retryAvailable(d) && isAdmin()}
 						<span class="acts top"><button type="button" onclick={() => retry(d)} aria-disabled={ctx.busy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></span>
 					{:else if d.retry_available_at && (d.code === 'acme_paused' || d.code === 'acme_paused_untried' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused')}
 						<span class="small">Try again now is available from {absoluteUTC(d.retry_available_at)}.</span>
 					{/if}
-					{#if needsUpload(d)}
+					{#if needsUpload(d) && isAdmin()}
 						<span class="acts top"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload certificate<span class="sr"> for {d.name}</span></a></span>
 					{/if}
 				{:else if key === 'cert'}

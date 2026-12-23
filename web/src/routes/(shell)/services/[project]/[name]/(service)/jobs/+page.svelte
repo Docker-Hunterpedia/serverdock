@@ -14,6 +14,7 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import { intField, loadErrorMessage, mutationMessage, type ServiceChange } from '../../../../../../../lib/services';
+	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DAYS, argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf, type CommandLine, type CronJob, type OneOff, type TaskRun } from '../../../../../../../lib/tasks';
 	import { absolute } from '../../../../../../../lib/time';
@@ -27,6 +28,9 @@
 	let output: RunOutput | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	/** A command in an app that uses folders of the server needs a fresh code. */
+	// A member runs and stops the jobs that exist; adding them, the deploy commands and one-off commands (any program with
+	// the app's secrets, and their text) are an administrator's.
+	const may = isAdmin();
 	const WHY = 'to set or run a command in an app that uses folders of the server';
 	const sure = <T,>(name: string, input: object) => withStepUp(() => runAction<T>(name, input), WHY);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,7 +51,7 @@
 		const c = (ctrl = new AbortController());
 		const service = ctx.ref;
 		try {
-			const [j, r, o] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal), runAction<{ runs: OneOff[] }>('services.command_runs', { service }, c.signal)]);
+			const [j, r, o] = await Promise.all([runAction<{ jobs: CronJob[] }>('cron.list', { service }, c.signal), runAction<{ runs: TaskRun[] }>('cron.runs', { service, limit: 20 }, c.signal), may ? runAction<{ runs: OneOff[] }>('services.command_runs', { service }, c.signal) : { runs: [] }]);
 			if (c !== ctrl) return '';
 			news = ended(j.jobs, o.runs);
 			const from = (document.activeElement as HTMLElement | null)?.dataset.stop;
@@ -238,11 +242,12 @@
 {/snippet}
 
 <Card id="jobs" title="Scheduled jobs" subpage>
-	{#snippet actions()}<button type="button" class="primary" onclick={() => edit()}>Add job</button>{/snippet}
+	{#snippet actions()}{#if may}<button type="button" class="primary" onclick={() => edit()}>Add job</button>{/if}{/snippet}
+	{#if !may}<p class="hint">Adding and changing jobs, the commands around a deploy and one-off commands need an administrator.</p>{/if}
 	<p class="hint">Runs a command on a schedule, in its own short-lived copy of the live version, with the same variables, volumes and limits. A job never runs twice at the same time. A failure sends an alert.</p>
 	{#if loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the jobs. {loadError} <button type="button" onclick={load}>Try again</button></p>{/if}
 	{#if jobs}
-		<ResponsiveTable caption="Scheduled jobs of {ctx.name}" hideCaption cardsWhenTight {columns} rows={jobs} rowKey={(j: CronJob) => j.name} rowLabel={(j: CronJob) => j.name} empty="No jobs yet. Add one for a nightly cleanup, a report or a sync.">
+		<ResponsiveTable caption="Scheduled jobs of {ctx.name}" hideCaption cardsWhenTight {columns} rows={jobs} rowKey={(j: CronJob) => j.name} rowLabel={(j: CronJob) => j.name} empty={may ? 'No jobs yet. Add one for a nightly cleanup, a report or a sync.' : 'No jobs yet.'}>
 			{#snippet cell(j: CronJob, key: string)}
 				{#if key === 'job'}
 					{j.name}<code class="small cmd">{lineOf(j.command).text}</code>
@@ -258,9 +263,9 @@
 						{:else}
 							<button type="button" onclick={() => act('Starting…', 'cron.run', { name: j.name }, `${j.name} is running. Its result shows here when it ends.`)}>Run now<span class="sr">: {j.name}</span></button>
 						{/if}
-						<button type="button" onclick={() => edit(j)}>Edit<span class="sr"> {j.name}</span></button>
+						{#if may}<button type="button" onclick={() => edit(j)}>Edit<span class="sr"> {j.name}</span></button>
 						<button type="button" onclick={() => act('Saving…', 'cron.update', { ...settings(j), off: !j.off }, `${j.name} is turned ${j.off ? 'on' : 'off'}.`)}>Turn {j.off ? 'on' : 'off'}<span class="sr"> {j.name}</span></button>
-						<button type="button" onclick={() => remove(j)}>Remove<span class="sr"> {j.name}</span></button>
+						<button type="button" onclick={() => remove(j)}>Remove<span class="sr"> {j.name}</span></button>{/if}
 					</span>
 				{/if}
 			{/snippet}
@@ -268,6 +273,7 @@
 	{:else if !loadError}<p class="note">Loading the jobs…</p>{/if}
 </Card>
 
+{#if may}
 <Card id="around" title="Before and after a deploy">
 	<form novalidate onsubmit={saveDeploy}>
 		<CommandField id="dc-before" label="Before the new version goes live" bind:line={before} error={dErrs.before} hint="For example a database migration. If it fails, the deploy stops and the old version keeps running. It may run twice after an interruption, so it must be safe to repeat." />
@@ -278,6 +284,7 @@
 		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Save commands</button></div>
 	</form>
 </Card>
+{/if}
 
 {#if runs.length}
 	<Card id="runs" title="Recent runs">
@@ -293,6 +300,7 @@
 	</Card>
 {/if}
 
+{#if may}
 <Card id="once" title="Run a command once" subpage>
 	<form novalidate class="once" onsubmit={runOnce}>
 		<p class="hint">Runs in its own short-lived copy of the live version, with the same variables, volumes and limits. Nothing can be typed into it. It is stopped after one hour.</p>
@@ -312,6 +320,7 @@
 		</ResponsiveTable>
 	{/if}
 </Card>
+{/if}
 
 <Dialog bind:this={form} title={was ? `Edit ${was.name}` : 'Add a scheduled job'}>
 	<form novalidate onsubmit={save}>

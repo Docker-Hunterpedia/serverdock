@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The environments of one project side by side (plan 0039, D): what runs in each, promote to production, compare the
 	// names of variables and files, add one, adopt a project, delete one. Loaded on navigation and by Refresh; no polling.
+	import { isAdmin, usesServerFolder } from '../../../../lib/me.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -394,11 +395,12 @@
 {:else}
 	{#if info.production_missing}
 		<div class="banner" data-testid="production-missing">
-			<p><StatusIcon name="warn" /> The project {info.project} was deleted: {others.map((e) => e.environment).join(', ')} {others.length === 1 ? 'is' : 'are'} left. No version can be promoted and no environment added until {info.project} exists again. Either way below makes it production again:</p>
-			<p class="acts">
+			<p><StatusIcon name="warn" /> The project {info.project} was deleted: {others.map((e) => e.environment).join(', ')} {others.length === 1 ? 'is' : 'are'} left. No version can be promoted and no environment added until {info.project} exists again. {isAdmin() ? 'Either way below makes it production again:' : ''}</p>
+			{#if !isAdmin()}<p>Making it production again needs an administrator.</p>{/if}
+			{#if isAdmin()}<p class="acts">
 				<a href="/services/new">Create a service in the project {info.project}</a>
 				{#if others[0]}<a href={clonePath(others[0].project, `&to=${encodeURIComponent(info.project)}`)}>Copy {others[0].project} to the name {info.project}</a>{/if}
-			</p>
+			</p>{/if}
 		</div>
 	{/if}
 
@@ -440,7 +442,8 @@
 						{#if row?.database}<span class="small">Database: not promoted</span>{/if}
 						{#if queued.includes(ref)}<span class="small"><strong>Delete queued</strong></span>
 						{:else if row?.needs_attention === 'delete_confirm_again' || row?.needs_attention === 'delete_interrupted'}<span class="small"><StatusIcon name="warn" /> A delete did not finish. Delete again.</span>{/if}
-						{#if to}<button type="button" class="promote" onclick={() => c.svc && promote(c.env, c.svc, to)} aria-disabled={busy ? 'true' : undefined}>Promote to production…<span class="sr">{' '}{ref}</span></button>{/if}
+						{#if to && !isAdmin() && usesServerFolder(byRef.get(to))}<span class="small">Promoting to production needs an administrator: that app uses a folder of the server.</span>
+						{:else if to}<button type="button" class="promote" onclick={() => c.svc && promote(c.env, c.svc, to)} aria-disabled={busy ? 'true' : undefined}>Promote to production…<span class="sr">{' '}{ref}</span></button>{/if}
 					{/if}
 				{/if}
 			{/snippet}
@@ -451,7 +454,7 @@
 				<p class="hint">{e.environment} runs on {e.server === 'local' ? 'this server' : e.server} and production on {production.server === 'local' ? 'this server' : production.server}: a version can be promoted on one server only.</p>
 			{/each}
 		{/if}
-		{#if others.length === 0}<p class="hint">{info.project} has only production. Add an environment such as staging to try a version before it goes live.</p>{/if}
+		{#if others.length === 0}<p class="hint">{info.project} has only production. {isAdmin() ? 'Add an environment such as staging to try a version before it goes live.' : ''}</p>{/if}
 	</Card>
 
 	{#if envs.length > 1}
@@ -491,6 +494,9 @@
 		</Card>
 	{/if}
 
+	{#if !isAdmin()}
+		<p class="note">Adding, adopting, cloning and deleting environments needs an administrator.</p>
+	{:else}
 	{#if !info.production_missing}
 		<Card id="add" title="Add an environment">
 			<p class="note">A new, standing copy of an environment, with its own variables, domains, volumes and databases.</p>
@@ -535,6 +541,7 @@
 				{/each}
 			</ul>
 		</Card>
+	{/if}
 	{/if}
 {/if}
 

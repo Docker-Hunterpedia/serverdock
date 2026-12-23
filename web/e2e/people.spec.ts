@@ -1,5 +1,6 @@
 import { request, type Page } from '@playwright/test';
 import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, tabToElement, target, test } from './fixtures';
+import { mockActivity, seedService } from './seed';
 import { PASSWORD, totp, type Admin, type TestServer } from './server';
 
 // Plan 0039, E: Settings > People, the join page and what a member sees.
@@ -40,6 +41,15 @@ async function join(server: TestServer, token: string) {
 	const state = await ctx.storageState();
 	await ctx.dispose();
 	return state;
+}
+
+/** Invites `username`, joins them and signs the page in as that member instead. */
+async function becomeMember(page: Page, server: TestServer, admin: Admin, username = 'bob') {
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/`);
+	const state = await join(server, await invite(page, server, username));
+	await page.context().clearCookies();
+	await page.context().addCookies(state.cookies);
 }
 
 const row = (page: Page, name: string) => page.locator('main [data-row]:visible').filter({ hasText: name }).first();
@@ -211,4 +221,85 @@ test('Join: wrong, used and expired links read the same; no token asks for the l
 	await other.close();
 	await page.reload();
 	await expect(h1(page, 'Open your invitation link')).toBeVisible();
+});
+
+/** A member's app set: an ordinary service with a domain's worth of settings, one beside a folder of the server, a database. */
+function seedApps(server: TestServer) {
+	const live = [{ number: 1, wasLive: true }, { number: 2, live: true }];
+	seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080, deploys: live });
+	const files = seedService(server, { project: 'shop', name: 'files', image: 'nginx:1.27', containerPort: 8080, deploys: live });
+	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", files);
+	const db = seedService(server, { project: 'shop', name: 'db', image: 'postgres:17', deploys: live });
+	server.sql("INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'app', 'app', 'x')", db);
+}
+
+// What a member must never be offered.
+const ADMIN_BUTTONS = /^(New service|New database|Add domain|Add job|Edit source|Add file|Add login|Add redirect|Save variables|Import|Delete|Remove|Invite|Back up now|Restore|Adopt|Clone|Add environment)/;
+
+test('A member: every page they reach asks only what they may, and offers nothing an administrator has to do', async ({ page, server, admin }) => {
+	test.slow(); // about twenty pages, each audited
+	seedApps(server);
+	await becomeMember(page, server, admin);
+	const refused: string[] = [];
+	page.on('response', (r) => {
+		if (r.status() === 403 && r.url().includes('/api/')) refused.push(`${new URL(r.url()).pathname} from ${new URL(page.url()).pathname}`);
+	});
+	const paths = [
+		'/', '/services', '/services/environments?project=shop', '/databases', '/databases/shop/db',
+		'/settings', '/settings/security', '/settings/security/tokens', '/settings/security/sessions', '/settings/security/passkeys',
+		...['', '/deploys', '/deploys/2', '/logs', '/environment', '/builds', '/jobs', '/domains'].map((p) => `/services/shop/web${p}`),
+		'/services/shop/files', '/services/shop/files/deploys', '/services/shop/files/deploys/1', '/services/shop/files/builds'
+	];
+	for (const path of paths) {
+		await page.goto(`${server.baseURL}${path}`);
+		await expect(page.locator('main h1').first(), path).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(path);
+		await expect(page.locator('main').getByRole('button', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
+		await expect(page.locator('main').getByRole('link', { name: ADMIN_BUTTONS }), path).toHaveCount(0);
+		await sound(page, `member ${path}`);
+	}
+	expect(refused).toEqual([]);
+
+	for (const path of ['/settings/people', '/settings/panel', '/services/new', '/changes', '/docker', '/services/shop/web/settings', '/databases/new']) {
+		await page.goto(`${server.baseURL}${path}`);
+		await expect(h1(page, 'This page needs an administrator'), path).toBeVisible();
+	}
+	await sound(page, 'a page that needs an administrator');
+	expect(refused).toEqual([]);
+});
+
+test('A member: beside a folder of the server only Redeploy and Restart, with the reason; tokens at most write; who did it by name', async ({ page, server, admin }) => {
+	seedApps(server);
+	await becomeMember(page, server, admin);
+	const reason = 'This app uses a folder of the server: a new image needs an administrator. You can redeploy the version that is running.';
+
+	await page.goto(`${server.baseURL}/services/shop/files`);
+	await expect(page.getByTestId('folder-reason')).toHaveText(reason);
+	await expect(page.getByRole('button', { name: 'Redeploy' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toHaveCount(0);
+	await expect(page.locator('main').getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
+	await sound(page, 'a member on an app with a folder of the server');
+	await page.goto(`${server.baseURL}/services/shop/files/deploys`);
+	await expect(page.getByRole('button', { name: /Roll back/ })).toHaveCount(0);
+	await expect(page.locator('main')).toContainText('Needs an administrator');
+	await page.goto(`${server.baseURL}/services/shop/web/deploys`);
+	await expect(page.getByRole('button', { name: /Roll back/ }).first()).toBeVisible();
+
+	await page.goto(`${server.baseURL}/settings/security/tokens`);
+	await page.getByRole('button', { name: /Create (a )?token|New token/ }).first().click();
+	await expect(page.getByRole('dialog').getByRole('radio', { name: /Write/ })).toHaveCount(1);
+	await expect(page.getByRole('dialog').getByRole('radio', { name: /Admin/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+});
+
+test('Activity names who did it', async ({ page, server, admin }) => {
+	await mockActivity(page, [
+		{ at: new Date().toISOString(), kind: 'person_joined', subject: 'bob', by: 'user', by_name: 'carol' },
+		{ at: new Date().toISOString(), kind: 'role_changed', subject: 'dave', by: 'api_token', by_name: 'alice, token ci' }
+	]);
+	await asAdmin(page, server, admin, '/');
+	await expect(page.locator('main')).toContainText('by carol');
+	await expect(page.locator('main')).toContainText('by alice, token ci');
 });

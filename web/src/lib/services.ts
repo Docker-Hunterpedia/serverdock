@@ -265,7 +265,9 @@ export function stagesSummary(d: DeployItem): string {
 
 // "by you" in the deploys table, as the Overview says it (the deploy detail capitalises it).
 const TRIGGERS: Record<string, string> = { user: 'you', token: 'API token', mcp: 'MCP client', webhook: 'Webhook', system: 'ServerDock itself' };
-export const triggeredBy = (d: DeployItem) => (d.kind === 'auto_update' ? 'Auto-update' : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown'));
+/** `by` is the person or token by name (plan 0039); `mine`, the signed-in name, reads "you". */
+export const triggeredBy = (d: DeployItem, mine?: string) =>
+	d.kind === 'auto_update' ? 'Auto-update' : d.by ? (d.triggered_by === 'user' && d.by === mine ? 'you' : d.by) : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown');
 
 export const KIND_WORDS: Record<string, string> = { deploy: 'Deploy', redeploy: 'Redeploy', rollback: 'Rollback', auto_update: 'Auto-update' };
 

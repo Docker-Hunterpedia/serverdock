@@ -3,6 +3,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { isAdmin, usesServerFolder } from './me.svelte';
 	import { promoteFlow } from './promote';
 	import { useService } from './servicectx.svelte';
 	import { deployPath, listServices, type Service } from './services';
@@ -35,7 +36,9 @@
 	});
 
 	const me = $derived(others?.find((s) => s.service === ctx.ref));
-	const targets = $derived((others ?? []).filter((s) => s.service !== ctx.ref && !s.database && (s.server || 'local') === (me?.server || 'local')));
+	const able = $derived((others ?? []).filter((s) => s.service !== ctx.ref && !s.database && (s.server || 'local') === (me?.server || 'local')));
+	// A new image beside a folder of the server needs an administrator: a member is not offered those.
+	const targets = $derived(able.filter((s) => isAdmin() || !usesServerFolder(s)));
 
 	async function promote(e: SubmitEvent) {
 		e.preventDefault();
@@ -78,7 +81,7 @@
 		{:else if !others}
 			<p class="note">Loading the services…</p>
 		{:else if targets.length === 0}
-			<p class="note">There is no other service on this server that can take it.</p>
+			<p class="note">{able.length ? 'Promoting to an app that uses a folder of the server needs an administrator.' : 'There is no other service on this server that can take it.'}</p>
 		{:else}
 			<form novalidate onsubmit={promote} class="form">
 				<div class="field">
@@ -91,6 +94,7 @@
 				</div>
 				<button type="submit" aria-disabled={ctx.busy ? 'true' : undefined}>Promote…</button>
 			</form>
+			{#if targets.length < able.length}<p class="hint">Apps that use a folder of the server are not listed: promoting to them needs an administrator.</p>{/if}
 			{#if result}
 				{@const [p, n] = result.to.split('/')}
 				<p class="note" data-testid="promoted"><a href={deployPath(p, n, result.deploy)}>Follow deploy #{result.deploy} of {result.to}</a>{#if result.notice}. {result.notice}{/if}</p>

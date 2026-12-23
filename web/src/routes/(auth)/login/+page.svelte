@@ -199,7 +199,7 @@
 {/if}
 <details class="help">
 	<summary>Can't sign in?</summary>
-	<p>Ask the server's operator to run <code>serverdock admin reset</code> on the server.</p>
+	<p>Ask an administrator first. If none can help, ask the server's operator to run <code>serverdock admin reset</code> on the server: it removes every account, and setup starts again.</p>
 </details>
 <p class="foot"><span class="host" data-testid="auth-host">{location.host}</span><span aria-hidden="true">·</span><a href={CERT_CHECK_URL} target="_blank" rel="noopener noreferrer">How to check this page is your server (opens GitHub)</a></p>
 {/if}

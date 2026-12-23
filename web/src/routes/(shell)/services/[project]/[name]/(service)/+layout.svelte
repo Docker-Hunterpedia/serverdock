@@ -28,6 +28,7 @@
 	} from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
+	import { FOLDER_REASON, isAdmin, usesServerFolder } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 
@@ -110,6 +111,10 @@
 		['builds', 'Builds'],
 		['settings', 'Settings']
 	];
+	// Settings holds nothing a member may use.
+	const sections = $derived(SECTIONS.filter(([key]) => key !== 'settings' || isAdmin()));
+	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
+	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
 	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
 	const noLive = 'The service has no live version yet. Deploy it first.';
@@ -118,7 +123,7 @@
 	const refusal = $derived(remote && svc ? refusalText(svc.server, svc.server_status) : '');
 	let lastSeen: string | undefined = $state();
 	$effect(() => {
-		const server = remote && refusal ? svc?.server : undefined;
+		const server = remote && refusal && isAdmin() ? svc?.server : undefined;
 		lastSeen = undefined;
 		if (!server) return;
 		const c = new AbortController();
@@ -275,7 +280,7 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on <a href={serverPath(svc.server)}>{svc.server}</a></span>{/if}</p>{/if}
+			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -285,14 +290,17 @@
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
 			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
 			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
-			<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
+			{#if !folder}
+				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
+			{/if}
 		</div>
 	</div>
 	{#if svc && refusal}
 		<div class="banner" data-testid="server-banner">
-			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> <span id="server-refusal-text">{refusal}</span> The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now. <a href={serverPath(svc.server)}>See {svc.server}</a></p>
+			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> <span id="server-refusal-text">{refusal}</span> The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now.{#if isAdmin()}{' '}<a href={serverPath(svc.server)}>See {svc.server}</a>{/if}</p>
 		</div>
 	{/if}
+	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
 	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
@@ -314,9 +322,9 @@
 		{:else if svc.needs_attention === 'previous_version_down'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. Open Settings and use Delete again.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. {isAdmin() ? 'Open Settings and use Delete again.' : 'An administrator has to delete it again.'}</p></div>
 		{:else if svc.needs_attention === 'delete_interrupted'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not finish. Open Settings and delete it again to finish it.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not finish. {isAdmin() ? 'Open Settings and delete it again to finish it.' : 'An administrator has to delete it again to finish it.'}</p></div>
 		{/if}
 
 		{/if}
@@ -324,7 +332,7 @@
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (only keeps the focused tab inside the strip; the links are the controls) -->
 		<nav aria-label="Service sections" class="tabstrip" onfocusin={showTab}>
 			<ul role="list">
-				{#each SECTIONS as [key, label] (key)}
+				{#each sections as [key, label] (key)}
 					<li><a href="{servicePath(svc)}{key && `/${key}`}" aria-current={section === key ? 'page' : undefined}>{label}</a></li>
 				{/each}
 			</ul>

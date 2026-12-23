@@ -7,6 +7,7 @@
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import UpdateCard from '../../../../../../lib/UpdateCard.svelte';
 	import UsageCard from '../../../../../../lib/UsageCard.svelte';
+	import { isAdmin } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 	import { METRICS_TEXT } from '../../../../../../lib/servers';
@@ -132,12 +133,12 @@
 
 	<div class="row two">
 		<Card landmark={false} id="c-traffic" title="Traffic" testid="card-traffic">
-			{#snippet actions()}<a class="edit" href="{servicePath(svc)}/settings">Change<span class="sr"> how this service is reached and deployed</span></a>{/snippet}
+			{#snippet actions()}{#if isAdmin()}<a class="edit" href="{servicePath(svc)}/settings">Change<span class="sr"> how this service is reached and deployed</span></a>{/if}{/snippet}
 			<dl class="kv">
 				<dt>Address</dt>
 				<dd>
 					{#each domains ?? [] as d (d.name)}<a href="https://{d.name}" target="_blank" rel="noopener noreferrer">{d.unicode || d.name}<span class="sr"> (opens the app)</span></a><span class="sl"><DomainState domain={d} /></span>{/each}
-					{#if svc.public_port}<code>{appAddress(svc.public_port)}</code><span class="sl">Plain HTTP, public port</span>{:else if !domains?.length}Not exposed: the app has no public port{svc.container_port ? '' : ' and listens on no port'}. <a href="{servicePath(svc)}/domains">Add a domain</a>{/if}
+					{#if svc.public_port}<code>{appAddress(svc.public_port)}</code><span class="sl">Plain HTTP, public port</span>{:else if !domains?.length}Not exposed: the app has no public port{svc.container_port ? '' : ' and listens on no port'}. {#if isAdmin()}<a href="{servicePath(svc)}/domains">Add a domain</a>{:else}Adding a domain needs an administrator.{/if}{/if}
 				</dd>
 				<dt>Health check</dt>
 				<dd><strong>{health.what}</strong><span class="sl">{health.how}</span></dd>
@@ -147,9 +148,9 @@
 			<div class="cardtext">
 				{#if forced}<p class="hint" data-testid="strategy-forced"><span aria-hidden="true">◆</span> The next deploy runs stop-first: a writable mount forces it.</p>{/if}
 				{#if svc.route_error}
-					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
+					<p class="warn" data-testid="route-error"><StatusIcon name="error" /> Route problem: {svc.route_error} {#if isAdmin()}<a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && svc.routes_stale}
-					<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. <a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.</p>
+					<p class="warn"><StatusIcon name="warn" /> The proxy may not match the saved route. {#if isAdmin()}<a href="{servicePath(svc)}/settings#port">Open Settings to try again</a>.{:else}An administrator can try again.{/if}</p>
 				{:else if svc.public_port && !svc.routes_ready}
 					<p class="hint"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
 				{/if}

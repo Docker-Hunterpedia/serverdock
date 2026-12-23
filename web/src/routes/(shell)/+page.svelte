@@ -5,6 +5,7 @@
 	import Alerts from '../../lib/Alerts.svelte';
 	import Card from '../../lib/Card.svelte';
 	import { flash } from '../../lib/flow.svelte';
+	import { can, isAdmin } from '../../lib/me.svelte';
 	import PageHeading from '../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../lib/ResponsiveTable.svelte';
 	import Ring from '../../lib/Ring.svelte';
@@ -104,6 +105,11 @@
 	let alerts: Alerts | undefined = $state();
 	let ctrl: AbortController | undefined;
 
+	// A member's Overview (plan 0039) is the services, the busiest ones and the server's CPU and memory: what only an
+	// administrator may read is never asked for, and is not said to be unread.
+	const admin = isAdmin();
+	const ask = <T,>(action: string, fn: () => Promise<T>) => (can(action) ? soft(fn()) : Promise.resolve({ ok: true as const, x: undefined }));
+
 	/** A courtesy call: its failure is a value, never an exception (an abort still is one). */
 	const soft = <T,>(p: Promise<T>) =>
 		p.then(
@@ -125,26 +131,28 @@
 		try {
 			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp, svr, chg] = await Promise.all([
 				listServices(c.signal),
-				soft(getExposure(c.signal)),
-				soft(getDocker(c.signal)),
-				soft(getChecks(c.signal)),
+				ask('system.exposure', () => getExposure(c.signal)),
+				ask('system.docker', () => getDocker(c.signal)),
+				ask('system.checks', () => getChecks(c.signal)),
 				listDomains(undefined, c.signal).catch((e) => {
 					if (e instanceof DOMException && e.name === 'AbortError') throw e;
 					return undefined;
 				}),
-				panelStatus(c.signal).catch((e) => {
-					if (e instanceof DOMException && e.name === 'AbortError') throw e;
-					return undefined;
-				}),
-				soft(getHost(c.signal)),
-				soft(getActivity(c.signal)),
-				soft(getMaintenance(c.signal)),
-				soft(getShield(c.signal)),
-				soft(listDatabases(c.signal)),
-				soft(getTop(c.signal)),
-				soft(getSetup(c.signal)),
-				soft(listServers(c.signal)),
-				soft(runAction<{ pending: number }>('changes.list', { brief: true }, c.signal))
+				can('panel.status')
+					? panelStatus(c.signal).catch((e) => {
+							if (e instanceof DOMException && e.name === 'AbortError') throw e;
+							return undefined;
+						})
+					: undefined,
+				ask('system.host', () => getHost(c.signal)),
+				ask('activity.recent', () => getActivity(c.signal)),
+				ask('system.maintenance', () => getMaintenance(c.signal)),
+				ask('shield.status', () => getShield(c.signal)),
+				ask('databases.list', () => listDatabases(c.signal)),
+				ask('metrics.top', () => getTop(c.signal)),
+				ask('overview.setup', () => getSetup(c.signal)),
+				ask('servers.list', () => listServers(c.signal)),
+				ask('changes.list', () => runAction<{ pending: number }>('changes.list', { brief: true }, c.signal))
 			]);
 			// The panel's own certificate date is read only when there is no panel domain (a domain's date is in panel.status).
 			const cert = pn && !pn.domain ? await soft(runAction<{ not_after?: string }>('system.panel_cert', {}, c.signal)) : undefined;
@@ -172,12 +180,12 @@
 			setup = stp.x;
 			loadedAt = new Date().toISOString();
 			if (announce) {
-				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: dl, panel: pn, maintenance: mnt.x, shield: shd.x, servers: svr.x?.servers, requests: chg.x?.pending }).length;
+				const needing = attentionEntries({ services: list, docker: dock.x, checks: chk.x, exposed: exp.x?.containers.length, domains: admin ? dl : undefined, panel: pn, maintenance: mnt.x, shield: shd.x, servers: svr.x?.servers, requests: chg.x?.pending }).length;
 				const n = list.length;
 				status =
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
-					(chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
+					(!admin ? '' : chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
 					(hst.ok && dock.ok && act.ok && shd.ok && dbs.ok && tp.ok && chg.ok ? '' : ' Some details could not be read.');
 				clearLater();
 			} else status = '';
@@ -303,7 +311,8 @@
 	}
 	const steps = $derived(setupSteps(setup, passkeys));
 
-	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: dlist, panel, maintenance, shield, servers: serverRows, requests }));
+	// The domain entries offer certificate work, so a member sees them on the service's Domains tab only.
+	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: admin ? dlist : undefined, panel, maintenance, shield, servers: serverRows, requests }));
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {
@@ -339,9 +348,9 @@
 	}
 
 	// ---- the cards' view models ----
-	const rings = $derived(ringsOf(host));
+	const rings = $derived(ringsOf(host).filter((r) => admin || r.key === 'cpu' || r.key === 'memory'));
 	const now = $derived(new Date(host?.sampled_at ?? (loadedAt || Date.now())));
-	const facts = $derived(factsOf({ services, databases, docker, panel, panelCertEnd, host, now }));
+	const facts = $derived(factsOf({ services, databases, docker, panel, panelCertEnd, host, now }).filter((f) => admin || f.key === 'services' || f.key === 'databases'));
 	const sub = $derived(subtitleOf(host));
 	const busiest = $derived(topRows(top, services ?? []));
 	const topColumns = [
@@ -382,7 +391,7 @@
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		<a class="primary" href="/services/new">New service</a>
+		{#if admin}<a class="primary" href="/services/new">New service</a>{/if}
 	</div>
 </div>
 
@@ -478,10 +487,14 @@
 	<div class="row wide">
 		{#if services.length === 0}
 			<Card id="empty" title="No services yet" testid="empty-card">
-				<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
-				<p class="acts"><a class="primary" href="/services/new">Deploy an image</a></p>
-				<p class="acts">Or start from <a href="/compose">a Compose stack</a> or <a href="/databases/new">a database</a>.</p>
-				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
+				{#if admin}
+					<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
+					<p class="acts"><a class="primary" href="/services/new">Deploy an image</a></p>
+					<p class="acts">Or start from <a href="/compose">a Compose stack</a> or <a href="/databases/new">a database</a>.</p>
+					<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
+				{:else}
+					<p>There is nothing to run yet. An administrator creates services.</p>
+				{/if}
 			</Card>
 		{:else}
 			<Card id="busiest" title="Busiest services" testid="busiest-card">
@@ -508,6 +521,7 @@
 			</Card>
 		{/if}
 
+		{#if admin}
 		<Card id="activity" title="Recent activity" testid="activity-card">
 			{#if activityFailed}
 				<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the recent activity. Use Refresh to try again.</p>
@@ -527,6 +541,7 @@
 				</ul>
 			{/if}
 		</Card>
+		{/if}
 	</div>
 {/if}
 

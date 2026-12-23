@@ -31,7 +31,9 @@ export const ALERT_WORDS: Record<string, string> = {
 	host_restart: 'Restart check',
 	host_update: 'Server update',
 	task_failed: 'Command failed',
-	restore_test_failed: 'Restore test failed'
+	restore_test_failed: 'Restore test failed',
+	person_joined: 'Person joined',
+	admin_added: 'Administrator added'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

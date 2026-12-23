@@ -15,6 +15,7 @@
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
+	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import {
 		absoluteUTC,
@@ -34,6 +35,8 @@
 	import { domainNotice, takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
 	import { getService, mutationMessage, servicePath, type Service } from '../../../../../../../lib/services';
 
+	// A member reads the domain's state; everything that changes it is an administrator's.
+	const may = isAdmin();
 	const project = $derived(page.params.project ?? '');
 	const svcName = $derived(page.params.name ?? '');
 	const domainName = $derived((page.params.domain ?? '').toLowerCase());
@@ -345,7 +348,7 @@
 					{#if d.paused_until}<dt>Tries again</dt><dd>{absoluteUTC(d.paused_until)}</dd>{/if}
 				</dl>
 
-				{#if isPausedName(d)}
+				{#if isPausedName(d) && may}
 					{#if retryAvailable(d)}
 						<div class="actions"><button type="button" onclick={retry} aria-disabled={busy ? 'true' : undefined} aria-describedby={d.code === 'acme_identifier_paused' ? 'retry-h' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></div>
 						{#if d.code === 'acme_identifier_paused'}<p id="retry-h" class="hint">Press this after unpausing the name at Let's Encrypt.</p>{/if}
@@ -355,7 +358,7 @@
 					{/if}
 				{/if}
 
-				{#if !upload}
+				{#if !upload && may}
 					<div class="sw">
 						<label class="chk">
 							<input type="checkbox" role="switch" id="test-switch" checked={testOn} aria-disabled={testApplying ? 'true' : undefined} aria-describedby="test-switch-h" onchange={toggleTest} onclick={(e) => { if (testApplying) e.preventDefault(); }} />
@@ -369,15 +372,15 @@
 			</Card>
 
 			<Card id="dns" title="DNS">
-				{#snippet actions()}<button type="button" onclick={checkAgain} aria-disabled={checking ? 'true' : undefined}>Check again<span class="sr"> for {d.name}</span></button>{/snippet}
+				{#snippet actions()}{#if may}<button type="button" onclick={checkAgain} aria-disabled={checking ? 'true' : undefined}>Check again<span class="sr"> for {d.name}</span></button>{/if}{/snippet}
 				{#if checked}
 					<p class="hint">Checked at {absoluteUTC(checked.checked_at)}. A lookup is only made when you press Check again.</p>
 					<DnsResult result={checked} />
 				{:else if d.dns}
-					<p class="hint">Checked at {absoluteUTC(d.dns.checked_at)}. A lookup is only made when you press Check again.</p>
+					<p class="hint">Checked at {absoluteUTC(d.dns.checked_at)}.{may ? ' A lookup is only made when you press Check again.' : ''}</p>
 					<DomainMessage message={d.dns.message} />
 				{:else}
-					<p class="hint">Not checked yet. A lookup is only made when you press Check again.</p>
+					<p class="hint">Not checked yet.{may ? ' A lookup is only made when you press Check again.' : ''}</p>
 				{/if}
 			</Card>
 		</div>
@@ -385,7 +388,7 @@
 		<div class="stack">
 			<Card id="serves" title="What this server serves" landmark={false}>
 				<div class="cardtext"><p>{d.redirect_to ? `Nothing itself: it sends every visitor to ${d.redirect_to}, with the same path.` : servesText(d, svc?.active_deploy, svcName)}</p></div>
-				{#if d.redirect_to || others.length}
+				{#if may && (d.redirect_to || others.length)}
 					<form novalidate onsubmit={redirect}>
 						<div class="field">
 							<label for="redirect-to">Visitors of this domain</label>
@@ -404,6 +407,7 @@
 			</Card>
 		</div>
 
+		{#if may}
 		<div class="stack">
 			<Card id="cert" title="Certificate" landmark={false}>
 				{#if upload}
@@ -426,6 +430,9 @@
 				<div class="actions"><button type="button" class="danger-confirm" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove {d.name}</button></div>
 			</Card>
 		</div>
+		{:else}
+			<p class="note">Changing or removing this domain needs an administrator.</p>
+		{/if}
 	{/if}
 {/if}
 

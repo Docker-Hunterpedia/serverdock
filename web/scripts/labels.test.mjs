@@ -44,3 +44,10 @@ test('Recent activity: a run of the same event is one line with its count and ol
 	assert.equal(collapseRuns(many).length, 10);
 	assert.equal(collapseRuns(many, 3).length, 3);
 });
+
+test('another person and a token are named; you and the system are fixed words', () => {
+	assert.equal(byLabel('user', 'carol'), 'by carol');
+	assert.equal(byLabel('api_token', 'alice, token ci'), 'by alice, token ci');
+	assert.equal(byLabel('you', 'alice'), 'by you');
+	for (const k of ['environment_added', 'environment_set', 'environment_deleted', 'person_invited', 'person_joined', 'role_changed', 'person_removed']) assert.ok(kindLabel(k), k);
+});

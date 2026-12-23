@@ -151,7 +151,7 @@
 				{/each}
 				{#if r.plan!.state}<dt>State now</dt><dd>{r.plan!.state}</dd>{/if}
 				<dt>Asked by</dt>
-				<dd>API token “{r.token}”, {absolute(r.created_at)}. Expires {absolute(r.expires_at)}.</dd>
+				<dd>API token “{r.token}”{#if r.owner}{' '}of {r.owner}, {r.owner_role === 'member' ? 'a member' : 'an administrator'}{/if}, {absolute(r.created_at)}. Expires {absolute(r.expires_at)}.</dd>
 				<dt>Its reason</dt>
 				<dd><q>{r.reason}</q><br /><span class="hint">Text from an AI client, not checked.</span></dd>
 			</dl>
@@ -188,7 +188,7 @@
 			>
 				{#snippet cell(r, key)}
 					{#if key === 'what'}{WORDS[r.action] ?? r.action}: <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
-					{:else if key === 'by'}{r.token}
+					{:else if key === 'by'}{r.token}{#if r.owner}<span class="small">{' '}of {r.owner} ({r.owner_role})</span>{/if}
 					{:else if key === 'when'}{absolute(r.decided_at ?? r.created_at)}
 					{:else}<Mark symbol={mark(r).symbol} icon={mark(r).icon} /> {mark(r).word}{r.result ? `: ${r.result}` : ''}
 					{/if}

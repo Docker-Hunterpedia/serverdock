@@ -53,7 +53,14 @@ const KINDS: Record<string, string> = {
 	lifecycle: 'ServerDock installed or upgraded',
 	docker_restarted: 'Docker restarted',
 	docker_reconnected: 'Docker connection lost and restored (ServerDock could not tell whether Docker restarted)',
-	server_restarted: 'Server restarted'
+	server_restarted: 'Server restarted',
+	environment_added: 'environment added',
+	environment_set: 'environment changed for a project',
+	environment_deleted: 'environment deleted',
+	person_invited: 'person invited',
+	person_joined: 'joined',
+	role_changed: 'role changed',
+	person_removed: 'person removed'
 };
 
 /** One fixed short label per deploy failure code; a code this panel does not know gets no extra line. */
@@ -98,7 +105,8 @@ const DEPLOY: Record<string, string> = { deploy: 'deploy', redeploy: 'redeploy',
 
 export const kindLabel = (k: string | undefined) => own(KINDS, k);
 export const reasonLabel = (code: string | undefined) => own(REASONS, code);
-export const byLabel = (by: string | undefined) => own(BY, by);
+/** Who did it: another person or a token is named (`by_name`, plan 0039); the rest is a fixed word. */
+export const byLabel = (by: string | undefined, name?: string) => (name && (by === 'user' || by === 'api_token') ? `by ${name}` : own(BY, by));
 export const statusWord = (s: string | undefined) => own(STATUS, s);
 export const deployWord = (k: string | undefined) => own(DEPLOY, k);
 
