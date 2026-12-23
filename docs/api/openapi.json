@@ -16763,6 +16763,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "tunnel_warning": {
+            "description": "the server had a Cloudflare tunnel, which revoking does not end: what still runs and how to end it",
+            "type": "string"
           }
         },
         "required": [
@@ -32009,6 +32013,304 @@
         },
         "required": [
           "revoked"
+        ],
+        "type": "object"
+      },
+      "TunnelCreateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "description": "true: you read the warning of tunnel.status and accept it",
+            "type": "boolean"
+          },
+          "account_token": {
+            "description": "a second Cloudflare API token with Account: Cloudflare Tunnel Edit; used once and not stored",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "server": {
+            "description": "the enrolled server; empty: this server",
+            "type": "string"
+          },
+          "zone": {
+            "description": "only when the stored zones are in several accounts: the zone whose account gets the tunnel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_token",
+          "accept"
+        ],
+        "type": "object"
+      },
+      "TunnelCreateOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "leftover": {
+            "description": "older tunnels of this server's that ServerDock does not use, still listed in the Cloudflare account",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problem": {
+            "description": "the tunnel was created, but this is not done yet; ask tunnel.status",
+            "type": "string"
+          },
+          "tunnel": {
+            "additionalProperties": false,
+            "properties": {
+              "account_id": {
+                "type": "string"
+              },
+              "domains": {
+                "description": "the names that go through the tunnel",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exists": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "remove_warning": {
+                "description": "show this before a tunnel is removed with the account token",
+                "type": "string"
+              },
+              "server": {
+                "description": "empty: this server",
+                "type": "string"
+              },
+              "state": {
+                "description": "on, removing, or lost (its secret is gone: remove it and create a new one)",
+                "type": "string"
+              },
+              "status": {
+                "description": "connected, starting or not_connected, as the server answered just now",
+                "type": "string"
+              },
+              "tunnel_id": {
+                "type": "string"
+              },
+              "version": {
+                "description": "the cloudflared version, year.month.patch",
+                "type": "string"
+              },
+              "warning": {
+                "description": "show this, unshortened, before a tunnel is created",
+                "type": "string"
+              }
+            },
+            "required": [
+              "server",
+              "exists",
+              "domains",
+              "warning",
+              "remove_warning"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "leftover",
+          "tunnel"
+        ],
+        "type": "object"
+      },
+      "TunnelRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "account_token": {
+            "description": "give the account token again to delete the tunnel at Cloudflare too; used once and not stored",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "server": {
+            "description": "the enrolled server; empty: this server",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TunnelRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "left": {
+            "description": "names of tunnels still listed in the Cloudflare account",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "left"
+        ],
+        "type": "object"
+      },
+      "TunnelRetryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "description": "the enrolled server; empty: this server",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TunnelRetryOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "problem": {
+            "description": "what still does not work",
+            "type": "string"
+          },
+          "tunnel": {
+            "additionalProperties": false,
+            "properties": {
+              "account_id": {
+                "type": "string"
+              },
+              "domains": {
+                "description": "the names that go through the tunnel",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "exists": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "remove_warning": {
+                "description": "show this before a tunnel is removed with the account token",
+                "type": "string"
+              },
+              "server": {
+                "description": "empty: this server",
+                "type": "string"
+              },
+              "state": {
+                "description": "on, removing, or lost (its secret is gone: remove it and create a new one)",
+                "type": "string"
+              },
+              "status": {
+                "description": "connected, starting or not_connected, as the server answered just now",
+                "type": "string"
+              },
+              "tunnel_id": {
+                "type": "string"
+              },
+              "version": {
+                "description": "the cloudflared version, year.month.patch",
+                "type": "string"
+              },
+              "warning": {
+                "description": "show this, unshortened, before a tunnel is created",
+                "type": "string"
+              }
+            },
+            "required": [
+              "server",
+              "exists",
+              "domains",
+              "warning",
+              "remove_warning"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "tunnel"
+        ],
+        "type": "object"
+      },
+      "TunnelStatusInput": {
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "description": "the enrolled server; empty: this server",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TunnelStatusOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "domains": {
+            "description": "the names that go through the tunnel",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "exists": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remove_warning": {
+            "description": "show this before a tunnel is removed with the account token",
+            "type": "string"
+          },
+          "server": {
+            "description": "empty: this server",
+            "type": "string"
+          },
+          "state": {
+            "description": "on, removing, or lost (its secret is gone: remove it and create a new one)",
+            "type": "string"
+          },
+          "status": {
+            "description": "connected, starting or not_connected, as the server answered just now",
+            "type": "string"
+          },
+          "tunnel_id": {
+            "type": "string"
+          },
+          "version": {
+            "description": "the cloudflared version, year.month.patch",
+            "type": "string"
+          },
+          "warning": {
+            "description": "show this, unshortened, before a tunnel is created",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "exists",
+          "domains",
+          "warning",
+          "remove_warning"
         ],
         "type": "object"
       },
@@ -71897,6 +72199,728 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/tunnel.create": {
+      "post": {
+        "operationId": "tunnel.create",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelCreateInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TunnelCreateOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "tunnel"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/tunnel.remove": {
+      "post": {
+        "operationId": "tunnel.remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TunnelRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "tunnel"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/tunnel.retry": {
+      "post": {
+        "operationId": "tunnel.retry",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelRetryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TunnelRetryOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Try again to start a server's Cloudflare tunnel, or to finish its removal: what the daily run does, now.",
+        "tags": [
+          "tunnel"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/tunnel.status": {
+      "post": {
+        "operationId": "tunnel.status",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelStatusInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TunnelStatusOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The Cloudflare tunnel of a server: whether there is one and, asked now, whether it is connected.",
+        "tags": [
+          "tunnel"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
       }
     },
     "/api/v1/actions/updates.check": {

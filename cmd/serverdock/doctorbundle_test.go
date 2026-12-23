@@ -49,6 +49,9 @@ func (j journalRun) Run(ctx context.Context, name string, args ...string) ([]byt
 	return []byte(j.text), nil
 }
 
+// sentTunnel stands for the tunnel's secret.
+const sentTunnel = "SENTINEL-TUNNEL-SECRET"
+
 func bundleRoot(t *testing.T) (bundleHost, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -71,6 +74,7 @@ func bundleRoot(t *testing.T) (bundleHost, string) {
 	w(instData+"/lifecycle.json", sentLifecycle, 0o600)
 	w(instData+"/serverdock.db", sentDBBytes, 0o600)
 	w(instData+"/serverdock.db-wal", sentDBBytes, 0o600)
+	w(instData+"/run/tunnel/credentials.json", sentTunnel, 0o600) // plan 0041
 	w(instUnit, unitText("docker"), 0o644)
 	w(instDropIns+"/10-secret.conf", "[Service]\nEnvironment=\"TOKEN="+sentDropIn+"\"\nExecStart=/x --key "+sentDropIn+"\n", 0o644)
 	w(instServerEnv, "# no secrets here\nOTHER="+sentDropIn+"\nSERVERDOCK_FLAGS=--panel-host p.example.com\n", 0o600)
@@ -176,7 +180,7 @@ func TestBundleExcludesSecretPathsDeployLogsLifecycleAndDB(t *testing.T) {
 		t.Fatalf("parts: %v", names)
 	}
 	for n, body := range files {
-		for _, s := range []string{sentDBBytes, sentLog, sentLifecycle, sentBackup, sentCaddy, sentPKI, sentMasterKey, sentAgentToken, sentSetupToken} {
+		for _, s := range []string{sentDBBytes, sentLog, sentLifecycle, sentBackup, sentCaddy, sentPKI, sentMasterKey, sentAgentToken, sentSetupToken, sentTunnel} {
 			if strings.Contains(body, s) {
 				t.Errorf("%s holds %q", n, s)
 			}
@@ -205,7 +209,7 @@ func TestBundleListsDataWithoutContents(t *testing.T) {
 			t.Errorf("a secret directory must say its contents are not listed")
 		}
 	}
-	for _, hidden := range []string{"master.key", "panel.key", "a.key", "pre-migrate"} {
+	for _, hidden := range []string{"master.key", "panel.key", "a.key", "pre-migrate", "credentials.json"} {
 		if strings.Contains(l, hidden) {
 			t.Errorf("the listing enters a secret directory (%s):\n%s", hidden, l)
 		}
