@@ -1,7 +1,7 @@
 {
-	"inputs_hash": "a2e132ab84b8ee0db37eed84a419c6320aa6f40d",
-	"captured_at": "2026-12-22T08:38:07Z",
-	"run_id": "51011983054",
+	"inputs_hash": "0dc599894a6ca7cd6d0162778a5229e2077991a3",
+	"captured_at": "2026-12-23T00:43:20Z",
+	"run_id": "51210362436",
 	"runner_image": "ubuntu26-20261214.36.1",
 	"chromium": "Google Chrome for Testing 159.0.8154.6",
 	"growth": [
@@ -124,6 +124,10 @@
 		{
 			"captured_at": "2026-12-22T08:38:07Z",
 			"bytes_added": 1798544
+		},
+		{
+			"captured_at": "2026-12-23T00:43:20Z",
+			"bytes_added": 1725646
 		}
 	],
 	"entries": [
@@ -137,13 +141,13 @@
 					"name": "overview-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 26924
+					"bytes": 27176
 				},
 				{
 					"name": "overview-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 71964
+					"bytes": 73596
 				}
 			]
 		},
@@ -157,13 +161,13 @@
 					"name": "overview-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 27480
+					"bytes": 27728
 				},
 				{
 					"name": "overview-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 75534
+					"bytes": 76386
 				}
 			]
 		},
@@ -177,13 +181,13 @@
 					"name": "shield-restart-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 24842
+					"bytes": 25094
 				},
 				{
 					"name": "shield-restart-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 72568
+					"bytes": 73308
 				}
 			]
 		},
@@ -197,13 +201,13 @@
 					"name": "shield-restart-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 25846
+					"bytes": 26066
 				},
 				{
 					"name": "shield-restart-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 75968
+					"bytes": 76716
 				}
 			]
 		},
@@ -217,13 +221,13 @@
 					"name": "docker-containers-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 30280
+					"bytes": 30424
 				},
 				{
 					"name": "docker-containers-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 82480
+					"bytes": 83386
 				}
 			]
 		},
@@ -237,13 +241,13 @@
 					"name": "docker-containers-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 31774
+					"bytes": 32036
 				},
 				{
 					"name": "docker-containers-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 86080
+					"bytes": 86878
 				}
 			]
 		},
@@ -257,13 +261,13 @@
 					"name": "docker-prune-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 27832
+					"bytes": 28002
 				},
 				{
 					"name": "docker-prune-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 73180
+					"bytes": 73952
 				}
 			]
 		},
@@ -277,13 +281,13 @@
 					"name": "docker-prune-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 29004
+					"bytes": 29154
 				},
 				{
 					"name": "docker-prune-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 76418
+					"bytes": 77050
 				}
 			]
 		},
@@ -337,13 +341,13 @@
 					"name": "deploy-live-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 21788
+					"bytes": 22004
 				},
 				{
 					"name": "deploy-live-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 61758
+					"bytes": 62530
 				}
 			]
 		},
@@ -357,13 +361,13 @@
 					"name": "deploy-live-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 22376
+					"bytes": 22632
 				},
 				{
 					"name": "deploy-live-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 63740
+					"bytes": 65140
 				}
 			]
 		},
@@ -377,13 +381,13 @@
 					"name": "services-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 14894
+					"bytes": 15496
 				},
 				{
 					"name": "services-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 42994
+					"bytes": 44722
 				}
 			]
 		},
@@ -397,13 +401,13 @@
 					"name": "services-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 15732
+					"bytes": 16206
 				},
 				{
 					"name": "services-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 44594
+					"bytes": 46916
 				}
 			]
 		},
@@ -417,13 +421,13 @@
 					"name": "service-detail-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 25448
+					"bytes": 26778
 				},
 				{
 					"name": "service-detail-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 68748
+					"bytes": 72632
 				}
 			]
 		},
@@ -437,13 +441,13 @@
 					"name": "service-detail-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 26316
+					"bytes": 28124
 				},
 				{
 					"name": "service-detail-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 71216
+					"bytes": 75536
 				}
 			]
 		},
@@ -457,13 +461,13 @@
 					"name": "rollback-dialog-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 28796
+					"bytes": 29688
 				},
 				{
 					"name": "rollback-dialog-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 75818
+					"bytes": 78642
 				}
 			]
 		},
@@ -477,13 +481,13 @@
 					"name": "rollback-dialog-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 29532
+					"bytes": 30578
 				},
 				{
 					"name": "rollback-dialog-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 77500
+					"bytes": 80554
 				}
 			]
 		},
@@ -497,13 +501,13 @@
 					"name": "new-service-dark-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 20264
+					"bytes": 20530
 				},
 				{
 					"name": "new-service-dark-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 57340
+					"bytes": 58176
 				}
 			]
 		},
@@ -517,13 +521,13 @@
 					"name": "new-service-light-800.webp",
 					"width": 800,
 					"height": 500,
-					"bytes": 21178
+					"bytes": 21316
 				},
 				{
 					"name": "new-service-light-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 59732
+					"bytes": 60494
 				}
 			]
 		},
