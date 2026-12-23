@@ -515,7 +515,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
 | Rate buckets, with the country | 8,192 × 32 B | 256 KB | the one of its set with most requests left is replaced |
 | /48 buckets | 2,048 × 32 B | 64 KB | the same |
 | Bans, "Slowed" ones included | 4,096 × 64 B, **at most half for one app** | 256 KB | the ban nearest its end that is not "still trying" is replaced; else no new ban, and an alert |
-| Strikes, with two 128-bit maps of path hashes (one hour, 24 hours) that count different paths, slightly too low | 8,192 × 64 B | 512 KB | the oldest of its set is replaced |
+| Strikes, with two 128-bit maps of path hashes (one hour, 24 hours) that count different paths, slightly too low: 27 bits stand for 30 pages, 48 for 60 | 8,192 × 64 B | 512 KB | the oldest of its set is replaced |
 | Quota of the form without JavaScript | 1,024 × 24 B, at most half for one app | 24 KB | no pass by this way until one ends |
 | Rules, compiled: CIDRs as sorted, merged ranges | 5,000 ranges a server | 160 KB | refused when saving |
 | Other settings and counters per app, the shared bucket and the totals of its domains included | about 2 KB | 200 KB at 100 apps | |
