@@ -1,0 +1,2 @@
+refused
+services.web.uts: a service cannot share the host's UTS namespace

@@ -1,0 +1,2 @@
+refused
+networks.default.name: network settings are not supported: the stack's services share one private network

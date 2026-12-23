@@ -1,0 +1,2 @@
+refused
+services.web.stop_signal: not supported by ServerDock

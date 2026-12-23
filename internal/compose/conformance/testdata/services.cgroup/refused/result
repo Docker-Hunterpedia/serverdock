@@ -1,0 +1,2 @@
+refused
+services.web.cgroup: a service cannot choose its cgroup namespace

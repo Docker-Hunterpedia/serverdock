@@ -1,0 +1,2 @@
+refused
+services.web.external_links: a service cannot link to containers outside the stack

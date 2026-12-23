@@ -1,0 +1,2 @@
+refused
+services.web.deploy.rollback_config: not supported by ServerDock

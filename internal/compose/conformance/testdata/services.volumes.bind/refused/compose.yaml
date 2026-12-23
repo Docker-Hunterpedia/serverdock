@@ -1,0 +1,10 @@
+services:
+  web:
+    image: nginx:1.27
+    volumes:
+      - type: volume
+        source: data
+        target: /data
+        bind: {propagation: shared}
+volumes:
+  data:
