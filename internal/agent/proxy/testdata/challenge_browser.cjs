@@ -14,7 +14,7 @@ const axe = async (page, what) => {
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.E2E_CHROMIUM || undefined,
-    args: ['--host-resolver-rules=MAP a.example.com 127.0.0.1', '--no-proxy-server'],
+    args: ['--host-resolver-rules=MAP a.example.com 127.0.0.1, MAP other.test 127.0.0.1', '--no-proxy-server'],
   });
   const open = async (options) => {
     const context = await browser.newContext({ ignoreHTTPSErrors: true, ...options });
@@ -117,6 +117,44 @@ const axe = async (page, what) => {
     if (posts !== at + 1) fail('the button did not try once: ' + posts + ' after ' + at);
     if (problems.length) fail(problems.join('; '));
     console.log(`a changing address: ${at} answers by itself, then the button`);
+    await context.close();
+  }
+
+  // Another site sends somebody who has a session at the app and no pass. The app gets the
+  // request as a direct link would have brought it: without its Strict cookie.
+  {
+    const { context, page, problems } = await open();
+    const reached = async () => {
+      const p = await context.newPage();
+      await p.goto(origin + '/reached');
+      const t = await p.locator('body').innerText();
+      await p.close();
+      return t.trim();
+    };
+    await page.goto(origin + '/login');
+    await page.getByText('the app').waitFor();
+    const forgetPass = () => context.clearCookies({ name: '__Host-sd_pass' });
+    const other = origin.replace('a.example.com', 'other.test');
+    for (const [what, target, want] of [
+      ['a link to a page of the app', origin + '/delete', 'GET without the cookie, cross-site'],
+      ['a link to the check with a return path', origin + '/.well-known/serverdock/challenge?to=%2Fdelete', ''],
+    ]) {
+      await forgetPass();
+      await page.goto(other + '/elsewhere');
+      await page.evaluate((u) => { location.href = u; }, target);
+      await page.getByText('the app').waitFor({ timeout: 30000 });
+      const got = await reached();
+      if (got !== want) fail(what + ': the app got "' + got + '", want "' + want + '"');
+      console.log(what + ': ' + (got || 'the app was not asked for /delete; the visitor is at ' + new URL(page.url()).pathname));
+    }
+    // The visitor's own request keeps the session.
+    await forgetPass();
+    await page.goto(origin + '/delete');
+    await page.getByText('the app').waitFor();
+    const own = await reached();
+    if (own !== 'GET with the cookie, same-origin' && own !== 'GET with the cookie, none') fail('the visitor own request: ' + own);
+    console.log('typed by the visitor: ' + own);
+    if (problems.length) fail(problems.join('; '));
     await context.close();
   }
 

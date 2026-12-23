@@ -278,6 +278,8 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 
 **Accessible:** a real heading, a live region with the state, no movement, zoom and high contrast, focus never moved.
 
+**Another site cannot steer through the check** (security review). `?to=` counts only when `Sec-Fetch-Site` is `same-origin` or `none`, else "/", and there is no page at the check's path while nothing is asked. A check page for any other request (also from a browser that does not send that header) is served with `Content-Security-Policy: sandbox allow-scripts allow-forms`: what it leads to then counts as another site's request, so the app's `SameSite=Strict` cookies stay away and `Sec-Fetch-Site` says `cross-site`.
+
 ### The tokens (design of track 40-D, for the security review)
 
 **Key.** One key per process (server or edge agent), not per app: 32 bytes of `crypto/rand`, made at the first token and held in memory only. Service and host are inside every MAC, so a token of one app or name is worthless at another. There is no rotation while the process runs: the short life below bounds a token, and a restart or an update makes a new key. All seeds, form tokens and passes then stop being valid, and visitors are checked again. A change of policy, a proxy reload and a route switch keep the key.

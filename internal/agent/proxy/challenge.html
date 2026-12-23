@@ -47,9 +47,10 @@ function work(){
 var end=Date.now()+50;
 do{for(var i=0;i<500;i++,n++)if(!(sha(c+":"+n)>>>16)){
 tries.push(Date.now());try{sessionStorage.sdTries=JSON.stringify(tries)}catch(e){}
+s.textContent="Done. Loading the page.";
 f.t.value=f.dataset.seed;
 var x=document.createElement("input");x.type="hidden";x.name="n";x.value=n;f.appendChild(x);
-s.textContent="Done. Loading the page.";return f.submit()}}while(Date.now()<end);
+return f.submit()}}while(Date.now()<end);
 setTimeout(work)}
 // aria-disabled and not hidden: a button that was pressed keeps the focus.
 function start(){b.setAttribute("aria-disabled","true");s.textContent="Checking. This takes a few seconds.";work()}

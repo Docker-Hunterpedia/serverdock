@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -33,7 +34,21 @@ func TestChallengeInABrowser(t *testing.T) {
 	}
 	resetCounts(t)
 	var roamed atomic.Int64
-	app := caddyhttp.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) error {
+	var mu sync.Mutex
+	var reached []string // what the app got at /delete
+	app := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		switch r.URL.Path {
+		case "/login": // the app's session: a cookie another site's requests do not carry
+			w.Header().Set("Set-Cookie", "session=1; Path=/; Secure; HttpOnly; SameSite=Strict")
+		case "/delete":
+			strict := "without"
+			if _, err := r.Cookie("session"); err == nil {
+				strict = "with"
+			}
+			mu.Lock()
+			reached = append(reached, r.Method+" "+strict+" the cookie, "+r.Header.Get("Sec-Fetch-Site"))
+			mu.Unlock()
+		}
 		_, _ = io.WriteString(w, `<!doctype html><title>app</title><p>the app`)
 		return nil
 	})
@@ -44,11 +59,18 @@ func TestChallengeInABrowser(t *testing.T) {
 			r.RemoteAddr = fmt.Sprintf("94.0.%d.1:9", roamed.Add(1)%200)
 		}
 		switch r.URL.Path {
+		case "/reached":
+			mu.Lock()
+			defer mu.Unlock()
+			_, _ = io.WriteString(w, strings.Join(reached, "\n"))
+			reached = nil
 		case "/favicon.ico":
 			w.WriteHeader(http.StatusNotFound)
 		case "/.well-known/serverdock/test-403": // stands for a rule with this path
 			r.Method = http.MethodPost
 			a.policies.bind(3, false).checkRule(w, r, Visitor(r, ClientEdge{}), true)
+		case "/elsewhere": // another site's page
+			_, _ = io.WriteString(w, "<!doctype html><title>elsewhere</title><p>elsewhere")
 		default:
 			if err := serveHost(w, r, app, false); err != nil {
 				t.Error(err)

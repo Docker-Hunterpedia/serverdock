@@ -866,3 +866,47 @@ func TestTheMACCoversEveryField(t *testing.T) {
 		}
 	}
 }
+
+// The check's path does not take anybody where another site points, and a page another site
+// sent somebody to does not navigate on by itself (security review of 40-D, point 1).
+func TestAnotherSiteCannotSteer(t *testing.T) {
+	checked(t, nil)
+	site := func(v string) func(*http.Request) {
+		return func(r *http.Request) {
+			if v != "" {
+				r.Header.Set("Sec-Fetch-Site", v)
+			}
+		}
+	}
+	for from, want := range map[string]string{"same-origin": "/delete", "none": "/delete", "cross-site": "/", "same-site": "/", "": "/"} {
+		w, _ := send(t, "GET", "https://a.example.com"+challengePath+"?to=%2Fdelete", "", site(from))
+		s := parsePage(t, w.Body.String())
+		for name, form := range map[string]string{"script": "t=" + s.seed + "&n=" + solve(s.puzzle)} {
+			if got := post(t, checkedHost, form).Header().Get("Location"); got != want {
+				t.Errorf("asked by %q, %s: sent to %q", from, name, got)
+			}
+		}
+		// A page for another site's request is sandboxed, so that what it leads to stays
+		// that site's request.
+		w, _ = send(t, "GET", "https://a.example.com/delete?x=1", "", site(from))
+		sandboxed := strings.HasSuffix(w.Header().Get("Content-Security-Policy"), "; sandbox allow-scripts allow-forms")
+		if sandboxed != (want == "/") {
+			t.Errorf("asked by %q: sandboxed %v", from, sandboxed)
+		}
+		challengeNow = time.Now
+		postLimit.table = nil
+	}
+}
+
+// Without a check, there is no page to be had at the check's path.
+func TestNoPageWithoutACheck(t *testing.T) {
+	a := testApplier(t, Domain{Host: checkedHost, Upstream: "10.0.0.2:80", Guard: 3})
+	resetCounts(t)
+	if err := a.SetPolicy(3, &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate}); err != nil {
+		t.Fatal(err)
+	}
+	w, seen := send(t, "GET", "https://a.example.com"+challengePath+"?to=%2Fdelete", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
+	if seen != nil || w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
+		t.Errorf("%d %q", w.Code, w.Header().Get("Location"))
+	}
+}

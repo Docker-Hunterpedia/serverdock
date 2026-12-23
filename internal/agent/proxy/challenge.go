@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 )
 
 // The browser check and "Under attack" (plan 0040, track 40-D). The tokens are described in
@@ -123,12 +125,32 @@ func (p *appPolicy) checkRule(w http.ResponseWriter, r *http.Request, visit Visi
 	default:
 		link := challengePath + "?to=" + url.QueryEscape(returnTo(r))
 		if strings.Contains(r.Header.Get("Accept"), "text/html") {
-			writeChallenge(w, http.StatusForbidden, challengePage{Link: link, Status: "This address needs the check."})
+			writeChallenge(w, r, http.StatusForbidden, challengePage{Link: link, Status: "This address needs the check."})
 		} else {
 			writePage(w, http.StatusForbidden, []byte("This address needs a browser check: "+link+"\n"), "")
 		}
 	}
 	return true
+}
+
+// ownNavigation reports whether the browser says that this site, or the visitor, asked for
+// the request. A browser that does not say so is treated as if another site had.
+func ownNavigation(r *http.Request) bool {
+	s := r.Header.Get("Sec-Fetch-Site")
+	return s == "same-origin" || s == "none"
+}
+
+// asked reports whether a pass is asked for anywhere on this app.
+func (p *appPolicy) asked() bool {
+	if o := p.own; o != nil && (o.BrowserCheck || o.SigninDetect || p.attack() != 0) {
+		return true
+	}
+	for _, o := range []*edgepolicy.Policy{p.own, p.all} {
+		if o != nil && slices.ContainsFunc(o.Rules, func(r edgepolicy.Rule) bool { return r.Action == edgepolicy.ActionCheck }) {
+			return true
+		}
+	}
+	return false
 }
 
 // secure reports whether the request came over HTTPS or the tunnel, whose socket has no
@@ -467,7 +489,11 @@ var theChallenge = sync.OnceValue(func() challengeTemplate {
 		"; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}
 })
 
-func writeChallenge(w http.ResponseWriter, status int, data challengePage) {
+// writeChallenge serves the page. When the browser does not say that this site or the
+// visitor asked for it, the page is sandboxed: it then has an origin of its own, so what it
+// leads to is another site's request too. The app's SameSite=Strict cookies stay away and
+// Sec-Fetch-Site says "cross-site", as if the other site's link had gone to the app itself.
+func writeChallenge(w http.ResponseWriter, r *http.Request, status int, data challengePage) {
 	c := theChallenge()
 	var b bytes.Buffer
 	b.Grow(len(challengeHTML) + 3<<10)
@@ -477,7 +503,11 @@ func writeChallenge(w http.ResponseWriter, status int, data challengePage) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", c.csp)
+	csp := c.csp
+	if !ownNavigation(r) {
+		csp += "; sandbox allow-scripts allow-forms"
+	}
+	h.Set("Content-Security-Policy", csp)
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Robots-Tag", "noindex")
@@ -506,16 +536,17 @@ func (p *appPolicy) servePage(w http.ResponseWriter, r *http.Request, v Visit, s
 	if again {
 		message = "The check has to run again: your network address changed, or the site tightened its check."
 	}
-	p.pageFor(w, v, host, append(body, to...), status, challengePage{Status: message, Wait: int(formWait / time.Second), Again: again})
+	p.pageFor(w, r, v, host, append(body, to...), status,
+		challengePage{Status: message, Wait: int(formWait / time.Second), Again: again})
 }
 
 // pageFor fills data with the tokens of this body and serves the page.
-func (p *appPolicy) pageFor(w http.ResponseWriter, v Visit, host string, body []byte, status int, data challengePage) {
+func (p *appPolicy) pageFor(w http.ResponseWriter, r *http.Request, v Visit, host string, body []byte, status int, data challengePage) {
 	seed := p.tokenMAC(labelSeed, host, v, body)
 	data.Action, data.Puzzle = challengePath, puzzle(seed)
 	data.Seed = b64.EncodeToString(append(body[:len(body):len(body)], seed[:]...))
 	data.Form = p.sign(labelForm, host, v, body[:len(body):len(body)])
-	writeChallenge(w, status, data)
+	writeChallenge(w, r, status, data)
 }
 
 // serveChallenge is the check's own path: GET shows the page for "to", POST takes an answer.
@@ -527,9 +558,15 @@ func (p *appPolicy) serveChallenge(w http.ResponseWriter, r *http.Request, v Vis
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
+		// "to" counts only when this site or the visitor asked: otherwise another site's
+		// link would make this one navigate where it says.
 		to := r.URL.Query().Get("to")
-		if !safePath(to) {
+		if !safePath(to) || !ownNavigation(r) {
 			to = "/"
+		}
+		if !p.asked() {
+			seeOther(w, to)
+			return
 		}
 		p.servePage(w, r, v, http.StatusServiceUnavailable, to, false)
 	case http.MethodPost:
@@ -587,13 +624,13 @@ func (p *appPolicy) redeem(w http.ResponseWriter, r *http.Request, v Visit) {
 	case n == "" && age < formWait:
 		wait := int((formWait - age + time.Second - 1) / time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(wait))
-		p.pageFor(w, v, host, body, http.StatusServiceUnavailable,
+		p.pageFor(w, r, v, host, body, http.StatusServiceUnavailable,
 			challengePage{Status: "Too early. Please wait " + strconv.Itoa(wait) + " seconds, then press Continue again.", Wait: wait})
 		return
 	case n == "":
 		if wait := formQuota.take(p.service, host, v, now); wait > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
-			writeChallenge(w, http.StatusTooManyRequests, challengePage{Link: challengePath + "?to=" + url.QueryEscape(to),
+			writeChallenge(w, r, http.StatusTooManyRequests, challengePage{Link: challengePath + "?to=" + url.QueryEscape(to),
 				Status: "Too many visitors from your network passed this way in the last minutes. Try again in 10 minutes, or turn JavaScript on."})
 			return
 		}
@@ -607,6 +644,10 @@ func (p *appPolicy) redeem(w http.ResponseWriter, r *http.Request, v Visit) {
 		Name: passCookie, Value: p.sign(labelPass, host, v, pass), Path: "/",
 		MaxAge: int(max((int64(day)+2)*86400-now.Unix(), 1)), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 	})
+	seeOther(w, to)
+}
+
+func seeOther(w http.ResponseWriter, to string) {
 	h := w.Header()
 	h.Set("Location", to)
 	h.Set("Cache-Control", "no-store")
