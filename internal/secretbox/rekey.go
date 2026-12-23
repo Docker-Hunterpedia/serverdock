@@ -135,6 +135,9 @@ func readSealed(ctx context.Context, q querier) ([]sealedRow, error) {
 	return out, nil
 }
 
+// errEncoding is a stored value that is no base64: a damaged value, unlike a read that failed.
+var errEncoding = errors.New("not valid base64")
+
 // value reads the row's sealed value, decoded.
 func (r sealedRow) value(ctx context.Context, q querier) ([]byte, error) {
 	// The names passed safeIdent in readSealed.
@@ -155,17 +158,20 @@ func (r sealedRow) value(ctx context.Context, q querier) ([]byte, error) {
 	}
 	out, err := base64.StdEncoding.DecodeString(string(v))
 	if err != nil {
-		return nil, err
+		return nil, errEncoding
 	}
 	return out, rows.Err()
 }
 
 // checkAll opens every value with open, one at a time. It returns the failures per column and the
-// total size of the values.
-func checkAll(ctx context.Context, q querier, rows []sealedRow, open func(aad string, ct []byte) ([]byte, error)) (bad map[string]int, size int64) {
+// total size of the values; err is a read that failed, which says nothing about the values.
+func checkAll(ctx context.Context, q querier, rows []sealedRow, open func(aad string, ct []byte) ([]byte, error)) (bad map[string]int, size int64, err error) {
 	bad = map[string]int{}
 	for _, r := range rows {
 		ct, err := r.value(ctx, q)
+		if err != nil && !errors.Is(err, errEncoding) {
+			return nil, 0, fmt.Errorf("secretbox: a value of %s.%s could not be read: %w", r.col.Table, r.col.Column, err)
+		}
 		if err == nil {
 			size += int64(len(ct))
 			var pt []byte
@@ -176,7 +182,7 @@ func checkAll(ctx context.Context, q querier, rows []sealedRow, open func(aad st
 			bad[r.col.Table+"."+r.col.Column]++
 		}
 	}
-	return bad, size
+	return bad, size, nil
 }
 
 func listBad(bad map[string]int) string {
@@ -273,7 +279,10 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 	if err != nil {
 		return res, err
 	}
-	bad, sealedBytes := checkAll(ctx, cfg.DB, rows, from)
+	bad, sealedBytes, err := checkAll(ctx, cfg.DB, rows, from)
+	if err != nil {
+		return res, err
+	}
 	if len(bad) > 0 {
 		return res, refuse("values that do not open with key %s: %s. Nothing was changed", res.OldID, listBad(bad))
 	}
@@ -495,7 +504,7 @@ func resealTx(ctx context.Context, db *sql.DB, checked int, from func(string, []
 	for _, r := range fresh {
 		ct, err := r.value(ctx, conn)
 		if err != nil {
-			return fmt.Errorf("secretbox: a value of %s.%s is not valid", r.col.Table, r.col.Column)
+			return fmt.Errorf("secretbox: a value of %s.%s could not be read: %w", r.col.Table, r.col.Column, err)
 		}
 		pt, err := from(r.aad, ct)
 		if err != nil {

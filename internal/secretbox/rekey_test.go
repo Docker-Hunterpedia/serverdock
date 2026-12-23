@@ -242,6 +242,34 @@ func TestRekeyResealsEveryColumn(t *testing.T) {
 	}
 }
 
+// A read that fails (a full or failing disk) must not look like a damaged secret.
+func TestAFailedReadIsNoDamagedValue(t *testing.T) {
+	r := newRK(t)
+	rows, err := readSealed(context.Background(), r.st.W)
+	if err != nil || len(rows) == 0 {
+		t.Fatal(len(rows), err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if bad, _, err := checkAll(gone, r.st.W, rows, r.box.Open); len(bad) != 0 || !errors.Is(err, context.Canceled) {
+		t.Errorf("bad %v, err %v", bad, err)
+	}
+	// Text that is no base64 is a damaged value.
+	for _, row := range rows {
+		if !row.col.Base64 {
+			continue
+		}
+		if _, err := r.st.W.Exec(`UPDATE "`+row.col.Table+`" SET "`+row.col.Column+`" = '!' WHERE rowid = ?`, row.rowid); err != nil {
+			t.Fatal(err)
+		}
+		if bad, _, err := checkAll(context.Background(), r.st.W, rows, r.box.Open); err != nil || bad[row.col.Table+"."+row.col.Column] != 1 {
+			t.Errorf("bad %v, err %v", bad, err)
+		}
+		return
+	}
+	t.Fatal("no base64 column was filled")
+}
+
 func TestRekeyRefusesWhenAValueDoesNotOpen(t *testing.T) {
 	r := newRK(t)
 	if _, err := r.st.W.Exec(`UPDATE registries SET secret = X'0102'`); err != nil {
