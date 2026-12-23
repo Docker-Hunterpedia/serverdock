@@ -6,7 +6,7 @@ Nobody has run this checklist. The automated checks do not replace a real screen
 
 ## Before you start
 
-a panel with `web-1` connected, `web-2` stopped and enrolled before, and one app on each. Keyboard only; on phones the reader's gestures. **A** NVDA with Firefox (Windows), **B** VoiceOver with Safari (macOS), **C** VoiceOver with Safari (iPhone), **D** TalkBack with Chrome (Android).
+A panel with `web-1` connected, `web-2` stopped and enrolled before, and one app on each. Keyboard only; on phones the reader's gestures. **A** NVDA with Firefox (Windows), **B** VoiceOver with Safari (macOS), **C** VoiceOver with Safari (iPhone), **D** TalkBack with Chrome (Android).
 
 ## Part 1: the pages that exist today
 

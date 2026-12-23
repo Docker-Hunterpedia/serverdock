@@ -405,3 +405,14 @@ Remote operations on enrolled servers. The integration tests (`TestIntegration*`
 | A re-key is refused while an update trial runs; a restored old database is refused until `--resume` | `cmd/serverdock/rekeycmd.go` | `TestRekeyRefusedDuringUpdateTrial`, `TestUpdateRollbackPrintsResume`, `TestStateRestoreRow5PrintsResume`, `TestOldS3BackupRestoresAfterRekey` (integration) |
 
 **Not run here:** `TestOldS3BackupRestoresAfterRekey` (needs MinIO; CI integration), and the tests that need Docker, systemd or real binaries.
+
+**M10d integration tests (plan 0046, E1 to E5).** The built program (with the `testhooks` tag) as hub and agents, real Docker and Pebble; the stable time before a renewal is 15 s instead of 10 minutes. "Another address" is a TCP relay in the test that reaches the hub from `127.0.0.2`. They passed on 2026-12-23 on a development machine; the CI step "the certificate renewal and re-key tests (plan 0046)" runs them and requires a PASS line for each, and the URL of its first green run is still to be written here.
+
+| Surface | What the test proves | Test |
+|---|---|---|
+| Renewal | Renew now is refused right after a connect and then installs a certificate that the agent takes into use; the daily run renews a due one; the replaced certificate is refused from another address, and after 15 minutes raises one alert and pauses renewal | `TestIntegrationAgentRenews` |
+| Agent killed during a renewal | killed with the new certificate on disk and not yet used, and with only the key moved into place: it connects again with the new one and no `.next` file is left | `TestIntegrationRenewKillNine` |
+| Hub database restored | an agent that had not switched goes on with its old certificate and drops the new one only after the old one was accepted; one that had switched is refused, keeps its files and returns with `agent enroll --force` | `TestIntegrationRenewHubRestored` |
+| One identity, two agents | a live copy of the key raises one takeover alert and pauses renewal; one agent whose old connection is dead and that returns from another address raises none | `TestIntegrationTwoAgentsOneIdentity` |
+| Re-key with the real program | a database from before the re-key makes the server exit 78 naming `--resume`; `--resume` killed before or after its commit can be run again; a deploy then gives the app its secret; no output holds key bytes. No server is enrolled | `TestIntegrationRekeyResumeRealProgram` |
+| The new test hooks never ship | a build without the `testhooks` tag compiles neither hook file and no file of it names their variables | `TestRenewAndRekeyHooksOnlyInTesthookBuilds`, `TestRenewHooksAreAbsentFromAShippedBuild` |
