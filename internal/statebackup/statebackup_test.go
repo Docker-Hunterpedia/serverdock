@@ -557,8 +557,8 @@ func TestRestoreNeverGivesAnOldIDToANewApp(t *testing.T) {
 	}
 }
 
-// Every id that is AUTOINCREMENT starts again above the archive's counters and the
-// time: with rows in the archive or none, and higher again on a second restore.
+// The AUTOINCREMENT counter of every table the archive has goes up to the restore's
+// time or above, with rows in the table or none, and higher again on a later restore.
 func TestRestoreRaisesEveryIDCounter(t *testing.T) {
 	dir, st := liveData(t)
 	addApp(t, st.W, "in-the-archive")
@@ -652,16 +652,12 @@ func count(t *testing.T, db *sql.DB, q string) (n int) {
 func TestRestoreEndsOldAccess(t *testing.T) {
 	dir, st := liveData(t)
 	addAccess(t, st.W)
-	// The invitations table is migration 0023's; make it where this binary has none.
-	for _, q := range []string{
-		`CREATE TABLE IF NOT EXISTS member_invites (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, token_hash BLOB NOT NULL UNIQUE,
-			expires_at INTEGER NOT NULL, enrollment_hash BLOB, pending_seed BLOB, invited_by INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL) STRICT`,
-		`INSERT INTO member_invites(username, token_hash, expires_at, invited_by, created_at) VALUES ('carol', x'04', 9999999999, 1, 1)`,
-	} {
-		if _, err := st.W.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := st.W.Exec(`INSERT INTO member_invites(username, token_hash, expires_at, invited_by, created_at) VALUES ('carol', x'04', 9999999999, 1, 1)`); err != nil {
+		t.Fatal(err)
 	}
+	// A build that waits for its queued job.
+	insertID(t, st.W, `INSERT INTO builds(service_id, number, job_id, status, trigger, ref, actor_kind, actor_id, created_at)
+		VALUES (1, 1, (SELECT id FROM jobs WHERE state = 'queued'), 'queued', 'user', 'main', 'user', '1', '2026-12-01T00:00:00.000Z')`)
 	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -682,6 +678,7 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 		`SELECT count(*) FROM jobs WHERE state = 'cancelled'`:        1,
 		`SELECT count(*) FROM jobs WHERE state = 'succeeded'`:        1,
 		`SELECT count(*) FROM deploys WHERE status = 'cancelled'`:    1,
+		`SELECT count(*) FROM builds WHERE status = 'cancelled'`:     1,
 		`SELECT count(*) FROM deploys WHERE status = 'succeeded'`:    1,
 		`SELECT count(*) FROM users WHERE password_hash IS NOT NULL`: 1,
 	} {
@@ -746,5 +743,75 @@ func TestRestoreThatCannotPrepareTheCopyChangesNothing(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "keys/master.key")); string(b) != "MASTER" {
 		t.Errorf("master key %q", b)
+	}
+}
+
+// An archive whose counters are ahead of the clock (it was made where the clock ran
+// fast) is restored twice: the second restore must not repeat the first one's ids.
+func TestRestoreTwiceWithCountersAheadOfTheClock(t *testing.T) {
+	dir, st := liveData(t)
+	addApp(t, st.W, "in-the-archive")
+	ahead := time.Now().Add(1000 * time.Hour).Unix()
+	if _, err := st.W.Exec(`UPDATE sqlite_sequence SET seq = ?`, ahead); err != nil {
+		t.Fatal(err)
+	}
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	arch := filepath.Join(dir, StateDir, c.Name)
+	restoreInto(t, dir, arch, time.Now())
+	db := reopen(t, dir)
+	lost := addApp(t, db.W, "after-the-first-restore")
+	db.Close()
+	restoreInto(t, dir, arch, time.Now().Add(time.Minute))
+	if next := addApp(t, reopen(t, dir).W, "after-the-second"); next == lost || next <= ahead {
+		t.Fatalf("service id %d, the lost one had %d and the archive's counter was %d", next, lost, ahead)
+	}
+}
+
+// A restore made with the clock a year ahead leaves counters ahead of the corrected
+// clock; an ordinary archive of that state must still give new ids.
+func TestRestoreAfterARestoreWithTheClockAYearAhead(t *testing.T) {
+	dir, st := liveData(t)
+	k := testKey(t)
+	first, err := create(t, dir, st, k, time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, first.Name), time.Now().AddDate(1, 0, 0))
+	db := reopen(t, dir)
+	addApp(t, db.W, "before-the-second-archive")
+	c, err := create(t, dir, db, k, time.Now().Add(time.Second), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := addApp(t, db.W, "after-the-second-archive")
+	db.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Now())
+	if next := addApp(t, reopen(t, dir).W, "after-the-restore"); next <= lost {
+		t.Fatalf("service id %d, the lost one had %d", next, lost)
+	}
+}
+
+// A process killed after the keys were put in place, before the database was, leaves
+// the old database where it was: never a directory that looks like a fresh install.
+func TestRestoreKilledBeforeTheDatabaseKeepsTheOldOne(t *testing.T) {
+	dir, st := liveData(t)
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	before, _ := os.ReadFile(filepath.Join(dir, store.FileName))
+	_, err = Restore(context.Background(), RestoreConfig{Data: dir, Archive: filepath.Join(dir, StateDir, c.Name), Passphrase: pass, KnownSchema: store.KnownSchema(), FreeSpace: noLimit,
+		beforeDatabase: func() error { return errors.New("killed") }})
+	if err == nil {
+		t.Fatal("the simulated kill did not fail")
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, store.FileName)); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("the old database is not in place: %v", err)
 	}
 }
