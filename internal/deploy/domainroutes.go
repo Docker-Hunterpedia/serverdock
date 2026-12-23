@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -346,7 +347,8 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		case x.containerPort <= 0:
 			reason = routeErrNoPort
 		}
-		if reason != x.routeErr { // a write only when it changes
+		// routeErrWildcardFull is set and cleared below, where it is known.
+		if reason != x.routeErr && !(reason == "" && x.routeErr == routeErrWildcardFull) { // a write only when it changes
 			_ = d.cfg.Store.SetRouteError(ctx, x.name, reason)
 		}
 		if reason != "" {
@@ -413,7 +415,23 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			}
 		}
 		if full {
-			return domainPart{}, errTooManyNames
+			// No room: the wildcards are left out, with their block rows, so that everything
+			// else still applies.
+			p.specs = slices.DeleteFunc(p.specs, func(s agentops.DomainSpec) bool { return s.Block || domains.IsWildcard(s.Host) })
+			p.uploaded = slices.DeleteFunc(p.uploaded, domains.IsWildcard)
+			maps.DeleteFunc(p.source, func(name, _ string) bool { return domains.IsWildcard(name) })
+		}
+	}
+	for _, x := range rows {
+		if !domains.IsWildcard(x.name) {
+			continue
+		}
+		switch {
+		case full && x.routeErr != routeErrWildcardFull:
+			r.log.Warn("a wildcard is switched off", "name", x.name, "reason", routeErrWildcardFull)
+			_ = d.cfg.Store.SetRouteError(ctx, x.name, routeErrWildcardFull)
+		case !full && x.routeErr == routeErrWildcardFull:
+			_ = d.cfg.Store.SetRouteError(ctx, x.name, "")
 		}
 	}
 	if r.server != "" {
@@ -473,6 +491,9 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if r.dom == nil {
 		return proxy.TLSPart{}, false, nil
 	}
+	if err := endSessionsForDroppedHosts(ctx, r.db, r.dom.cfg.PanelHosts()); err != nil {
+		r.log.Warn("the sessions of a removed --panel-host could not be ended", "err", err.Error())
+	}
 	p, err := r.dom.build(ctx, r, true)
 	if err != nil {
 		return proxy.TLSPart{}, false, err
@@ -525,6 +546,11 @@ func (r *Routes) BootLoaded(startErr error, reason string) {
 	}
 	d.setApplied(d.bootPart)
 	d.committedUploaded = setOf(d.bootPart.uploaded)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := endLateSessions(ctx, r.db); err != nil {
+		r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
+	}
 }
 
 // BootBudget runs the restart budget over the names the base config would include,
@@ -981,6 +1007,11 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		d.committedUploaded = setOf(part.uploaded)
 	}
 	d.mu.Unlock()
+	if res.ConfigError == "" && r.server == "" { // the stored panel name is what the proxy has
+		if err := endLateSessions(context.WithoutCancel(ctx), r.db); err != nil {
+			r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
+		}
+	}
 	if len(failed) > 0 {
 		r.log.Warn("some app ports could not be opened", "ports", res.FailedPorts)
 	}

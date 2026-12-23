@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -89,13 +90,71 @@ func TestThisServersWildcardKeepsFromAnotherServersNames(t *testing.T) {
 	// It could not be sent: the answer says so.
 	g.local.failWith = errors.New("lost")
 	out, err := g.call("domains.add", DomainAddIn{Service: "shop/api", Name: "cart.example.com"})
-	if err != nil || !strings.Contains(out.(DomainChangeOut).Notice, "A wildcard on this server was not updated yet") {
+	if err != nil || !strings.Contains(out.(DomainChangeOut).Notice, "The wildcard on this server has not taken this change yet") {
 		t.Errorf("%+v %v", out, err)
 	}
 }
 
-// A list with no room for the block rows is refused with its reason, never sent without them.
-func TestNoRoomForBlockRowsIsAnError(t *testing.T) {
+// Plan 0041: only the server whose wildcard covers a changed name is contacted, and only a new
+// name it did not take is said. web1 is away throughout.
+func TestOnlyACoveringWildcardIsContactedAndOnlyANewNameIsSaid(t *testing.T) {
+	g := newRemoteDomRig(t)
+	g.wildcardOn(t, g.svc)
+	change := func(action string, in any) string {
+		t.Helper()
+		out, err := g.call(action, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(DomainChangeOut).Notice
+	}
+	if n := change("domains.add", DomainAddIn{Service: "p/web", Name: "shop.example.org"}); strings.Contains(n, "wildcard") {
+		t.Errorf("an unrelated name: %q", n)
+	}
+	if n := change("domains.add", DomainAddIn{Service: "p/web", Name: "shop.example.com"}); !strings.Contains(n, "Use Check now on web1.") {
+		t.Errorf("a covered name: %q", n)
+	}
+	if n := change("domains.remove", DomainRefIn{Name: "shop.example.com"}); strings.Contains(n, "wildcard") {
+		t.Errorf("a removal: %q", n)
+	}
+}
+
+// A sync past its apply sends the list again before it is done, and says when that fails.
+func TestASyncPastItsApplyTakesTheLaterNames(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		g := newRemoteDomRig(t)
+		g.wildcardOn(t, g.svc)
+		g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapDNS01}
+		sent := 0
+		g.box.extra = map[string]agent.Handler{agent.OpProxyApply: func(_ context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+			var a agentops.ApplyArgs
+			_ = json.Unmarshal(raw, &a)
+			g.box.mu.Lock()
+			g.box.applies = append(g.box.applies, a)
+			sent++
+			n := sent
+			g.box.mu.Unlock()
+			if n == 1 { // a name is added on this server while the sync is in its apply
+				mustExec(t, g.DB, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('late.example.com', 'app', ?, 'x')`, g.lsvc)
+			} else if fails {
+				return nil, &agent.OpError{Code: agent.CodeInvalid, Msg: "no"}
+			}
+			return agentops.ApplyResult{Applied: true}, nil
+		}}
+		g.start(t, "web1")
+		if !blocked(g.web1List(), "late.example.com") {
+			t.Errorf("web1 got %+v", g.web1List())
+		}
+		st, _ := g.ss.Status("web1")
+		if fails != strings.Contains(st.Reason, "the latest routes could not be applied") {
+			t.Errorf("fails %v: %q", fails, st.Reason)
+		}
+	}
+}
+
+// With no room for the block rows the wildcard is switched off, with its reason, and every other
+// name is still served: deploys go on.
+func TestNoRoomForBlockRowsSwitchesTheWildcardOff(t *testing.T) {
 	g := newDomRig(t)
 	wildcardRow(t, g, "*.example.com")
 	mustExec(t, g.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'pending', 'x', 'x')`)
@@ -104,8 +163,22 @@ func TestNoRoomForBlockRowsIsAnError(t *testing.T) {
 	for i := range 200 {
 		mustExec(t, g.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES (?, 'app', ?, 'x')`, fmt.Sprintf("n%d.example.com", i), far)
 	}
-	_, err := g.routes.dom.build(context.Background(), g.routes, false)
-	if !errors.Is(err, errTooManyNames) {
-		t.Fatalf("%v", err)
+	reason := func() (got string) {
+		if err := g.st.R.QueryRow(`SELECT COALESCE(route_error, '') FROM domains WHERE name = '*.example.com'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for range 2 {
+		if got, _ := built(t, g); len(got) != 0 {
+			t.Fatalf("%v", got)
+		}
+		if reason() != routeErrWildcardFull {
+			t.Fatalf("%q", reason())
+		}
+	}
+	mustExec(t, g.st, `DELETE FROM domains WHERE service_id = ?`, far)
+	if got, _ := built(t, g); !slices.Equal(got, []string{"*.example.com"}) || reason() != "" {
+		t.Errorf("%v %q", got, reason())
 	}
 }

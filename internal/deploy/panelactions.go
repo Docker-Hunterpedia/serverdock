@@ -155,18 +155,6 @@ func (d *svcDeps) panelStatus(ctx context.Context) (PanelStatusOut, error) {
 	return out, nil
 }
 
-// endSessionsTx signs people out when the panel stops using a name. A browser keeps the cookie
-// for that name, and whatever gets the name next (an app under a wildcard, or one given exactly
-// that name) receives it (plan 0041). The cookies are the session and the pending second step;
-// API tokens are never sent by a browser on its own. The session keep stays ("": none does).
-func endSessionsTx(ctx context.Context, tx *sql.Tx, keep string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE public_id <> ?`, keep); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM auth_pending`)
-	return err
-}
-
 func (d *svcDeps) setMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 	if value == "" {
 		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
@@ -221,6 +209,9 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 							keep = c.Actor.SessionID()
 						}
 						if err := endSessionsTx(ctx, tx, keep); err != nil {
+							return err
+						}
+						if err := markPanelLeftTx(ctx, tx, d.Now(), keep); err != nil {
 							return err
 						}
 					}

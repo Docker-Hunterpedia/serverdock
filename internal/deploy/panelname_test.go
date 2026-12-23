@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -78,4 +79,70 @@ func TestLeavingAPanelNameEndsTheSessions(t *testing.T) {
 			t.Errorf("%+v: %q", c, out.Notice)
 		}
 	}
+}
+
+// Plan 0041: while a change fails to load the proxy still answers the old name, so people can
+// sign in there; those sessions end once the change is committed. The caller's own stays.
+func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
+	for _, atBoot := range []bool{false, true} {
+		g := newDomRig(t)
+		ctx := context.Background()
+		mustExec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1)`)
+		signIn := func(public string) {
+			mustExec(t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent)
+				VALUES (?, ?, 1, ?, 1, 4000000000, 4000000000, 0, 0, 'k', 'ua')`, []byte(public), public, g.clock().Unix())
+		}
+		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour)).WithHost("203.0.113.5")
+		g.must(a, "panel.set_domain", PanelDomainIn{Domain: "admin.example.com"})
+		signIn("mine")
+		g.px.failWith = errors.New("lost")
+		_, _ = g.invoke(a, "panel.set_domain", PanelDomainIn{Domain: "new.example.com"})
+		signIn("late")
+		mustExec(t, g.st, `INSERT INTO auth_pending(id_hash, user_id, expires_at, tries_left, ip_key, created_at) VALUES (x'01', 1, 4000000000, 5, 'k', 1)`)
+		count := func(public string) int {
+			return g.rowsOf(`SELECT count(*) FROM sessions WHERE public_id = '` + public + `'`)
+		}
+		if count("late") != 1 {
+			t.Fatal("ended before the change loaded")
+		}
+		g.px.failWith = nil
+		if atBoot {
+			if _, _, err := g.routes.BootPart(ctx); err != nil {
+				t.Fatal(err)
+			}
+			g.routes.BootLoaded(nil, "")
+		} else if err := g.routes.RefreshNoRetry(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if count("late") != 0 || count("mine") != 1 || g.rowsOf(`SELECT count(*) FROM auth_pending`) != 0 || g.rowsOf(`SELECT count(*) FROM meta WHERE key = 'panel_left_name'`) != 0 {
+			t.Errorf("boot %v: late %d, mine %d", atBoot, count("late"), count("mine"))
+		}
+		signIn("after") // the mark is gone: a later apply ends nothing
+		if err := g.routes.RefreshNoRetry(ctx); err != nil || count("after") != 1 {
+			t.Errorf("after: %v %d", err, count("after"))
+		}
+	}
+}
+
+// Plan 0041: a --panel-host that is gone since the last start ends the sessions too.
+func TestADroppedPanelHostEndsTheSessions(t *testing.T) {
+	var hosts []string
+	g := newDomRigCfg(t, func(c *DomainConfig) { c.PanelHosts = func() []string { return hosts } })
+	mustExec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1)`)
+	start := func(want int, names ...string) {
+		t.Helper()
+		hosts = names
+		mustExec(t, g.st, `INSERT OR IGNORE INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent)
+			VALUES (x'02', 's', 1, 1, 1, 4000000000, 4000000000, 0, 0, 'k', 'ua')`)
+		if _, _, err := g.routes.BootPart(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := g.rowsOf(`SELECT count(*) FROM sessions`); got != want {
+			t.Errorf("%v: %d sessions", names, got)
+		}
+	}
+	start(1, "Old.example.com", "192.0.2.1")
+	start(1, "old.example.com", "new.example.com")
+	start(0, "new.example.com")
+	start(1, "new.example.com", "192.0.2.9")
 }

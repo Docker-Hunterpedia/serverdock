@@ -460,10 +460,14 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 		if errors.Is(rc.applyErr, errRequestTooLarge) {
 			why += ": update the agent of this server, which is too old for this many domain names"
 		}
-		if errors.Is(rc.applyErr, errTooManyNames) {
-			why += ": " + errTooManyNames.Error()
-		}
 		st.Reason = why + "; nothing was removed or started"
+	}
+	// A domain changed on another server while this ran would else wait for a later apply
+	// (plan 0041): once synced, such a change sends the list itself.
+	if applied && info.HasCap(agent.CapProxy) {
+		if err := bundle.routes.RefreshNoRetry(ctx); err != nil {
+			st.Reason = "the latest routes could not be applied: " + agent.CleanText(err.Error(), 200)
+		}
 	}
 	// 6. The session is synced.
 	ss.seen(ctx, name)

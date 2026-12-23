@@ -573,6 +573,7 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 		}
 		d.ensureRoutes(ctx)
 	}
+	before := d.domainPlaces(ctx)
 	var routeErr error
 	if staged != "" {
 		routeErr = routes.ApplyRoutesStaged(ctx, mutate, staged)
@@ -583,8 +584,9 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	if errors.As(routeErr, &me) {
 		return false, "", nil, mapDomainErr(me.Err)
 	}
-	// The change is saved: the wildcards of other servers must keep from its names too.
-	behind := d.applyWildcardServers(ctx0, domainServerOf(ctx0))
+	// The change is saved: the wildcard of another server must keep from a new name too.
+	added, removed := changedNames(before, d.domainPlaces(ctx0))
+	behind := d.applyWildcardServers(ctx0, domainServerOf(ctx0), added, removed)
 	defer func() {
 		if behind != "" {
 			notice = strings.TrimSpace(notice + " " + behind)
@@ -593,8 +595,6 @@ func (d *svcDeps) applyDomainChangeSend(ctx context.Context, mutate func() error
 	switch {
 	case errors.Is(routeErr, ErrRoutesNotReady) || (routeErr == nil && !routes.Ready()):
 		return false, "Saved, but not applied yet: ServerDock has not finished listing the containers on this server (is Docker running?). Use Try again once it is.", nil, nil
-	case errors.Is(routeErr, errTooManyNames):
-		return false, "Saved, but not applied: " + errTooManyNames.Error() + ".", routeErr, nil
 	case errors.Is(routeErr, errRequestTooLarge):
 		return false, oldAgentNotice(routeErr), routeErr, nil
 	case routeErr != nil:
