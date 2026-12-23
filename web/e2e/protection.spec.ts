@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, target, test } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -45,6 +45,8 @@ test('a saved limit is never called enforcing before the server confirmed it', a
 	await page.getByLabel('Requests a minute per visitor').fill('600');
 	await page.getByRole('button', { name: 'Save protection' }).click();
 	await expect(status(page)).toContainText('Saved.');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).toBeInViewport();
 	await expect(state(page)).not.toHaveAttribute('data-state', 'off');
 	const got = await callAction<{ status: { state: string }; settings: { visitor_per_min: number; visitor_burst: number } }>(page, server, 'guard.get', { service: 'shop/api' });
 	expect(got.settings.visitor_per_min).toBe(600);
@@ -87,6 +89,7 @@ test('a rule that would refuse the person saving wants a tick, and removing it w
 	await code.getByRole('textbox').fill(nextCode(admin));
 	await code.getByRole('button', { name: 'Save the rules' }).click();
 	await expect(status(page)).toContainText('Removed the rule office.');
+	await expect(status(page)).toBeFocused();
 });
 
 test('somebody else saved meanwhile: the input stays and the difference is shown', async ({ page, server, admin }) => {
@@ -156,4 +159,17 @@ test('a member reads the protection and changes nothing', async ({ page, server,
 	await expect(page.locator('main')).toContainText('addresses not shown');
 	await expect(page.getByRole('button', { name: /Save protection|Add a rule|Under attack|Remove|Edit/ })).toHaveCount(0);
 	await sound(page, 'the protection tab of a member');
+});
+
+test('the rule form works by keyboard and gives focus back', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const add = page.getByRole('button', { name: 'Add a rule' });
+	await expect(add).toBeVisible();
+	await tabToElement(page, add, 'Add a rule');
+	await page.keyboard.press('Enter');
+	const dialog = page.getByRole('dialog', { name: 'Add a rule' });
+	await expect(dialog.getByLabel('Name')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(add).toBeFocused();
 });

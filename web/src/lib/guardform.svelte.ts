@@ -3,7 +3,7 @@
 // and what somebody else changed meanwhile is listed.
 import { goto } from '$app/navigation';
 import { ApiError, Cancelled, signedOutReason, unknownOutcome } from './api';
-import { getGuard, guardChange, lost, merge, stateSentence, toForm, toSettings, FIELD_LABELS, type Form, type Guard } from './guard';
+import { focusStatus, getGuard, guardChange, lost, merge, stateSentence, toForm, toSettings, FIELD_LABELS, type Form, type Guard } from './guard';
 import { loadErrorMessage } from './services';
 import type { ServiceCtx } from './servicectx.svelte';
 
@@ -81,6 +81,7 @@ export class GuardForm {
 			this.base = $state.snapshot(this.form);
 			this.changes = [];
 			await this.saved(`Saved.${out.notice ? ` ${out.notice}` : ''}`);
+			await focusStatus();
 			return true;
 		} catch (e) {
 			if (service !== this.ref) return false;

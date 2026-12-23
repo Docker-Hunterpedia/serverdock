@@ -98,3 +98,23 @@ test('the request log that cannot be searched, and log settings that save', asyn
 	expect(got.settings).toMatchObject({ request_id: 'replace', log: { mode: 'errors', days: 3 } });
 	await sound(page, 'the requests tab settings');
 });
+
+test('a member searches, sees no address and can neither block nor ask Cloudflare', async ({ page, server, admin }) => {
+	await page.route('**/api/v1/auth/session', async (route) => {
+		const res = await route.fetch();
+		await route.fulfill({ response: res, json: { ...(await res.json()), role: 'member', may: ['guard.get', 'requests.search', 'requests.trace', 'services.get', 'deploys.list', 'services.runtime', 'system.info'] } });
+	});
+	await mockAction(page, 'requests.search', { ...FOUND, addresses: false, lines: [{ ...LINE, address: undefined }] });
+	const cloudflare = bodies(page, 'cf_analytics.list');
+	await open(page, server, admin);
+	await expect(page.getByRole('textbox', { name: 'Visitor address or range' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Search requests' }).click();
+	await expect(page.getByTestId('search-info')).toContainText('Visitor addresses are not shown to you.');
+	await page.getByRole('button', { name: /^Details of GET/ }).filter({ visible: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Request' });
+	await expect(dialog.getByRole('button', { name: 'Trace' })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: /Block|Ask Cloudflare/ })).toHaveCount(0);
+	await expect(page.locator('main')).not.toContainText('203.0.113.9');
+	await expect(page.getByRole('button', { name: 'Save log settings' })).toHaveCount(0);
+	expect(cloudflare).toHaveLength(0);
+});

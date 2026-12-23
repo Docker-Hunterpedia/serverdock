@@ -14,7 +14,7 @@
 	import GuardRules from '../../../../../../../lib/GuardRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { DECISIONS, FIELD_LABELS, reasonWord, type Form } from '../../../../../../../lib/guard';
+	import { DECISIONS, FIELD_LABELS, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
 	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -57,7 +57,7 @@
 			lines = [];
 			searching = false;
 			// ShieldDock's "View requests" opens the page with an address filled in.
-			filter = { ...blank(), address: page.url.searchParams.get('address') ?? '' };
+			filter = { ...blank(), address: takeViewedAddress() };
 			void g.open(r).then(() => {
 				if (filter.address && g.guard) void search();
 			});

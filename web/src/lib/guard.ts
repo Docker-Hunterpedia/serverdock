@@ -1,5 +1,6 @@
 // App protection and the request log (plan 0040, section G): the types, the words for a
 // state, and the settings form. The state shown is always the one the server confirmed.
+import { tick } from 'svelte';
 import { ApiError, giveUpAfter, runAction, withStepUp } from './api';
 import type { components } from './api-types';
 
@@ -14,6 +15,9 @@ export const getGuard = (service: string, signal?: AbortSignal) => runAction<Gua
 
 /** A change: asks for a fresh code when the server wants one, and gives up on an answer that never comes. */
 export const guardChange = <T>(name: string, input: object, why: string, verb = 'Confirm') => withStepUp(() => runAction<T>(name, input, giveUpAfter(60_000)), why, verb);
+
+/** The result of a change is at the top of the page and its button may be far down: focus goes to it. */
+export const focusStatus = () => tick().then(() => document.querySelector<HTMLElement>('main .alerts [role="status"]')?.focus());
 
 export const lost = (e: unknown) => e instanceof ApiError && e.code === 'network';
 
@@ -239,3 +243,12 @@ export function merge(base: Form, mine: Form, theirs: Form): { form: Form; chang
 	}
 	return { form, changes };
 }
+
+// "View requests" from a ban. The address is a visitor's: it is handed over in memory, not in a URL.
+let wanted = '';
+export const viewRequestsOf = (address: string) => void (wanted = address);
+export const takeViewedAddress = () => {
+	const a = wanted;
+	wanted = '';
+	return a;
+};

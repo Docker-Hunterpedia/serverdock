@@ -8,7 +8,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Dialog from './Dialog.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
-	import { DBIP_URL, getGuard, guardChange, lost, type Guard, type Rule } from './guard';
+	import { DBIP_URL, focusStatus, getGuard, guardChange, lost, type Guard, type Rule } from './guard';
 	import { ruleSummary, ruleDifferences, privateAddresses, EU_EEA, PATH_PRESETS } from './guardrules';
 	import { absolute } from './time';
 
@@ -137,6 +137,7 @@
 			dialog?.close();
 			await reload();
 			await onsaved(`Saved the rule ${rule.name}. The state above is what the server confirmed.`);
+			await focusStatus();
 		} catch (err) {
 			if (err instanceof Cancelled) await refuse('Cancelled. Nothing was changed.');
 			else if (!(err instanceof ApiError)) throw err;
@@ -181,6 +182,7 @@
 			await save(rules, v, false);
 			await reload();
 			await onsaved(`Removed the rule ${r.name}.`);
+			await focusStatus();
 		} catch (err) {
 			if (err instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
 			else if (!(err instanceof ApiError)) throw err;
@@ -289,7 +291,7 @@
 		<div class="field">
 			<label for="rule-until">Ends (your local time)</label>
 			<input id="rule-until" type="datetime-local" bind:value={f.until} aria-describedby="rule-until-hint" />
-			<p id="rule-until-hint" class="hint">Empty: no end.{#if f.action === 'only'} "Only these" with an end time closes the app when the end is reached, or at once without a lasting entry beside it.{/if}</p>
+			<p id="rule-until-hint" class="hint">Empty: no end.{#if f.action === 'only'}{' '}"Only these" with an end time closes the app when the end is reached, or at once without a lasting entry beside it.{/if}</p>
 		</div>
 		{#if needsAck}
 			<label class="chk"><input type="checkbox" bind:checked={ack} /> Save anyway, although these rules would refuse the address I am using</label>
