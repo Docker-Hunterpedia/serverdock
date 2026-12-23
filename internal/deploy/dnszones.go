@@ -173,9 +173,7 @@ func (s *DNS) DailyAlerts(ctx context.Context) error {
 			s.resolve(alerts.DNSTokenExpiringKey(z.Name))
 		}
 	}
-	if len(zones) == 0 {
-		return nil
-	}
+	// A hold at this point has a zone or a tunnel to protect, or had one at start.
 	held, err := s.Held(ctx)
 	if held {
 		s.notice(alerts.DNSRestoreHold())

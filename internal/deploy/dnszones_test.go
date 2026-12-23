@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare/cftest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -54,8 +54,11 @@ func newDNSRig(t *testing.T) *dnsRig {
 	x.dns = &DNS{DB: g.st, Box: box, Log: log, Now: g.clock, API: x.cf.API(), Install: "1a2b3c4d5e6f7a8b",
 		Notice:  func(a alerts.Alert) { x.mu.Lock(); x.raised = append(x.raised, a); x.mu.Unlock() },
 		Resolve: func(k string) { x.mu.Lock(); x.resolved = append(x.resolved, k); x.mu.Unlock() }}
-	al := &noSink{}
-	g.reg = actions.New(al, slog.New(slog.NewTextHandler(io.Discard, nil)), actions.WithClock(g.clock))
+	al, err := audit.New(g.st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.reg = actions.New(al, log, actions.WithClock(g.clock))
 	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, DomainStore: g.ds, DNS: x.dns, Now: g.clock, Log: log, Check: g.chk})
 	return x
 }
@@ -122,6 +125,14 @@ func TestZoneSetStoresASealedToken(t *testing.T) {
 		leaks(t, what, string(b))
 	}
 	leaks(t, "the log", x.logs.String())
+	var audited string
+	if err := x.st.R.QueryRow(`SELECT group_concat(args_json || target || error) FROM audit_log WHERE action = 'dns.zone_set'`).Scan(&audited); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(audited, "Example.COM.") {
+		t.Error("the change is not in the audit log:", audited)
+	}
+	leaks(t, "the audit log", audited)
 	leaks(t, "a formatted input", fmt.Sprintf("%v %+v %#v", ZoneSetIn{Token: zoneToken}, ZoneSetIn{Token: zoneToken}, &ZoneSetIn{Token: zoneToken}))
 }
 
