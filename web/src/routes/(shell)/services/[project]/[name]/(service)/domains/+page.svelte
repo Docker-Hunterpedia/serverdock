@@ -124,12 +124,16 @@
 	{:else if rows.length === 0}
 		<div class="unknown-note cardtext" data-testid="domains-empty">
 			<h3>No domains yet</h3>
-			{#if svc?.public_port}
-				<p>This service is reachable at <code>{appAddress(svc.public_port)}</code>. Add a domain to serve it on its own name over HTTPS.</p>
+			{#if !isAdmin()}
+				<p>An administrator can add one{svc?.public_port ? `; the service is reachable at ${appAddress(svc.public_port)}` : ''}.</p>
 			{:else}
-				<p>Add a domain to serve this service on its own name over HTTPS.</p>
+				{#if svc?.public_port}
+					<p>This service is reachable at <code>{appAddress(svc.public_port)}</code>. Add a domain to serve it on its own name over HTTPS.</p>
+				{:else}
+					<p>Add a domain to serve this service on its own name over HTTPS.</p>
+				{/if}
+				<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
 			{/if}
-			<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
 			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read about domains and HTTPS (opens GitHub)</a></p>
 			{#if isAdmin()}<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>{/if}
 		</div>

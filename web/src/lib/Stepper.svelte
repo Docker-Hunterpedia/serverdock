@@ -21,7 +21,9 @@
 	.steps {
 		list-style: none;
 		display: grid;
-		grid-template-columns: repeat(6, minmax(0, 1fr));
+		/* One column a step: setup has six, joining has three. */
+		grid-auto-flow: column;
+		grid-auto-columns: minmax(0, 1fr);
 		margin: 0 0 1.25rem;
 		padding: 0 0 1rem;
 		border-bottom: 1px solid var(--line);

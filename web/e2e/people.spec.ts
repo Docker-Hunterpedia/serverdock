@@ -82,7 +82,8 @@ test('Invite: the link is shown once, copied, and gone when the dialog closes; a
 	await made.getByRole('button', { name: 'I have copied it' }).click();
 	await expect(opener).toBeFocused();
 	const token = link.split('#')[1];
-	expect(await page.content()).not.toContain(token);
+	// The dialog gives focus back before its close event wipes what it showed.
+	await expect.poll(() => page.content()).not.toContain(token);
 	await expect(page.getByRole('region', { name: 'Open invitations' })).toContainText(LONG.slice(0, 64));
 	await sound(page, 'the people page with a long invitation');
 	await page.getByRole('button', { name: `Cancel the invitation of ${LONG.slice(0, 64)}` }).click();
