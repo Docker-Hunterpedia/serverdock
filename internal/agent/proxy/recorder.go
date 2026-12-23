@@ -227,7 +227,7 @@ func (rec *requestRecord) after(err error, finished bool) {
 	logLines.Put(buf)
 	if job != nil {
 		// This request writes the buffer. Its visitor does not wait for the disk.
-		if wrote && finished && err == nil {
+		if wrote && status != http.StatusSwitchingProtocols && finished && err == nil {
 			_ = http.NewResponseController(rec.ResponseWriter).Flush()
 		}
 		job.Write()

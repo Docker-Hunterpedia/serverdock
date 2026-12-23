@@ -182,6 +182,28 @@ func TestNothingPrivateIsWritten(t *testing.T) {
 	}
 }
 
+// What the guard says about a request reaches its line, and a refusal counts as one: its
+// own limit of 10 a second, also where only errors are kept.
+func TestTheGuardsWordIsLogged(t *testing.T) {
+	a := loggedApplier(t, &edgepolicy.Policy{Version: 1, Log: &edgepolicy.Log{Mode: edgepolicy.LogErrors, Sample: 1, Days: 7, Address: edgepolicy.AddressNone, Country: true}})
+	for range 30 {
+		_, _ = do(visit("GET", "https://a.example.com/x"), func(w http.ResponseWriter, _ *http.Request) error {
+			noteDecision(w, "blocked", 7, true)
+			noteLookedUpCountry(w, "DE")
+			w.WriteHeader(403)
+			return nil
+		})
+	}
+	l := logged(t, a)
+	limited, _ := RequestLogs(a.base.DataDir).Dropped(3)
+	if len(l) < reqlog.RefusedPerSecond || len(l) > 2*reqlog.RefusedPerSecond || len(l)+int(limited) != 30 {
+		t.Fatalf("%d lines, %d counted", len(l), limited)
+	}
+	if e := l[0]; e.Decision != "blocked" || e.Rule != 7 || e.Country != "DE" || e.Address != "" {
+		t.Errorf("%+v", e)
+	}
+}
+
 // A request that ends after its app stopped logging writes nothing, and a removed app's
 // buffers go.
 func TestLateRequests(t *testing.T) {
