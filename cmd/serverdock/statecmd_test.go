@@ -158,18 +158,6 @@ func TestStateRestoreNamesThePeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	// removed_at is migration 0023's; add it where this binary has none.
-	var has bool
-	if err := st.R.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('users') WHERE name = 'removed_at')`).Scan(&has); err != nil {
-		t.Fatal(err)
-	}
-	if !has {
-		for _, q := range []string{`ALTER TABLE users ADD COLUMN removed_at INTEGER`, `ALTER TABLE users ADD COLUMN removed_name TEXT`} {
-			if _, err := st.W.Exec(q); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	// dave was removed; he keeps a password here so that only removed_at hides him.
 	// erin never finished setting up.
 	if _, err := st.W.Exec(`INSERT INTO users(username, password_hash, totp_confirmed_at, scope, removed_at, removed_name, created_at) VALUES
@@ -177,15 +165,7 @@ func TestStateRestoreNamesThePeople(t *testing.T) {
 		('dave', 'x', 1, 'admin', 5, 'dave', 1), ('erin', NULL, NULL, 'admin', NULL, NULL, 1)`); err != nil {
 		t.Fatal(err)
 	}
-	k, mac, err := statebackup.NewKey(testPass, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := statebackup.Create(context.Background(), statebackup.CreateConfig{Data: src, Pub: k, MACKey: mac, Version: "0.2.0", Snapshot: st.Snapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
-	arch := filepath.Join(src, statebackup.StateDir, c.Name)
+	arch := archiveOf(t, src, st)
 
 	code, got, errs := runState(t, testPass+"\n", "restore", "--data", newData(t), "--yes", arch)
 	if code != 0 {
@@ -194,5 +174,147 @@ func TestStateRestoreNamesThePeople(t *testing.T) {
 	want := "People who can sign in:\n  alice (administrator)\n  bob (member)\nRemove anyone who should not be here in Settings › People.\n"
 	if !strings.Contains(got, want) || !strings.Contains(got, "Every API token was revoked") {
 		t.Errorf("output %q", got)
+	}
+}
+
+// archiveOf writes one archive of the open database in src.
+func archiveOf(t *testing.T, src string, st *store.Store) string {
+	t.Helper()
+	k, mac, err := statebackup.NewKey(testPass, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := statebackup.Create(context.Background(), statebackup.CreateConfig{Data: src, Pub: k, MACKey: mac, Version: "0.2.0", Snapshot: st.Snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(src, statebackup.StateDir, c.Name)
+}
+
+// archiveWith writes an archive of a database at the given schema, after running the
+// statements on it.
+func archiveWith(t *testing.T, schema int, stmts ...string) string {
+	t.Helper()
+	src := newData(t)
+	st, err := store.OpenWith(context.Background(), src, store.Options{Migrations: store.BuiltinMigrations()[:schema]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, q := range stmts {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return archiveOf(t, src, st)
+}
+
+// A server that was revoked after the archive comes back with it: its unused token
+// stops working, and the operator is told how to revoke it before the start. The
+// audit row counts what was ended.
+func TestStateRestoreTellsAboutServersAndOldSecrets(t *testing.T) {
+	arch := archiveWith(t, store.KnownSchema(),
+		`INSERT INTO servers(name, state, cert_serial, cert_sha256, enroll_hash, enroll_expires_at, created_at, updated_at) VALUES
+			('web-1', 'enrolled', '01', 'aa', x'01', '2999-01-01T00:00:00.000Z', 'x', 'x')`,
+		`INSERT INTO servers(name, state, enroll_hash, enroll_expires_at, created_at, updated_at) VALUES ('new-1', 'pending', x'02', '2999-01-01T00:00:00.000Z', 'x', 'x')`,
+		`INSERT INTO users(username, password_hash, totp_confirmed_at, scope, created_at) VALUES ('alice', 'x', 1, 'admin', 1)`,
+		`INSERT INTO api_tokens(user_id, name, prefix, hash, scope, created_at, expires_at) VALUES (1, 'ci', 'sd_', x'03', 'write', 1, 9999999999)`)
+	data := newData(t)
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch)
+	if code != 0 {
+		t.Fatalf("restore: %d %s %s", code, out, errs)
+	}
+	for _, want := range []string{
+		"password, authenticator, passkeys and recovery codes",
+		"webhook secrets", "site logins", "git and registry credentials",
+		"Enrolled servers:\n  web-1\n",
+		"before starting", "serverdock servers revoke NAME --data " + data,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "new-1") {
+		t.Errorf("a server that never enrolled is listed: %q", out)
+	}
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var n int
+	if err := st.R.QueryRow(`SELECT count(*) FROM servers WHERE enroll_hash IS NOT NULL`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d enrolment tokens left: %v", n, err)
+	}
+	var args string
+	if err := st.R.QueryRow(`SELECT args_json FROM audit_log WHERE action = ? AND phase = 'intent'`, actStateRestored).Scan(&args); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"sessions_ended":0`, `"invitations_deleted":0`, `"tokens_revoked":1`, `"jobs_cancelled":0`, `"enrolments_cleared":2`} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the audit row lacks %s: %s", want, args)
+		}
+	}
+}
+
+// Tables made by migrations that run after the restore get raised counters too.
+func TestStateRestoreRaisesTheCountersOfLaterTables(t *testing.T) {
+	arch := archiveWith(t, 20)
+	data := newData(t)
+	start := time.Now().Unix()
+	if code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch); code != 0 {
+		t.Fatalf("restore: %d %s %s", code, out, errs)
+	}
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var low string
+	if err := st.R.QueryRow(`SELECT ifnull(group_concat(m.name), '') FROM sqlite_master m LEFT JOIN sqlite_sequence s ON s.name = m.name
+		WHERE m.type = 'table' AND instr(upper(m.sql), 'AUTOINCREMENT') > 0 AND ifnull(s.seq, 0) < ?`, start).Scan(&low); err != nil || low != "" {
+		t.Errorf("low counters: %q %v", low, err)
+	}
+}
+
+// What the restore has already ended is said even when a later step fails.
+func TestStateRestoreSaysWhatEndedWhenAMigrationFails(t *testing.T) {
+	// The table migration 0023 makes is already there, so that migration fails.
+	arch := archiveWith(t, 22, `CREATE TABLE member_invites (x INTEGER)`)
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", newData(t), "--yes", arch)
+	if code != 1 || !strings.Contains(errs, "could not be opened") {
+		t.Fatalf("%d %q", code, errs)
+	}
+	if !strings.Contains(out, "Every API token was revoked") || !strings.Contains(out, "recovery codes") {
+		t.Errorf("output %q", out)
+	}
+}
+
+// A rehearsal does to its copy what a restore does, so it cannot pass where the
+// restore would fail.
+func TestStateRehearsalPreparesItsCopy(t *testing.T) {
+	arch := archiveWith(t, store.KnownSchema(),
+		`INSERT INTO users(username, scope, created_at) VALUES ('alice', 'admin', 1)`,
+		`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+			VALUES (x'01', 's1', 1, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`,
+		`CREATE TRIGGER stop BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stop here'); END`)
+	code, out, errs := runState(t, testPass+"\n", "restore", "--rehearse", "--data", newData(t), arch)
+	if code != 1 || !strings.Contains(out, "stop here") || !strings.Contains(out, "The rehearsal found a problem") {
+		t.Errorf("%d %q %q", code, out, errs)
+	}
+}
+
+// A data directory given as a relative path works.
+func TestStateRestoreWithARelativeDataDirectory(t *testing.T) {
+	arch := makeArchive(t)
+	data := newData(t)
+	t.Chdir(filepath.Dir(data))
+	for _, args := range [][]string{
+		{"restore", "--rehearse", "--data", filepath.Base(data), arch},
+		{"restore", "--data", filepath.Base(data), "--yes", arch},
+	} {
+		if code, out, errs := runState(t, testPass+"\n", args...); code != 0 {
+			t.Fatalf("%v: %d %s %s", args, code, out, errs)
+		}
 	}
 }
