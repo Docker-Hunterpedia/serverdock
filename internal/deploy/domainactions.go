@@ -225,6 +225,45 @@ func (d *svcDeps) uploadGate(ctx context.Context, c actions.Call, name string) e
 	return nil
 }
 
+// WildcardGateMessage refuses a wildcard without a signed-in person's fresh second factor.
+const WildcardGateMessage = "adding a wildcard domain needs a signed-in session with a fresh two-factor confirmation; API tokens cannot"
+
+// wildcardGate is what adding a wildcard needs (plan 0041): a person's fresh second factor,
+// an app on this server, and for an automatic certificate a stored Cloudflare zone, whose id
+// it returns. wild is false for any other name, which needs none of this.
+func (d *svcDeps) wildcardGate(ctx context.Context, c actions.Call, name, source, server string) (wild bool, zone int64, err error) {
+	n, err := domains.ParseDomainName(name)
+	if err != nil || !domains.IsWildcard(n.ASCII) {
+		return false, 0, nil // the store refuses a bad name itself
+	}
+	if server != "" {
+		return true, 0, actions.Conflict("a wildcard domain for an app on %s is not available yet", agent.CleanText(server, 64))
+	}
+	if c.Actor.Kind() != actions.KindUser {
+		return true, 0, &actions.DeniedError{Reason: WildcardGateMessage}
+	}
+	if !c.Actor.MFAFreshUntil().After(d.Now()) {
+		return true, 0, &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + WildcardGateMessage, Code: "mfa_required"}
+	}
+	if source != domainstore.SourceACME {
+		return true, 0, nil
+	}
+	if d.DNS == nil {
+		return true, 0, mapDomainErr(domainstore.ErrNoZone)
+	}
+	if err := d.DNS.RefuseUnderHold(ctx); err != nil {
+		return true, 0, err
+	}
+	z, ok, err := d.DNS.ZoneFor(ctx, n.ASCII)
+	if err != nil {
+		return true, 0, err
+	}
+	if !ok || z.Token == nil || z.State == domainstore.ZoneRefused {
+		return true, 0, mapDomainErr(domainstore.ErrNoZone)
+	}
+	return true, z.ID, nil
+}
+
 // retryLimiter allows "Try again now" once a minute per domain and ten a minute per
 // install (D10). No timer: it prunes on use.
 type retryLimiter struct {
@@ -460,6 +499,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		} else {
 			f.AgentKnown = false
 		}
+		f.Tunnel = !proxyspec.NeedsCertificate(r.Via)
 		s := domains.Derive(f)
 		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
@@ -477,6 +517,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			}
 		}
 		o.Message = domainMessage(o, r, s, stat.ConfigError)
+		if by := statuses[server+"\x00"+r.Name].CoveredBy; by != "" && s.Kind == domains.StateSettingUp {
+			o.Message = &domains.Message{Heading: "… Setting up HTTPS", Happened: "Served with the certificate of " + by + "; its own is still being issued."}
+		}
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
 		}
@@ -544,6 +587,8 @@ func mapDomainErr(err error) error {
 		return actions.Conflict("%s", strings.TrimPrefix(err.Error(), "domainstore: "))
 	case errors.Is(err, domainstore.ErrNameNeedsGate):
 		return actions.Conflict("another server's DNS check covers this name: adding it needs a fresh two-factor confirmation, which ServerDock can't ask for yet")
+	case errors.Is(err, domainstore.ErrNoZone):
+		return actions.Conflict("%s", err.Error())
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
 		return actions.Conflict("this domain doesn't use an uploaded certificate")
 	}
@@ -669,7 +714,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[DomainAddIn, DomainChangeOut]{
 		Name: "domains.add", Summary: "Add a domain to a service. One proxy configuration load; the certificate is requested automatically unless the source is upload.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainAddIn) string { return in.Name },
-		Execute: func(ctx context.Context, _ actions.Call, in DomainAddIn) (DomainChangeOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, in DomainAddIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
@@ -688,6 +733,10 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				src = domainstore.SourceUpload
 			}
 			server, err := d.serverOfServiceID(ctx, sv.id)
+			if err != nil {
+				return DomainChangeOut{}, err
+			}
+			wild, zone, err := d.wildcardGate(ctx, c, in.Name, src, server)
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
@@ -711,6 +760,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				var e error
 				row, e = d.DomainStore.Add(ctx, domainstore.AddIn{Raw: in.Name, ServiceID: sv.id, Source: src, TestCerts: in.Test, PanelHosts: d.Routes.dom.cfg.PanelHosts(),
+					Gated: wild, DNSZone: zone,
 					InTx: func(ctx context.Context, tx *sql.Tx, row domainstore.Domain) error {
 						if err := d.DNS.AddedTx(ctx, tx, row, in); err != nil {
 							return err
@@ -1124,7 +1174,7 @@ func (d *svcDeps) eligibleNames(ctx context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, r := range rows {
-		if r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused {
+		if r.Kind == domainstore.KindApp && r.CertSource == domainstore.SourceACME && !r.AcmePaused && proxyspec.NeedsCertificate(r.Via) {
 			out = append(out, r.Name)
 		}
 	}

@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -16,11 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
-	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
 
 // wildcardRow stores a wildcard as no action can yet (plan 0041: from step 41-C2 on).
@@ -230,18 +227,6 @@ func TestSkippedNamesNeverReachTheWildcardsApp(t *testing.T) {
 	}
 	if got := seen(); !slices.Equal(got, []string{"foo.example.com session=secret"}) {
 		t.Errorf("the wildcard's app saw %v", got)
-	}
-}
-
-func TestWildcardIsNotAcceptedFromAPersonYet(t *testing.T) {
-	g := newDomRig(t)
-	for _, in := range []DomainAddIn{{Service: "p/web", Name: "*.example.com"}, {Service: "p/web", Name: "*.example.com", Source: "upload"}} {
-		if _, err := g.invoke(domAdmin, "domains.add", in); !errors.Is(err, actions.ErrInvalidInput) || !strings.Contains(err.Error(), "not available yet") {
-			t.Errorf("%+v: %v", in, err)
-		}
-	}
-	if _, err := g.ds.Get(context.Background(), "*.example.com"); !errors.Is(err, domainstore.ErrNotFound) {
-		t.Errorf("stored: %v", err)
 	}
 }
 

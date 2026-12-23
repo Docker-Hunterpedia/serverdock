@@ -68,6 +68,7 @@ type Pebble struct {
 	Root    string // pebble.minica.pem
 	ChalMgm string
 	MgmtURL string // Pebble's management API (the root and intermediate certificates)
+	DNS     string // the challenge DNS server Pebble resolves with
 }
 
 type Opts struct {
@@ -157,7 +158,7 @@ func Start(t testing.TB, o Opts) *Pebble {
 	}
 	p := &Pebble{t: t, log: &syncBuf{}, Root: filepath.Join(certs, "pebble.minica.pem"),
 		DirURL: fmt.Sprintf("https://localhost:%d/dir", api), ChalMgm: fmt.Sprintf("127.0.0.1:%d", chal),
-		MgmtURL: fmt.Sprintf("https://localhost:%d", mgmt)}
+		MgmtURL: fmt.Sprintf("https://localhost:%d", mgmt), DNS: fmt.Sprintf("127.0.0.1:%d", dns)}
 	args := []string{"-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "",
 		"-dnsserver", fmt.Sprintf("127.0.0.1:%d", dns), "-management", p.ChalMgm}
 	// SD_PEBBLE_KEEP_IPV6=1 keeps the default AAAA answer (::1) even on a host with no IPv6,

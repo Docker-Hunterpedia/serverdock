@@ -72,6 +72,9 @@ type Facts struct {
 	NotBefore  time.Time
 	NotAfter   time.Time
 	NoRoots    bool
+
+	// Tunnel: the name has no certificate here (plan 0041), and nothing else is known yet.
+	Tunnel bool
 }
 
 // State is the result of Derive.
@@ -84,6 +87,9 @@ type State struct {
 
 // Derive applies the D10 read rules.
 func Derive(f Facts) State {
+	if f.Tunnel {
+		return State{Kind: StateUnknown}
+	}
 	if f.Upload {
 		return deriveUpload(f)
 	}

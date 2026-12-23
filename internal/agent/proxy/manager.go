@@ -31,7 +31,8 @@ func (Manager) CaddyModule() caddy.ModuleInfo {
 
 var errNoPanelLeaf = errors.New("serverdock: no certificate is available")
 
-// GetCertificate returns the upload for the exact, normalised server name, else
+// GetCertificate returns the upload for the exact, normalised server name or the wildcard one
+// label up, else
 // the panel leaf, else an error. It never returns (nil, nil).
 func (Manager) GetCertificate(_ context.Context, hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	if hello != nil {
@@ -39,6 +40,9 @@ func (Manager) GetCertificate(_ context.Context, hello *tls.ClientHelloInfo) (*t
 		// the panel leaf instead of the upload.
 		if key, ok := domains.NormaliseHost(hello.ServerName); ok {
 			if c := usableUpload(key); c != nil {
+				return c, nil
+			}
+			if c := usableUpload(wildcardOf(key)); c != nil {
 				return c, nil
 			}
 		}

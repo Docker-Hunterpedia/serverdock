@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
 	_ "github.com/caddyserver/caddy/v2/modules/filestorage"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // GracePeriod bounds how long Caddy waits for in-flight requests on shutdown
@@ -474,12 +477,43 @@ func (c Config) connectionPolicies() []m {
 			"fallback_sni": SNI, // SNI that matches no loaded certificate
 		}
 	}
+	var exact, wild []string
+	for _, u := range c.TLS.UploadedNames(panelSet(c.Panel.Hosts)) {
+		if domains.IsWildcard(u) {
+			wild = append(wild, u)
+		} else {
+			exact = append(exact, u)
+		}
+	}
 	policies := []m{}
-	if up := c.TLS.UploadedNames(panelSet(c.Panel.Hosts)); len(up) > 0 {
+	uploads := func(names []string) {
 		p := base()
-		p["match"] = m{"sni": up}
+		p["match"] = m{"sni": names}
 		p["certificate_selection"] = m{"any_tag": []string{noCacheTag}}
 		policies = append(policies, p)
+	}
+	if len(exact) > 0 {
+		uploads(exact)
+	}
+	if len(wild) > 0 {
+		// The SNI matcher takes wildcards: every other exact name is matched first, so it keeps
+		// its own certificate (plan 0041).
+		var others []string
+		for _, d := range c.TLS.Domains {
+			if !d.Block && !domains.IsWildcard(d.Host) && !slices.Contains(exact, d.Host) {
+				others = append(others, d.Host)
+			}
+		}
+		if c.TLS.PanelDomain != "" {
+			others = append(others, c.TLS.PanelDomain)
+		}
+		if len(others) > 0 {
+			sort.Strings(others)
+			p := base()
+			p["match"] = m{"sni": others}
+			policies = append(policies, p)
+		}
+		uploads(wild)
 	}
 	return append(policies, base())
 }

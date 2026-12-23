@@ -13,12 +13,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
-// newNameGate is the one place that refuses what plan 0041 has not built yet: a wildcard
-// (step 41-C2 opens it) and a DNS-01 certificate (step 41-C3).
-func newNameGate(name string, dns01 bool) error {
-	if strings.Contains(name, "*") { // anywhere: nothing with a star is a plain name
-		return actions.InvalidInput("wildcard domains are not available yet")
-	}
+// newNameGate is the one place that refuses what plan 0041 has not built yet: a DNS-01
+// certificate chosen for an exact name (domains.dns_set). A wildcard has its own gate.
+func newNameGate(_ string, dns01 bool) error {
 	if dns01 {
 		return actions.InvalidInput("a certificate by DNS check is not available yet")
 	}
