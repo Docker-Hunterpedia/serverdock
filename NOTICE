@@ -1,0 +1,6 @@
+ServerDock includes material from others.
+
+Google common crawler IP ranges (internal/netdata/search.bin)
+(c) Google, licensed under the Creative Commons Attribution 4.0 International License
+(https://creativecommons.org/licenses/by/4.0/). Changed: sorted, merged and stored as binary
+ranges. Source and date: internal/netdata/sources.txt.

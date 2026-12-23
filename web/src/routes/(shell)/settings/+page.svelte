@@ -8,8 +8,12 @@
 	import SettingsCard from '../../../lib/SettingsCard.svelte';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	import { ApiError, runAction, signedOutReason } from '../../../lib/api';
+	import { closed, isAdmin } from '../../../lib/me.svelte';
 	import { GROUPS, statusOf, worst, type Summary } from '../../../lib/settings';
 
+	// A member has the cards of their own account, without status lines: the summary is an administrator's read.
+	const admin = isAdmin();
+	const groups = GROUPS.map((g) => ({ ...g, cards: g.cards.filter((c) => !closed(c.href)) })).filter((g) => g.cards.length > 0);
 	let summary: Summary | undefined = $state();
 	let failed = $state(false);
 	let loading = $state(true);
@@ -30,7 +34,7 @@
 			loading = false;
 		}
 	}
-	onMount(() => void load());
+	onMount(() => void (admin && load()));
 	onDestroy(() => ctrl?.abort());
 	const strip = $derived(worst(summary));
 </script>
@@ -41,9 +45,9 @@
 <div class="head">
 	<div>
 		<PageHeading>Settings</PageHeading>
-		<p class="sub" role="status">{loading ? 'Reading the status…' : failed ? 'The status could not be read. The cards still open.' : 'Everything about this panel, its server and your account'}</p>
+		<p class="sub" role="status">{!admin ? 'Your account. The settings of the panel and the server need an administrator.' : loading ? 'Reading the status…' : failed ? 'The status could not be read. The cards still open.' : 'Everything about this panel, its server and your account'}</p>
 	</div>
-	<div class="actions"><button type="button" onclick={() => void load()} aria-disabled={loading ? 'true' : undefined}>Refresh status</button></div>
+	{#if admin}<div class="actions"><button type="button" onclick={() => void load()} aria-disabled={loading ? 'true' : undefined}>Refresh status</button></div>{/if}
 </div>
 {#if strip}
 	<div class="attn" role="note" class:err={strip.status.tone === 'error'}>
@@ -51,12 +55,12 @@
 		<p><b>Needs action:</b> {strip.card.title}. {strip.status.text}. <a href={strip.card.href}>Open {strip.card.title}</a></p>
 	</div>
 {/if}
-{#each GROUPS as g (g.id)}
+{#each groups as g (g.id)}
 	<section class="sgroup" aria-labelledby="sg-{g.id}">
 		<h2 id="sg-{g.id}">{g.title}</h2>
 		<ul class="scards" role="list">
 			{#each g.cards as c (c.key)}
-				<li><SettingsCard title={c.title} href={c.href} blurb={c.blurb} icon={c.icon} status={statusOf(c.key, summary)} /></li>
+				<li><SettingsCard title={c.title} href={c.href} blurb={c.blurb} icon={c.icon} status={admin ? statusOf(c.key, summary) : undefined} /></li>
 			{/each}
 		</ul>
 	</section>

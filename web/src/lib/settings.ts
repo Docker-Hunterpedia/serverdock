@@ -24,8 +24,9 @@ export type Summary = {
 };
 export type SectionKey = keyof Summary;
 
-// 'servers' has no field in settings.summary: its status line is fixed text and the page reads its own data (plan 0029).
-export type CardKey = SectionKey | 'servers';
+// 'servers' and 'people' have no field in settings.summary: their status lines are fixed text and the pages read their own
+// data (plans 0029 and 0039).
+export type CardKey = SectionKey | 'servers' | 'people';
 export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: NavIcon };
 export type GroupDef = { id: string; title: string; cards: CardDef[] };
 
@@ -36,7 +37,8 @@ export const GROUPS: GroupDef[] = [
 		cards: [
 			{ key: 'security', title: 'Security', href: '/settings/security', icon: 'lockshield', blurb: "Password, two-factor, passkeys and this server's certificate." },
 			{ key: 'sessions', title: 'Sessions', href: '/settings/security/sessions', icon: 'monitor', blurb: 'Where you are signed in. Sign out other devices.' },
-			{ key: 'tokens', title: 'API tokens', href: '/settings/security/tokens', icon: 'key', blurb: 'Let a script or an AI client call ServerDock.' }
+			{ key: 'tokens', title: 'API tokens', href: '/settings/security/tokens', icon: 'key', blurb: 'Let a script or an AI client call ServerDock.' },
+			{ key: 'people', title: 'People', href: '/settings/people', icon: 'people', blurb: 'Invite members, change roles, sign people out and remove them.' }
 		]
 	},
 	{
@@ -80,6 +82,7 @@ const bad = (text: string): Status => ({ icon: 'error', text, tone: 'error' });
 /** The status line of one card. A section the server could not read says so, in words, with the info icon. */
 export function statusOf(key: CardKey, s: Summary | undefined): Status {
 	if (key === 'servers') return info('Other servers that report to this one');
+	if (key === 'people') return info('Who can sign in here');
 	const sec = s?.[key] as Sec | undefined;
 	if (!s || !sec || sec.unavailable) return info('Status unavailable');
 	switch (key) {

@@ -6,6 +6,8 @@
 	// the page is visible it asks deploys.get every 2 s (5 s once a pull has run 2 minutes);
 	// the polling lives in DeployWatch. Polling never moves focus; one status region
 	// announces stage changes and success, one alert announces a failure, once.
+	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
+	import { getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -103,6 +105,13 @@
 	beforeNavigate(() => dialog?.close());
 
 	const d = $derived(watch.data?.deploy);
+	// For a member only: beside a folder of the server there is no rollback, so the service is asked once.
+	let folder = $state(false);
+	$effect(() => {
+		const of = ref;
+		folder = false;
+		if (!isAdmin()) getService(of).then((s) => (folder = of === ref && usesServerFolder(s)), () => {});
+	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
 	const result = $derived(d ? deployResult(d) : undefined);
 	const reason = $derived(watch.data ? cancelReason(watch.data, watch.cancelAsked) : null);
@@ -306,7 +315,7 @@
 					<dd data-testid="deploy-reason">{supersededText(watch.data)}</dd>
 				{:else if d.status === 'failed' || (d.reason && d.status !== 'cancelled')}
 					<dt>Reason</dt>
-					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.</span>{/if}</dd>
+					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">{#if isAdmin()}Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.{:else}An administrator can raise the limit; or find out why the app uses so much memory.{/if}</span>{/if}</dd>
 				{:else if d.status === 'cancelled'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
@@ -351,7 +360,7 @@
 					{:else if !cfg}Not recorded for this deploy{:else}None{/if}
 				</dd>
 				<dt>Triggered by</dt>
-				<dd>{d.triggered_by === 'user' ? 'You' : triggeredBy(d)}</dd>
+				<dd data-testid="deploy-by">{triggeredBy(d, me.username) === 'you' ? 'You' : triggeredBy(d, me.username)}</dd>
 				<dt>Created</dt>
 				<dd>{absolute(d.created_at)}</dd>
 				{#if d.started_at}<dt>Started</dt><dd>{absolute(d.started_at)}</dd>{/if}
@@ -398,15 +407,16 @@
 				<button type="button" data-testid="cancel-deploy" onclick={cancel} aria-disabled={reason || busy || stale ? 'true' : undefined} aria-describedby={reason || stale ? 'cancel-reason' : undefined}>Cancel deploy</button>
 			</div>
 			{#if reason || stale}<p id="cancel-reason" class="hint" data-testid="cancel-reason">{stale && !reason ? staleWhy : reason}</p>{/if}
-		{:else if d.active || canRollBackTo(d)}
+		{:else if d.active || (canRollBackTo(d) && !folder)}
 			<div class="toolbar" data-vanishes>
 				{#if d.active}
 					<button type="button" data-testid="redeploy" onclick={redeploy} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
 				{/if}
-				{#if canRollBackTo(d)}
+				{#if canRollBackTo(d) && !folder}
 					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Roll back to #{d.number}</button>
 				{/if}
 			</div>
+			{#if folder && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
 		{/if}
 

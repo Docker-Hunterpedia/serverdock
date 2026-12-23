@@ -25,7 +25,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { byteLength } from '../../../../lib/env';
-	import { intField, loadErrorMessage, mutationMessage } from '../../../../lib/services';
+	import { intField, loadErrorMessage, notDone } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 
 	let status = $state('');
@@ -64,7 +64,7 @@
 			await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 			return;
 		}
-		await problem(`${what}${mutationMessage(e)}`);
+		await problem(notDone(what, e));
 	}
 
 	// ---- build limits -----------------------------------------------------------

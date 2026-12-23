@@ -170,6 +170,7 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 		default:
 			return nil, opErr(agent.CodeInvalid, "route port %d: unknown page", r.Port)
 		}
+		out[len(out)-1].Guard, out[len(out)-1].Closed = r.Guard, r.Closed
 	}
 	return out, nil
 }
@@ -199,11 +200,17 @@ func rulesAt(rules []proxyspec.SiteRules, i int) (*proxyspec.SiteRules, error) {
 	return &rules[i-1], nil
 }
 
-func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent.Out) (reply any, refusal error) {
 	var a ApplyArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
+	// Deferred before applyMu is taken, so it runs after it is free again.
+	defer func() {
+		if res, ok := reply.(ApplyResult); refusal != nil || ok && res.ConfigError != "" {
+			h.blockRefused(ctx, a)
+		}
+	}()
 	if h.Remote {
 		if err := checkRemoteApply(a, h.acmeExtra); err != nil {
 			return nil, err
@@ -290,8 +297,10 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	switch {
 	case err == nil:
 	case errors.Is(err, context.DeadlineExceeded):
+		h.markStale(ctx, a, &ApplyResult{}) // it may have landed: an older file must not open an app
 		return nil, opErr(agent.CodeTimeout, "timed out")
 	case errors.Is(err, context.Canceled):
+		h.markStale(ctx, a, &ApplyResult{})
 		return nil, opErr(agent.CodeCancelled, "cancelled")
 	case errors.Is(err, proxyspec.ErrNotStarted):
 		return nil, opErr(agent.CodeConflict, "the proxy is not running on this server")
@@ -311,7 +320,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			}
 			sort.Ints(failed)
 			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads}
-			h.markStale(ctx, &out)
+			h.markStale(ctx, a, &out)
 			return out, nil
 		}
 		return nil, opErr(agent.CodeConflict, "the proxy could not apply the routes; the previous routes keep running")
@@ -327,8 +336,11 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			// fail the apply; the result says so.
 			saved, why := h.ProxyStore.Save(a)
 			out.Saved, out.SaveReason = &saved, why
+			if !saved {
+				h.Log.Warn("the proxy state was not saved", "reason", why)
+			}
 		} else {
-			h.markStale(ctx, &out)
+			h.markStale(ctx, a, &out)
 		}
 	}
 	return out, nil
@@ -337,12 +349,13 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 // markStale is for an apply whose tables landed but whose configuration did not load: what runs
 // is not what the file holds and the file is not rewritten with a state that did not load, so
 // the result says the saved routes are not current.
-func (h *handlers) markStale(ctx context.Context, out *ApplyResult) {
+func (h *handlers) markStale(ctx context.Context, a ApplyArgs, out *ApplyResult) {
 	if h.ProxyStore == nil || isStartup(ctx) {
 		return
 	}
-	saved, why := h.ProxyStore.MarkStale()
+	saved, why := h.ProxyStore.MarkStale(a)
 	out.Saved, out.SaveReason = &saved, why
+	h.Log.Warn("the proxy state was not saved", "reason", why)
 }
 
 // recordedSubnet is the recorded app subnet, or CodeNotFound while none is

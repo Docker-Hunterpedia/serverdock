@@ -139,8 +139,9 @@ type Reconciler struct {
 	cfg ReconcilerConfig
 
 	// Read and written only by the session, which runs on Run's goroutine (plan 0023 D6).
-	connected   bool // a connection has reached the end of its resync before (OnConnected's first)
-	dockerEnded bool // sticky: a session ended on the events call returning, until the next OnConnected
+	connected   bool  // a connection has reached the end of its resync before (OnConnected's first)
+	dockerEnded bool  // sticky: a session ended on the events call returning, until the next OnConnected
+	applyErr    error // why serverSync could not apply an enrolled server's routes
 
 	up      atomic.Bool // the events stream is open and the resync after it has finished
 	synced  atomic.Bool // the first resync has finished (never goes back)

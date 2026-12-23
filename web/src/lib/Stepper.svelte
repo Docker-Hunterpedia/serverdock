@@ -2,10 +2,10 @@
 	// The setup wizard's progress (plan 0025 D8): an ordered list in a labelled nav, not links. `aria-current="step"` marks
 	// the current step; "done", "current step" and "optional" are words for screen readers; state never relies on colour.
 	type Step = { label: string; optional?: boolean };
-	let { steps, current }: { steps: Step[]; current: number } = $props();
+	let { steps, current, label = 'Setup progress' }: { steps: Step[]; current: number; label?: string } = $props();
 </script>
 
-<nav aria-label="Setup progress">
+<nav aria-label={label}>
 	<ol class="steps" role="list">
 		{#each steps as s, i (s.label)}
 			<li class:done={i < current} class:opt={s.optional} aria-current={i === current ? 'step' : undefined}>
@@ -21,7 +21,9 @@
 	.steps {
 		list-style: none;
 		display: grid;
-		grid-template-columns: repeat(6, minmax(0, 1fr));
+		/* One column a step: setup has six, joining has three. */
+		grid-auto-flow: column;
+		grid-auto-columns: minmax(0, 1fr);
 		margin: 0 0 1.25rem;
 		padding: 0 0 1rem;
 		border-bottom: 1px solid var(--line);
@@ -81,6 +83,8 @@
 		border-style: dashed;
 	}
 	.eyebrow {
+		/* Above a centred heading. */
+		text-align: center;
 		margin: 0;
 		font-size: 0.8125rem;
 		font-weight: 600;

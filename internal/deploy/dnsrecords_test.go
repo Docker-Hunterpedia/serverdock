@@ -813,6 +813,10 @@ func TestPanelRecord(t *testing.T) {
 		t.Errorf("%+v", st.Records)
 	}
 	moved := x.must(x.user(true), "panel.set_domain", PanelDomainIn{Domain: "admin.example.com"}).(PanelDomainOut)
+	// Removing the record does not stand in the way of ending the sessions (41-C1).
+	if !strings.Contains(moved.Notice, "signed out") {
+		t.Error(moved.Notice)
+	}
 	if moved.RecordResult == nil || !moved.RecordResult.Done {
 		t.Errorf("%+v", moved.RecordResult)
 	}

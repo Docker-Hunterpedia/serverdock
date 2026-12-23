@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,6 +156,9 @@ func (p domainPart) tlsKey() string {
 	var b strings.Builder
 	ds := make([]string, 0, len(p.specs))
 	for _, d := range p.specs {
+		if d.Block {
+			continue // not configuration
+		}
 		ds = append(ds, fmt.Sprintf("%s|%t|%t", d.Host, d.Test, d.Paused))
 	}
 	sort.Strings(ds)
@@ -187,6 +192,12 @@ func (p domainPart) hash() string {
 		fmt.Fprintf(&b, "\n%s|%s|%s|%d", d.Host, d.Upstream, d.Page, d.Rules)
 		if d.Proxied {
 			b.WriteString("|proxied") // a table value: it is sent, and costs no load
+		}
+		if d.Guard != 0 {
+			fmt.Fprintf(&b, "|guard %d %t", d.Guard, d.Closed)
+		}
+		if d.Block {
+			b.WriteString("|block") // a table value: it is sent, and costs no load
 		}
 		if d.Redirect != nil {
 			fmt.Fprintf(&b, "|to %s %t", d.Redirect.Host, d.Redirect.Permanent)
@@ -304,33 +315,62 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	}
 	panelHosts := d.cfg.PanelHosts()
 	p := domainPart{source: map[string]string{}}
+	// While this server has a wildcard, a name that is left out below would be answered by the
+	// wildcard's app, so it is sent as a block row, which only says "not running" (plan 0041).
+	wild := map[string]bool{} // the names under this server's wildcards
+	for _, x := range rows {
+		if base, ok := strings.CutPrefix(x.name, "*."); ok {
+			wild[base] = true
+		}
+	}
+	full := false // a block row found no room
+	block := func(name string) {
+		// A name the proxy would refuse cannot be sent: it would refuse the whole list. ParseName
+		// stores no such name. On this server a panel host is answered before any app.
+		if len(wild) == 0 || proxyspec.ValidDomainName(name) != nil {
+			return
+		}
+		if _, err := domains.CheckAppDomainName(name, panelHosts); err != nil && r.server == "" {
+			return
+		}
+		if len(p.specs) >= domains.MaxTotal {
+			full = true
+			return
+		}
+		p.specs = append(p.specs, agentops.DomainSpec{Host: name, Block: true})
+	}
 	for _, x := range rows {
 		if d.hide[x.name] {
+			block(x.name)
 			continue
 		}
 		// Per-route validation: one bad domain never blocks the others.
 		reason := ""
 		switch {
-		case func() bool { _, err := domains.CheckAppDomain(x.name, panelHosts); return err != nil }():
+		case func() bool { _, err := domains.CheckAppDomainName(x.name, panelHosts); return err != nil }():
 			reason = routeErrPanelHost
-		case proxy.ValidName(x.name) != nil:
+		case proxyspec.ValidDomainName(x.name) != nil:
 			reason = routeErrName
 		case x.containerPort <= 0:
 			reason = routeErrNoPort
 		}
-		if reason != x.routeErr { // a write only when it changes
+		// routeErrWildcardFull is set and cleared below, where it is known.
+		if reason != x.routeErr && !(reason == "" && x.routeErr == routeErrWildcardFull) { // a write only when it changes
 			_ = d.cfg.Store.SetRouteError(ctx, x.name, reason)
 		}
 		if reason != "" {
+			block(x.name)
 			continue
 		}
 		if r.server != "" && x.source != domainstore.SourceACME {
+			block(x.name)
 			continue // never send a stored certificate's key to another server
 		}
 		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME, Proxied: x.proxied}
 		if !boot {
 			spec.Upstream, spec.Page = r.domainTarget(containers, x)
 			spec.Rules = r.rules.at[x.service]
+			spec.Guard, spec.Closed = r.guards.of(x.service)
 			if x.redirectTo != "" {
 				spec.Redirect = &proxyspec.HostRedirect{Host: x.redirectTo, Permanent: x.permanent}
 			}
@@ -355,6 +395,54 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		// The panel domain is always this server's: an enrolled server's route list never has it,
 		// nor an uploaded certificate (an upload is refused for its domains).
 		p.uploaded = nil
+	}
+	if len(wild) > 0 {
+		// Names a wildcard here covers and that are not this server's to answer: the apps' of the
+		// other servers, and on an enrolled server the panel's, which nothing there answers first.
+		others, err := r.otherServersNames(ctx, r.server)
+		if err != nil {
+			return domainPart{}, fmt.Errorf("reading the domains of the other servers: %w", err)
+		}
+		if r.server != "" {
+			prow, ok, err := d.cfg.Store.GetPanel(ctx)
+			if err != nil {
+				return domainPart{}, err
+			}
+			if ok {
+				others = append(others, prow.Name)
+			}
+			others = append(others, panelHosts...)
+		}
+		for _, h := range others {
+			k, ok := domains.NormaliseHost(h) // not a wildcard: "*" is no Host
+			if !ok {
+				continue
+			}
+			if _, base, _ := strings.Cut(k, "."); wild[base] && !slices.ContainsFunc(p.specs, func(s agentops.DomainSpec) bool { return s.Host == k }) {
+				block(k)
+			}
+		}
+		if full {
+			// No room: the wildcards are left out, with their block rows, so that everything
+			// else still applies.
+			p.specs = slices.DeleteFunc(p.specs, func(s agentops.DomainSpec) bool { return s.Block || domains.IsWildcard(s.Host) })
+			p.uploaded = slices.DeleteFunc(p.uploaded, domains.IsWildcard)
+			maps.DeleteFunc(p.source, func(name, _ string) bool { return domains.IsWildcard(name) })
+		}
+	}
+	for _, x := range rows {
+		if !domains.IsWildcard(x.name) {
+			continue
+		}
+		switch {
+		case full && x.routeErr != routeErrWildcardFull:
+			r.log.Warn("a wildcard is switched off", "name", x.name, "reason", routeErrWildcardFull)
+			_ = d.cfg.Store.SetRouteError(ctx, x.name, routeErrWildcardFull)
+		case !full && x.routeErr == routeErrWildcardFull:
+			_ = d.cfg.Store.SetRouteError(ctx, x.name, "")
+		}
+	}
+	if r.server != "" {
 		return p, nil
 	}
 	prow, hasPanel, err := d.cfg.Store.GetPanel(ctx)
@@ -411,6 +499,9 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if r.dom == nil {
 		return proxy.TLSPart{}, false, nil
 	}
+	if err := endSessionsForDroppedHosts(ctx, r.db, r.dom.cfg.PanelHosts()); err != nil {
+		r.log.Warn("the sessions of a removed --panel-host could not be ended", "err", err.Error())
+	}
 	p, err := r.dom.build(ctx, r, true)
 	if err != nil {
 		return proxy.TLSPart{}, false, err
@@ -428,7 +519,7 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	r.dom.bootPart = p
 	out := proxy.TLSPart{PanelDomain: "", Uploaded: p.uploaded}
 	for _, s := range p.specs {
-		out.Domains = append(out.Domains, proxy.Domain{Host: s.Host, Test: s.Test, Paused: s.Paused, Proxied: s.Proxied})
+		out.Domains = append(out.Domains, proxy.Domain{Host: s.Host, Test: s.Test, Paused: s.Paused, Proxied: s.Proxied, Block: s.Block})
 	}
 	keep := false
 	if p.panel != nil {
@@ -463,6 +554,11 @@ func (r *Routes) BootLoaded(startErr error, reason string) {
 	}
 	d.setApplied(d.bootPart)
 	d.committedUploaded = setOf(d.bootPart.uploaded)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := endLateSessions(ctx, r.db); err != nil {
+		r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
+	}
 }
 
 // BootBudget runs the restart budget over the names the base config would include,
@@ -558,6 +654,9 @@ func (d *domainRoutes) setApplied(p domainPart) {
 	names := map[string]bool{}
 	paused := map[string]bool{}
 	for _, s := range p.specs {
+		if s.Block {
+			continue // not served
+		}
 		names[s.Host] = true
 		if s.Paused {
 			paused[s.Host] = true
@@ -861,6 +960,9 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	if err != nil {
 		return err
 	}
+	if r.noGuard { // plan 0040
+		part.specs = withoutGuard(agentops.ApplyArgs{Domains: part.specs}).Domains
+	}
 	h := hashRoutes(routes) + "|" + part.hash() + r.rules.hash()
 	troubled := r.hasFailed() || d.configError() != ""
 	if h == r.lastHash && !(retry && troubled) {
@@ -887,7 +989,8 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	res, err := d.px.ProxyApplyArgs(ctx, args)
 	if err != nil {
 		r.lastHash = ""
-		if mayLoad && len(recorded) > 0 {
+		// An agent that could not take the request at all loaded nothing: there is nothing to count.
+		if mayLoad && len(recorded) > 0 && !errors.Is(err, errRequestTooLarge) {
 			// The outcome is unknown: the agent may have made its loads (a port retry, the
 			// fallback, the restore) before the reply was lost. Count the worst case for the
 			// names already recorded (D10a: over-counting is the safe side).
@@ -897,7 +1000,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		}
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
-	r.lastHash = h
+	r.lastHash, r.configRefused = h, res.ConfigError != ""
 	d.lastPorts, d.lastTLS = ports, part.tlsKey()
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {
@@ -915,6 +1018,11 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 		d.committedUploaded = setOf(part.uploaded)
 	}
 	d.mu.Unlock()
+	if res.ConfigError == "" && r.server == "" { // the stored panel name is what the proxy has
+		if err := endLateSessions(context.WithoutCancel(ctx), r.db); err != nil {
+			r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
+		}
+	}
 	if len(failed) > 0 {
 		r.log.Warn("some app ports could not be opened", "ports", res.FailedPorts)
 	}

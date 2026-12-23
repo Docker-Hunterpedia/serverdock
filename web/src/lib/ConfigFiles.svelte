@@ -3,13 +3,15 @@
 	// was made from. A secret file's text is in the page only while its dialog is open, and only after a fresh code or while it is typed.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, withStepUp } from './api';
+	import { can } from './me.svelte';
+	const may = can('services.files_set');
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { loadErrorMessage, mutationMessage } from './services';
+	import { loadErrorMessage, notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 
 	type Files = components['schemas']['ServicesFilesGetOutput'];
@@ -91,7 +93,7 @@
 			const was = data!.version;
 			if (e.status === 409) await load();
 			const editing = dialog?.opened();
-			const text = data!.version === was ? `Not saved: ${mutationMessage(e)}` : `Not saved: somebody else changed the files. ${editing ? 'Saving again replaces their version of this file. To see it first, copy your text, then close this.' : 'The list is up to date now. Check it, then try again.'}`;
+			const text = e.code === 'network' || data!.version === was ? notDone('Not saved: ', e) : `Not saved: somebody else changed the files. ${editing ? 'Saving again replaces their version of this file. To see it first, copy your text, then close this.' : 'The list is up to date now. Check it, then try again.'}`;
 			if (!editing) {
 				await ctx.alert(text);
 				return false;
@@ -122,24 +124,25 @@
 <ConfirmDialog bind:this={confirmDialog} />
 
 <Card id="files" title="Config files" landmark={false} subpage>
-	{#snippet actions()}{#if data}<button type="button" onclick={() => open()}>Add file</button>{/if}{/snippet}
+	{#snippet actions()}{#if data && may}<button type="button" onclick={() => open()}>Add file</button>{/if}{/snippet}
 	{#if loadError}
 		<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the config files. {loadError} <button type="button" onclick={load}>Try again</button></p>
 	{:else if !data}
 		<p class="note">Loading the config files…</p>
 	{:else}
 		{#if data.lost}<p data-testid="files-lost"><StatusIcon name="error" /> <strong>The saved config files are lost</strong> with the key that sealed them. Deploys are refused until you add them again. Add every file the app needs before you deploy.</p>{/if}
+		{#if !may}<p class="hint">Changing the files, and showing a secret one, needs an administrator.</p>{/if}
 		<p class="hint">Text files ServerDock writes into the container before the app starts, such as a config.yml.{data.version && !data.applied ? ' The live deploy does not run with this list yet: deploy to apply it.' : ''}</p>
 		{#if data.files.length}
 			<ul class="rows act" role="list">
 				{#each data.files as f (f.path)}
 					<li>
 						<span><code>{f.path}</code><span class="small">{f.secret ? 'Secret, ' : ''}{f.size.toLocaleString('en-US')} bytes. {MODES[f.mode as keyof typeof MODES] ?? f.mode}</span></span>
-						<span class="acts">
+						{#if may}<span class="acts">
 							{#if f.secret}<button type="button" onclick={() => reveal(f)}>Reveal<span class="sr"> {f.path}</span></button>{/if}
 							<button type="button" onclick={() => open(f)}>Edit<span class="sr"> {f.path}</span></button>
 							<button type="button" onclick={() => remove(f)}>Remove<span class="sr"> {f.path}</span></button>
-						</span>
+						</span>{/if}
 					</li>
 				{/each}
 			</ul>

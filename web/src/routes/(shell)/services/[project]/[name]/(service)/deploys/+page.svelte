@@ -6,6 +6,7 @@
 	import KeptVersions from '../../../../../../../lib/KeptVersions.svelte';
 	import PromoteCard from '../../../../../../../lib/PromoteCard.svelte';
 	import { runAction } from '../../../../../../../lib/api';
+	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
 	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
@@ -18,6 +19,7 @@
 	// (cardsWhenTight), so the actions are never cut off.
 	let dialog: ConfirmDialog | undefined = $state();
 
+	const folder = $derived(!isAdmin() && usesServerFolder(ctx.service));
 	const columns = [
 		{ key: 'number', label: 'Deploy' },
 		{ key: 'result', label: 'Result' },
@@ -59,6 +61,7 @@
 	{:else if ctx.deploys}
 		{#if ctx.loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: this list may be out of date.</p>{/if}
 		<p class="note">Newest first, times in UTC. Use Refresh to follow a running deploy, or open its Details.</p>
+		{#if folder}<p class="note">{FOLDER_REASON}</p>{/if}
 		<ResponsiveTable
 			hideCaption
 			cardsWhenTight
@@ -83,11 +86,13 @@
 				{:else if key === 'when'}
 					{@const [day, time] = absolute(r.created_at).split(/ (.*)/)}
 					<span class="nw">{day}</span>{#if time}{' '}<span class="nw">{time}</span>{/if}
-					<span class="small">by {triggeredBy(r)}</span>
+					<span class="small">by {triggeredBy(r, me.username)}</span>
 				{:else if key === 'actions'}
 					<span class="acts row-acts">
 						<a href={deployPath(ctx.project, ctx.name, r.number)} aria-label="Details of deploy #{r.number}">Details</a>
-						{#if canRollBackTo(r)}
+						{#if folder && canRollBackTo(r)}
+							<span class="gone">Needs an administrator<span class="sr"> to roll back to #{r.number}</span></span>
+						{:else if canRollBackTo(r)}
 							<button type="button" onclick={() => rollBack(r)} aria-disabled={ctx.busy ? 'true' : undefined}>Roll back<span class="sr"> to #{r.number}</span></button>
 						{:else if r.was_live && !r.active && r.rollback === 'unavailable'}
 							<span class="gone">Image deleted: can't roll back</span>

@@ -146,6 +146,9 @@ type AddIn struct {
 	Source     string // SourceACME (default) or SourceUpload
 	TestCerts  bool   // only with SourceACME
 	PanelHosts []string
+	// Gated says the caller ran the fresh two-factor check, as RemoveTx's does. Without it a
+	// wildcard, and a name that another server's DNS check covers, is refused (ErrNameNeedsGate).
+	Gated bool
 	// InTx, if set, runs in the transaction after the insert; its error undoes it.
 	InTx func(ctx context.Context, tx *sql.Tx, d Domain) error
 }
@@ -169,7 +172,7 @@ func (s *Store) Add(ctx context.Context, in AddIn) (Domain, error) {
 // addTx is Add inside the caller's write transaction (step 6's services.create adds a
 // service and its domain in one).
 func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error) {
-	n, err := domains.CheckAppDomain(in.Raw, in.PanelHosts)
+	n, err := domains.CheckAppDomainName(in.Raw, in.PanelHosts)
 	if err != nil {
 		return Domain{}, err
 	}
@@ -205,6 +208,16 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	if err := s.checkCaps(ctx, tx, in.ServiceID); err != nil {
 		return Domain{}, err
 	}
+	if !in.Gated {
+		if domains.IsWildcard(n.ASCII) {
+			return Domain{}, ErrNameNeedsGate
+		}
+		if covered, err := coveredElsewhere(ctx, tx, n.ASCII, in.ServiceID); err != nil {
+			return Domain{}, err
+		} else if covered {
+			return Domain{}, ErrNameNeedsGate
+		}
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at)
 		VALUES (?, 'app', ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp)
 	if err != nil {
@@ -222,6 +235,23 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 		err = in.InTx(ctx, tx, d)
 	}
 	return d, err
+}
+
+// coveredElsewhere reports whether a DNS-01 name on another server than serviceID's covers
+// name: that server could get a certificate for it (plan 0041, "covered by B" is B or any name
+// below it, with a star or not).
+func coveredElsewhere(ctx context.Context, tx *sql.Tx, name string, serviceID int64) (bool, error) {
+	var covered bool
+	err := tx.QueryRowContext(ctx, `
+		WITH b(base, server) AS (
+			SELECT CASE WHEN substr(dm.name, 1, 2) = '*.' THEN substr(dm.name, 3) ELSE dm.name END, ifnull(p.server_name, '')
+			FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id
+			WHERE dm.challenge = 'dns')
+		SELECT EXISTS(SELECT 1 FROM b
+			WHERE (?1 = base OR substr(?1, -length(base) - 1) = '.' || base)
+			AND server <> (SELECT ifnull(p.server_name, '') FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?2) COLLATE NOCASE)`,
+		name, serviceID).Scan(&covered)
+	return covered, err
 }
 
 // checkCaps refuses a new row for serviceID when the service has MaxPerService domains
@@ -242,11 +272,14 @@ func (s *Store) checkCaps(ctx context.Context, tx *sql.Tx, serviceID int64) erro
 	return nil
 }
 
-// dbName is the key of every database lookup: the ASCII form ParseName gives. It does
+// ErrNameNeedsGate is a name that only a caller who ran the fresh two-factor check may add.
+var ErrNameNeedsGate = errors.New("domainstore: this name needs the fresh two-factor check")
+
+// dbName is the key of every database lookup: the ASCII form ParseDomainName gives. It does
 // not strip a port or a bracket (that is NormaliseHost's job, for Host headers), so
 // "a.example.com:8080" finds nothing, and a Unicode name finds its Punycode row.
 func dbName(name string) (string, error) {
-	n, err := domains.ParseName(name)
+	n, err := domains.ParseDomainName(name)
 	if err != nil {
 		return "", ErrNotFound
 	}

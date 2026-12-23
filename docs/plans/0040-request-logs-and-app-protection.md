@@ -80,6 +80,21 @@ The lines are ticked when A to G are in. The lookup half of the Cloudflare line 
 - **The hub drops any answer about a service that is not assigned to that server.**
 - The handlers are in a new package `internal/guardops`, linked by the server and the edge agent only. `TestSlimAgentDeps` (`cmd/serverdock-agent/deps_test.go`) forbids it, `internal/guard`, `internal/reqlog` and `internal/netdata` in the slim worker.
 
+**Added by the security review of the ops** (each with a test):
+
+1. A failed save or removal of a policy leaves no older file that a restart would take: the file is removed, else emptied, else the answer says that a restart brings it back.
+2. `closed` with a policy that does not restrict answers 503. When a restriction is lifted, the hub sends the route first, then the policy.
+3. One agent holds at most 512 policies and 8 MiB of them as JSON. 48 KiB is measured on the encoded form, which fits `guard_put`'s request line.
+4. A saved policy is read only from a directory of mode 0700 and a regular file of the agent's own user without group or other write, its size checked first and the number inside equal to its name; temporary files are swept at a start.
+5. Files that are not in force are listed by `guard_read` (`unreadable`).
+6. Enrolling with another hub removes `DATA/guard`: service numbers collide.
+7. No error and no log line quotes a policy.
+8. `guard_unban` takes the ban's own address form (IPv4 unmapped /32, IPv6 /64), is scoped to service and domain, and succeeds when there is nothing to remove (`edgepolicy.BanKey`).
+9. Pages of bans continue after a key, not a position; text a visitor chose is cleaned (`edgepolicy.VisitorText`).
+10. A rollback to an older agent: see "Upgrade and rollback".
+
+Until track 40-C enforces "Only these" and "Only through Cloudflare" (`restrictionsEnforced` in `internal/agent/proxy/policy.go`), an app whose policy restricts stays closed.
+
 ## The visitor's address (the contract of plan 0041, track 41-D)
 
 The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the `Visit` on: `before(w, r, visit)`. This plan reads no address header and no `CF-` header itself. Country and Ray ID are `visit.Facts`.
@@ -181,6 +196,8 @@ The app handler calls `Visitor(r, edge ClientEdge) Visit` **once** and hands the
 | **Limit** | its own rate | a rate |
 | **Browser check** | see D | a path, a country or a network kind |
 
+An end time on the only "Only these" rule of an app would open it to everyone when it ends. Until the rule is saved without one, the app is closed and says why.
+
 - Conditions: addresses and CIDRs, countries (in or not in), network kind (Tor, hosting), path prefix, method, text in the user agent. All must match; values inside one are alternatives. An optional end time. 32 rules per app and 32 for all apps; 1,500 CIDRs per policy and **5,000 per server**.
 - Each rule is on, off or in **watch**, which only counts and marks the log line. That is the roadmap's "log" rule.
 - **Fixed order,** pinned by a test. The rules for all apps come before the app's own inside each step:
@@ -258,14 +275,14 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 
 | Data | Source | In the release? | Update |
 |---|---|---|---|
-| Search engines | Google's and Bing's published ranges [4][5] | yes | each release |
-| Hosting networks | AWS [6], Oracle [7], Azure [8], Google Cloud | yes, at most 150 KB | each release |
+| Search engines: Google | Google's crawler ranges [4], CC BY 4.0 | yes | each release |
+| Hosting networks and Bing | AWS (EC2) [6], Oracle [7], Google Cloud; Bing [5] | no: the hub downloads them from the publishers | off; "Download now", or weekly with the daily run |
 | Tor exits | `check.torproject.org/torbulkexitlist` [9] | no | off; daily once switched on |
 | Country | DB-IP "IP to Country Lite" [10] | no | off; "Download now", or monthly |
 
 - **Country rules use only the file.** The country Cloudflare sends (`XX` unknown, `T1` Tor [1]) is shown in the log, marked "from Cloudflare". It decides nothing until a real zone has shown that a visitor's own `CF-IPCountry` is removed.
 - **Why DB-IP:** CC BY 4.0, no account, no key, a link to DB-IP.com wherever results are shown [10]. MaxMind needs a key and asks to delete old copies within 30 days [11], which a server that is switched off cannot promise.
-- **Downloads follow ADR 0022, point 7, in full, for both files:** one address in the binary, through `netpolicy`, only public addresses, no redirect, no environment proxy, a timeout, a cap (Tor 512 KiB; country 64 MB unpacked), a minimum count, refused under half the last size, one bad line refuses the file, parsed again at start. DB-IP's file name has the month in it; the current month is tried, then the one before. Tor data older than 7 days is no longer applied.
+- **Downloads follow ADR 0022, point 7, in full, for every download:** one address in the binary, through `netpolicy`, only public addresses, no redirect, no environment proxy, a timeout, a cap (Tor 512 KiB; country 64 MB unpacked), a minimum count, refused under half the last size, one bad line refuses the file, parsed again at start. DB-IP's file name has the month in it; the current month is tried, then the one before. Tor data older than 7 days is no longer applied.
 - **No RAM for the country file.** The hub reads the CSV as a stream (it must be in order, else it is refused) and writes a file of fixed rows: the first address of a range and two letters. Each range ends where the next begins, a gap gets a row "unknown", and neighbours with the same country become one row. The agent keeps every 256th key and reads one block per lookup, with pooled buffers.
 - **Keys:** 4 bytes for IPv4 and **8 bytes for IPv6**, the /64. A range that begins inside a /64 counts from the next one, so such a /64 has the country of its first address.
 - **The cap is 16 MiB.** The arithmetic, for the 711,243 rows of December 2026 [10]. How many are IPv6 is not published, so all are counted at the larger size, 8 + 2 = 10 bytes:
@@ -281,7 +298,9 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 - **Unknown country** never matches "Block these countries". For "Only these countries" it is refused, with 503 instead of 403 when the lookup itself failed, since that passes.
 - **The file must be on the server that needs it.** The agent reports the file's hash in `guard_read`. Saving a country rule is refused until that server has the file: "Sending country data to web1", with progress. The same when an app is put on another server. After a sync, a server with another hash gets a `netdata_refresh` job. The transfer is **not** part of the sync, which has 3 minutes in all (`serversync.go:31`).
 - **`netdata_put`:** pieces of 32 KiB with an offset and a final SHA-256, about 220 for a country file and at most 512. The old file stays until the new one is checked. An interrupted transfer continues at the next job.
-- **The embedded ranges** are sorted binary data that is searched where it lies, without a copy in memory. Microsoft's file name changes every week [8], so the generator takes its address as an argument. Every generated list is committed with its date and source.
+- **Only Google's list is in the release,** because only its page states a licence for reuse; for AWS, Google Cloud, Oracle, Azure and Bing nothing clear was found, so nothing of theirs is in the repository or the release, and each server's owner downloads them. It is sorted binary data searched where it lies; `build/netdata-gen` writes it with its date, and `NOTICE` carries the attribution.
+- **Hosting networks and Bing** is one switch. The addresses are compiled in; JSON is read as a stream; per source a cap, a minimum count, and refused under half the last size or above twice its ranges or addresses (small lists have a floor; removing the data is the way to take such a list). A source that fails keeps its last good list and is named; the others are taken. The lists become one file of at most 150 KiB, held in memory on a server, parsed again at start, and sent with `netdata_put` like the country file. A server without it says "not downloaded", never "no match". Search engines are asked before hosting networks, since Bing's addresses are in a hosting network too. The state is in `meta`, as the `netdata` table has rows for Tor and country only.
+- **Not included: Microsoft Azure.** Its file's name changes every week [8], so there is no fixed address to compile in; the list's page says so.
 - **Presets:** only my country, the EU and EEA, chosen countries.
 
 ## F. Cloudflare lookups
@@ -293,6 +312,12 @@ Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (
 - **Limits:** 20 lookups a minute here, against Cloudflare's 300 per 5 minutes [16]; after a 429, 5 minutes of quiet. An answer with HTTP 200 can still hold errors, so they are always read.
 - **Honest wording:** "sampled by Cloudflare". Nothing found reads "Cloudflare has no security event for this Ray ID. That does not prove that the request reached your server", with a link to the request log.
 - **The client** uses 41-A's transport in `internal/cloudflare` (fixed host, public addresses, **no redirect**, 10 seconds, 1 MiB) and never passes on Cloudflare's error text. Only when a person presses the button.
+- **Unconfirmed until a real account is tried** (40-F is built from the documentation and a fake):
+  - the field names (`rayName`, `ruleId`, `clientRequestHTTPMethodName`, and the filters on Ray ID, address, host and action) and the action names (`managedchallenge` or `managed_challenge`; both are asked for);
+  - the format of `availableFields`;
+  - how `clientRequestPath` is escaped;
+  - that the token's permission is enough;
+  - how sampling looks in an answer.
 
 ## G. Screens, step-up, alerts, console
 
@@ -471,7 +496,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
 | Log buffers | 40 apps × 8 KB | 320 KB | the 41st app is refused when saving |
 | Tor set | 8,192 × 16 B | 128 KB | the file is refused |
 | Country index | every 256th key | 22 KB now, 52 KB at the cap | the file is refused |
-| Hosting networks and search engines | in the binary, searched in place | mapped pages only | |
+| Hosting networks and Bing; Google's crawlers | 150 KiB; Google's list in the binary | the file in memory once used; Google's as mapped pages | a larger file is refused |
 
 - **"Idle" is meant honestly:** the four visitor tables together are about 1.1 MB, more than the 0.5 MB line, so they may not stay after an attack. `guard_read`, which comes every 10 minutes, also releases a table whose entries have all ended. The bench measures idle 30 minutes **after** a load run, not only after a start.
 - Rate and strike tables have four places per set and 64 locks, so an insert costs the same under attack. `limits.Keyed` scans its whole map when full and is not used.
@@ -489,7 +514,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
   That needs sorted ranges, a pooled HMAC and a pooled response wrapper. Writing the log line is on top, at most 4 µs. If a gate cannot be met, the new ADR changes it with the measured reason; the test is not loosened quietly.
 - **Background work:** nothing parked, no timer, no container. Two rows for `docs/architecture.md`: `guard_read` every 10 minutes per connected server with a guarded app, on the collector's tick; `netdata_refresh`, a queued row on the scheduler while a switch is on or a server lacks the file.
 - **Disk:** 200 MB of logs per server by default; country data about 7 MB, at most 16 MiB, twice that while a new file is being checked.
-- **Binary: about +0.38 MB gzip** on 21.7 MB (code 0.23, ranges up to 0.15), no new module. **Panel JS: about +18 KB** on 367 KB, in lazy route chunks. Estimates; the reason is the four roadmap lines.
+- **Binary: about +0.38 MB gzip** on 21.7 MB (code 0.23, ranges under 0.01), no new module. **Panel JS: about +18 KB** on 367 KB, in lazy route chunks. Estimates; the reason is the four roadmap lines.
 
 ## Tracks, files and order
 
@@ -527,6 +552,8 @@ Every file has one owner. A file of another plan is changed only in the step nam
 - **The manual way back is the dangerous one:** `state restore` of an older copy, or `upgrade --downgrade-to`. The older hub knows no policies and would open restricted apps to everyone, also on enrolled servers. So both commands **list the apps that are "Only these" or "Only through Cloudflare", say that they will be open to everyone, and ask to type `open`.** `--yes` does not skip this. The list comes from `DATA/restricted-apps.json` (0600), which the hub rewrites whenever the set changes, because the restored database does not know it. A missing file means none; an unreadable one counts as "could not be checked" and asks too.
 - The page of "Only these" says the same in one sentence, and `docs/install.md` is corrected.
 - **An agent rolled back** refuses a version 3 state file, so all its apps wait until the hub connects, not only the restricted ones. Site logins work that way today (`internal/agentops/proxystate.go:33-37`). The downgrade text says it.
+- **A state that cannot be saved takes the older one with it.** When the new state is version 2 or 3 and `proxy-state.json` cannot be written (a full disk, or a configuration that did not load), the older file is removed or emptied, and the result says so. The cost: after a restart of that agent its apps are not served until the hub has sent them again. If the file cannot be removed or emptied either, the reason says that a restart would serve it. A version 1 state (no closed app, no login, no new kind of name) keeps the older file, also when it names guards. The boot part of this server needs no such rule: it serves every name as not running.
+- **`guard` without `closed` does not raise the state version.** An agent rolled back to before this plan reads such a file, ignores the field and serves the app without its rules, limits, bans and headers until the agent is updated. An older **hub** sends a newer agent no guard, so each app's own policy stops applying from the first sync; the rules for all apps that the agent has saved **stay active** there, and nothing in the older hub can change or remove them (delete `guard/0.json` in the agent's data directory and restart the agent). Only apps that are `closed` are protected against this. The confirmation of 40-G's rollback commands says so, next to the list of restricted apps: "Other protection (blocks, limits, bans, headers) stops applying too."
 - Policy, log and data files stay on disk, unused. The guide names them.
 
 ## Security notes
@@ -537,7 +564,7 @@ Every file has one owner. A file of another plan is changed only in the step nam
 - **What a compromised hub can do on a server:** change protection there, as it can change routes today (`docs/security.md`, A3). It cannot name a path.
 - **Request logs are personal data and a target:** 0600, on the serving server only, audited reads, short life, no addresses for members and tokens by default.
 - **Accepted:** people behind one address share limits and bans; a scanner that forges `Sec-Fetch-Site` is never banned; a Worker of any Cloudflare customer that calls this server's address directly can choose the visitor's address, which is why such an address never lets anyone in and is only slowed, never banned, and why it can be used to get around a Block rule there.
-- **`docs/security.md`** gets these as new entries (S2, S18 and S19 exist only in plan 0015), `requests.prune` in the unattended list, and the outgoing calls: Tor Project, DB-IP and Cloudflare, each only after a person switched it on.
+- **`docs/security.md`** gets these as new entries (S2, S18 and S19 exist only in plan 0015), `requests.prune` in the unattended list, and the outgoing calls: Tor Project, DB-IP, AWS, Oracle, Google, Bing and Cloudflare, each only after a person switched it on.
 - **A new ADR** (next free number at the merge) amends 0022: an opt-in, capped request log; country data as a second opt-in download; new gates only if measured.
 
 **Reviews required:** `security` for every track and again for the ops of 40-A and the tokens of D **before** they are built; `systems` for the transport, the log writer, the netdata transfer and the rollback commands; `footprint` for A, B, C and E on both kinds of server; `accessibility` for the check page and all screens.
@@ -560,7 +587,7 @@ Every file has one owner. A file of another plan is changed only in the step nam
 | DB-IP: CC BY 4.0 with a link back; `download.db-ip.com/free/dbip-country-lite-YYYY-MM.csv.gz`; 711,243 rows and 29.6 MB in December 2026, released on the 1st; MD5 and SHA-1 only on the page, so the program has nothing to check the file against [10] | page |
 | The columns, the order of the rows, the code for "unknown", redirects, and that 29.6 MB is the unpacked size (42 bytes a row fits) | **open;** the download host cannot be reached from the build session. E1 uses a fixture made by hand, E3 confirms |
 | Microsoft's file: weekly, the date in its name [8] | extract |
-| Google Cloud's file address, and the reuse terms of each hosting list | **open;** E2. A list without clear terms is left out |
+| Reuse terms of the lists (read 2026-12-23): Google's crawler page says CC BY 4.0 [4]; for AWS, Google Cloud, Oracle, Azure and Bing nothing clear was found. The final addresses answer without a redirect (Oracle's is under `/en-us/`) | built so: only Google's list ships |
 
 **Only a real zone can show:** whether a visitor's own `CF-IPCountry` is removed when both settings are off; whether a Worker can remove or change `CF-Worker`; that a Worker's requests come from the published ranges; that tunnel requests carry the same headers; that the token's permission is enough; how sampling looks in an answer. These join 0041's check script in `docs/guides/cloudflare.md`.
 
@@ -588,7 +615,7 @@ Every file has one owner. A file of another plan is changed only in the step nam
 3. **B1** request IDs, with their benchmark. **B2** the recorder and the writer. **B3** reader, prune, `logs.search`, trace.
 4. **C1** the tables, with their benchmarks and release. **C2** path matching, rules, order, limits, presets, headers. **C3** probe pack, strikes, bans, `guard_read`, `guard_unban`.
 5. **D1** page, tokens, pass. **D2** the way without JavaScript, checked paths, ports, Under attack.
-6. **E1** file format and lookup. **E2** embedded ranges. **E3** Tor and country: download, transfer, the hash rule.
+6. **E1** file format and lookup. **E2** Google's embedded ranges. **E3** Tor, country, hosting networks and Bing: download, transfer, the hash rule.
 7. **F1** the schema, the client, limits. **F2** zones and lookups.
 8. **G1** actions, `Classify`, `CheckEdgeChange`, member names, console, rollback question. **G2** Protection. **G3** Requests. **G4** ShieldDock. **G5** alerts.
 9. The load test, then **C4** the detections, then the load test again.

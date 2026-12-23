@@ -7,6 +7,8 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"os"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
@@ -17,16 +19,38 @@ type server struct {
 	data  string // policies, request logs and network data live below it
 	proxy *proxy.Applier
 	log   *slog.Logger
+	euid  int // the files are the agent's own
+
+	mu         sync.Mutex // one change of the policies and their files at a time
+	unreadable map[int64]string
+	hashes     map[int64]string        // of the policies that are saved as they are in force
+	remove     func(path string) error // os.Remove; a test makes it fail
 }
 
-// New returns this server's guard. It is nil until step 40-A builds it, so no guard op is
-// served and guard/1 is not listed.
-func New(_ /*data*/ string, _ *proxy.Applier, _ *slog.Logger) agentops.Guard { return nil }
+// New returns this server's guard, nil without a proxy: then no guard op is served and guard/1
+// is not listed.
+func New(data string, applier *proxy.Applier, log *slog.Logger) agentops.Guard {
+	if applier == nil {
+		return nil
+	}
+	return newServer(data, applier, log)
+}
 
 var _ agentops.Guard = (*server)(nil)
 
 // Load implements agentops.Guard.
-func (s *server) Load(context.Context) {}
+func (s *server) Load(context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+}
+
+func newServer(data string, applier *proxy.Applier, log *slog.Logger) *server {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &server{data: data, proxy: applier, log: log, euid: os.Geteuid(), unreadable: map[int64]string{}, hashes: map[int64]string{}, remove: os.Remove}
+}
 
 // Handlers implements agentops.Guard.
 func (s *server) Handlers() map[string]agent.Handler {
