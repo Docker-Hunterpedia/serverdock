@@ -795,3 +795,44 @@ func TestNetdataRemovedWhileAServerWasAway(t *testing.T) {
 		t.Error("the file stays on the server")
 	}
 }
+
+// A run sends for a bounded time, and a server that does not get its file is retried ever later.
+func TestNetdataSendingIsBoundedAndBacksOff(t *testing.T) {
+	g := newNetRig(t, openStore(t), nil)
+	a := &netAgent{files: netdata.Shared(t.TempDir())}
+	broken := true
+	g.h.g.Ops = agentops.NewClient(localCall(t, map[string]agent.Handler{agent.OpNetdataPut: func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		if broken {
+			return nil, &agent.OpError{Code: agent.CodeUnavailable, Msg: "no"}
+		}
+		return a.handler(ctx, raw, out)
+	}}, agent.CapGuard))
+	g.src.tor = torText(20)
+	wait := func() time.Duration { return g.queued().Sub(g.now).Round(time.Minute) }
+	g.press("netdata.refresh", m{"kind": "tor"})
+	for _, want := range []time.Duration{30 * time.Minute, time.Hour} {
+		g.run()
+		if wait() != want {
+			t.Error(wait(), "want", want)
+		}
+	}
+	for range 10 {
+		g.run()
+	}
+	if wait() != 24*time.Hour {
+		t.Error("the cap", wait())
+	}
+	broken = false
+	g.run()
+	if !g.queued().IsZero() || a.files.Hash(netdata.Tor) == "" {
+		t.Fatal("did not get through", g.queued())
+	}
+	// No time left: nothing is sent, and the job comes again.
+	g.h.sendFor = 0
+	before := a.pieces
+	g.src.tor = torText(21)
+	g.press("netdata.refresh", m{"kind": "tor"})
+	if a.pieces != before || wait() != 15*time.Minute {
+		t.Error("sent", a.pieces-before, "next", wait())
+	}
+}

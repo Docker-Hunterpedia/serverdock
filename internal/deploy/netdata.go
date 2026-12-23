@@ -45,6 +45,9 @@ const (
 	netdataEvery   = 24 * time.Hour
 	netdataRetry   = 15 * time.Minute
 	serverSendTime = 5 * time.Minute
+	// The job holds the slot of builds and backups, so one run sends for at most this long.
+	sendBudget  = 10 * time.Minute
+	maxRetryGap = 24 * time.Hour
 	probeTime      = 5 * time.Second
 	// askedFor in netdata.tried_at: a person pressed "Download now".
 	askedFor = 0
@@ -91,13 +94,16 @@ type netdataHub struct {
 	minTor, minCountry int
 	hosting            []hostingSource
 	now                func() time.Time
+	sendFor            time.Duration
+	// retries counts the runs in a row that left a server without its file; in memory only.
+	retries int
 	// mu allows one download or change of the files at a time.
 	mu sync.Mutex
 }
 
 func newNetdataHub(g *GuardDeps) *netdataHub {
 	h := &netdataHub{g: g, torURL: torListURL, countryURL: countryListURL,
-		minTor: netdata.MinTorEntries, minCountry: netdata.MinCountryRows, hosting: hostingSources(), now: time.Now}
+		minTor: netdata.MinTorEntries, minCountry: netdata.MinCountryRows, hosting: hostingSources(), now: time.Now, sendFor: sendBudget}
 	h.client = func(ctx context.Context, timeout time.Duration) *http.Client {
 		c := g.Outbound(ctx).HTTPClient(timeout)
 		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -925,7 +931,11 @@ func (h *netdataHub) requeue(ctx context.Context, retry bool) error {
 		}
 	}
 	if retry {
-		want(h.now().Add(netdataRetry))
+		// Twice as long after each run that did not get through, up to a day.
+		want(h.now().Add(min(netdataRetry<<min(h.retries, 10), maxRetryGap)))
+		h.retries++
+	} else {
+		h.retries = 0
 	}
 	for _, k := range netdataKinds {
 		r, err := h.row(ctx, k)
@@ -1052,6 +1062,8 @@ func (h *netdataHub) send(ctx context.Context, ops *agentops.Client, r netdataRo
 // sendAll sends both kinds where they are needed. retry: a connected server did not get
 // its file. A server that is offline or too old gets it after its next sync.
 func (h *netdataHub) sendAll(ctx context.Context) (retry bool, err error) {
+	budget, stop := context.WithTimeout(ctx, h.sendFor)
+	defer stop()
 	for _, k := range netdataKinds {
 		r, err := h.row(ctx, k)
 		if err != nil {
@@ -1064,8 +1076,13 @@ func (h *netdataHub) sendAll(ctx context.Context) (retry bool, err error) {
 		if err != nil {
 			return false, err
 		}
-		for _, s := range servers {
-			sctx, cancel := context.WithTimeout(ctx, serverSendTime)
+		// A retry begins with another server, so that one that hangs does not keep the rest out.
+		at := h.retries % len(servers)
+		for _, s := range append(servers[at:len(servers):len(servers)], servers[:at]...) {
+			if budget.Err() != nil {
+				return true, ctx.Err()
+			}
+			sctx, cancel := context.WithTimeout(budget, serverSendTime)
 			lease, err := h.lease(sctx, s)
 			if err == nil {
 				if err = h.send(WithLease(sctx, lease), lease.Ops, r); err != nil {
