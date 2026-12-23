@@ -600,6 +600,7 @@ func (d *svcDeps) serviceID(ctx context.Context, ref string) (svcRow, error) {
 
 func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	nameTarget := func(in DomainRefIn) string { return in.Name }
+	registerZoneActions(r, d)
 	registerDNSRecordActions(r, d)
 	registerTunnelActions(r, d)
 	actions.Register(r, actions.Def[DomainListIn, DomainsOut]{
