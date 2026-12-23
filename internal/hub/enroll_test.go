@@ -27,6 +27,7 @@ import (
 // enrollEnv is the hub as runServer builds it with enrolled servers: the agent
 // listener (TLS 1.3, client certificates requested) serving connect and enroll.
 type enrollEnv struct {
+	clock  *atomic.Int64 // nanoseconds the hub's clock is ahead
 	hub    *Hub
 	reg    *servers.Registry
 	flaky  *flakyRegistry // the registry the hub reads, which a test can make fail
@@ -51,7 +52,10 @@ func newEnrollEnv(t *testing.T, opts ...Option) *enrollEnv {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := t.TempDir()
-	mgr, err := pki.Open(pki.Options{Dir: filepath.Join(dir, "pki"), SANs: []string{"127.0.0.1"}})
+	// The hub's and the registry's clock: a test moves it with clock.Store.
+	clock := &atomic.Int64{}
+	now := func() time.Time { return time.Now().Add(time.Duration(clock.Load())) }
+	mgr, err := pki.Open(pki.Options{Dir: filepath.Join(dir, "pki"), SANs: []string{"127.0.0.1"}, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +63,10 @@ func newEnrollEnv(t *testing.T, opts ...Option) *enrollEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := &servers.Registry{DB: st, Signer: mgr}
+	reg := &servers.Registry{DB: st, Signer: mgr, Now: now}
 	flaky := &flakyRegistry{Registry: reg}
 	e := &enrollEnv{hub: New(ctx, quiet, append([]Option{WithRegistry(flaky, mgr)}, opts...)...), reg: reg, flaky: flaky, pki: mgr, fp: mgr.CAFingerprint(),
-		cancel: cancel, certs: map[string]*tls.Certificate{}}
+		cancel: cancel, certs: map[string]*tls.Certificate{}, clock: clock}
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

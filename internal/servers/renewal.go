@@ -56,13 +56,15 @@ type CertAuth struct {
 	Current string // the row's current serial (what a promotion compares against)
 }
 
-// AuthenticateCert is Authenticate that also says which certificate matched: the current one, or
-// an issued next one that is younger than NextLifetime (an expired next is refused).
+// AuthenticateCert is Authenticate that also says which certificate matched: the current one,
+// before its cert_not_after, or an issued next one that is younger than NextLifetime (an expired
+// next is refused). The hub asks before every op too, so a session ends with its certificate
+// (ADR 0032 decision 6 allows no grace); a time that cannot be read refuses.
 func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha string) (CertAuth, error) {
 	var stored, cur, curSHA string
-	var nextSerial, nextSHA, nextIssued, nextBase sql.NullString
-	err := r.DB.R.QueryRowContext(ctx, `SELECT name, cert_serial, cert_sha256, next_serial, next_sha256, next_issued_at, next_base_serial FROM servers WHERE name = ? AND state = 'enrolled'`,
-		name).Scan(&stored, &cur, &curSHA, &nextSerial, &nextSHA, &nextIssued, &nextBase)
+	var notAfter, nextSerial, nextSHA, nextIssued, nextBase sql.NullString
+	err := r.DB.R.QueryRowContext(ctx, `SELECT name, cert_serial, cert_sha256, cert_not_after, next_serial, next_sha256, next_issued_at, next_base_serial FROM servers WHERE name = ? AND state = 'enrolled'`,
+		name).Scan(&stored, &cur, &curSHA, &notAfter, &nextSerial, &nextSHA, &nextIssued, &nextBase)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CertAuth{}, nil
 	}
@@ -70,6 +72,9 @@ func (r *Registry) AuthenticateCert(ctx context.Context, name, serial, sha strin
 		return CertAuth{}, err
 	}
 	if cur == serial && curSHA == sha {
+		if t, perr := time.Parse(time.RFC3339, notAfter.String); perr != nil || !r.now().Before(t) {
+			return CertAuth{}, nil
+		}
 		return CertAuth{Name: stored, Kind: CertCurrent, Current: cur}, nil
 	}
 	// A next is accepted only while the certificate it was issued over is still the current one.

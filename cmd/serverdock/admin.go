@@ -170,8 +170,16 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	case rep.Exist && *forget:
 		fmt.Fprintln(stdout, "The master key is present and matches, so --forget-app-secrets does nothing: app secrets are kept.")
 	}
+	people, err := as.ResetPeople(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock admin reset: listing the people:", err)
+		return 1
+	}
+	if len(people) > 0 {
+		fmt.Fprintf(stdout, "These people will be removed: %s.\nSet up the first administrator again with the new setup token, then invite the others.\n", peopleList(people))
+	}
 	if !*yes {
-		fmt.Fprint(stdout, "This clears the admin password, two-factor and recovery codes, signs everyone out and revokes every API token.\nType reset to continue: ")
+		fmt.Fprint(stdout, "This clears the admin password, two-factor and recovery codes, removes everyone else, signs everyone out and revokes every API token.\nType reset to continue: ")
 		line, _ := in.ReadString('\n')
 		if strings.TrimSpace(line) != "reset" {
 			fmt.Fprintln(stderr, "serverdock admin reset: not confirmed; the reset was not done (no sign-in data, tokens or app secrets were changed)")
@@ -205,6 +213,9 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		fmt.Fprintf(stderr, "serverdock admin reset: could not remove the stale setup token file: %v\n", err)
 	}
 	fmt.Fprintf(stdout, "Reset done: %d sessions deleted, %d pending sign-ins deleted, %d API tokens revoked", out.SessionsDeleted, out.PendingDeleted, out.TokensRevoked)
+	if len(out.PeopleRemoved) > 0 {
+		fmt.Fprintf(stdout, ", people removed: %s", peopleList(out.PeopleRemoved))
+	}
 	if out.AppSecretsKept {
 		fmt.Fprint(stdout, ", app secrets kept")
 	}
@@ -232,6 +243,15 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	fmt.Fprintf(stdout, "Start the server; it will write a new setup token to %s/setup-token\n", strings.TrimSuffix(*data, "/"))
 	return 0
+}
+
+// peopleList is "alice (admin), bob (member)". Names are letters, digits and . _ - @ only.
+func peopleList(people []auth.RemovedPerson) string {
+	names := make([]string, len(people))
+	for i, p := range people {
+		names[i] = p.Username + " (" + p.Role + ")"
+	}
+	return strings.Join(names, ", ")
 }
 
 func keyStateWord(k secretbox.KeyState) string {

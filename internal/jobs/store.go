@@ -856,6 +856,47 @@ func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []
 	return running, n, nil
 }
 
+// CancelPersonJobsTx cancels, in the caller's transaction, the jobs one person queued: from their
+// sessions (the actor is the user) and through their API tokens (plan 0039). running also flags
+// the ones that are running.
+func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (flagged []int64, n int, err error) {
+	reason = clip(reason, 128)
+	also := StateQueued
+	if running {
+		also = StateRunning
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM jobs WHERE state IN ('queued', ?) AND (
+		(actor_kind = 'user' AND actor_id = CAST(? AS TEXT)) OR
+		(actor_kind = 'token' AND actor_id IN (SELECT CAST(id AS TEXT) FROM api_tokens WHERE user_id = ?))) ORDER BY id`, also, user, user)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
+	for _, id := range ids {
+		state, err := s.cancelTx(ctx, tx, id, reason)
+		if err != nil {
+			return nil, 0, err
+		}
+		n++
+		if state == StateRunning {
+			flagged = append(flagged, id)
+		}
+	}
+	return flagged, n, nil
+}
+
 // clip cuts s to at most n bytes without splitting a rune.
 func clip(s string, n int) string {
 	if len(s) <= n {

@@ -2,9 +2,14 @@ package deploy
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -15,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub/hubtest"
+	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 )
 
@@ -615,5 +621,63 @@ func TestConcurrentRenewalIsNamed(t *testing.T) {
 	defer stop()
 	if _, ok := g.ss.startRenewing("WEB1"); ok {
 		t.Fatal("a second renewal of the same server started")
+	}
+}
+
+// A request for the key the server already has is refused: a renewal replaces the key.
+func TestRenewalRefusesTheCurrentKey(t *testing.T) {
+	g := newRenewRig(t)
+	g.box.extra = map[string]agent.Handler{agent.OpIdentityCSR: func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+		raw, err := os.ReadFile(filepath.Join(g.DataOf("web1"), agent.IdentityDir, "agent.key"))
+		if err != nil {
+			return nil, err
+		}
+		blk, _ := pem.Decode(raw)
+		key, err := x509.ParseECPrivateKey(blk.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+		if err != nil {
+			return nil, err
+		}
+		return agent.IdentityCSRResult{CSR: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))}, nil
+	}}
+	s := g.startRenewing(t, "web1", false)
+	g.ahead(250)
+	done, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew)
+	if err == nil || !strings.Contains(err.Error(), "the key it already has") {
+		t.Fatalf("renewal with the current key: %v %v", done, err)
+	}
+	if row := g.row(t, "web1"); row.NextSerial != "" || row.CertSerial != s.Serial() {
+		t.Fatalf("something was issued: %+v", row)
+	}
+}
+
+// The daily run takes the certificate that expires soonest first, so that servers that hang cannot
+// starve the ones with least time left.
+func TestDailyRenewalOrderIsByExpiry(t *testing.T) {
+	g := newRenewRig(t)
+	ctx := context.Background()
+	for name, days := range map[string]int{"a-late": 100, "b-soon": 10, "c-middle": 50} {
+		added, err := g.Reg.Add(ctx, name, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, csr, err := pki.NewAgentKey(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.Reg.Enroll(ctx, added.Token, csr, "203.0.113.5"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.DB.W.Exec(`UPDATE servers SET cert_not_after = ? WHERE name = ?`, time.Now().Add(time.Duration(days)*24*time.Hour).UTC().Format(time.RFC3339), name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := g.ss.DailyServerCerts(ctx)
+	b, c, a := strings.Index(got, "b-soon"), strings.Index(got, "c-middle"), strings.Index(got, "a-late")
+	if b < 0 || c < b || a < c {
+		t.Errorf("order: %q", got)
 	}
 }

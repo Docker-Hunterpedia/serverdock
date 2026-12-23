@@ -111,7 +111,7 @@ test.describe('sign-in card', () => {
 		await page.getByLabel('Password').fill('not the password at all');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 		await expect(alert(page)).toBeFocused();
-		await expect(alert(page)).toContainText("Wrong username or password. Check both and try again. Forgot it? Ask the server's operator to run serverdock admin reset.");
+		await expect(alert(page)).toContainText("Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server's operator to run serverdock admin reset.");
 		await expect(alert(page)).not.toContainText('`');
 		await expect(alert(page).locator('[data-icon="error"]')).toHaveCount(1);
 		await expect(alert(page).locator('ul')).toHaveCount(0);

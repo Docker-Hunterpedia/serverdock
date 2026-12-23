@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
@@ -109,6 +111,28 @@ func noticeHook(eng *alerts.Engine) func(kind, key, title, detail string) {
 	return func(kind, key, title, detail string) {
 		// An image update is information, not a problem to act on at once: quiet.
 		eng.Notice(alerts.Alert{Key: key, Kind: kind, Title: title, Detail: detail, Quiet: kind == alerts.KindUpdateAvailable})
+	}
+}
+
+// joinedAlert tells every channel that an invited person became a member (plan 0039).
+func joinedAlert(eng *alerts.Engine) func(int64, string) {
+	return personAlert(eng, alerts.KindPersonJoined, "Someone joined this ServerDock", " accepted an invitation and is now a member.")
+}
+
+// promotedAlert tells every channel that a member is now an administrator (plan 0039).
+func promotedAlert(eng *alerts.Engine) func(int64, string) {
+	return personAlert(eng, alerts.KindAdminAdded, "A member is now an administrator", " was made an administrator of this ServerDock.")
+}
+
+// personAlert sends one alert for each event: the key has the user and the time, so a second one
+// about the same person, or name, within the hour is not taken for a repeat of the first.
+func personAlert(eng *alerts.Engine, kind, title, what string) func(int64, string) {
+	return func(id int64, name string) {
+		if eng == nil {
+			return
+		}
+		eng.Notice(alerts.Alert{Key: fmt.Sprintf("%s:%d:%d", kind, id, time.Now().UnixNano()), Kind: kind, Event: true,
+			Title: title, Detail: name + what})
 	}
 }
 

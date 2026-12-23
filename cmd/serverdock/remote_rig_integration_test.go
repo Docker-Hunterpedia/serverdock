@@ -77,6 +77,7 @@ type rigAgent struct {
 	env        []string
 	httpAddr   string // the proxy's HTTP and HTTPS listen addresses (a proxy agent only)
 	httpsAddr  string
+	url        string // dialled instead of the hub's own address (a relay)
 	instance   string
 	proc       *testbin.Proc
 }
@@ -108,12 +109,14 @@ type remoteRig struct {
 	hookDir     string
 	armed       []string
 	agents      []*rigAgent
+	via         string // the url of the agents added from now on (a relay); enrollment stays direct
 	secMu       sync.Mutex
 	secrets     map[string]string
 }
 
 type rigOpts struct {
-	armed bool // the hub runs with the armed pause (the agent kill matrix)
+	armed       bool          // the hub runs with the armed pause (the agent kill matrix)
+	renewStable time.Duration // the hub's SERVERDOCK_TESTHOOK_RENEW_STABLE (0: the shipped 10 minutes)
 }
 
 func newRemoteRig(t *testing.T, o rigOpts) *remoteRig {
@@ -152,6 +155,10 @@ func newRemoteRig(t *testing.T, o rigOpts) *remoteRig {
 		}
 		// Only the hub's own environment: no hook variable is ever set on the test process.
 		r.hubEnv = []string{"SERVERDOCK_TESTHOOK_ARMED=1", "SERVERDOCK_TESTHOOK_DIR=" + r.hookDir}
+	}
+
+	if o.renewStable > 0 {
+		r.hubEnv = append(r.hubEnv, "SERVERDOCK_TESTHOOK_RENEW_STABLE="+o.renewStable.String())
 	}
 
 	// Clean-up runs last to first: the secret scan last, then the containers, the agents, the hub (after it
@@ -228,6 +235,22 @@ func (r *remoteRig) restartHub() {
 	r.startHub()
 }
 
+// withHubDB stops the hub, runs fn on its database and starts it again. The agents reconnect on
+// their own: a test waits for the one it needs.
+func (r *remoteRig) withHubDB(fn func(*sql.DB)) {
+	r.t.Helper()
+	r.stopHub()
+	st, err := store.Open(context.Background(), r.hubData)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	func() {
+		defer st.Close()
+		fn(st.W)
+	}()
+	r.startHub()
+}
+
 func (r *remoteRig) hubInstanceID() string {
 	var id string
 	if !r.scan(`SELECT value FROM meta WHERE key = 'install_id'`, nil, &id) {
@@ -261,7 +284,7 @@ func (r *remoteRig) addAgent(name string, proxy bool, env ...string) *rigAgent {
 		r.t.Fatalf("servers.add gave no token or fingerprint (keys: %v)", keysOf(data))
 	}
 	r.addSecret("enrollment token "+name, tok)
-	a := &rigAgent{name: name, data: filepath.Join(r.dir, "agent-"+name), proxy: proxy, env: env}
+	a := &rigAgent{name: name, data: filepath.Join(r.dir, "agent-"+name), proxy: proxy, env: env, url: r.via}
 	tokFile := filepath.Join(r.dir, "token-"+name)
 	f, err := os.OpenFile(tokFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -292,7 +315,11 @@ func (r *remoteRig) addAgent(name string, proxy bool, env ...string) *rigAgent {
 func (r *remoteRig) agentURL() string { return "wss://" + r.agentListen + agent.ConnectPath }
 
 func (r *remoteRig) agentArgs(a *rigAgent) []string {
-	args := []string{"agent", "--data", a.data, "--server", r.agentURL(), "--ca-fingerprint", r.fp, "--docker-socket", "/var/run/docker.sock"}
+	url := r.agentURL()
+	if a.url != "" {
+		url = a.url
+	}
+	args := []string{"agent", "--data", a.data, "--server", url, "--ca-fingerprint", r.fp, "--docker-socket", "/var/run/docker.sock"}
 	if a.proxy {
 		args = append(args, "--proxy", "--http-listen", a.httpAddr, "--https-listen", a.httpsAddr)
 	}

@@ -69,10 +69,10 @@ func (d *svcDeps) rollbackRefusal(ctx context.Context, q queryer, service int64,
 			return "", err
 		case built.Valid && !sameRepoURL(built.String, ours.String):
 			return "that version was built from a repository that is no longer the service's source", nil
-		case built.Valid, policy.SameRepository(current, image):
+		case policy.SameRepository(current, image):
 			return "", nil
 		}
-		return another, nil
+		// The service runs something else now: the rule for any other image.
 	}
 	same, why, err := d.sameProgram(ctx, q, service, current, image, imageID)
 	switch {

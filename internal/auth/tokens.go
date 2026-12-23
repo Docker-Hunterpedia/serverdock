@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
 
 // API tokens (docs/plans/0003, "API tokens"): `sd_` + 43 base64url characters (256
@@ -53,7 +55,8 @@ type APIToken struct {
 type TokenCheck struct {
 	ID     int64
 	UserID int64
-	Scope  string
+	Scope  string       // never more than write for a member's token
+	Role   actions.Role // the owner's, as it is now
 }
 
 func validTokenScope(s string) bool { return s == "read" || s == "write" || s == "admin" }
@@ -88,6 +91,12 @@ func ValidateTokenRequest(name, scope string, days int, canPropose bool) (int, e
 // CreateToken makes a token for the user and returns its secret ONCE. Only the
 // hash is stored.
 func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope string, days int, canPropose bool) (string, APIToken, error) {
+	return s.createToken(ctx, userID, "", name, scope, days, canPropose)
+}
+
+// createToken with a publicID writes only while that session still exists: a role change or a
+// sign-out that lands while a request runs must not leave a token behind.
+func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, scope string, days int, canPropose bool) (string, APIToken, error) {
 	days, err := ValidateTokenRequest(name, scope, days, canPropose)
 	if err != nil {
 		return "", APIToken{}, err
@@ -100,10 +109,21 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope strin
 	now := s.now()
 	t := APIToken{Name: name, Prefix: raw[:prefixLen], Scope: scope, CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour), CanPropose: canPropose}
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if publicID != "" {
+			var live bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE public_id = ? AND user_id = ?)`, publicID, userID).Scan(&live); err != nil {
+				return err
+			}
+			if !live {
+				return &actions.DeniedError{Reason: "needs a session that is still signed in"}
+			}
+		}
 		// Lazy cleanup, no timer: drop up to 100 tokens that were revoked or have
-		// been expired for more than 30 days.
+		// been expired for more than 30 days. Never the row with the highest id: the column is
+		// not AUTOINCREMENT, so that id would be given again and records would name another
+		// token (plan 0039).
 		cutoff := now.Add(-30 * 24 * time.Hour).Unix()
-		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE (revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ? LIMIT 100)`, cutoff, cutoff); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id IN (SELECT id FROM api_tokens WHERE ((revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?) AND id < (SELECT MAX(id) FROM api_tokens) LIMIT 100)`, cutoff, cutoff); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -121,7 +141,7 @@ func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope strin
 }
 
 // VerifyToken checks a bearer token: well-formed, known, not revoked, not expired,
-// and its user is still an admin. last_used_at is written at most once a minute,
+// and its user can still sign in. The owner's role comes with it. last_used_at is written at most once a minute,
 // best-effort and bounded (a busy writer never stalls a request).
 func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, error) {
 	var c TokenCheck
@@ -132,10 +152,12 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 	var (
 		expires           int64
 		lastUsed, revoked sql.NullInt64
+		userScope         string
 	)
-	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at FROM api_tokens t
+	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at,
+		(SELECT scope FROM users WHERE id = t.user_id) FROM api_tokens t
 		WHERE t.hash = ? AND t.user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, h).
-		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked)
+		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked, &userScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TokenCheck{}, ErrBadAPIToken
 	}
@@ -145,6 +167,8 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 	if revoked.Valid {
 		return TokenCheck{}, ErrBadAPIToken
 	}
+	c.Role = RoleOf(userScope)
+	c.Scope = tokenScope(c.Scope, c.Role)
 	now := s.now()
 	if now.Unix() >= expires {
 		return TokenCheck{}, ErrAPITokenExpired

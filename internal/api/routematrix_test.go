@@ -167,7 +167,8 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 		SPA: fstest.MapFS{"index.html": {Data: []byte(`<html><body>spa</body></html>`)}}, Sessions: f.as,
 		Actions: f.rec,
 		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: matrixHasher{}, Audit: f.sink, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), Account2FA: big(1000000)}}),
+			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), UnknownPassword: big(1000000), Account2FA: big(1000000),
+				Strangers: limits.NewKeyed(1000000, 1000000, 1, nil)}}),
 		Tokens: NewTokenVerifier(f.as), BadTokens: limits.NewKeyed(100000, 100000, 0, nil),
 		PanelHosts: []string{"panel.example.com"},
 		ExtraRoutes: []Route{
@@ -337,7 +338,7 @@ func expect(rt Route, c string) (status int, code string) {
 		return 200, ""
 	}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket, Signature:
+	case Public, SetupOpen, JoinOpen, DebugSocket, Signature:
 		return 200, ""
 	case Pending2FA:
 		if hasPending {
@@ -379,6 +380,8 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 	exceptions := map[string]exception{
 		"POST /api/v1/setup/enroll":   {404, "not_found", "an admin exists in this fixture, and setup endpoints answer 404 first"},
 		"POST /api/v1/setup/complete": {404, "not_found", "an admin exists in this fixture, and setup endpoints answer 404 first"},
+		"POST /api/v1/join/begin":     {401, "invalid_token", "the matrix sends {}: there is no invitation with an empty token"},
+		"POST /api/v1/join/complete":  {401, "invalid_token", "the matrix sends {}: there is no invitation with an empty token"},
 		"POST /api/v1/auth/login":     {401, "invalid_credentials", "the matrix sends {}: an empty user name is treated as unknown and the dummy hash says no"},
 		"POST /api/v1/auth/2fa":       {400, "invalid_input", "the matrix sends {}: neither code nor recovery_code is given"},
 		"POST /api/v1/auth/reauth":    {403, "invalid_code", "the matrix sends {}: an empty code is a wrong code"},
@@ -429,6 +432,8 @@ func known() map[string]AuthKind {
 		"GET /api/v1/setup/status":                Public,
 		"POST /api/v1/setup/enroll":               SetupOpen,
 		"POST /api/v1/setup/complete":             SetupOpen,
+		"POST /api/v1/join/begin":                 JoinOpen,
+		"POST /api/v1/join/complete":              JoinOpen,
 		"POST /api/v1/auth/login":                 Public,
 		"POST /api/v1/auth/2fa":                   Pending2FA,
 		"POST /api/v1/auth/2fa/passkey/begin":     Pending2FA,
@@ -515,6 +520,9 @@ func TestRouteMatrix(t *testing.T) {
 				wantStatus, wantCode := expect(rt, c.name)
 				wantStatus, wantCode = realBehaviour(rt, wantStatus, wantCode)
 				wantStatus, wantCode = mcpBehaviour(rt, c.name, wantStatus, wantCode)
+				if rt.Auth == JoinOpen && c.name == "token in query" {
+					wantStatus, wantCode = 400, "invalid_input" // the join endpoints refuse a token in a URL
+				}
 				// Prefix routes with no real content: the SPA root is 200, /agent/... is 404.
 				if rt.Pattern == "/agent/" && wantStatus == 200 {
 					wantStatus = 404
@@ -543,7 +551,7 @@ func TestRouteMatrix(t *testing.T) {
 					// The real handlers clear a stale cookie on login (and a signed-out
 					// session's on logout); nowhere else does a cookie get cleared.
 					staleName := c.name == "unknown session cookie" || c.name == "expired session cookie" || c.name == "revoked session cookie" || c.name == "token in a cookie"
-					okClear := rt.Pattern == "/api/v1/auth/login" && staleName || rt.Pattern == "/api/v1/auth/logout" && wantStatus == 200
+					okClear := (rt.Pattern == "/api/v1/auth/login" || rt.Pattern == "/api/v1/join/complete") && staleName || rt.Pattern == "/api/v1/auth/logout" && wantStatus == 200
 					if !okClear {
 						t.Errorf("a session cookie was cleared on a request where it was not stale (%s)", c.name)
 					}

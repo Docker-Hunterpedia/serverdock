@@ -116,7 +116,7 @@ func refusedBody(w *httptest.ResponseRecorder) bool {
 }
 
 var signInRoutes = []struct{ path, name string }{
-	{"/api/v1/setup/enroll", ""}, {"/api/v1/setup/complete", ""}, {"/api/v1/auth/login", ""}, {"/api/v1/auth/2fa", ""}, {"/api/v1/auth/reauth", ""},
+	{"/api/v1/setup/enroll", ""}, {"/api/v1/setup/complete", ""}, {"/api/v1/join/begin", ""}, {"/api/v1/join/complete", ""}, {"/api/v1/auth/login", ""}, {"/api/v1/auth/2fa", ""}, {"/api/v1/auth/reauth", ""},
 	{"/api/v1/actions/auth.password_change", "auth.password_change"}, {"/api/v1/actions/auth.totp_reenroll_begin", "auth.totp_reenroll_begin"},
 	{"/api/v1/actions/auth.totp_reenroll_confirm", "auth.totp_reenroll_confirm"}, {"/api/v1/actions/auth.recovery_regenerate", "auth.recovery_regenerate"},
 }

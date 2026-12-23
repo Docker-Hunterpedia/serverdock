@@ -309,8 +309,11 @@ func TestLimitsAndExpiry(t *testing.T) {
 	}
 	_, err := r.propose(asker, "services.restart", m{"service": "shop/web"})
 	r.refused(err, "too many")
+	// The limit counts per owner (plan 0039), so the other token is another person's.
+	r.exec(`INSERT INTO users(id, username, scope, created_at, password_hash, totp_confirmed_at) VALUES (3, 'bo', 'admin', 1, 'x', 1)`)
+	r.exec(`UPDATE api_tokens SET user_id = 3 WHERE id = 44`)
 	if _, err := r.propose(44, "services.restart", m{"service": "shop/web"}); err != nil {
-		t.Errorf("another token is not held up: %v", err)
+		t.Errorf("another person's token is not held up: %v", err)
 	}
 	id := int64(1)
 	digest := r.shown(id).Digest
@@ -461,7 +464,7 @@ func (r *rig) post(token string, method string, params any) m {
 	if token == "reader" {
 		id = reader
 	}
-	r.mcp.ServeHTTP(rec, req, id)
+	r.mcp.ServeHTTP(rec, req, id, actions.RoleAdmin)
 	var out m
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		r.t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -559,5 +562,18 @@ func TestARequestEndsWhenTheTokensOwnerCanNotSignIn(t *testing.T) {
 	}
 	if _, err := r.propose(asker, "services.restart", m{"service": "shop/web"}); err == nil {
 		t.Error("the token could still ask")
+	}
+}
+
+// Whoever decides is told that the app reads or writes a folder of the server.
+func TestThePlanSaysThatTheAppUsesAFolderOfTheServer(t *testing.T) {
+	r := newRig(t)
+	id := r.ask("services.redeploy", m{"service": "shop/web"})
+	if got := fmt.Sprint(r.shown(id).Plan.Lines); strings.Contains(got, "folder of the server") {
+		t.Fatalf("without one: %s", got)
+	}
+	r.exec(`INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (1, 'bind', '/srv/data', '/data', 0, 'x')`)
+	if got := fmt.Sprint(r.shown(id).Plan.Lines); !strings.Contains(got, "Uses a folder of the server") || !strings.Contains(got, "/srv/data as /data") {
+		t.Errorf("%s", got)
 	}
 }

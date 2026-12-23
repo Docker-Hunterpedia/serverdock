@@ -104,6 +104,21 @@ func TestStateRestoreFromTheConsole(t *testing.T) {
 	}
 }
 
+// What cannot be taken back is said before the question, not after the restore.
+func TestStateRestoreWarnsBeforeItAsks(t *testing.T) {
+	var b bytes.Buffer
+	printRestoreWarning("/data", &b)
+	before, _, asked := strings.Cut(b.String(), "Type restore to continue: ")
+	if !asked {
+		t.Fatalf("no question: %q", b.String())
+	}
+	for _, want := range []string{"/data/backups/pre-restore-", "signs everyone out", "revokes every API token", "People removed after this backup was made can sign in again"} {
+		if !strings.Contains(before, want) {
+			t.Errorf("%q is not said before the question: %q", want, before)
+		}
+	}
+}
+
 // The rehearsal runs while the server holds the lock and changes nothing.
 func TestStateRehearsalLeavesTheLiveDataAlone(t *testing.T) {
 	arch := makeArchive(t)
@@ -171,7 +186,7 @@ func TestStateRestoreNamesThePeople(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("restore: %d %s %s", code, got, errs)
 	}
-	want := "People who can sign in:\n  alice (administrator)\n  bob (member)\nRemove anyone who should not be here in Settings › People.\n"
+	want := "People who can sign in:\n  alice (administrator)\n  bob (member)\nIf anyone should not be here, remove them in Settings › People right after you start the server.\n"
 	if !strings.Contains(got, want) || !strings.Contains(got, "Every API token was revoked") {
 		t.Errorf("output %q", got)
 	}
