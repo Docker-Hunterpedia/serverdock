@@ -7299,6 +7299,8 @@ export interface components {
             log_mb: number;
             /** @description members and API tokens see visitor addresses */
             member_addresses: boolean;
+            /** @description rules_version of guard.overview */
+            version: number;
         };
         GuardSettingsSetOutput: {
             notice?: string;

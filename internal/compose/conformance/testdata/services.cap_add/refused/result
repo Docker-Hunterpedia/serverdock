@@ -1,0 +1,2 @@
+refused
+services.web.cap_add: extra Linux capabilities are not allowed

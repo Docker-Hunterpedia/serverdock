@@ -1,0 +1,2 @@
+refused
+services.web.network_mode: a service cannot use the host's network or join another container's: the stack's services share their own private network

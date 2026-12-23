@@ -32,11 +32,11 @@ func TestConfirmRestricted(t *testing.T) {
 	if ok, _, asked := run("no"); !ok || asked != 0 {
 		t.Fatal("an empty list")
 	}
-	for body, want := range map[string]string{`["shop/web"]`: "shop/web", `{"broken`: "could not be checked"} {
+	for body, want := range map[string]string{`["shop/web"]`: "shop/web", `{"broken`: "could not be checked", `null`: "could not be checked"} {
 		write(body)
 		for _, answer := range []string{"yes", "", "open"} {
 			ok, out, asked := run(answer)
-			if ok != (answer == "open") || asked != 1 || !strings.Contains(out, want) {
+			if ok != (answer == "open") || asked != 1 || !strings.Contains(out, want) || !strings.Contains(out, "Other protection (blocks, limits, bans, headers) stops applying too.") {
 				t.Errorf("%s answered %q: %v %d %s", body, answer, ok, asked, out)
 			}
 		}
@@ -59,7 +59,17 @@ func TestShieldCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A running server holds the database: a request, not "done".
+	// A running server holds the database: a request, not "done". It gets its name only
+	// when it is whole.
+	rename := renameRequest
+	defer func() { renameRequest = rename }()
+	renameRequest = func(from, to string) error {
+		b, err := os.ReadFile(from)
+		if err != nil || !strings.HasPrefix(filepath.Base(from), ".") || string(b) != `{"unban":"203.0.113.7"}` {
+			t.Errorf("%s %q %v", from, b, err)
+		}
+		return rename(from, to)
+	}
 	code, out := run("unban", "203.0.113.7")
 	if code != 0 || !strings.Contains(out, "Requested, not done yet") {
 		t.Fatal(code, out)

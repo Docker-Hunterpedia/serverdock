@@ -287,7 +287,7 @@ func visitorClass(v Visit) byte {
 // attack is the end of "Under attack", 0 while it is off. It is part of every MAC, so that
 // switching it on ends every token made before.
 func (p *appPolicy) attack() int64 {
-	if o := p.own; o != nil && o.Attacked(challengeNow().Unix()) {
+	if o := p.own; o != nil && o.Attacked(challengeNow()) {
 		return o.AttackUntil
 	}
 	return 0
@@ -726,6 +726,14 @@ var (
 )
 
 // take counts one, or returns how long to wait.
+// inWindow reports whether now is in the window that began at start. A request that took its
+// time just before the window's first one is in it too; 10 seconds or more back is a clock
+// that was set back.
+func inWindow(now, start, window uint32) bool {
+	d := int32(now - start)
+	return d < int32(window) && d > -10
+}
+
 func (q *quota) take(service int64, host string, v Visit, now time.Time) time.Duration {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -766,7 +774,7 @@ func (q *quota) take(service int64, host string, v Visit, now time.Time) time.Du
 		wants = append(wants, want{key: key(2, who[:7]), limit: q.net48})
 	}
 	t, window := uint32(now.Unix()), uint32(q.window/time.Second)
-	live := func(e *quotaEntry) bool { return e.count > 0 && t-e.start < window }
+	live := func(e *quotaEntry) bool { return e.count > 0 && inWindow(t, e.start, window) }
 	for i := range wants {
 		w := &wants[i]
 		set := q.table[w.key%(quotaPlaces/quotaWays)*quotaWays:][:quotaWays]
@@ -828,7 +836,7 @@ func (q *quota) release(now time.Time) {
 		return
 	}
 	for _, e := range q.table {
-		if e.count > 0 && uint32(now.Unix())-e.start < uint32(q.window/time.Second) {
+		if e.count > 0 && inWindow(uint32(now.Unix()), e.start, uint32(q.window/time.Second)) {
 			return
 		}
 	}

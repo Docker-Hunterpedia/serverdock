@@ -1,0 +1,4 @@
+name: blog
+services:
+  web:
+    image: nginx:1.27

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,8 +25,11 @@ import (
 // The 10-minute look at the servers (plan 0040, section G): no timer of its own, one short
 // goroutine on the metrics collector's hook.
 
-// watchBound is the whole of one round.
-const watchBound = 10 * time.Second
+// watchBound is the whole of one round, serverBound what one server gets of it.
+const (
+	watchBound  = 10 * time.Second
+	serverBound = 3 * time.Second
+)
 
 // ReadGuards asks each connected server with a guarded app for its state and raises or
 // closes the alerts, and carries out console requests. It returns at once.
@@ -49,56 +53,94 @@ func (g *GuardDeps) watch(ctx context.Context) {
 	if g.Episodes == nil {
 		return
 	}
-	apps, err := g.guardedApps(ctx)
+	targets, err := g.guardedApps(ctx)
 	if err != nil {
 		return
 	}
-	reads := map[string]*edgepolicy.ReadResult{} // nil: the server did not answer
-	seen := map[string]bool{}
-	observe := func(source string, t guardTarget, title string, bad, quiet bool) {
-		key := fmt.Sprintf("app:%d", t.id)
-		seen[source+" "+key] = true
-		if quiet {
-			g.Episodes.ObserveQuiet(ctx, source, key, title, bad)
-			return
-		}
-		g.Episodes.Observe(ctx, source, key, title, bad)
+	type app struct {
+		guardTarget
+		st storedGuard
 	}
-	now := g.now().Unix()
-	for _, t := range apps {
+	var apps []app
+	servers := map[string]bool{}
+	for _, t := range targets {
 		st, err := loadStoredGuard(ctx, g.DB.R, t.id)
-		if err != nil || !st.protective() && st.s.Log.Mode == "off" {
+		if err != nil || !st.live(g.now()).protective() && st.s.Log.Mode == "off" {
 			continue
 		}
-		res, asked := reads[t.server]
-		if !asked {
-			if r, err := g.guardRead(ctx, t.server, edgepolicy.ReadArgs{}); err == nil {
-				res = &r
+		apps = append(apps, app{t, st})
+		servers[t.server] = true
+	}
+	// All at once, so that a server that hangs takes nothing from the others.
+	reads := map[string]*edgepolicy.ReadResult{} // nil: the server did not answer
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for server := range servers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sctx, cancel := context.WithTimeout(ctx, serverBound)
+			defer cancel()
+			r, err := g.guardRead(sctx, server, edgepolicy.ReadArgs{})
+			if err != nil {
+				return
 			}
-			reads[t.server] = res
+			mu.Lock()
+			defer mu.Unlock()
+			reads[server] = &r
+		}()
+	}
+	wg.Wait()
+
+	seen := map[string]bool{}
+	record := context.WithoutCancel(ctx) // what was learned is kept when the time is up
+	keep := func(source string, t guardTarget) { seen[source+" "+fmt.Sprintf("app:%d", t.id)] = true }
+	observe := func(source string, t guardTarget, title string, bad, quiet bool) {
+		keep(source, t)
+		key := fmt.Sprintf("app:%d", t.id)
+		if quiet {
+			g.Episodes.ObserveQuiet(record, source, key, title, bad)
+			return
 		}
+		g.Episodes.Observe(record, source, key, title, bad)
+	}
+	now := g.now().Unix()
+	noLog := map[string]bool{} // servers whose log did not answer
+	for _, x := range apps {
+		t, st := x.guardTarget, x.st
+		res := reads[t.server]
+		status := g.status(t.server, t.id, st)
 		if res == nil {
-			// Nothing is known: what is open stays open.
-			for _, s := range []string{shield.SourceAppSignin, shield.SourceAppBansFull, shield.SourceAppCountry, shield.SourceAppLogDropping} {
-				seen[s+" "+fmt.Sprintf("app:%d", t.id)] = true
+			// Nothing is known: what is open stays open. Only an agent that cannot
+			// protect is news.
+			for _, s := range []string{shield.SourceAppSignin, shield.SourceAppBansFull, shield.SourceAppCountry, shield.SourceAppLogDropping, shield.SourceAppNotEnforced} {
+				keep(s, t)
 			}
+			if status.Unsupported && status.State == GuardNotEnforced {
+				observe(shield.SourceAppNotEnforced, t, "The protection of "+t.ref+" is not enforced", true, false)
+			}
+			continue
 		}
 		var a edgepolicy.AppGuard
-		if res != nil {
-			for _, x := range res.Apps {
-				if x.Service == t.id {
-					a = x
-				}
-			}
-			observe(shield.SourceAppSignin, t, "Many failed sign-ins from many networks on "+t.ref, a.SigninUntil > now, false)
-			observe(shield.SourceAppBansFull, t, "The ban table is full on the server of "+t.ref, a.BansFull, false)
-			observe(shield.SourceAppCountry, t, "Country data is missing for a rule of "+t.ref, len(a.Missing) > 0, true)
-			if st.s.Log.Mode != "off" {
-				g.watchLog(ctx, t, st, observe)
+		for _, have := range res.Apps {
+			if have.Service == t.id {
+				a = have
 			}
 		}
-		status := g.status(t.server, t.id, st, nil)
+		observe(shield.SourceAppSignin, t, "Many failed sign-ins from many networks on "+t.ref, a.SigninUntil > now, false)
+		observe(shield.SourceAppBansFull, t, "The ban table is full on the server of "+t.ref, a.BansFull, false)
+		observe(shield.SourceAppCountry, t, "Network data is missing for a rule of "+t.ref, len(a.Missing) > 0, true)
 		observe(shield.SourceAppNotEnforced, t, "The protection of "+t.ref+" is not enforced", status.State == GuardNotEnforced, false)
+		if st.s.Log.Mode != "off" {
+			if noLog[t.server] || !g.watchLog(ctx, t, st, observe) {
+				noLog[t.server] = true
+				keep(shield.SourceAppLogDropping, t)
+			}
+		}
+	}
+	// A round that ran out of time closes nothing.
+	if ctx.Err() != nil {
+		return
 	}
 	// An app that is gone, or asks for nothing now: its alerts close after the quiet hour.
 	for _, e := range g.Episodes.Open() {
@@ -108,16 +150,19 @@ func (g *GuardDeps) watch(ctx context.Context) {
 	}
 }
 
-// watchLog alerts when the server dropped lines of an app's log since the last look.
-func (g *GuardDeps) watchLog(ctx context.Context, t guardTarget, st storedGuard, observe func(string, guardTarget, string, bool, bool)) {
+// watchLog alerts when the server dropped lines of an app's log since the last look; false:
+// the server did not answer.
+func (g *GuardDeps) watchLog(ctx context.Context, t guardTarget, st storedGuard, observe func(string, guardTarget, string, bool, bool)) bool {
+	ctx, cancel := context.WithTimeout(ctx, serverBound)
+	defer cancel()
 	c, release, err := g.guardOn(ctx, t.server)
 	if err != nil {
-		return
+		return false
 	}
 	defer release()
 	page, err := readPage(ctx, c, reqlog.ReadArgs{Service: t.id, Limit: 1, Days: st.s.Log.Days})
 	if err != nil {
-		return
+		return false
 	}
 	if g.dropped == nil {
 		g.dropped = map[int64]uint64{}
@@ -125,6 +170,7 @@ func (g *GuardDeps) watchLog(ctx context.Context, t guardTarget, st storedGuard,
 	was, known := g.dropped[t.id]
 	g.dropped[t.id] = page.Limited + page.Disk
 	observe(shield.SourceAppLogDropping, t, "The request log of "+t.ref+" is dropping lines", known && page.Limited+page.Disk > was, true)
+	return true
 }
 
 // ConsoleDir is where, under DATA, the console leaves its requests for a running server.
@@ -147,8 +193,12 @@ func (g *GuardDeps) ApplyConsoleRequests(ctx context.Context) {
 		}
 		return
 	}
-	for i, e := range entries {
-		if i >= MaxConsoleRequests {
+	n := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue // still being written
+		}
+		if n++; n > MaxConsoleRequests {
 			return
 		}
 		p := filepath.Join(dir, e.Name())

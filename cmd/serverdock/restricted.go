@@ -27,6 +27,9 @@ func confirmRestricted(data string, ask func(question string) (string, bool), ou
 	if err == nil {
 		defer f.Close()
 		err = json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&apps)
+		if err == nil && apps == nil {
+			err = errors.New("the list is null")
+		}
 	}
 	switch {
 	case err != nil:
@@ -43,6 +46,7 @@ func confirmRestricted(data string, ask func(question string) (string, bool), ou
 			fmt.Fprintln(out, "  "+agent.CleanText(a, 130))
 		}
 	}
+	fmt.Fprintln(out, "Other protection (blocks, limits, bans, headers) stops applying too.")
 	if ask == nil {
 		return false
 	}

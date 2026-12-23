@@ -103,6 +103,8 @@ func shieldCommand(args []string, euid int, stdout, stderr io.Writer) int {
 	return 0
 }
 
+var renameRequest = os.Rename // a test looks at the file before it gets its name
+
 // shieldRequest leaves the request for a running server: a new 0600 file, never through a
 // link.
 func shieldRequest(data, verb string, in deploy.ShieldConsoleIn, stdout, stderr io.Writer) int {
@@ -124,12 +126,18 @@ func shieldRequest(data, verb string, in deploy.ShieldConsoleIn, stdout, stderr 
 	if _, err := rand.Read(id[:]); err != nil {
 		return fail(err)
 	}
-	f, err := os.OpenFile(filepath.Join(dir, hex.EncodeToString(id[:])), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	// Written under a name the server skips, then renamed: it never reads half a request.
+	name := hex.EncodeToString(id[:])
+	f, err := os.OpenFile(filepath.Join(dir, "."+name), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fail(err)
 	}
 	_, werr := f.Write(b)
-	if err := errors.Join(werr, f.Close()); err != nil {
+	err = errors.Join(werr, f.Close())
+	if err == nil {
+		err = renameRequest(f.Name(), filepath.Join(dir, name))
+	}
+	if err != nil {
 		_ = os.Remove(f.Name())
 		return fail(err)
 	}

@@ -6,7 +6,7 @@ func init() {
 	validInputs["guard.set"] = `{"service":"p/s","version":0,"settings":{"log":{"mode":"off"}}}`
 	validInputs["guard.rules_set"] = `{"service":"p/s","version":0,"rules":[]}`
 	validInputs["guard.attack_set"] = `{"service":"p/s","hours":1}`
-	validInputs["guard.settings_set"] = `{"log_mb":200,"member_addresses":false}`
+	validInputs["guard.settings_set"] = `{"version":1,"log_mb":200,"member_addresses":false}`
 	validInputs["guard.overview"] = `{}`
 	validInputs["guard.bans"] = `{}`
 	validInputs["guard.unban"] = `{"service":"p/s","address":"203.0.113.7/32"}`

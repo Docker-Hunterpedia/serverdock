@@ -251,6 +251,7 @@ func (c *cfgRig) inside(ref string) (vars map[string]envDocVar, files map[string
 
 func TestCloneCopiesTheSettingsAndNothingThatActsOnTheOriginal(t *testing.T) {
 	c := cloneRig(t)
+	mustExec(t, c.st, `INSERT INTO app_guard(service_id, created_at, updated_at) SELECT s.id, 1, 1 FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = 'web'`, cloneMe)
 	out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": "copy"})
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +265,7 @@ func TestCloneCopiesTheSettingsAndNothingThatActsOnTheOriginal(t *testing.T) {
 			t.Errorf("the answer holds a secret: %s", raw)
 		}
 	}
-	for _, part := range []string{"public port 9000", "host folder /srv/bind/x at /host", "volume uploads starts empty", "job nightly is switched off", "logins (1) are not copied",
+	for _, part := range []string{"public port 9000", "host folder /srv/bind/x at /host", "volume uploads starts empty", "job nightly is switched off", "logins (1) are not copied", "protection (limits, blocks, rules, bans, browser check) is not copied",
 		"automatic deploys of branch main are off", "variable DATABASE_URL has the new password of db", "file /etc/app/db.conf has the new password of db", "POSTGRES_PASSWORD has a new password", "backup schedule (0 2 * * *)"} {
 		if !strings.Contains(string(raw), part) {
 			t.Errorf("the notes don't say %q: %s", part, raw)

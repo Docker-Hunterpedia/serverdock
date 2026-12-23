@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,13 +28,25 @@ type ctlRig struct {
 	ref  string
 	read edgepolicy.ReadResult // what the server says, when set
 	ops  []string
+	mu   sync.Mutex
+	hang map[string]bool // servers that never answer
 }
 
 // readCaller answers guard_read and guard_unban from the rig.
-type readCaller struct{ r *ctlRig }
+type readCaller struct {
+	r      *ctlRig
+	server string
+}
 
 func (c readCaller) GuardCall(ctx context.Context, op string, args, dst any) error {
 	b, _ := json.Marshal(args)
+	c.r.mu.Lock()
+	if c.r.hang[c.server] {
+		c.r.mu.Unlock()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	defer c.r.mu.Unlock()
 	c.r.ops = append(c.r.ops, op+" "+string(b))
 	out, _ := json.Marshal(c.r.read)
 	if op != "guard_read" {
@@ -48,7 +61,7 @@ func newCtlRig(t *testing.T) *ctlRig {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r.eps = shield.NewEpisodes(context.Background(), shield.EpisodesDeps{Store: r.st, Log: log, Now: r.clock})
 	r.g = &GuardDeps{DB: r.st, Data: t.TempDir(), Log: log, Routes: r.routes, Episodes: r.eps, Run: r.inv, Now: r.clock}
-	r.g.local = readCaller{r}
+	r.g.stub = func(server string) guardCaller { return readCaller{r, server} }
 	RegisterGuardActions(r.reg, r.g)
 	if err := r.st.R.QueryRow(`SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, r.svc).Scan(&r.ref); err != nil {
 		t.Fatal(err)
@@ -110,6 +123,15 @@ func code(err error) string {
 		return ue.Code
 	}
 	return ""
+}
+
+func (r *ctlRig) rulesVersion() int64 {
+	r.t.Helper()
+	out, err := r.invoke(r.admin(true), "guard.overview", struct{}{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return out.(GuardOverviewOut).RulesVersion
 }
 
 func TestGuardSetStepUpAndState(t *testing.T) {
@@ -303,7 +325,7 @@ func TestGuardActionsWhoMayRunWhat(t *testing.T) {
 		"guard.set":            `{"service":"p/s","version":0,"settings":{"log":{"mode":"off"}}}`,
 		"guard.rules_set":      `{"version":1,"rules":[]}`,
 		"guard.attack_set":     `{"service":"p/s","hours":0}`,
-		"guard.settings_set":   `{"log_mb":200,"member_addresses":true}`,
+		"guard.settings_set":   `{"version":1,"log_mb":200,"member_addresses":true}`,
 		"guard.overview":       `{}`,
 		"guard.bans":           `{}`,
 		"guard.unban":          `{"service":"p/s","address":"203.0.113.7/32"}`,
@@ -361,7 +383,7 @@ func TestGuardGetHidesAddresses(t *testing.T) {
 	member := actions.UserSessionActor("2", "m", actions.RoleMember, actions.ScopeWrite, r.clock())
 	for _, on := range []bool{false, true} {
 		if on {
-			if _, err := r.invoke(r.admin(true), "guard.settings_set", GuardSettingsIn{LogMB: 200, MemberAddresses: true}); err != nil {
+			if _, err := r.invoke(r.admin(true), "guard.settings_set", GuardSettingsIn{Version: r.rulesVersion(), LogMB: 200, MemberAddresses: true}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -405,6 +427,7 @@ func TestGuardBansAndConsole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	write(".half", `{"off":"`+r.ref+`"}`, 0o600)
 	write("others", `{"off":"`+r.ref+`"}`, 0o666)
 	r.g.ApplyConsoleRequests(context.Background())
 	if r.get().Status.State == GuardOff {
@@ -420,7 +443,7 @@ func TestGuardBansAndConsole(t *testing.T) {
 	if n := strings.Count(strings.Join(r.ops, "\n"), "guard_unban"); n != 2 {
 		t.Errorf("%d unbans: %q", n, r.ops)
 	}
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
+	if left, _ := os.ReadDir(dir); len(left) != 1 || left[0].Name() != ".half" {
 		t.Error("files left", left)
 	}
 	// guard.set switches it on again.
@@ -463,5 +486,221 @@ func TestGuardWatchAlerts(t *testing.T) {
 	r.g.watch(context.Background())
 	if got := sources(); got[shield.SourceAppBansFull] || got[shield.SourceAppNotEnforced] {
 		t.Error(got)
+	}
+}
+
+// The three ways round the second factor, through the action itself, and across the scopes.
+func TestGuardOnlyDetoursAskForTheSecondFactor(t *testing.T) {
+	r := newCtlRig(t)
+	rule := func(name, state, cidr, until string) GuardRule {
+		return GuardRule{Name: name, Action: "only", State: state, Match: edgepolicy.Match{CIDRs: []string{cidr}}, Until: until}
+	}
+	const office, world = "203.0.113.0/24", "0.0.0.0/0"
+	save := func(fresh bool, rules ...GuardRule) error {
+		_, err := r.rules(fresh, rules...)
+		return err
+	}
+	if err := save(false, rule("office", "", office, "")); err != nil {
+		t.Fatal(err)
+	}
+	have := r.get().Rules[0]
+	second := rule("all", "watch", world, "")
+	if err := save(false, have, second); err != nil {
+		t.Fatal("watching admits nobody:", err)
+	}
+	stored := r.get().Rules
+	stored[1].State = "on"
+	if err := save(false, stored...); code(err) != "mfa_required" {
+		t.Error("switched on:", err)
+	}
+	// An ended rule keeps the app closed; its end may not go, nor a new list take its place.
+	ended := r.clock().Add(-time.Hour).UTC().Format(time.RFC3339)
+	stored = r.get().Rules[:1]
+	stored[0].Until = ended
+	if err := save(true, stored...); err != nil {
+		t.Fatal(err)
+	}
+	stored = r.get().Rules
+	open := stored[0]
+	open.Until = ""
+	if err := save(false, open); code(err) != "mfa_required" {
+		t.Error("end removed:", err)
+	}
+	if err := save(false, stored[0], rule("again", "", office, "")); code(err) != "mfa_required" {
+		t.Error("new list:", err)
+	}
+}
+
+// An ended rule or attack is history: it is neither "not enforced" nor "watching".
+func TestGuardEndedThingsAreNotShown(t *testing.T) {
+	r := newCtlRig(t)
+	if _, err := r.invoke(r.admin(true), "guard.attack_set", GuardAttackIn{Service: r.ref, Hours: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rules(true, GuardRule{Name: "l", Action: "block", Until: r.clock().Add(time.Hour).UTC().Format(time.RFC3339), Match: edgepolicy.Match{Paths: []string{"/x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(2 * time.Hour)
+	mustExec(t, r.st, `UPDATE app_guard SET version = version + 1`) // no server has this one
+	if got := r.get().Status; got.State != GuardOff {
+		t.Errorf("%+v", got)
+	}
+	r.g.watch(context.Background())
+	if eps := r.eps.Open(); len(eps) != 0 {
+		t.Errorf("%+v", eps)
+	}
+	// An ended "only these" rule still keeps the app closed.
+	mustExec(t, r.st, `INSERT INTO guard_rules(service_id, name, action, state, match_json, until, created_at, updated_at) VALUES (?, 'o', 'only', 'on', '{"cidrs":["203.0.113.9/32"]}', 1, 1, 1)`, r.svc)
+	if got := r.get().Status; got.State != GuardNotEnforced {
+		t.Errorf("%+v", got)
+	}
+}
+
+// Without an answer nothing is news, after a restart of ServerDock too.
+func TestGuardSilentServerRaisesNothing(t *testing.T) {
+	r := newCtlRig(t)
+	mustExec(t, r.st, `INSERT INTO app_guard(service_id, cloudflare_only, created_at, updated_at) VALUES (?, 1, 1, 1)`, r.svc)
+	r.hang = map[string]bool{"": true}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	r.g.watch(ctx)
+	if eps := r.eps.Open(); len(eps) != 0 {
+		t.Errorf("%+v", eps)
+	}
+}
+
+// A hung server hides no other app and closes none of its alerts.
+func TestGuardHungServer(t *testing.T) {
+	r := newCtlRig(t)
+	mustExec(t, r.st, `INSERT INTO app_guard(service_id, cloudflare_only, created_at, updated_at) VALUES (?, 1, 1, 1)`, r.svc)
+	mustExec(t, r.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('aaa', 'pending', 'x', 'x')`)
+	mustExec(t, r.st, `INSERT INTO projects(id, name, server_name, created_at) VALUES (99, 'a', 'aaa', 'x')`)
+	mustExec(t, r.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT 99, 99, 'far', image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at FROM services WHERE id = ?`, r.svc)
+	mustExec(t, r.st, `INSERT INTO app_guard(service_id, cloudflare_only, created_at, updated_at) VALUES (99, 1, 1, 1)`)
+	r.read = edgepolicy.ReadResult{Apps: []edgepolicy.AppGuard{{Service: r.svc, BansFull: true}, {Service: 99, BansFull: true}}}
+	full := func() (n int) {
+		for _, e := range r.eps.Open() {
+			if e.Source == shield.SourceAppBansFull {
+				n++
+			}
+		}
+		return n
+	}
+	r.g.watch(context.Background())
+	if full() != 2 {
+		t.Fatalf("%+v", r.eps.Open())
+	}
+	// "a/far" sorts first and its server hangs; the other app is still read.
+	r.hang = map[string]bool{"aaa": true}
+	r.read.Apps = []edgepolicy.AppGuard{{Service: r.svc, SigninUntil: r.clock().Unix() + 60}}
+	ctx, cancel := context.WithTimeout(context.Background(), watchBound)
+	defer cancel()
+	started := time.Now()
+	r.g.watch(ctx)
+	if d := time.Since(started); d > serverBound+2*time.Second {
+		t.Error("one server took the round:", d)
+	}
+	signin := 0
+	for _, e := range r.eps.Open() {
+		if e.Source == shield.SourceAppSignin {
+			signin++
+		}
+	}
+	r.now = r.now.Add(2 * time.Hour)
+	r.g.watch(context.Background())
+	if signin != 1 || full() < 1 {
+		t.Errorf("%d %+v", signin, r.eps.Open())
+	}
+}
+
+// Overview, card and app page say the same.
+func TestGuardOneStateEverywhere(t *testing.T) {
+	r := newCtlRig(t)
+	if _, err := r.set(false, func(s *GuardSettings) { s.VisitorPerMin = 60 }); err != nil {
+		t.Fatal(err)
+	}
+	r.read = edgepolicy.ReadResult{Apps: []edgepolicy.AppGuard{{Service: r.svc, Partly: true}}}
+	r.g.watch(context.Background())
+	out, err := r.invoke(r.admin(true), "guard.overview", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps := out.(GuardOverviewOut).Apps
+	if len(apps) != 1 || apps[0].Status.State != GuardPartly || r.get().Status.State != GuardPartly || r.g.AppProtection(context.Background()) != "attention" {
+		t.Errorf("%+v", apps)
+	}
+}
+
+func TestGuardClockSkew(t *testing.T) {
+	r := newCtlRig(t)
+	off := time.Duration(0)
+	r.g.offset = func(string) time.Duration { return off }
+	attack := func(hours int) (GuardChangeOut, error) {
+		out, err := r.invoke(r.admin(true), "guard.attack_set", GuardAttackIn{Service: r.ref, Hours: hours})
+		o, _ := out.(GuardChangeOut)
+		return o, err
+	}
+	rule := GuardRule{Name: "b", Action: "block", Until: r.clock().Add(30 * time.Minute).UTC().Format(time.RFC3339), Match: edgepolicy.Match{Paths: []string{"/x"}}}
+	off = time.Hour
+	if _, err := attack(1); code(err) != "guard_clock" {
+		t.Error("an attack that would never start:", err)
+	}
+	if _, err := r.rules(true, rule); code(err) != "guard_clock" {
+		t.Error("a rule:", err)
+	}
+	off = -3 * time.Minute
+	if _, err := r.rules(true, rule); code(err) != "guard_clock" {
+		t.Error("under an hour:", err)
+	}
+	if o, err := attack(2); err != nil || !strings.Contains(o.Notice, "3 minutes behind") {
+		t.Error(o.Notice, err)
+	}
+	off = time.Minute
+	if o, err := attack(1); err != nil || strings.Contains(o.Notice, "clock") {
+		t.Error(o.Notice, err)
+	}
+}
+
+func TestGuardSmallerPoints(t *testing.T) {
+	r := newCtlRig(t)
+	// The rules for all apps are for administrators.
+	member := actions.UserSessionActor("2", "m", actions.RoleMember, actions.ScopeWrite, r.clock())
+	for _, a := range []actions.Actor{member, actions.TokenActor("3", actions.RoleAdmin, actions.ScopeWrite)} {
+		if _, err := r.invoke(a, "guard.get", GuardGetIn{}); err == nil {
+			t.Error("read the rules for all apps")
+		}
+	}
+	if _, err := r.invoke(r.admin(false), "guard.get", GuardGetIn{}); err != nil {
+		t.Error(err)
+	}
+	// A wide proxy range is warned about.
+	for cidr, warn := range map[string]bool{"198.51.100.0/24": false, "198.51.0.0/16": true, "2001:db8::/40": true, "2001:db8::/48": false} {
+		o, err := r.set(true, func(s *GuardSettings) { s.Proxy = &edgepolicy.OwnProxy{Header: "X-Real-IP", CIDRs: []string{cidr}} })
+		if err != nil || strings.Contains(o.Notice, "forge") != warn {
+			t.Errorf("%s: %q %v", cidr, o.Notice, err)
+		}
+	}
+	// Two administrators: the second save of the log size is told.
+	in := GuardSettingsIn{Version: r.rulesVersion(), LogMB: 300}
+	if _, err := r.invoke(r.admin(true), "guard.settings_set", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.invoke(r.admin(true), "guard.settings_set", in); code(err) != "guard_changed" {
+		t.Error(err)
+	}
+}
+
+// A caller who leaves while the change is sent gets no error for what is saved.
+func TestGuardChangeOfACallerWhoLeft(t *testing.T) {
+	r := newCtlRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.g.Now = func() time.Time { return r.now }
+	called := false
+	r.px.onPut = func() { called = true; cancel() }
+	b, _ := json.Marshal(GuardAttackIn{Service: r.ref, Hours: 2})
+	if _, err := r.reg.Invoke(ctx, r.admin(true), "guard.attack_set", b, actions.Options{}); err != nil || !called {
+		t.Error(err, called)
 	}
 }

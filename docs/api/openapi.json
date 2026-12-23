@@ -10497,9 +10497,14 @@
           "member_addresses": {
             "description": "members and API tokens see visitor addresses",
             "type": "boolean"
+          },
+          "version": {
+            "description": "rules_version of guard.overview",
+            "type": "integer"
           }
         },
         "required": [
+          "version",
           "log_mb",
           "member_addresses"
         ],
