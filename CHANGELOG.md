@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Security
+- **An app that uses folders of the server (bind mounts):** changing its start command now needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could do it.
+
 ### Operator tools (plan 0038)
 - **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).
 - **Change requests from AI clients.** Tick **May ask for changes** on a read token, and an MCP client can ask for a deploy, a restart, a rollback and more. Nothing runs until you approve it on the new **Change requests** page, which shows what would change. [Guide](docs/guides/mcp.md).

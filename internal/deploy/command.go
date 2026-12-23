@@ -28,7 +28,7 @@ func (in SetCommandIn) Validate() error {
 	return policy.ValidateCommand(in.Command)
 }
 
-func (d *svcDeps) setCommand(ctx context.Context, in SetCommandIn) (ServiceChangeOut, error) {
+func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandIn) (ServiceChangeOut, error) {
 	var val sql.NullString
 	if len(in.Command) > 0 {
 		b, err := json.Marshal(in.Command)
@@ -44,6 +44,15 @@ func (d *svcDeps) setCommand(ctx context.Context, in SetCommandIn) (ServiceChang
 			return err
 		}
 		id = cur.id
+		var now sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT command_json FROM services WHERE id = ?`, cur.id).Scan(&now); err != nil {
+			return err
+		}
+		if now != val { // Compose sends every command again, changed or not
+			if err := d.bindGate(ctx, tx, c, cur.id); err != nil { // a command can read the host's files too
+				return err
+			}
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET command_json = ?, updated_at = ? WHERE id = ?`, val, d.stamp(), cur.id)
 		return err
 	})
@@ -66,8 +75,8 @@ func registerSetCommand(r *actions.Registry, d *svcDeps) {
 		Name: "services.set_command", Summary: "Set the command a service runs instead of its image's own (an argv list, never a shell). $(NAME) references one of the service's variables and is filled in at container create. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
 		Target: func(in SetCommandIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in SetCommandIn) (ServiceChangeOut, error) {
-			return d.setCommand(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in SetCommandIn) (ServiceChangeOut, error) {
+			return d.setCommand(ctx, c, in)
 		},
 	})
 }
