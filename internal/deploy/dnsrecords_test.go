@@ -368,19 +368,92 @@ func TestRecordCrashAndLostAnswers(t *testing.T) {
 		x.sweepNow()
 		x.want("", "")
 	})
+	// The answer is lost but the record is read again, so the change is confirmed.
 	t.Run("update answer lost", func(t *testing.T) {
 		x := newRecordRig(t)
 		x.addWith(name1, DNSAddIn{Create: true})
 		x.cf.Fail(lost("PUT"))
 		x.address("", "93.184.216.35", "")
-		if _, err := x.fix(name1); err == nil {
-			t.Error("a lost answer was reported as done")
-		}
 		if out, err := x.fix(name1); err != nil || !out.RecordResult.Done {
 			t.Fatal(out, err)
 		}
 		x.want("A shop.example.com ok 93.184.216.35", "A shop.example.com 93.184.216.35")
 	})
+	// Neither the change nor the read after it is answered: the record is ServerDock's with
+	// either address, whether or not the change was made.
+	for _, made := range []bool{true, false} {
+		for _, then := range []string{"fix", "remove", "fix after a new address"} {
+			t.Run(fmt.Sprintf("update and read lost, made %t, then %s", made, then), func(t *testing.T) {
+				x := newRecordRig(t)
+				x.addWith(name1, DNSAddIn{Create: true})
+				x.afterPutNoReads(made)
+				x.address("", "93.184.216.35", "")
+				if _, err := x.fix(name1); err == nil {
+					t.Fatal("a lost answer was reported as done")
+				}
+				x.dns.API = x.cf.API()
+				x.want("A shop.example.com creating 93.184.216.34 93.184.216.35", x.at())
+				switch then {
+				case "remove":
+					x.remove(name1, false)
+					x.want("", "")
+				default:
+					want := "93.184.216.35"
+					if then != "fix" {
+						want = "93.184.216.36"
+						x.address("", want, "")
+					}
+					if out, err := x.fix(name1); err != nil || !out.RecordResult.Done {
+						t.Fatal(out, err)
+					}
+					x.want("A shop.example.com ok "+want, "A shop.example.com "+want)
+				}
+			})
+		}
+	}
+}
+
+// afterPut answers nothing once a record was changed: made says whether the change reached
+// Cloudflare.
+type afterPut struct {
+	next       http.RoundTripper
+	made, lost bool
+}
+
+func (a *afterPut) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPut {
+		a.lost = true
+		if a.made {
+			if res, err := a.next.RoundTrip(r); err == nil {
+				res.Body.Close()
+			}
+		}
+	}
+	if a.lost {
+		return nil, errors.New("lost")
+	}
+	return a.next.RoundTrip(r)
+}
+
+func (x *dnsRig) afterPutNoReads(made bool) {
+	x.dns.API = &cloudflare.API{Transport: &afterPut{next: x.cf.Transport(), made: made}}
+}
+
+// An answer to a create that is not what was asked is not stored; "identical record" keeps
+// the row.
+func TestCreateAnswerThatDoesNotMatch(t *testing.T) {
+	x := newRecordRig(t)
+	x.cf.Fail(cftest.Failure{Method: "POST", Path: "/dns_records", Status: 200, Once: true,
+		Body: `{"success":true,"result":{"id":"other1","type":"A","name":"evil.example.com","content":"93.184.216.99"}}`})
+	out := x.addWith(name1, DNSAddIn{Create: true})
+	if out.RecordResult.Done || x.rows() != "A shop.example.com creating "+addr4 || x.count(`SELECT count(*) FROM dns_records WHERE cf_record_id IS NOT NULL`) != 0 {
+		t.Fatalf("%+v %s", out.RecordResult, x.rows())
+	}
+	x.cf.Fail(cftest.Failure{Method: "POST", Path: "/dns_records", Status: 400, Code: 81058, Once: true})
+	x.addWith("b.example.com", DNSAddIn{Create: true})
+	if !strings.Contains(x.rows(), "A b.example.com creating") {
+		t.Error("the row was dropped:", x.rows())
+	}
 }
 
 func TestReAddTakesTheRecordBack(t *testing.T) {

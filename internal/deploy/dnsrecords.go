@@ -72,7 +72,7 @@ func domainRecordOuts(rs []domainstore.DNSRecord) []DomainRecordOut {
 		// Proxied is said only of a record Cloudflare confirmed: in any other state the row may
 		// hold what was asked for.
 		proxied := r.Proxied && r.State == domainstore.RecordOK
-		out = append(out, DomainRecordOut{Type: r.Type, Name: r.Name, Content: r.Content, Proxied: proxied, State: r.State, Detail: r.Detail, CheckedAt: r.Updated})
+		out = append(out, DomainRecordOut{Type: r.Type, Name: r.Name, Content: shown(r.Type, r.Content), Proxied: proxied, State: r.State, Detail: r.Detail, CheckedAt: r.Updated})
 	}
 	return out
 }
@@ -151,9 +151,33 @@ func sameContent(typ, a, b string) bool {
 	return a == b
 }
 
+// holds reports whether stored, the content of a row, names actual. A row whose last change
+// Cloudflare did not confirm names two addresses, the one before and the one asked for, so the
+// record is known as ServerDock's with either.
+func holds(typ, stored, actual string) bool {
+	if typ == "TXT" {
+		return sameContent(typ, stored, actual)
+	}
+	return slices.ContainsFunc(strings.Fields(stored), func(c string) bool { return sameContent(typ, c, actual) })
+}
+
+// shown is the content of a row as it is said to people: the last one Cloudflare confirmed.
+func shown(typ, stored string) string {
+	if typ != "TXT" {
+		stored, _, _ = strings.Cut(stored, " ")
+	}
+	return stored
+}
+
+// answers reports whether rec, Cloudflare's answer to a write, is what was asked for. An
+// answer that is not is never stored or shown.
+func (s *DNS) answers(rec cloudflare.Record, spec cloudflare.RecordSpec) bool {
+	return s.matches(rec, spec.Type, spec.Name, spec.Content) && rec.Proxied == spec.Proxied
+}
+
 // matches reports whether rec is a record of this install with that type, name and content.
 func (s *DNS) matches(rec cloudflare.Record, typ, name, content string) bool {
-	return s.tagged(rec) && rec.Type == typ && rec.Name == name && sameContent(typ, rec.Content, content)
+	return s.tagged(rec) && rec.Type == typ && rec.Name == name && holds(typ, content, rec.Content)
 }
 
 // owns reports whether rec is the record of row, as ServerDock wrote it.
@@ -195,12 +219,61 @@ func (s *DNS) readRecord(ctx context.Context, c *cloudflare.Client, z domainstor
 	case err != nil:
 		return nil, cfError(err)
 	case s.owns(got, *row):
-		row.State, row.Detail, row.Proxied = domainstore.RecordOK, "", got.Proxied
+		row.State, row.Detail, row.Content, row.Proxied = domainstore.RecordOK, "", got.Content, got.Proxied
 		rec = &got
 	default:
 		row.State, row.Detail = domainstore.RecordChangedOutside, changedOutside
 	}
 	return rec, s.save(ctx, row)
+}
+
+// update changes the record of row, which was just read and found to be ServerDock's. Both the
+// old and the new address are written down before the call, so neither a lost answer nor a crash
+// leaves a record that ServerDock no longer knows. After an answer that says nothing, the record
+// is read again by its id.
+func (s *DNS) update(ctx context.Context, c *cloudflare.Client, z domainstore.Zone, row *domainstore.DNSRecord, content string, proxied bool) error {
+	spec := cloudflare.RecordSpec{Type: row.Type, Name: row.Name, Content: content, Proxied: proxied, Comment: s.RecordComment()}
+	old := *row
+	if !sameContent(row.Type, row.Content, content) {
+		row.Content += " " + content
+	}
+	row.State, row.Detail = domainstore.RecordCreating, "Cloudflare did not confirm the last change"
+	if err := s.save(ctx, row); err != nil {
+		return err
+	}
+	got, err := c.UpdateRecord(ctx, z.CFZoneID, row.CFID, spec)
+	if err != nil && noRecordMade(err) { // refused: nothing changed
+		old.Updated = row.Updated
+		*row = old
+		if serr := s.save(ctx, row); serr != nil {
+			return serr
+		}
+		return err
+	}
+	if err != nil || got.ID != row.CFID || !s.answers(got, spec) {
+		if err == nil {
+			err = cloudflare.ErrBadAnswer
+		}
+		again, rerr := c.Record(ctx, z.CFZoneID, row.CFID)
+		switch {
+		case rerr != nil:
+			return err // both addresses stay in the row
+		case again.ID == row.CFID && s.answers(again, spec):
+			got = again
+		default:
+			if s.owns(again, *row) {
+				row.Content, row.Proxied, row.State, row.Detail = again.Content, again.Proxied, domainstore.RecordOK, ""
+			} else {
+				row.State, row.Detail = domainstore.RecordChangedOutside, changedOutside
+			}
+			if serr := s.save(ctx, row); serr != nil {
+				return serr
+			}
+			return err
+		}
+	}
+	row.Content, row.Proxied, row.State, row.Detail = got.Content, got.Proxied, domainstore.RecordOK, ""
+	return s.save(ctx, row)
 }
 
 // refreshName reads every record of a name that ServerDock has an id for.
@@ -272,7 +345,7 @@ func isAddressType(t string) bool { return t == "A" || t == "AAAA" || t == "CNAM
 // callError words a failed Cloudflare call for the caller; any other error stays as it is.
 func callError(err error) error {
 	var ce *cloudflare.Error
-	if errors.As(err, &ce) {
+	if errors.As(err, &ce) || errors.Is(err, cloudflare.ErrBadAnswer) {
 		return cfError(err)
 	}
 	return err
@@ -397,12 +470,7 @@ func (s *DNS) ensureOne(ctx context.Context, c *cloudflare.Client, q ensureReq, 
 		if err != nil || fresh == nil {
 			return err
 		}
-		got, err := c.UpdateRecord(ctx, q.Zone.CFZoneID, row.CFID, spec)
-		if err != nil {
-			return cfError(err)
-		}
-		row.Content, row.Proxied = got.Content, got.Proxied
-		return s.save(ctx, &row)
+		return callError(s.update(ctx, c, q.Zone, &row, w.Content, q.Proxied))
 	}
 	if blocked {
 		if row.ID == 0 {
@@ -421,8 +489,14 @@ func (s *DNS) createLocked(ctx context.Context, c *cloudflare.Client, z domainst
 		return err
 	}
 	rec, err := c.CreateRecord(ctx, z.CFZoneID, spec)
+	if err == nil && !s.answers(rec, spec) {
+		err = cloudflare.ErrBadAnswer
+	}
 	if err != nil {
-		if noRecordMade(err) {
+		// "An identical record already exists" (81058) may well be ServerDock's: the row stays,
+		// and the next look at the name finds it.
+		var ce *cloudflare.Error
+		if noRecordMade(err) && !(errors.As(err, &ce) && ce.Code == 81058) {
 			if ferr := s.forget(ctx, row.ID); ferr != nil {
 				return ferr
 			}
@@ -477,13 +551,8 @@ func (s *DNS) setProxied(ctx context.Context, z domainstore.Zone, name string, o
 		if rec == nil || rec.Proxied == on {
 			continue
 		}
-		got, err := c.UpdateRecord(ctx, z.CFZoneID, row.CFID, cloudflare.RecordSpec{Type: row.Type, Name: row.Name, Content: row.Content, Proxied: on, Comment: s.RecordComment()})
-		if err != nil {
-			return cfError(err)
-		}
-		row.Proxied = got.Proxied
-		if err := s.save(ctx, &row); err != nil {
-			return err
+		if err := s.update(ctx, c, z, &row, rec.Content, on); err != nil {
+			return callError(err)
 		}
 	}
 	return nil
@@ -497,7 +566,7 @@ func (s *DNS) setProxied(ctx context.Context, z domainstore.Zone, name string, o
 // keeps the row. The caller holds the record slot and has refused the hold.
 func (s *DNS) deleteLocked(ctx context.Context, c *cloudflare.Client, z domainstore.Zone, row domainstore.DNSRecord, sweep bool) (left *RecordOut, err error) {
 	stays := func() (*RecordOut, error) {
-		return &RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: row.Content, Server: row.Server}, s.forget(ctx, row.ID)
+		return &RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: shown(row.Type, row.Content), Server: row.Server}, s.forget(ctx, row.ID)
 	}
 	if row.CFID == "" {
 		// A crash after the call: look for it. A list that failed or is partial keeps the row.
@@ -670,7 +739,7 @@ func (s *DNS) RevokedRecords(ctx context.Context, server string, del bool) (reco
 		return nil, "", err
 	}
 	for _, r := range rows {
-		records = append(records, r.Type+" "+r.Name+" "+r.Content)
+		records = append(records, r.Type+" "+r.Name+" "+shown(r.Type, r.Content))
 	}
 	if len(rows) == 0 {
 		return nil, "", s.syncRevokedAlerts(ctx)
@@ -897,7 +966,8 @@ func (s *DNS) removedName(ctx context.Context, name string) *DNSResultOut {
 	case sw.Deleted > 0:
 		res.Message = "ServerDock's DNS records were deleted."
 	}
-	if rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ?`, name); err == nil {
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ?`, name)
+	if err == nil {
 		res.Records = domainRecordOuts(rows)
 	}
 	if !ok {
@@ -913,8 +983,8 @@ func (s *DNS) removedName(ctx context.Context, name string) *DNSResultOut {
 		return res
 	}
 	for _, rec := range list {
-		pending := slices.ContainsFunc(res.Records, func(r DomainRecordOut) bool {
-			return r.Type == rec.Type && sameContent(rec.Type, r.Content, rec.Content)
+		pending := slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool {
+			return r.Type == rec.Type && holds(rec.Type, r.Content, rec.Content)
 		})
 		known := slices.ContainsFunc(res.Left, func(r RecordOut) bool { return r.Type == rec.Type && sameContent(rec.Type, r.Content, rec.Content) })
 		if isAddressType(rec.Type) && !pending && !known {
@@ -1511,7 +1581,7 @@ func (d *svcDeps) addressSet(ctx context.Context, in AddressSetIn) (AddressSetOu
 		if err != nil {
 			return out, err
 		}
-		o := StaleRecordOut{RecordOut: RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: row.Content, Server: row.Server}}
+		o := StaleRecordOut{RecordOut: RecordOut{Zone: z.Name, Name: row.Name, Type: row.Type, Content: shown(row.Type, row.Content), Server: row.Server}}
 		if in.UpdateRecords {
 			o.Updated, o.Note = s.readdress(ctx, z, row, content)
 		}
@@ -1548,13 +1618,8 @@ func (s *DNS) readdress(ctx context.Context, z domainstore.Zone, row domainstore
 	if rec == nil {
 		return false, row.Detail
 	}
-	got, err := c.UpdateRecord(ctx, z.CFZoneID, row.CFID, cloudflare.RecordSpec{Type: row.Type, Name: row.Name, Content: content, Proxied: rec.Proxied, Comment: s.RecordComment()})
-	if err != nil {
-		return fail(cfError(err))
-	}
-	row.Content, row.Proxied = got.Content, got.Proxied
-	if err := s.save(ctx, &row); err != nil {
-		return fail(err)
+	if err := s.update(ctx, c, z, &row, content, rec.Proxied); err != nil {
+		return fail(callError(err))
 	}
 	return true, ""
 }
