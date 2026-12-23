@@ -471,6 +471,15 @@ func TestTheRulesForAllAppsHaveAState(t *testing.T) {
 	if s, ok := g.routes.GuardState(0); !ok || s.Confirmed != 1 || s.Reason != "" {
 		t.Errorf("%+v", s)
 	}
+	// The agent went back to a version without protection, and forward again.
+	for _, missing := range []bool{true, false} {
+		g.px.missing = missing
+		g.routes.ForgetApplied(context.Background())
+		g.send()
+		if s, _ := g.routes.GuardState(0); s.Unsupported != missing || (s.Confirmed == 1) == missing || (s.Reason == "") == missing {
+			t.Errorf("missing %v: %+v", missing, s)
+		}
+	}
 	// A stored rule that cannot be read: the last policy stays, and it says why.
 	mustExec(t, g.st, `INSERT INTO guard_rules(name, action, match_json, created_at, updated_at) VALUES ('all', 'block', '{"nope":1}', 1, 1)`)
 	log.Reset()
@@ -525,6 +534,7 @@ func TestAnOnlyRuleThatEndsKeepsTheAppClosed(t *testing.T) {
 			t.Errorf("%s: %v %+v", name, ok, a)
 		}
 	}
+	mustExec(t, g.st, `DELETE FROM guard_rules`)
 	mustExec(t, g.st, only, g.svc, "lasting", nil)
 	if a, _ := load(); a.problem != "" || a.policy == nil || !a.closed || len(a.policy.Rules) != 1 {
 		t.Errorf("%+v", a)

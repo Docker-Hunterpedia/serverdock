@@ -5,7 +5,7 @@
 	import { ApiError, Cancelled, runAction, withStepUp } from './api';
 	import Alerts from './Alerts.svelte';
 	import { hhmm, lastText, levelWord, toMinutes, windowText, type AutoUpdate } from './autoupdate';
-	import { mutationMessage } from './services';
+	import { notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 
 	let { ctx, reason }: { ctx: ServiceCtx; reason: (why: string) => void } = $props();
@@ -63,7 +63,7 @@
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) return void (await ctx.fail(e));
 			if (!(e instanceof Cancelled || e instanceof ApiError)) throw e;
-			await fail(`Not changed: ${e instanceof ApiError ? mutationMessage(e) : 'no fresh code was given.'}`);
+			await fail(e instanceof ApiError ? notDone('Not changed: ', e) : 'Not changed: no fresh code was given.');
 		} finally {
 			busy = false;
 			reason('');

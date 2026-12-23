@@ -8,6 +8,7 @@
 	import Mark from '../../../../../lib/Mark.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import { runAction, withStepUp, type TokenCreated, type TokenRow } from '../../../../../lib/api';
+	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { copyText } from '../../../../../lib/copy';
 	import type { Mark as MarkInfo } from '../../../../../lib/mark';
 	import { focusAfterRemoval, type SecView } from '../../../../../lib/secview.svelte';
@@ -164,7 +165,8 @@
 			<Field id="token-name" label="Name" bind:value={tokenName} autocomplete="off" hint="What it is for, for example “backup script”." error={tokenErrors.name} />
 			<fieldset>
 				<legend>Access</legend>
-				{#each SCOPES as [v, label, hint] (v)}
+				<!-- A member's tokens are at most write (plan 0039). -->
+				{#each SCOPES.filter(([v]) => v !== 'admin' || isAdmin()) as [v, label, hint] (v)}
 					<label class="radio"><input type="radio" name="token-scope" value={v} bind:group={tokenScope} aria-describedby="scope-{v}-h" /> {label}</label>
 					<p id="scope-{v}-h" class="hint">{hint}</p>
 				{/each}

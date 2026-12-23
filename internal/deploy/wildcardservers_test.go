@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // blocked reports whether a list holds name as a block row.
@@ -175,6 +176,11 @@ func TestNoRoomForBlockRowsSwitchesTheWildcardOff(t *testing.T) {
 		}
 		if reason() != routeErrWildcardFull {
 			t.Fatalf("%q", reason())
+		}
+		out := g.must(domReadTok, "domains.list", struct{}{}).(DomainsOut)
+		i := slices.IndexFunc(out.Domains, func(o DomainOut) bool { return o.Name == "*.example.com" })
+		if i < 0 || out.Domains[i].State != domains.StateNeedsAction || out.Domains[i].Message == nil || out.Domains[i].Message.Happened != routeErrWildcardFull {
+			t.Fatalf("%+v", out.Domains)
 		}
 	}
 	mustExec(t, g.st, `DELETE FROM domains WHERE service_id = ?`, far)

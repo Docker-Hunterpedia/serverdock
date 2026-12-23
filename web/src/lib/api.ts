@@ -13,9 +13,30 @@ export type SystemInfo = {
 	audit_rows: number;
 };
 
-export type Session = { user: { id: number; username: string }; csrf: string; public_id: string };
+export type Session = {
+	user: { id: number; username: string };
+	csrf: string;
+	public_id: string;
+	/** "admin" or "member" (plan 0039). */
+	role?: string;
+	/** For a member only: the actions they may run. */
+	may?: string[];
+};
 
-export const NETWORK_MESSAGE = 'Could not reach the server. Nothing was changed.';
+/** For a page that only reads. */
+export const UNREACHABLE = 'Could not reach the server.';
+/** A change whose answer did not arrive: it may have been made all the same. `check` says how to see. */
+export const unknownOutcome = (check: string) => `${UNREACHABLE} The request may or may not have gone through: ${check}.`;
+export const NETWORK_MESSAGE = unknownOutcome('check before trying again');
+/** Signing in: trying again is the check. */
+export const SIGN_IN_UNREACHABLE = `${UNREACHABLE} Try again.`;
+
+/** Ends a request the server never answers, for a dialog that stays open while it runs: it then counts as a lost answer. */
+export function giveUpAfter(ms: number): AbortSignal {
+	const c = new AbortController();
+	setTimeout(() => c.abort(new DOMException('no answer', 'TimeoutError')), ms);
+	return c.signal;
+}
 
 export class ApiError extends Error {
 	constructor(
@@ -152,6 +173,16 @@ export const login = (username: string, password: string) =>
 
 export async function twoFactor(body: { code: string } | { recovery_code: string } | { passkey: import('./passkey').PasskeyAssertion }) {
 	const r = await call<SignedIn>('POST', '/api/v1/auth/2fa', { body });
+	csrf = r.csrf;
+	return r;
+}
+
+// ---- joining by an invitation (plan 0039): the token travels in the body only ----
+
+export const joinBegin = (token: string) => call<Enrollment & { username: string }>('POST', '/api/v1/join/begin', { body: { token } });
+
+export async function joinComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
+	const r = await call<SignedIn>('POST', '/api/v1/join/complete', { body });
 	csrf = r.csrf;
 	return r;
 }

@@ -3,6 +3,7 @@
 	// change applies at once, for all of the app's domains and its public port.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, runAction } from './api';
+	import { isAdmin } from './me.svelte';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -10,7 +11,7 @@
 	import Field from './Field.svelte';
 	import PasswordField from './PasswordField.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { loadErrorMessage, mutationMessage } from './services';
+	import { loadErrorMessage, notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { absolute } from './time';
 
@@ -48,7 +49,7 @@
 		} catch (e) {
 			if (inDialog && e instanceof ApiError && e.status !== 401) {
 				ctx.clearMessages();
-				inDialog(`Not saved: ${mutationMessage(e)}`);
+				inDialog(notDone('Not saved: ', e));
 			} else await ctx.fail(e);
 			return false;
 		} finally {
@@ -124,7 +125,8 @@
 	<div class="stack"><p class="note">{#if loadError}<span aria-hidden="true">◌</span> Status unknown: could not load the redirects, logins and maintenance page. {loadError} <button type="button" onclick={load}>Try again</button>{:else}Loading the redirects, logins and maintenance page…{/if}</p></div>
 {:else}
 	<Card id="logins" title="Password protection" landmark={false}>
-		{#snippet actions()}<button type="button" onclick={() => openLogin()}>Add login</button>{/snippet}
+		{#snippet actions()}{#if isAdmin()}<button type="button" onclick={() => openLogin()}>Add login</button>{/if}{/snippet}
+		{#if !isAdmin()}<p class="hint">Changing logins needs an administrator.</p>{/if}
 		{#if site.logins.length}
 			<p class="hint">Only these people can open the app. Each has their own password.</p>
 			{#if site.plain_http}<p><StatusIcon name="warn" /> The app also has a public port, which has no encryption: a password typed there can be read on the way. Use the domain, or stop exposing the port in Settings.</p>{/if}
@@ -132,31 +134,32 @@
 				{#each site.logins as l (l.username)}
 					<li>
 						<span><strong>{l.username}</strong><span class="small">Password set {absolute(l.updated_at)}</span></span>
-						<span class="acts">
+						{#if isAdmin()}<span class="acts">
 							<button type="button" onclick={() => openLogin(l.username)}>New password<span class="sr"> for {l.username}</span></button>
 							<button type="button" onclick={() => removeLogin(l.username)}>Remove<span class="sr"> {l.username}</span></button>
-						</span>
+						</span>{/if}
 					</li>
 				{/each}
 			</ul>
 		{:else}
-			<p class="hint">Off: anyone can open the app. Add a login to ask every visitor for a username and password, for example on a test site.</p>
+			<p class="hint">Off: anyone can open the app. {isAdmin() ? 'Add a login to ask every visitor for a username and password, for example on a test site.' : ''}</p>
 		{/if}
 	</Card>
 
 	<Card id="redir" title="Redirects" landmark={false} subpage>
-		{#snippet actions()}<button type="button" onclick={openRedirect}>Add redirect</button>{/snippet}
+		{#snippet actions()}{#if isAdmin()}<button type="button" onclick={openRedirect}>Add redirect</button>{/if}{/snippet}
+		{#if !isAdmin()}<p class="hint">Changing redirects needs an administrator.</p>{/if}
 		{#if site.redirects.length}
 			<ul class="rows act" role="list">
 				{#each site.redirects as r (r.from)}
 					<li>
 						<span><code>{r.from}</code> <span aria-hidden="true">→</span><span class="sr">goes to</span> <code>{r.to}</code><span class="small">{r.permanent ? 'Permanent' : 'Temporary'}</span></span>
-						<button type="button" onclick={() => removeRedirect(r.from)}>Remove<span class="sr"> the redirect from {r.from}</span></button>
+						{#if isAdmin()}<button type="button" onclick={() => removeRedirect(r.from)}>Remove<span class="sr"> the redirect from {r.from}</span></button>{/if}
 					</li>
 				{/each}
 			</ul>
 		{:else}
-			<p class="hint">Send an old page to a new one. To send a whole domain to another, such as www to the main one, open that domain's Details.</p>
+			<p class="hint">{isAdmin() ? "Send an old page to a new one. To send a whole domain to another, such as www to the main one, open that domain's Details." : 'None.'}</p>
 		{/if}
 	</Card>
 

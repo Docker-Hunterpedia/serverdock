@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, NETWORK_MESSAGE, setupStatus, twoFactor, twoFactorPasskeyBegin } from '../../../../lib/api';
+	import { ApiError, SIGN_IN_UNREACHABLE, setupStatus, twoFactor, twoFactorPasskeyBegin, unknownOutcome } from '../../../../lib/api';
 	import { getPasskey, PasskeyCancelled, passkeySupported } from '../../../../lib/passkey';
 	import { Countdown, humanDuration } from '../../../../lib/countdown.svelte';
 	import { flash, flow } from '../../../../lib/flow.svelte';
@@ -133,7 +133,7 @@
 				return;
 			}
 			if (!(err instanceof ApiError)) throw err;
-			if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			if (err.code === 'network') await fail(SIGN_IN_UNREACHABLE);
 			else if (err.code === 'no_passkey') {
 				offerPasskey = false;
 				await fail(err.message);
@@ -186,7 +186,7 @@
 			// Codes are never kept after a failure.
 			code = '';
 			recoveryCode = '';
-			if (err.code === 'network') await fail(NETWORK_MESSAGE);
+			if (err.code === 'network') await fail(recoveryMode ? unknownOutcome('if this recovery code is refused now, use another one') : SIGN_IN_UNREACHABLE);
 			else if (err.code === 'code_reused') {
 				fieldError[id] = 'That code was already used. Enter the next code your app shows.';
 				await fail('That code was already used. Wait for the next one.', [{ id, text: recoveryMode ? 'Recovery code' : 'Code from your authenticator' }]);

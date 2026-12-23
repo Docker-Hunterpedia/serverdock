@@ -8,6 +8,8 @@
 	import Icon, { type NavIcon } from '../../lib/Icon.svelte';
 	import { bar } from '../../lib/bar.svelte';
 	import Logo from '../../lib/Logo.svelte';
+	import { closed } from '../../lib/me.svelte';
+	import NeedsAdmin from '../../lib/NeedsAdmin.svelte';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
 	import ThemeSwitch from '../../lib/ThemeSwitch.svelte';
@@ -86,6 +88,7 @@
 		] },
 		{ id: 'g-settings', title: 'Settings', items: [
 			{ href: '/settings', label: 'All settings', icon: 'settings' },
+			{ href: '/settings/people', label: 'People', icon: 'people' },
 			{ href: '/settings/panel', label: 'Panel address', icon: 'globe' },
 			{ href: '/settings/security', label: 'Security', icon: 'lockshield' },
 			{ href: '/settings/https', label: 'HTTPS', icon: 'lock' },
@@ -98,6 +101,8 @@
 			{ href: '/settings/housekeeping', label: 'Housekeeping', icon: 'disk' }
 		] }
 	];
+	// A member's sidebar leaves out what a member cannot use, and a group with nothing left goes too.
+	const groups = $derived(NAV.map((g) => ({ ...g, items: g.items.filter((it) => !closed(it.href)) })).filter((g) => g.items.length > 0));
 	const under = (base: string) => path === base || path.startsWith(`${base}/`);
 	const isCurrent = (it: Item) => (it.href === '/settings' ? path === '/settings' : [it.href, ...(it.also ?? [])].some(under));
 
@@ -242,7 +247,7 @@
 			<ul>
 				{@render link({ href: '/', label: 'Overview', icon: 'overview' }, path === '/')}
 			</ul>
-			{#each NAV as g (g.id)}
+			{#each groups as g (g.id)}
 				<p class="group" id={g.id}><span class="label">{g.title}</span></p>
 				<ul aria-labelledby={g.id}>
 					{#each g.items as it (it.href)}{@render link(it, isCurrent(it))}{/each}
@@ -262,7 +267,7 @@
 	{/if}
 
 	<main id="main" tabindex="-1" bind:this={mainEl}>
-		{@render children()}
+		{#if closed(path)}<NeedsAdmin />{:else}{@render children()}{/if}
 	</main>
 </div>
 

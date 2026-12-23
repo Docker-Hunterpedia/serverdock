@@ -34,10 +34,13 @@
 		type EnvSetOutput,
 		type RowErrors
 	} from '../../../../../../../lib/env';
+	import { can } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
-	import { loadErrorMessage, mutationMessage, strategyConsequence } from '../../../../../../../lib/services';
+	import { loadErrorMessage, notDone, strategyConsequence } from '../../../../../../../lib/services';
 
 	const ctx = useService();
+	// A member reads the names and the plain values; changing them, and showing a secret, is an administrator's (plan 0039).
+	const may = can('services.env_set');
 	const svc = $derived(ctx.service!);
 
 	let importer: EnvImport | undefined = $state();
@@ -243,7 +246,7 @@
 			}
 			return;
 		}
-		await ctx.alert(`Not saved: ${mutationMessage(err)}`);
+		await ctx.alert(notDone('Not saved: ', err));
 	}
 
 	// ---- 409: reload and copy -----------------------------------------------------------
@@ -277,6 +280,10 @@
 	}
 
 	const contextRows = $derived(contextVars(svc.environment));
+	const columns = [
+		{ key: 'name', label: 'Name' },
+		{ key: 'value', label: 'Value' }
+	];
 	const contextColumns = [
 		{ key: 'name', label: 'Name' },
 		{ key: 'value', label: 'Value' }
@@ -284,6 +291,7 @@
 	const nothingToSave = $derived(base === 0 && !lost && rows.length === 0);
 
 	const intro = $derived.by(() => {
+		if (!may) return lost ? 'The saved variables cannot be read. An administrator has to enter them again.' : 'Changing variables, and showing a secret one, needs an administrator.';
 		if (lost) return 'The saved variables cannot be read.';
 		if (!liveDeploy) return base > 0 ? `○ Not deployed yet. These variables are saved as version ${base} and are used by the first deploy.` : '○ Not deployed yet. Variables you save are used by the first deploy.';
 		if (base === 0) return `No variables are set. The live deploy #${liveDeploy.number} runs with none of your own.`;
@@ -322,13 +330,13 @@
 
 <div class="stack">
 	<Card id="env" title="Environment variables" subpage>
-		{#snippet actions()}{#if env}<button type="button" onclick={() => importer?.open()}>Import .env</button>{/if}{/snippet}
+		{#snippet actions()}{#if env && may}<button type="button" onclick={() => importer?.open()}>Import .env</button>{/if}{/snippet}
 		{#if loadError}
 			<p class="note" data-testid="env-load-error"><span aria-hidden="true">◌</span> Status unknown: could not load the variables. {loadError} Use Refresh above, then reopen this page.</p>
 		{:else if !env}
 			<p class="note">Loading the variables…</p>
 		{:else}
-			{#if lost}
+			{#if lost && may}
 				<div role="alert" class="banner cardtext lost" data-testid="env-lost">
 					<h3><StatusIcon name="error" /> The saved variables of this service are lost</h3>
 					<p>ServerDock cannot read them: the key that sealed them is missing or changed, or the stored data is damaged. Deploys that need them are refused until you enter the variables again and save. Secrets cannot be recovered; get them from where you keep them.</p>
@@ -337,6 +345,13 @@
 			{/if}
 			<p class="note" data-testid="env-intro">{intro}</p>
 
+			{#if !may}
+				{#if !lost}<ResponsiveTable caption="Environment variables of {ctx.ref}" hideCaption {columns} rows={env.vars} rowKey={(v: { name: string }) => v.name} rowLabel={(v: { name: string }) => v.name} empty="No variables.">
+					{#snippet cell(v: EnvGet['vars'][number], key: string)}
+						{#if key === 'name'}<code class="wrap">{v.name}</code>{:else if v.secret}<span class="muted">Secret, hidden</span>{:else}<code class="wrap">{v.value}</code>{/if}
+					{/snippet}
+				</ResponsiveTable>{/if}
+			{:else}
 			<form novalidate onsubmit={save}>
 				{#if rows.length === 0}
 					<div class="unknown-note cardtext" data-testid="env-empty">
@@ -373,6 +388,7 @@
 					<p class="hint">Reload asks first, because it discards what you typed. Copy my changes copies the names and plain values you typed as text; typed secrets are left out of the copy and are lost on reload.</p>
 				{/if}
 			</form>
+			{/if}
 		{/if}
 	</Card>
 </div>
@@ -391,6 +407,13 @@
 </div>
 
 <style>
+	.muted {
+		color: var(--muted);
+	}
+	.wrap {
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
 	.saved {
 		display: flex;
 		flex-wrap: wrap;

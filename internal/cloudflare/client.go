@@ -255,22 +255,24 @@ func (c *Client) do(ctx context.Context, q call, out any) (env envelope, err err
 	return env, err
 }
 
-func (c *Client) send(ctx context.Context, q call, out any) (envelope, error) {
-	var env envelope
+// exchange sends one request and reads at most MaxAnswer (and one byte, to tell) of the
+// answer. err is set when there is no answer to look at: nothing sent, nothing received, or
+// a 429. readErr is what broke off the reading of an answer.
+func (c *Client) exchange(ctx context.Context, q call) (status int, raw []byte, readErr, err error) {
 	select {
 	case c.api.slots <- struct{}{}:
 		defer func() { <-c.api.slots }()
 	case <-ctx.Done():
-		return env, &Error{kind: ErrUnreachable}
+		return 0, nil, nil, &Error{kind: ErrUnreachable}
 	}
 	if err := c.api.admit(); err != nil {
-		return env, err
+		return 0, nil, nil, err
 	}
 	var body io.Reader
 	if q.body != nil {
 		b, err := json.Marshal(q.body)
 		if err != nil {
-			return env, &Error{kind: ErrRejected}
+			return 0, nil, nil, &Error{kind: ErrRejected}
 		}
 		body = bytes.NewReader(b)
 	}
@@ -282,7 +284,7 @@ func (c *Client) send(ctx context.Context, q call, out any) (envelope, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, q.method, u, body)
 	if err != nil {
-		return env, &Error{kind: ErrRejected}
+		return 0, nil, nil, &Error{kind: ErrRejected}
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -292,15 +294,24 @@ func (c *Client) send(ctx context.Context, q call, out any) (envelope, error) {
 	hc := &http.Client{Transport: c.api.rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := hc.Do(req)
 	if err != nil {
-		return env, &Error{kind: ErrUnreachable} // the underlying error is dropped on purpose
+		return 0, nil, nil, &Error{kind: ErrUnreachable} // the underlying error is dropped on purpose
 	}
 	defer res.Body.Close()
 	st := res.StatusCode
 	if st == http.StatusTooManyRequests {
 		c.api.pause(res.Header.Get("Retry-After"))
-		return env, &Error{Status: st, kind: ErrRateLimited}
+		return 0, nil, nil, &Error{Status: st, kind: ErrRateLimited}
 	}
-	raw, rerr := io.ReadAll(io.LimitReader(res.Body, MaxAnswer+1))
+	raw, readErr = io.ReadAll(io.LimitReader(res.Body, MaxAnswer+1))
+	return st, raw, readErr, nil
+}
+
+func (c *Client) send(ctx context.Context, q call, out any) (envelope, error) {
+	var env envelope
+	st, raw, rerr, err := c.exchange(ctx, q)
+	if err != nil {
+		return env, err
+	}
 	decodeErr := rerr
 	if rerr == nil && len(raw) <= MaxAnswer {
 		decodeErr = json.Unmarshal(raw, &env)

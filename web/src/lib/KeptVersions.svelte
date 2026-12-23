@@ -11,6 +11,7 @@
 	import FormDialog from './FormDialog.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
 	import StepUpDialog from './StepUpDialog.svelte';
+	import { can } from './me.svelte';
 	import { useService } from './servicectx.svelte';
 	import { imageParts, loadErrorMessage } from './services';
 	import {
@@ -73,13 +74,15 @@
 	const busyWhy = $derived(versions.find((v) => isBusyReason(v.why_not))?.why_not);
 	const deletable = $derived(deletableVersions(versions));
 	const deletableSize = $derived(sumSizes(deletable));
+	// Deleting versions needs an administrator; a member reads the list.
+	const may = can('services.remove_versions');
 	const columns = [
 		{ key: 'version', label: 'Version' },
 		{ key: 'image', label: 'Image' },
 		{ key: 'size', label: 'Size' },
 		{ key: 'state', label: 'State' },
 		{ key: 'rollback', label: 'Rollback' },
-		{ key: 'actions', label: 'Actions' }
+		...(may ? [{ key: 'actions', label: 'Actions' }] : [])
 	];
 	const others = (v: Version) => v.deploys.slice(1).map((n) => `#${n}`).join(', ');
 	/** Why this row's Delete is off (a version that is not deletable always carries the server's reason). */
@@ -203,11 +206,13 @@
 				{/if}
 			{/snippet}
 		</ResponsiveTable>
+		{#if !may}<p class="hint">Deleting a version needs an administrator.</p>{:else}
 		<div class="foot">
 			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref} and with a fresh two-factor code.</p>
 			<button type="button" class="danger-confirm" onclick={deleteAll} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
 		</div>
 		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
+		{/if}
 		<p class="hint">{data.note}</p>
 	{/if}
 </Card>
