@@ -75,13 +75,13 @@ var (
 // record starts the record of a request; nil: nothing to see to the end.
 func (p *appPolicy) record(w http.ResponseWriter, r *http.Request, visit Visit) appResponse {
 	o := p.own
-	if o == nil || o.RequestID == "" && o.Log == nil && o.Headers == nil {
+	if o == nil || o.RequestID == "" && o.Log == nil && o.Headers == nil && !p.observes() {
 		return nil
 	}
 	rec := recorders.Get().(*requestRecord)
 	rec.ResponseWriter, rec.p, rec.r, rec.visit = w, p, r, visit
 	key := idHeader(o.RequestID)
-	if key == "" && o.Log == nil {
+	if key == "" && o.Log == nil { // headers or the guard only
 		return rec
 	}
 	now := time.Now()
@@ -175,6 +175,9 @@ func (rec *requestRecord) after(err error, finished bool) {
 		*rec = requestRecord{}
 		recorders.Put(rec)
 	}()
+	if rec.status != 0 && !rec.refused && rec.p.observes() {
+		rec.p.observe(rec.r, rec.visit, rec.status)
+	}
 	if rec.start.IsZero() {
 		return
 	}

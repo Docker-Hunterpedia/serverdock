@@ -613,12 +613,10 @@ func TestTheTunnelGetsTheCheck(t *testing.T) {
 
 func TestARestrictionComesFirst(t *testing.T) {
 	a := testApplier(t, Domain{Host: checkedHost, Upstream: "10.0.0.2:80", Guard: 3, Closed: true})
+	resetCounts(t)
 	_ = a.SetPolicy(3, &edgepolicy.Policy{Version: 1, BrowserCheck: true, CloudflareOnly: true})
-	if restrictionsEnforced {
-		t.Skip("40-C enforces the restrictions itself")
-	}
 	for _, c := range [][2]string{{"GET", "/"}, {"GET", challengePath}, {"POST", challengePath}} {
-		if w, _ := send(t, c[0], "https://a.example.com"+c[1], "t=x"); !strings.Contains(w.Body.String(), "temporarily unavailable") {
+		if w, _ := send(t, c[0], "https://a.example.com"+c[1], "t=x"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "cannot be opened") {
 			t.Errorf("%v: %d %s", c, w.Code, w.Body)
 		}
 	}

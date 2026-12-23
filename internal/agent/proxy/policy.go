@@ -63,9 +63,8 @@ func (p *appPolicy) before(w http.ResponseWriter, r *http.Request, visit Visit) 
 const bodyClosed = "This app is temporarily unavailable. Try again later.\n"
 
 // restrictionsEnforced says that guard() refuses whom "Only these" and "Only through
-// Cloudflare" shut out. Until it does, an app whose policy restricts stays closed. Track 40-C
-// sets it in the same commit that enforces both.
-const restrictionsEnforced = false
+// Cloudflare" shut out. Until it did, an app whose policy restricts stayed closed.
+const restrictionsEnforced = true
 
 // policySet are the policies in force by service, 0 for all apps. It is never modified.
 type policySet map[int64]heldPolicy
@@ -238,6 +237,7 @@ func (a *Applier) SetPolicy(service int64, p *edgepolicy.Policy) error {
 	if next == nil {
 		next = policySet{}
 	}
+	useNetData(a.base.DataDir)
 	state := compileGuard(service, p)
 	if p == nil {
 		delete(next, service)
