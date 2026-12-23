@@ -12,6 +12,7 @@ const (
 	netPlaces     = 2048
 	strikePlaces  = 8192
 	ways          = 4
+	maxBurst      = 1<<16 - 1 // what a bucket can hold
 	locks         = 64
 )
 
@@ -25,12 +26,16 @@ type bucket struct {
 	cc     [2]byte // zero: not looked up; "--": unknown
 }
 
+// since is the time since the last take: never less than nothing, so that a clock set back
+// takes no request away.
+func (b *bucket) since(now int64) float32 { return float32(max(now-b.at, 0)) }
+
 // fill is how full the bucket is: the fullest of a set says least and is replaced.
 func (b *bucket) fill(now int64) float32 {
 	if b.key == 0 || b.burst == 0 {
 		return 2
 	}
-	return min(float32(b.burst), b.tokens+float32(now-b.at)*b.rate/60_000) / float32(b.burst)
+	return min(float32(b.burst), b.tokens+b.since(now)*b.rate/60_000) / float32(b.burst)
 }
 
 type bucketTable struct {
@@ -65,10 +70,10 @@ func (t *bucketTable) at(key uint64, now int64, f func(b *bucket)) {
 // take takes one request from the bucket, or says how long until there is one. keep is what
 // must be left after it, for those who come second.
 func (b *bucket) take(rate, burst int, keep float32, now int64) (wait time.Duration) {
-	burst = min(max(burst, 1), 1<<16-1)
+	burst = min(max(burst, 1), maxBurst)
 	level := float32(burst)
 	if b.burst != 0 {
-		level = min(level, b.tokens+float32(now-b.at)*float32(rate)/60_000)
+		level = min(level, b.tokens+b.since(now)*float32(rate)/60_000)
 	}
 	b.at, b.rate, b.burst = now, float32(rate), uint16(burst)
 	if level >= 1+keep {

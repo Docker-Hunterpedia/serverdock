@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 )
 
 // The CPU gates of plan 0040: the guard's step of one request of a visitor who passes.
+// make guard-bench runs them with a fixed count, below what the limits allow.
 
 func benchPolicy(cidrs, rules int) *edgepolicy.Policy {
 	on := &edgepolicy.Phase{Mode: edgepolicy.ModeOn}
@@ -38,16 +40,15 @@ func benchPolicy(cidrs, rules int) *edgepolicy.Policy {
 }
 
 func benchGuard(b *testing.B, own, all *edgepolicy.Policy, before func(*guard.State)) {
-	guardMemory.Store(nil)
 	b.Cleanup(func() { guardMemory.Store(nil) })
-	p := &appPolicy{service: 3, own: own, all: all, ownState: compileGuard(3, own)}
-	if all != nil {
-		p.allState = compileGuard(0, all)
+	p := &appPolicy{service: 3, own: own, all: all}
+	fresh := func() {
+		setupGuard(p)
+		if before != nil {
+			before(guardNow())
+		}
 	}
-	guardNow().SetData(netdata.Fake{netdata.Search: {}, netdata.Country: {}, netdata.Tor: {}, netdata.Hosting: {}})
-	if before != nil {
-		before(guardNow())
-	}
+	fresh()
 	r := httptest.NewRequest("GET", "https://a.example.com/a/page", nil)
 	r.TLS = &tls.ConnectionState{}
 	r.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36")
@@ -56,11 +57,26 @@ func benchGuard(b *testing.B, own, all *edgepolicy.Policy, before func(*guard.St
 	v := Visit{Addr: netip.MustParseAddr("93.184.216.34"), Peer: netip.MustParseAddr("93.184.216.34"), Via: ViaDirect}
 	w := httptest.NewRecorder()
 	b.ReportAllocs()
-	for b.Loop() {
+	for i := 1; b.Loop(); i++ {
+		if i%50_000 == 0 { // before a limit runs out
+			b.StopTimer()
+			fresh()
+			b.StartTimer()
+		}
 		if p.guard(w, r, v) {
 			b.Fatal(w.Code)
 		}
 	}
+}
+
+// setupGuard gives p a guard that has counted nothing.
+func setupGuard(p *appPolicy) {
+	guardMemory.Store(nil)
+	p.ownState = compileGuard(3, p.own)
+	if p.all != nil {
+		p.allState = compileGuard(0, p.all)
+	}
+	guardNow().SetData(netdata.Fake{netdata.Search: {}, netdata.Country: {}, netdata.Tor: {}, netdata.Hosting: {}})
 }
 
 func rulesOnly(p *edgepolicy.Policy) *edgepolicy.Policy {
@@ -89,7 +105,7 @@ func BenchmarkGuardOn(b *testing.B) { benchGuard(b, benchPolicy(0, 0), nil, nil)
 func BenchmarkGuardTenRules(b *testing.B) { benchGuard(b, benchPolicy(0, 10), nil, nil) }
 
 func BenchmarkGuardFull(b *testing.B) {
-	benchGuard(b, benchPolicy(750, 30), rulesOnly(benchPolicy(750, 30)), nil)
+	benchGuard(b, benchPolicy(750, 32), rulesOnly(benchPolicy(750, 32)), nil)
 }
 
 func BenchmarkGuardFullBanTable(b *testing.B) {
@@ -126,4 +142,53 @@ func heap() uint64 {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return m.HeapAlloc
+}
+
+// CI runs no benchmark: the allocations of the gates are a test.
+func TestTheGuardsAllocations(t *testing.T) {
+	t.Cleanup(func() { guardMemory.Store(nil) })
+	for name, c := range map[string]struct {
+		own, all *edgepolicy.Policy
+		most     float64
+	}{
+		"core": {benchPolicy(0, 0), nil, 1},
+		"full": {benchPolicy(750, 32), rulesOnly(benchPolicy(750, 32)), 2},
+	} {
+		p := &appPolicy{service: 3, own: c.own, all: c.all}
+		setupGuard(p)
+		r := httptest.NewRequest("GET", "https://a.example.com/a/page", nil)
+		r.TLS = &tls.ConnectionState{}
+		r = r.WithContext(context.WithValue(r.Context(), caddyhttp.VarsCtxKey, map[string]any{}))
+		v := Visit{Addr: netip.MustParseAddr("93.184.216.34"), Peer: netip.MustParseAddr("93.184.216.34"), Via: ViaDirect}
+		w := httptest.NewRecorder()
+		if n := testing.AllocsPerRun(100, func() {
+			if p.guard(w, r, v) {
+				t.Fatal(name, w.Code)
+			}
+		}); n > c.most {
+			t.Errorf("%s: %v allocations, at most %v", name, n, c.most)
+		}
+	}
+}
+
+// A request ID costs at most 2 allocations over the same request without one.
+func TestRequestIDAllocations(t *testing.T) {
+	old := hosts.Load()
+	t.Cleanup(func() { hosts.Store(old) })
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) error { w.WriteHeader(200); return nil })
+	allocs := func(guard int64) float64 {
+		hosts.Store(newHostTable([]Domain{{Host: "app.example.com", Guard: guard, Upstream: "100.64.0.2:80"}}, "", false))
+		if guard != 0 {
+			a := NewApplier(Config{DataDir: t.TempDir()})
+			if err := a.SetPolicy(guard, &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := visit("GET", "https://app.example.com/some/path")
+		w := discardResponse{h: http.Header{}}
+		return testing.AllocsPerRun(200, func() { _ = serveHost(w, r, next, false) })
+	}
+	if base, with := allocs(0), allocs(3); with-base > 2 {
+		t.Errorf("%v allocations over the base path's %v", with-base, base)
+	}
 }

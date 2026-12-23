@@ -20,14 +20,18 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netdata"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 )
 
 // The load test of plan 0040 (make guard-load): a million visitor addresses that a named
 // proxy of the admin's own passes on, spread over 60 seconds, while visitors with a pass go
 // on. One process per phase: "off" (the app has no protection), "core" (rules, limits, probe
 // pack, bans, headers) and "full" (core, a country rule, the browser check and the log). The
-// gate is the difference in memory between off and the others. The requests are handed to
+// gate is the difference in memory between off and the others. "blocked" is full with a disk
+// that takes no write of the log until the end (needs -tags testhooks). The requests are handed to
 // the handler in this process, so no connection is measured.
+var stallDisk func(*reqlog.Store, <-chan struct{}) // set with -tags testhooks
+
 func TestGuardLoad(t *testing.T) {
 	phase := os.Getenv("SERVERDOCK_GUARD_LOAD")
 	if phase == "" {
@@ -42,7 +46,16 @@ func TestGuardLoad(t *testing.T) {
 	guardMemory.Store(nil)
 	a := testApplier(t, Domain{Host: checkedHost, Upstream: "10.0.0.2:80", Guard: 3})
 	t.Cleanup(CloseRequestLogs)
-	RequestLogs(a.base.DataDir)
+	store := RequestLogs(a.base.DataDir)
+	blocked := phase == "blocked"
+	release := make(chan struct{})
+	if blocked {
+		if stallDisk == nil {
+			t.Fatal("blocked needs -tags testhooks")
+		}
+		stallDisk(store, release)
+		phase = "full"
+	}
 	on := &edgepolicy.Phase{Mode: edgepolicy.ModeOn}
 	p := &edgepolicy.Policy{Version: 1, Proxy: &edgepolicy.OwnProxy{Header: edgepolicy.HeaderForwardedFor, CIDRs: []string{"192.0.2.1/32"}}}
 	if phase != "off" {
@@ -109,14 +122,22 @@ func TestGuardLoad(t *testing.T) {
 	}
 
 	begin := time.Now()
-	var sent atomic.Int64
+	if blocked {
+		time.AfterFunc(duration, func() { close(release) })
+	}
+	var sent, next atomic.Int64
 	var wg sync.WaitGroup
-	workers := runtime.GOMAXPROCS(0)
-	for n := range workers {
+	// More workers than processors, from one counter: the one that the blocked disk holds
+	// keeps only its one request.
+	for range 4 * runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
-			for i := n; i < addresses; i += workers {
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= addresses {
+					return
+				}
 				// Spread over the whole duration.
-				if i%512 < workers {
+				if i%512 == 0 {
 					time.Sleep(time.Until(begin.Add(duration * time.Duration(i) / addresses)))
 				}
 				path := "/"
@@ -146,12 +167,13 @@ func TestGuardLoad(t *testing.T) {
 	live := heap()
 	debug.FreeOSMemory() // what is kept, not what the collector had not yet given back
 	t.Logf("phase %s: %d requests from new addresses in %s, %d reached the app (its limit allows %d), pass holders answered %d of %d, live heap %d KiB, %s",
-		phase, sent.Load(), took.Round(time.Second), reached.Load(), int(float64(appPerMin)*took.Minutes())+min(appPerMin/10, 1<<16-1),
+		os.Getenv("SERVERDOCK_GUARD_LOAD"), sent.Load(), took.Round(time.Second), reached.Load(), int(float64(appPerMin)*took.Minutes())+min(appPerMin/10, 1<<16-1),
 		answered.Load(), asked.Load(), live/1024, memory(t))
 	if limit := int64(float64(appPerMin)*took.Minutes()) + appPerMin/10; phase != "off" && (reached.Load() < limit*95/100 || reached.Load() > limit*105/100) {
 		t.Errorf("the app's limit: %d reached the app, %d allowed", reached.Load(), limit)
 	}
-	if answered.Load() != asked.Load() && phase != "core" {
+	// A blocked disk may hold the one request that writes; everyone else goes on.
+	if phase != "core" && answered.Load() < asked.Load() {
 		t.Errorf("visitors with a pass: %d of %d answered", answered.Load(), asked.Load())
 	}
 }

@@ -260,7 +260,7 @@ Caddy cleans a path only inside its matchers and rewrites. `reverse_proxy` copie
 
 Off by default. `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` (or `frame-ancestors`), `Permissions-Policy` from a few presets, and HSTS **only on HTTPS**, with a warning before a long time. A header the app sets itself is never changed.
 
-**As built (40-C):** HSTS is added only where this server ends TLS itself, so not behind the tunnel or an own proxy that does. The detections (C4) were built with the track, before the load test. `make guard-load` hands the requests to the handler in one process (no connections) and has a country rule and the log, but no blocked disk.
+**As built (40-C):** HSTS is added only where this server ends TLS itself, so not behind the tunnel or an own proxy that does. The detections (C4) were built with the track, before the load test. `make guard-load` hands the requests to the handler in one process (no connections), with a country rule and the log, once more with a disk that takes no write until the end. Result (2026-12-23, 4 cores, load 10 to 20): resident memory after the run over "off" +1.7 MB core, +2.0 MB full, +2.4 MB with the blocked disk; peak +15, +12 and +18 MB; the app's limit held within 3 %; visitors with a pass were all answered. The check of a rule that restricts paths also looks past a leading `.php` script. The sign-in check needs 5 of its 20 networks to be proven ones, so an app reached only through Cloudflare or a tunnel does not get it.
 
 ### Detections (C4, built last, after the load test)
 
@@ -549,7 +549,7 @@ The 56 and 88 MB lines enter `docs/architecture.md` only after they are measured
   | Benchmark | Time | Allocations |
   |---|---|---|
   | `BenchmarkGuardOff` | one nil check, one comparison | 0 |
-  | `BenchmarkRequestIDOnly` | ≤ 1 µs | ≤ 3 |
+  | `BenchmarkRequestIDOnly`, over the base path (`BenchmarkGuardOff/domain`) | ≤ 1 µs | ≤ 2 |
   | `BenchmarkGuardOn` (core) | ≤ 5 µs | ≤ 1 |
   | `BenchmarkGuardFull`, with 64 rules and 1,500 CIDRs | ≤ 6 µs | ≤ 2 |
 

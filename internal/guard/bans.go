@@ -47,6 +47,15 @@ type ban struct {
 	strikes             int
 }
 
+// rebase moves a ban that begins in the future, which only a clock set back makes: it
+// lasts its length from now, not until the clock has caught up.
+func (b *ban) rebase(now int64) {
+	if d := b.since - now; d > 0 {
+		b.first, b.since, b.until = min(b.first, now), now, b.until-d
+		b.last = min(b.last, now)
+	}
+}
+
 func (b *ban) trying(now int64) bool { return b.until > now && b.hits > 0 && now-b.last < stillTrying }
 
 type banTable struct {
@@ -65,6 +74,9 @@ func (t *banTable) add(k banKey, reason string, perMin, strikes int, now int64) 
 		t.m, t.of = map[banKey]*ban{}, map[int64]int{}
 	}
 	b := t.m[k]
+	if b != nil {
+		b.rebase(now)
+	}
 	if b != nil && b.until > now {
 		return true // it stands
 	}
@@ -86,15 +98,26 @@ func (t *banTable) add(k banKey, reason string, perMin, strikes int, now int64) 
 	return true
 }
 
+// samples is how many candidates are looked at, in the map's random order, so that a full
+// table costs a flood no more than this.
+const samples = 64
+
 // makeRoom drops the ban nearest its end that is not "still trying", of this app when it is
 // the app that is full. The caller holds mu.
 func (t *banTable) makeRoom(service int64, now int64) bool {
 	own := t.of[service] >= maxBans/2
 	var victim banKey
 	var least *ban
+	seen := 0
 	for k, b := range t.m {
-		if (!own || k.service == service) && !b.trying(now) && (least == nil || b.until < least.until) {
+		if own && k.service != service || b.trying(now) {
+			continue
+		}
+		if least == nil || b.until < least.until {
 			victim, least = k, b
+		}
+		if seen++; seen == samples {
+			break
 		}
 	}
 	if least == nil {
@@ -123,6 +146,9 @@ func (t *banTable) hit(k banKey, now int64) (perMin int, left time.Duration, ok 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	b := t.m[k]
+	if b != nil {
+		b.rebase(now)
+	}
 	if b == nil || b.until <= now {
 		return 0, 0, false
 	}
@@ -168,6 +194,7 @@ func (t *banTable) list(now int64) []edgepolicy.Ban {
 	defer t.mu.Unlock()
 	var out []edgepolicy.Ban
 	for k, b := range t.m {
+		b.rebase(now)
 		if b.until > now {
 			out = append(out, edgepolicy.Ban{BanKey: k.wire(), Reason: b.reason, PerMin: b.perMin, First: b.first, Since: b.since,
 				Until: b.until, Strikes: b.strikes, Hits: b.hits, Last: b.last})

@@ -322,8 +322,8 @@ func TestRequestLogThroughCaddy(t *testing.T) {
 	}
 }
 
-// BenchmarkRequestIDOnly is what an app with a request ID and no log pays (at most 1 us and
-// 3 allocations); BenchmarkRequestLog is that and a line.
+// BenchmarkRequestIDOnly is what an app with a request ID and no log pays (over the base
+// path, BenchmarkGuardOff/domain: at most 1 us and 2 allocations); BenchmarkRequestLog is that and a line.
 func BenchmarkRequestIDOnly(b *testing.B) {
 	benchRecorder(b, &edgepolicy.Policy{Version: 1, RequestID: edgepolicy.RequestIDSeparate})
 }

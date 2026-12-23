@@ -222,3 +222,53 @@ func TestNoPolicyNoGuard(t *testing.T) {
 		t.Errorf("%v allocations, guard %v", n, guardMemory.Load() != nil)
 	}
 }
+
+func TestRulesForAllThroughTheProxy(t *testing.T) {
+	guardMemory.Store(nil)
+	t.Cleanup(func() { guardMemory.Store(nil) })
+	ap := testApplier(t, Domain{Host: "a.example.com", Upstream: "10.0.0.2:80"}, Domain{Host: "b.example.com", Upstream: "10.0.0.3:80"})
+	if err := ap.SetPolicy(0, &edgepolicy.Policy{Version: 1, Rules: []edgepolicy.Rule{{ID: 1, Action: edgepolicy.ActionLimit, PerMin: 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		knock(t, home, 200)
+	}
+	if w, _ := knock(t, home, 200); w.Code != 429 {
+		t.Fatalf("the rule for all apps: %d", w.Code)
+	}
+	if w, reached := knock(t, "https://b.example.com/", 200); !reached {
+		t.Errorf("the other app: %d", w.Code)
+	}
+}
+
+// The closed page and "Too many attempts" are pages for a browser too.
+func TestClosedAndTooManyAttemptsPages(t *testing.T) {
+	a := testApplier(t, Domain{Host: checkedHost, Upstream: "10.0.0.2:80", Guard: 3, Closed: true})
+	resetCounts(t)
+	isPage := func(what string, w *httptest.ResponseRecorder, status int) {
+		t.Helper()
+		b := w.Body.String()
+		if w.Code != status || !strings.Contains(b, `<html lang="en">`) || !strings.Contains(b, `name="viewport"`) || !strings.Contains(b, "<title>") {
+			t.Errorf("%s: %d %q", what, w.Code, b)
+		}
+	}
+	w, _ := knock(t, home, 200, browser)
+	isPage("closed", w, 503)
+	if w.Header().Get("Retry-After") != "30" {
+		t.Errorf("%v", w.Header())
+	}
+	if w, _ := knock(t, home, 200); w.Body.String() != bodyClosed {
+		t.Errorf("as text: %q", w.Body)
+	}
+	a.storeHosts(newHostTable([]Domain{{Host: checkedHost, Upstream: "10.0.0.2:80", Guard: 3}}, "", false))
+	if err := a.SetPolicy(3, &edgepolicy.Policy{Version: 1, BrowserCheck: true}); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		w = post(t, checkedHost, "t=x", browser)
+	}
+	isPage("too many attempts", w, 429)
+	if w := post(t, checkedHost, "t=x"); w.Code != 429 || w.Body.String() != "Too many attempts. Try again in a minute.\n" {
+		t.Errorf("as text: %d %q", w.Code, w.Body)
+	}
+}

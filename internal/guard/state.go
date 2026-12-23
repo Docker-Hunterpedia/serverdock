@@ -42,10 +42,10 @@ type app struct {
 	mu     sync.Mutex
 	totals map[totalKey]*bucket // the shared bucket, the totals of its domains, the app's limit
 
-	refused, watched sync.Map // reason -> *atomic.Int64
-	missing          atomic.Uint32
-	partly           atomic.Int64 // unix seconds
-	bansFull         atomic.Bool
+	refused, watched sync.Map                         // reason -> *atomic.Int64
+	missing          [netdata.Search + 1]atomic.Int64 // when a kind was last not to be had
+	partly           atomic.Int64                     // unix seconds
+	full             atomic.Int64                     // when a ban last found no room
 
 	signin      [signinPaths]signin // by sensitive path
 	signinUntil atomic.Int64

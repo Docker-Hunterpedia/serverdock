@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"iter"
 	"math/bits"
 	"net/netip"
 	"strings"
@@ -25,6 +26,8 @@ type Request struct {
 	Service int64
 	Domain  string // the configured name; "" on a public port
 	Port    bool   // on a public port
+	// Name is the configured host or ":port", for service 0 only.
+	Name    string
 	Method  string
 	Path    string // URL.Path
 	RawPath string // URL.EscapedPath()
@@ -59,12 +62,29 @@ func (r *Request) forms() (raw, clean string) {
 // prefixes.
 func (r *Request) under(prefixes []string) bool {
 	raw, clean := r.forms()
+	past := afterScript(clean)
 	for _, p := range prefixes {
-		if under(clean, p) || under(raw, p) {
+		if under(clean, p) || under(raw, p) || past != "" && under(past, p) {
 			return true
 		}
 	}
 	return false
+}
+
+// afterScript is what follows a leading script: PHP apps answer /index.php/admin as /admin.
+func afterScript(clean string) string {
+	if i := strings.Index(clean, ".php/"); i > 0 && strings.IndexByte(clean[1:i], '/') < 0 {
+		return clean[i+4:]
+	}
+	return ""
+}
+
+// name keeps apart the apps that have no policy of their own, which all are service 0.
+func (r *Request) name(domain string) string {
+	if r.Service == 0 {
+		return r.Name
+	}
+	return domain
 }
 
 // Verdict is what the guard says. Status 0: the request goes on.
@@ -99,6 +119,22 @@ func (s *Set) policy() *edgepolicy.Policy {
 	return s.p
 }
 
+// each goes over the rules for all apps and then the app's own.
+func each(all, own *Set) iter.Seq[*rule] {
+	return func(yield func(*rule) bool) {
+		for _, set := range [2]*Set{all, own} {
+			if set == nil {
+				continue
+			}
+			for i := range set.rules {
+				if !yield(&set.rules[i]) {
+					return
+				}
+			}
+		}
+	}
+}
+
 // Before applies everything up to the browser check, in the plan's order. all is the rules
 // for all apps and own the app's; either may be nil.
 func (s *State) Before(all, own *Set, r *Request) Verdict {
@@ -112,63 +148,45 @@ func (s *State) Before(all, own *Set, r *Request) Verdict {
 		return s.refuse(r, 403, edgepolicy.ReasonCloudflareOnly, 0, 0)
 	}
 	// 3. Always allow by address: only an address that proves itself.
-	for _, set := range sets {
-		if set == nil {
-			continue
-		}
-		for i := range set.rules {
-			c := &set.rules[i]
-			if c.action == edgepolicy.ActionAllow && c.hasCIDRs && r.Class == Proven && s.matches(c, r, true) {
-				if !c.watch {
-					return Verdict{Allowed: true}
-				}
-				s.watched(r.Service, edgepolicy.ActionAllow)
+	for c := range each(sets[0], sets[1]) {
+		if c.action == edgepolicy.ActionAllow && c.hasCIDRs && r.Class == Proven && s.matches(c, r, true) {
+			if !c.watch {
+				return Verdict{Allowed: true}
 			}
+			s.watched(r.Service, edgepolicy.ActionAllow)
 		}
 	}
 	// 4. Block.
-	for _, set := range sets {
-		if set == nil {
+	for c := range each(sets[0], sets[1]) {
+		if c.action != edgepolicy.ActionBlock || !s.matches(c, r, false) {
 			continue
 		}
-		for i := range set.rules {
-			c := &set.rules[i]
-			if c.action != edgepolicy.ActionBlock || !s.matches(c, r, false) {
-				continue
-			}
-			switch {
-			case c.watch:
-				s.watched(r.Service, edgepolicy.ReasonBlock)
-			case c.not && r.failed:
-				return s.refuse(r, 503, edgepolicy.ReasonCountry, c.id, 30*time.Second)
-			default:
-				return s.refuse(r, 403, edgepolicy.ReasonBlock, c.id, 0)
-			}
+		switch {
+		case c.watch:
+			s.watched(r.Service, edgepolicy.ReasonBlock)
+		case c.not && r.failed:
+			return s.refuse(r, 503, edgepolicy.ReasonCountry, c.id, 30*time.Second)
+		default:
+			return s.refuse(r, 403, edgepolicy.ReasonBlock, c.id, 0)
 		}
 	}
 	// 5. Only these; and Always allow by path, which skips what comes after.
 	restricted, listed, watching, watchListed, allowPath := false, false, false, false, false
-	for _, set := range sets {
-		if set == nil {
-			continue
-		}
-		for i := range set.rules {
-			c := &set.rules[i]
-			switch {
-			case c.action == edgepolicy.ActionOnly:
-				// An ended rule still restricts: its end must not open the app.
-				in := r.Class == Proven && s.matches(c, r, true)
-				if c.watch {
-					watching, watchListed = true, watchListed || in
-				} else {
-					restricted, listed = true, listed || in
-				}
-			case c.action == edgepolicy.ActionAllow && !c.hasCIDRs && s.matches(c, r, true):
-				if c.watch {
-					s.watched(r.Service, edgepolicy.ActionAllow)
-				} else {
-					allowPath = true
-				}
+	for c := range each(sets[0], sets[1]) {
+		switch {
+		case c.action == edgepolicy.ActionOnly:
+			// An ended rule still restricts: its end must not open the app.
+			in := r.Class == Proven && s.matches(c, r, true)
+			if c.watch {
+				watching, watchListed = true, watchListed || in
+			} else {
+				restricted, listed = true, listed || in
+			}
+		case c.action == edgepolicy.ActionAllow && !c.hasCIDRs && s.matches(c, r, true):
+			if c.watch {
+				s.watched(r.Service, edgepolicy.ActionAllow)
+			} else {
+				allowPath = true
 			}
 		}
 	}
@@ -220,21 +238,15 @@ func (s *State) Before(all, own *Set, r *Request) Verdict {
 	}
 	// 9. The rules that ask for the check.
 	if !v.Allowed {
-		for _, set := range sets {
-			if set == nil {
+		for c := range each(sets[0], sets[1]) {
+			if c.action != edgepolicy.ActionCheck || !s.matches(c, r, false) {
 				continue
 			}
-			for i := range set.rules {
-				c := &set.rules[i]
-				if c.action != edgepolicy.ActionCheck || !s.matches(c, r, false) {
-					continue
-				}
-				if c.watch {
-					s.watched(r.Service, edgepolicy.ReasonCheck)
-					continue
-				}
-				v.Check, v.Rule, v.Every = true, c.id, v.Every || len(c.paths) > 0
+			if c.watch {
+				s.watched(r.Service, edgepolicy.ReasonCheck)
+				continue
 			}
+			v.Check, v.Rule, v.Every = true, c.id, v.Every || len(c.paths) > 0
 		}
 		if o.SigninDetect && enforcing(o.Bans, r.Now) && s.signinActive(own, r) {
 			v.Check, v.Every = true, true
@@ -246,16 +258,12 @@ func (s *State) Before(all, own *Set, r *Request) Verdict {
 // asksForPasses says whether this app may ask a visitor for a pass at all, so that the
 // lookup for a search engine is only made then.
 func asksForPasses(all, own *Set, r *Request) bool {
-	if o := own.policy(); o.BrowserCheck || o.AttackUntil > r.Now.Unix() || o.SigninDetect {
+	if o := own.policy(); o.BrowserCheck || o.Attacked(r.Now.Unix()) || o.SigninDetect {
 		return true
 	}
-	for _, set := range [2]*Set{all, own} {
-		if set != nil {
-			for i := range set.rules {
-				if set.rules[i].action == edgepolicy.ActionCheck {
-					return true
-				}
-			}
+	for c := range each(all, own) {
+		if c.action == edgepolicy.ActionCheck {
+			return true
 		}
 	}
 	return false
@@ -324,7 +332,7 @@ const (
 
 // limits takes the request from every limit that counts it; 0: none is reached.
 func (s *State) limits(sets [2]*Set, o *edgepolicy.Policy, r *Request, engine bool) (time.Duration, int64) {
-	attack := o.AttackUntil > r.Now.Unix()
+	attack := o.Attacked(r.Now.Unix())
 	rate, burst := o.VisitorPerMin, o.VisitorBurst
 	if attack && rate == 0 {
 		rate, burst = defaultPerMin, defaultBurst
@@ -333,7 +341,7 @@ func (s *State) limits(sets [2]*Set, o *edgepolicy.Policy, r *Request, engine bo
 		if rate == 0 {
 			return 0, 0
 		}
-		return s.app(r.Service).total(totalKey{r.Domain, limitVisitor, totalEngines}, rate, burst, 0, r.Now.UnixMilli()), 0
+		return s.app(r.Service).total(totalKey{r.name(r.Domain), limitVisitor, totalEngines}, rate, burst, 0, r.Now.UnixMilli()), 0
 	}
 	if rate > 0 {
 		if d := s.limit(r, limitVisitor, rate, burst); d > 0 {
@@ -345,21 +353,15 @@ func (s *State) limits(sets [2]*Set, o *edgepolicy.Policy, r *Request, engine bo
 			return d, 0
 		}
 	}
-	for _, set := range sets {
-		if set == nil {
+	for c := range each(sets[0], sets[1]) {
+		if c.action != edgepolicy.ActionLimit || !s.matches(c, r, false) {
 			continue
 		}
-		for i := range set.rules {
-			c := &set.rules[i]
-			if c.action != edgepolicy.ActionLimit || !s.matches(c, r, false) {
-				continue
+		if d := s.limit(r, c.id, c.perMin, min(c.perMin, defaultBurst)); d > 0 {
+			if !c.watch {
+				return d, c.id
 			}
-			if d := s.limit(r, c.id, c.perMin, min(c.perMin, defaultBurst)); d > 0 {
-				if !c.watch {
-					return d, c.id
-				}
-				s.watched(r.Service, edgepolicy.ReasonLimit)
-			}
+			s.watched(r.Service, edgepolicy.ReasonLimit)
 		}
 	}
 	if attack && !r.Passed {
@@ -382,16 +384,16 @@ func (s *State) limit(r *Request, id int64, rate, burst int) time.Duration {
 			return 0
 		}
 		p, _ := r.Addr.WithZone("").Prefix(48)
-		s.netTable().at(s.key(keyNet, r.Service, domain, id, p.Addr(), [16]byte{}), ms, func(b *bucket) {
+		s.netTable().at(s.key(keyNet, r.Service, r.name(domain), id, p.Addr(), [16]byte{}), ms, func(b *bucket) {
 			wait = b.take(netTimes*rate, netTimes*burst, 0, ms)
 		})
 		return wait
 	}
 	total := func(domain string, kind uint8, times int) time.Duration {
-		return s.app(r.Service).total(totalKey{domain, id, kind}, times*rate, times*burst, 0, ms)
+		return s.app(r.Service).total(totalKey{r.name(domain), id, kind}, times*rate, times*burst, 0, ms)
 	}
 	address := func(domain string) uint64 {
-		return s.key(keyAddr, r.Service, domain, id, banNet(r.Addr).Addr(), [16]byte{})
+		return s.key(keyAddr, r.Service, r.name(domain), id, banNet(r.Addr).Addr(), [16]byte{})
 	}
 	// A pass never opens a new limit for a proven address: it is counted as without one.
 	if r.Class == Proven && !r.Local {
@@ -401,7 +403,7 @@ func (s *State) limit(r *Request, id int64, rate, burst int) time.Duration {
 		return network("")
 	}
 	if r.Passed && r.ByPass {
-		if d := visitor(s.key(keyPass, r.Service, r.Domain, id, netip.Addr{}, r.Pass), rate, burst); d > 0 {
+		if d := visitor(s.key(keyPass, r.Service, r.name(r.Domain), id, netip.Addr{}, r.Pass), rate, burst); d > 0 {
 			return d
 		}
 		return total(r.Domain, totalHolders, totalTimes)
@@ -429,9 +431,9 @@ func (s *State) AppLimit(own *Set, r *Request, v Verdict) Verdict {
 	if o.AppPerMin == 0 || v.Allowed && r.engine <= 0 {
 		return Verdict{}
 	}
-	burst := max(o.AppPerMin/10, 20)
+	burst := min(max(o.AppPerMin/10, 20), maxBurst) // the reserve must fit in the bucket
 	var keep float32
-	if (o.BrowserCheck || o.AttackUntil > r.Now.Unix()) && !r.Passed {
+	if (o.BrowserCheck || o.Attacked(r.Now.Unix())) && !r.Passed {
 		keep = float32(burst / 4)
 	}
 	if d := s.app(r.Service).total(totalKey{kind: totalApp}, o.AppPerMin, burst, keep, r.Now.UnixMilli()); d > 0 {
@@ -445,13 +447,15 @@ func (s *State) AppLimit(own *Set, r *Request, v Verdict) Verdict {
 // matches reports whether every condition of the rule holds. loose: the rule lets somebody
 // through, so anything that cannot be told does not match.
 func (s *State) matches(c *rule, r *Request, loose bool) bool {
-	if c.until != 0 && r.Now.Unix() >= c.until {
+	if c.until != 0 && over(c.until, r.Now, c.born, r.Now.Sub(c.born)) {
 		return false
 	}
 	if len(c.methods) > 0 {
 		found := false
+		// A rule that restricts takes "post" for POST, as some apps do; one that lets
+		// through does not.
 		for _, m := range c.methods {
-			found = found || m == r.Method
+			found = found || m == r.Method || !loose && strings.EqualFold(m, r.Method)
 		}
 		if !found {
 			return false
@@ -475,7 +479,7 @@ func (s *State) matches(c *rule, r *Request, loose bool) bool {
 		return false
 	}
 	if c.countries != nil {
-		switch cc := s.lookupCountry(r); {
+		switch cc := s.Country(r); {
 		case cc == "":
 			// An unknown country is never one of the named ones. "Every country but these"
 			// refuses it; for a limit or a check a lookup that failed does not count.
@@ -490,6 +494,12 @@ func (s *State) matches(c *rule, r *Request, loose bool) bool {
 		return c.tor && s.listed(netdata.Tor, r) || c.hosting && s.listed(netdata.Hosting, r) && !s.engine(r)
 	}
 	return true
+}
+
+// over reports whether a rule with an end is past it. The second test counts the time since
+// the rule was read, on the monotonic clock, so that a clock set back keeps no rule.
+func over(until int64, now, born time.Time, elapsed time.Duration) bool {
+	return now.Unix() >= until || elapsed >= time.Unix(until, 0).Sub(born)
 }
 
 // ---- lookups ----
@@ -508,7 +518,7 @@ func (s *State) lookup(kind netdata.Kind, r *Request) (netdata.Answer, bool) {
 		a, err = d.Lookup(kind, r.Addr)
 	}
 	if err != nil {
-		s.app(r.Service).missing.Or(1 << kind)
+		s.app(r.Service).missing[kind].Store(r.Now.Unix())
 		return netdata.Answer{}, false
 	}
 	return a, true
@@ -537,12 +547,9 @@ func (s *State) engine(r *Request) bool {
 	return r.engine > 0
 }
 
-// Country is the visitor's country, "" when unknown.
-func (s *State) Country(r *Request) string { return s.lookupCountry(r) }
-
-// lookupCountry asks once per visitor: the answer is kept with their buckets. An unproven
-// or unknown address has no country.
-func (s *State) lookupCountry(r *Request) string {
+// Country is the visitor's country, "" when unknown; an unproven or unknown address has
+// none. It is asked once per visitor: the answer is kept with their buckets.
+func (s *State) Country(r *Request) string {
 	if r.asked {
 		return r.country
 	}
@@ -607,14 +614,15 @@ const (
 	slowWindow    = 24 * 60 * 60
 	signinAnswers = 100
 	signinNets    = 20
+	signinProven  = 5
 	signinWindow  = 10 * 60
 	signinCheck   = 30 * 60
 )
 
 // counts reports whether this request can give a strike at all: a page the visitor asked
-// for, not something a hostile page loads for them, and not on an excluded prefix.
+// for, not something a hostile page (a sibling subdomain included) loads for them, and not on an excluded prefix.
 func counts(o *edgepolicy.Policy, r *Request) bool {
-	return o.Bans != nil && r.Class != NoAddr && !r.Local && r.Addr.IsValid() && r.FetchSite != "cross-site" &&
+	return o.Bans != nil && r.Class != NoAddr && !r.Local && r.Addr.IsValid() && r.FetchSite != "cross-site" && r.FetchSite != "same-site" &&
 		(r.FetchDest == "" || r.FetchDest == "document" || r.FetchDest == "empty") && !Loose(o.Excluded, r.Path, r.RawPath)
 }
 
@@ -680,15 +688,9 @@ func (s *State) neverBanned(all, own *Set, r *Request) bool {
 	if r.Local || s.engine(r) {
 		return true
 	}
-	for _, set := range [2]*Set{all, own} {
-		if set == nil {
-			continue
-		}
-		for i := range set.rules {
-			c := &set.rules[i]
-			if c.action == edgepolicy.ActionAllow && !c.watch && (!c.hasCIDRs || r.Class == Proven) && s.matches(c, r, true) {
-				return true
-			}
+	for c := range each(all, own) {
+		if c.action == edgepolicy.ActionAllow && !c.watch && (!c.hasCIDRs || r.Class == Proven) && s.matches(c, r, true) {
+			return true
 		}
 	}
 	return false
@@ -724,7 +726,9 @@ func (s *State) ban(o *edgepolicy.Policy, r *Request, reason string, strikes int
 		s.watched(r.Service, edgepolicy.ReasonBan)
 		return
 	}
-	s.app(r.Service).bansFull.Store(!s.bans.add(banKey{r.Service, domain, banNet(r.Addr)}, reason, perMin, strikes, r.Now.Unix()))
+	if !s.bans.add(banKey{r.Service, domain, banNet(r.Addr)}, reason, perMin, strikes, r.Now.Unix()) {
+		s.app(r.Service).full.Store(r.Now.Unix())
+	}
 }
 
 // Unban removes the ban of exactly this app, domain and address, and what was counted
@@ -747,6 +751,7 @@ func (s *State) Unban(k edgepolicy.BanKey) {
 type signin struct {
 	start, n uint32
 	nets     [2]uint64
+	proven   [2]uint64
 	until    int64
 }
 
@@ -756,7 +761,7 @@ func (s *Set) sensitiveIndex(r *Request) int {
 	}
 	raw, clean := r.forms()
 	for i, p := range s.sensitive {
-		if i < signinPaths && (under(clean, p) || under(raw, p)) {
+		if i < signinPaths && (under(clean, p) || under(raw, p) || under(afterScript(clean), p)) {
 			return i
 		}
 	}
@@ -780,11 +785,16 @@ func (s *State) signinSeen(own *Set, r *Request) {
 	defer a.mu.Unlock()
 	x := &a.signin[i]
 	if now-x.start >= signinWindow {
-		x.start, x.n, x.nets = now, 0, [2]uint64{}
+		x.start, x.n, x.nets, x.proven = now, 0, [2]uint64{}, [2]uint64{}
 	}
 	x.n++
 	x.nets[bit/64] |= 1 << (bit % 64)
-	if x.n >= signinAnswers && bits.OnesCount64(x.nets[0])+bits.OnesCount64(x.nets[1]) >= signinNets {
+	// Claimed addresses are anybody's to make up: some networks must have proven theirs.
+	if r.Class == Proven && !r.Local {
+		x.proven[bit/64] |= 1 << (bit % 64)
+	}
+	if x.n >= signinAnswers && bits.OnesCount64(x.nets[0])+bits.OnesCount64(x.nets[1]) >= signinNets &&
+		bits.OnesCount64(x.proven[0])+bits.OnesCount64(x.proven[1]) >= signinProven {
 		x.until = r.Now.Unix() + signinCheck
 		a.signinUntil.Store(x.until)
 	}
@@ -792,7 +802,7 @@ func (s *State) signinSeen(own *Set, r *Request) {
 
 func (s *State) signinActive(own *Set, r *Request) bool {
 	a := s.app(r.Service)
-	if a.signinUntil.Load() <= r.Now.Unix() {
+	if !running(a.signinUntil.Load(), r.Now.Unix()) {
 		return false
 	}
 	i := own.sensitiveIndex(r)
@@ -801,5 +811,8 @@ func (s *State) signinActive(own *Set, r *Request) bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.signin[i].until > r.Now.Unix()
+	return running(a.signin[i].until, r.Now.Unix())
 }
+
+// running: not over, and not further off than it can be unless the clock was set back.
+func running(until, now int64) bool { return until > now && until-now <= signinCheck }
