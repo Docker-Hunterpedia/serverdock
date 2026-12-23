@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,7 +108,7 @@ func TestTheOrder(t *testing.T) {
 // A rule that restricts matches any reading of a path; one that lets through only the plain one.
 func TestPathsBothWays(t *testing.T) {
 	s, own := setup(rules(
-		rl(edgepolicy.ActionBlock, edgepolicy.Match{Paths: []string{"/admin"}}),
+		rl(edgepolicy.ActionBlock, edgepolicy.Match{Paths: []string{"/admin", "/sub/admin"}}),
 		rl(edgepolicy.ActionAllow, edgepolicy.Match{Paths: []string{"/open"}}),
 		rl(edgepolicy.ActionBlock, edgepolicy.Match{CIDRs: []string{"0.0.0.0/0"}, Paths: []string{"/z"}}),
 	))
@@ -608,6 +610,16 @@ func TestSigninAbuse(t *testing.T) {
 		t.Error("from few networks")
 	}
 	answer(signinAnswers, 4*signinNets)
+	// Visitors of this server's own tunnel are networks enough.
+	func() {
+		s, own := setup(p)
+		for i := range signinAnswers {
+			s.Observe(nil, own, visitor(fmt.Sprintf("96.%d.0.1", i%40), "/login", tunnel), 401)
+		}
+		if v := s.Before(nil, own, visitor("95.0.0.1", "/login")); !v.Check {
+			t.Error("not for a tunnel's visitors")
+		}
+	}()
 	// Nor does it stay on when the clock is set back.
 	if v := s.Before(nil, own, visitor("95.0.0.1", "/login", after(-24*time.Hour))); v.Check {
 		t.Error("on for ever after a clock set back")
@@ -662,7 +674,7 @@ func TestManyAtOnce(t *testing.T) {
 func TestMethodsAndScriptPaths(t *testing.T) {
 	s, own := setup(rules(
 		rl(edgepolicy.ActionBlock, edgepolicy.Match{Methods: []string{"POST"}, Paths: []string{"/login"}}),
-		rl(edgepolicy.ActionBlock, edgepolicy.Match{Paths: []string{"/admin"}}),
+		rl(edgepolicy.ActionBlock, edgepolicy.Match{Paths: []string{"/admin", "/sub/admin"}}),
 		rl(edgepolicy.ActionAllow, edgepolicy.Match{Methods: []string{"GET"}, Paths: []string{"/open"}}),
 	))
 	for _, m := range []string{"POST", "post", "Post"} {
@@ -674,7 +686,7 @@ func TestMethodsAndScriptPaths(t *testing.T) {
 			t.Errorf("%s: allowed %v", m, got)
 		}
 	}
-	for path, status := range map[string]int{"/index.php/admin": 403, "/App.PHP/admin/x": 403, "/index.html/admin": 0, "/a/index.php/admin": 0} {
+	for path, status := range map[string]int{"/index.php/admin": 403, "/App.PHP/admin/x": 403, "/index.html/admin": 0, "/a/index.php/admin": 0, "/sub/index.php/admin": 403} {
 		if got := s.Before(nil, own, visitor("93.0.0.1", path)).Status; got != status {
 			t.Errorf("%s: %d", path, got)
 		}
@@ -707,13 +719,6 @@ func TestAClockSetBack(t *testing.T) {
 	born := start
 	if !over(born.Unix()+60, born.Add(-time.Hour), born, time.Minute) || over(born.Unix()+60, born.Add(-time.Hour), born, time.Second) {
 		t.Error("a rule's end depends on the wall clock alone")
-	}
-	// "Under attack" ends at most 25 hours ahead.
-	s, own = setup(edgepolicy.Policy{AttackUntil: start.Unix() + 3600})
-	for i := range 100 {
-		if v := s.Before(nil, own, visitor("93.0.0.1", "/", after(-48*time.Hour))); v.Status != 0 {
-			t.Fatalf("under attack after a clock set back: %d at %d", v.Status, i)
-		}
 	}
 }
 
@@ -777,5 +782,108 @@ func TestOneBanNotTried(t *testing.T) {
 	}
 	if !table.add(banKey{service: key(7).service, net: banNet(netip.MustParseAddr("94.0.0.1"))}, edgepolicy.BanProbes, 0, 10, now) || table.m[key(7)] != nil {
 		t.Error("no room found")
+	}
+}
+
+// "Under attack" holds on a server whose clock is behind, for 25 hours from the receipt.
+func TestUnderAttackWithAClockBehind(t *testing.T) {
+	p := &edgepolicy.Policy{AttackUntil: start.Add(27 * time.Hour).Unix()} // set for 24, the server 3 hours behind
+	p.MarkReceived(start)
+	if !p.Attacked(start) || !p.Attacked(start.Add(24*time.Hour)) {
+		t.Error("silently off")
+	}
+	if p.Attacked(start.Add(25 * time.Hour)) {
+		t.Error("longer than it can be set")
+	}
+}
+
+// Requests reach a bucket's lock out of the order of their times: none of the time is
+// earned twice.
+func TestRequestsOutOfOrder(t *testing.T) {
+	const rate, burst, span = 60_000, 100, 20_000 // one a millisecond
+	most := burst + span + 2
+	tb := newBuckets(visitorPlaces)
+	var granted atomic.Int64
+	take := func(now int64) {
+		tb.at(7, now, func(b *bucket) {
+			if b.take(rate, burst, 0, now) == 0 {
+				granted.Add(1)
+			}
+		})
+	}
+	for ms := range int64(span) {
+		for range 3 {
+			take(1_000_000 + ms)
+			take(1_000_000 + ms - 1)
+		}
+	}
+	if n := granted.Load(); n > int64(most) {
+		t.Errorf("one late by 1 ms: %d of %d", n, most)
+	}
+	granted.Store(0)
+	tb = newBuckets(visitorPlaces)
+	var clock atomic.Int64
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for {
+				now := clock.Add(1)
+				if now > span {
+					return
+				}
+				runtime.Gosched()
+				take(2_000_000 + now)
+				take(2_000_000 + now)
+			}
+		})
+	}
+	wg.Wait()
+	if n := granted.Load(); n > int64(most) {
+		t.Errorf("goroutines: %d of %d", n, most)
+	}
+}
+
+// Between "a little late" and "set back": nobody is locked out and nobody earns twice.
+func TestTheBorderOfLate(t *testing.T) {
+	for _, back := range []int64{late*1000 - 1, late * 1000, 3_600_000} {
+		b := &bucket{}
+		at := int64(10_000_000)
+		for b.take(60, 5, 0, at) == 0 {
+		}
+		if b.take(60, 5, 0, at-back) == 0 {
+			t.Errorf("%d back: earned without time passing", back)
+		}
+		// One a second at 60 a minute; a clock set back is followed at once, a late
+		// request's time is waited for, at most 10 seconds.
+		next := at - back + 1000
+		if back < late*1000 {
+			next = at + 1000
+		}
+		if b.take(60, 5, 0, next) != 0 || b.take(60, 5, 0, next) == 0 {
+			t.Errorf("%d back: not one request a second later", back)
+		}
+	}
+}
+
+// A late request starts no new window of strikes or of sign-in answers.
+func TestStrikesOutOfOrder(t *testing.T) {
+	s, own := setup(banPolicy())
+	probes(s, own, "93.0.0.1", probeStrikes-1)
+	s.Before(nil, own, visitor("93.0.0.1", probePack[probeStrikes], after(-time.Second)))
+	want(t, s, nil, own, visitor("93.0.0.1", "/"), 403, edgepolicy.ReasonBanned)
+
+	s, own = setup(banPolicy())
+	for i := range 2 * missStrikes {
+		s.Observe(nil, own, visitor("93.0.0.1", fmt.Sprintf("/no/%d", i), after(-time.Duration(i%2)*time.Second)), 404)
+	}
+	want(t, s, nil, own, visitor("93.0.0.1", "/"), 403, edgepolicy.ReasonBanned)
+
+	p := edgepolicy.Policy{SigninDetect: true, Bans: on(), Sensitive: &edgepolicy.Sensitive{Paths: []string{"/login"}}}
+	s, own = setup(p)
+	for i := range signinAnswers {
+		s.Observe(nil, own, visitor(fmt.Sprintf("93.0.%d.1", i%40), "/login", after(-time.Duration(i%2)*time.Second)), 401)
+	}
+	if v := s.Before(nil, own, visitor("95.0.0.1", "/login", after(-time.Second))); !v.Check {
+		t.Error("late answers started the count again")
 	}
 }
