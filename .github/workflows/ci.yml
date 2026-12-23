@@ -745,6 +745,20 @@ jobs:
           path: m10b.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: the certificate renewal and re-key tests (plan 0046)
+        # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -v \
+            -run '^TestIntegration(AgentRenews|RenewKillNine|RenewHubRestored|TwoAgentsOneIdentity|RekeyResumeRealProgram)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee renewal.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh renewal.log TestIntegrationAgentRenews TestIntegrationRenewKillNine TestIntegrationRenewHubRestored TestIntegrationTwoAgentsOneIdentity TestIntegrationRekeyResumeRealProgram
+          exit "$status"
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
