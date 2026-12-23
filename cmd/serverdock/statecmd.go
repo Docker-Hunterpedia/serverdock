@@ -136,10 +136,7 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		return 1
 	}
 	if !*yes {
-		fmt.Fprintf(stdout, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", *data, strings.TrimSuffix(*data, "/"))
-		fmt.Fprintln(stdout, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
-		fmt.Fprintln(stdout, "It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token: tokens have to be made again, and scripts that use one stop working until then.")
-		fmt.Fprint(stdout, "Type restore to continue: ")
+		printRestoreWarning(*data, stdout)
 		line, _ := in.ReadString('\n')
 		if strings.TrimSpace(line) != "restore" {
 			unlock()
@@ -265,8 +262,17 @@ func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
 		fmt.Fprintln(w, "Nobody in the restored database can sign in.")
 		return nil
 	}
-	fmt.Fprintf(w, "People who can sign in:\n%s\nRemove anyone who should not be here in Settings › People.\n", strings.Join(people, "\n"))
+	fmt.Fprintf(w, "People who can sign in:\n%s\nIf anyone should not be here, remove them in Settings › People right after you start the server.\n", strings.Join(people, "\n"))
 	return nil
+}
+
+// printRestoreWarning says what a restore changes and asks for the confirming word.
+func printRestoreWarning(data string, w io.Writer) {
+	fmt.Fprintf(w, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", data, strings.TrimSuffix(data, "/"))
+	fmt.Fprintln(w, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
+	fmt.Fprintln(w, "It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token: tokens have to be made again, and scripts that use one stop working until then.")
+	fmt.Fprintln(w, "People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.")
+	fmt.Fprint(w, "Type restore to continue: ")
 }
 
 // printEnrolled names the enrolled servers of the restored database: one that was
