@@ -60,5 +60,5 @@ func (s *server) Handlers() map[string]agent.Handler {
 	return out
 }
 
-// Close implements agentops.Guard.
-func (s *server) Close() {}
+// Close implements agentops.Guard: the buffered lines of the request logs are written out.
+func (s *server) Close() { proxy.CloseRequestLogs() }
