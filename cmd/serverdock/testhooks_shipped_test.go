@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// TestRenewHooksOnlyInTesthookBuilds (plan 0046 E1): a build without the testhooks tag
-// compiles nthe hook file, and no file it does compile names a hook variable of it.
-func TestRenewHooksOnlyInTesthookBuilds(t *testing.T) {
+// TestRenewAndRekeyHooksOnlyInTesthookBuilds (plan 0046 E1, E5): a build without the testhooks tag
+// compiles neither hook file, and no file it does compile names a hook variable of theirs.
+func TestRenewAndRekeyHooksOnlyInTesthookBuilds(t *testing.T) {
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("no go tool")
@@ -29,7 +29,7 @@ func TestRenewHooksOnlyInTesthookBuilds(t *testing.T) {
 		return m
 	}
 	shipped, hooked := files("nobadger,nomysql,nopgx"), files("testhooks,nobadger,nomysql,nopgx")
-	for _, f := range []string{"deploy/renewhook_on.go"} {
+	for _, f := range []string{"deploy/renewhook_on.go", "serverdock/rekeyhook_on.go"} {
 		if _, ok := shipped[f]; ok {
 			t.Errorf("a shipped build compiles %s", f)
 		}
@@ -42,7 +42,7 @@ func TestRenewHooksOnlyInTesthookBuilds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, v := range []string{"SERVERDOCK_TESTHOOK_RENEW"} {
+		for _, v := range []string{"SERVERDOCK_TESTHOOK_RENEW", "SERVERDOCK_TESTHOOK_REKEY"} {
 			if strings.Contains(string(b), v) {
 				t.Errorf("%s, part of a shipped build, names %s", name, v)
 			}
