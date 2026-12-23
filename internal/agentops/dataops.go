@@ -311,10 +311,41 @@ func (a DBCheckArgs) wire() any {
 	}{plain(a), a.Env.Get()}
 }
 
-// DBCheckResult is the db_check result: whether the database accepted the password.
+// Bounds of the lists of a db_check result: all of them together fit a result line.
+const (
+	MaxCheckItems = 64
+	MaxCheckName  = 128
+)
+
+// DBCheckResult is the db_check result: whether the database accepted the password, and, when it
+// did, what an upgrade would not carry over and what a pooler must know. The lists hold names
+// only: a handler never puts a value, a password or a hash in them (a setting's value can be a
+// secret). The names come from the database, so they are untrusted text.
 type DBCheckResult struct {
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
+	// Besides the service's own database and user.
+	Databases []string `json:"databases,omitempty"`
+	Roles     []string `json:"roles,omitempty"`
+	Grants    []string `json:"grants,omitempty"`
+	Settings  []string `json:"settings,omitempty"` // changed by ALTER SYSTEM, ALTER DATABASE/ROLE or SET PERSIST
+	Definers  []string `json:"definers,omitempty"` // views, routines and events of another definer
+	// Truncated says a list had more than MaxCheckItems entries: what is shown is not all.
+	Truncated      bool `json:"truncated,omitempty"`
+	MaxConnections int  `json:"max_connections,omitempty"` // Postgres
+}
+
+// clean cuts the lists to their bounds and cleans the names.
+func (r *DBCheckResult) clean() {
+	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
+	for _, l := range []*[]string{&r.Databases, &r.Roles, &r.Grants, &r.Settings, &r.Definers} {
+		if len(*l) > MaxCheckItems {
+			*l, r.Truncated = (*l)[:MaxCheckItems], true
+		}
+		for i, n := range *l {
+			(*l)[i] = agent.CleanText(n, MaxCheckName)
+		}
+	}
 }
 
 // ConvertStartArgs starts a database helper without network on one volume: the old image on the
@@ -508,9 +539,14 @@ func (c *Client) DBCheck(ctx context.Context, a DBCheckArgs) (DBCheckResult, err
 	if err := a.Check(); err != nil {
 		return r, err
 	}
-	err := c.call(ctx, agent.OpDBCheck, a, &r, nil)
-	r.Detail = agent.CleanText(r.Detail, agent.MaxDetailText)
-	return r, err
+	if err := c.call(ctx, agent.OpDBCheck, a, &r, nil); err != nil {
+		return DBCheckResult{}, err
+	}
+	if r.MaxConnections < 0 || r.MaxConnections > 1<<20 {
+		return DBCheckResult{}, bad(agent.OpDBCheck, "max_connections")
+	}
+	r.clean()
+	return r, nil
 }
 
 // DBScramSecret runs db_scram_secret.
