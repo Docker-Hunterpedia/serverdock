@@ -53,7 +53,12 @@ type GuardDeps struct {
 	fileMu  sync.Mutex // restricted-apps.json
 	reading sync.Mutex // one guard_read round at a time
 	dropped map[int64]uint64
-	local   guardCaller // stands for Ops in tests
+	stub    func(server string) guardCaller // stands for the servers in tests
+	// seen is what each server last said of its apps: the overview, the card and an app's
+	// page word the state from it. offset stands for the measured clock offset in tests.
+	seenMu sync.Mutex
+	seen   map[string]seenRead
+	offset func(server string) time.Duration
 }
 
 // newAppGuard gives a new service the settings a new app starts with, in the transaction

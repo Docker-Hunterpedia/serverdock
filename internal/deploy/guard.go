@@ -247,6 +247,19 @@ func (g storedGuard) policy() *edgepolicy.Policy {
 	return p
 }
 
+// live is g without what has ended by now, for what is shown and alerted. An ended "only
+// these" rule stays: it keeps the app closed.
+func (g storedGuard) live(now time.Time) storedGuard {
+	if g.attackUntil <= now.Unix() {
+		g.attackUntil = 0
+	}
+	g.rules = slices.DeleteFunc(slices.Clone(g.rules), func(r GuardRule) bool {
+		until, err := r.until()
+		return err == nil && r.Action != edgepolicy.ActionOnly && until != 0 && until <= now.Unix()
+	})
+	return g
+}
+
 // protective reports whether the app asks to be protected: a request ID and a log protect
 // nothing.
 func (g storedGuard) protective() bool {
@@ -257,6 +270,19 @@ func (g storedGuard) protective() bool {
 
 func (g storedGuard) view(now int64) shield.Settings {
 	return shield.Settings{Guard: shield.GuardView{Policy: g.policy(), Off: g.off, MemberAddresses: g.memberAddresses, Now: now}}
+}
+
+// enforcedWith are the rules that are enforced together with those of service: for an app
+// the rules for all apps.
+func enforcedWith(ctx context.Context, q queryer, service int64) ([]edgepolicy.Rule, error) {
+	if service == 0 {
+		return nil, nil
+	}
+	all, err := loadStoredGuard(ctx, q, 0)
+	if err != nil || all.off {
+		return nil, err
+	}
+	return all.policy().Rules, nil
 }
 
 // guardChange writes one change of the protection of an app (0: of all apps) inside tx: the
@@ -272,6 +298,10 @@ func guardChange(ctx context.Context, tx *sql.Tx, c actions.Call, service int64,
 			return shield.Verdict{}, err
 		}
 	}
+	others, err := enforcedWith(ctx, tx, service)
+	if err != nil {
+		return shield.Verdict{}, err
+	}
 	if err := write(before); err != nil {
 		return shield.Verdict{}, err
 	}
@@ -286,7 +316,9 @@ func guardChange(ctx context.Context, tx *sql.Tx, c actions.Call, service int64,
 	if err != nil {
 		return shield.Verdict{}, err
 	}
-	v := shield.Classify(before.view(now.Unix()), after.view(now.Unix()))
+	was, is := before.view(now.Unix()), after.view(now.Unix())
+	was.Guard.Others, is.Guard.Others = others, others
+	v := shield.Classify(was, is)
 	// The console has its own gate: the person is on the machine.
 	if v.Weakens && c.Actor.Kind() != actions.KindSystem && !c.Actor.MFAFreshUntil().After(now) {
 		return v, &actions.DeniedError{Reason: "fresh two-factor confirmation required: this change makes the protection weaker", Code: "mfa_required"}
@@ -322,8 +354,6 @@ func (g *GuardDeps) weakened(ctx context.Context, v shield.Verdict, service int6
 type guardTarget struct {
 	ref, server string
 	id          int64 // 0: all apps
-	domains     int   // app domains, direct or not
-	claimed     string
 }
 
 func (g *GuardDeps) target(ctx context.Context, ref string) (guardTarget, error) {
@@ -363,7 +393,7 @@ func (g *GuardDeps) apply(ctx context.Context, t guardTarget, mutate func() erro
 		if errors.As(err, &me) {
 			return "", me.Err
 		}
-		return "Saved, but not applied yet: the server did not take the change. It is tried again.", nil
+		return "Saved, but the server did not take the change. Save again to send it again.", nil
 	}
 	if t.id != 0 && t.server != "" {
 		if g.Servers == nil {
@@ -395,6 +425,7 @@ func (g *GuardDeps) apply(ctx context.Context, t guardTarget, mutate func() erro
 	if t.id != 0 || g.Servers == nil {
 		return notice, nil
 	}
+	ctx = context.WithoutCancel(ctx) // it is saved
 	names, err := g.serverNames(ctx)
 	if err != nil {
 		return notice, err
@@ -471,8 +502,14 @@ func watching(p *edgepolicy.Policy, now int64) bool {
 	return phase(p.Probes) && phase(p.Bans) && !slices.ContainsFunc(p.Rules, func(r edgepolicy.Rule) bool { return r.State != edgepolicy.ModeWatch })
 }
 
-// status words the state of a stored protection; counters may be nil.
-func (g *GuardDeps) status(server string, service int64, st storedGuard, counters *edgepolicy.AppGuard) GuardStatus {
+// status words the state of a stored protection, with what its server last said. It is the
+// one source of the overview, the card and an app's page.
+func (g *GuardDeps) status(server string, service int64, st storedGuard) GuardStatus {
+	st = st.live(g.now())
+	var counters *edgepolicy.AppGuard
+	if service != 0 {
+		counters = g.lastSaid(server, service)
+	}
 	var have GuardState
 	known := false
 	if r := g.routesOf(server); r != nil {
@@ -532,7 +569,88 @@ func (g *GuardDeps) guardRead(ctx context.Context, server string, args edgepolic
 	if err := c.GuardCall(ctx, agent.OpGuardRead, args, &out); err != nil {
 		return edgepolicy.ReadResult{}, actions.Unavailable("the server did not answer")
 	}
+	if args.Cursor == "" {
+		g.remember(server, out.Apps)
+	}
 	return out, nil
+}
+
+type seenRead struct {
+	at   time.Time
+	apps map[int64]edgepolicy.AppGuard
+}
+
+// seenFor is how long an answer words a state: a little more than the time between looks.
+const seenFor = 15 * time.Minute
+
+func (g *GuardDeps) remember(server string, apps []edgepolicy.AppGuard) {
+	m := make(map[int64]edgepolicy.AppGuard, len(apps))
+	for _, a := range apps {
+		m[a.Service] = *cleanCounters(a)
+	}
+	g.seenMu.Lock()
+	defer g.seenMu.Unlock()
+	if g.seen == nil {
+		g.seen = map[string]seenRead{}
+	}
+	g.seen[server] = seenRead{g.now(), m}
+}
+
+func (g *GuardDeps) lastSaid(server string, service int64) *edgepolicy.AppGuard {
+	g.seenMu.Lock()
+	defer g.seenMu.Unlock()
+	s := g.seen[server]
+	a, ok := s.apps[service]
+	if !ok || g.now().Sub(s.at) > seenFor {
+		return nil
+	}
+	return &a
+}
+
+// skew is the server's clock minus this one, as measured at its last sync.
+func (g *GuardDeps) skew(server string) time.Duration {
+	switch {
+	case g.offset != nil:
+		return g.offset(server)
+	case server == "" || g.Servers == nil:
+		return 0
+	}
+	st, ok := g.Servers.Status(server)
+	if !ok {
+		return 0
+	}
+	return time.Duration(st.OffsetMS) * time.Millisecond
+}
+
+// maxSkew is how far a server's clock may be off before end times are looked at.
+const maxSkew = 2 * time.Minute
+
+// checkClocks looks at the ends (unix seconds) being set, against the clocks of the servers
+// that will keep them: under an hour away on a clock that is off is refused, else warned.
+func (g *GuardDeps) checkClocks(servers []string, ends []int64) (warning string, err error) {
+	now := g.now().Unix()
+	for _, server := range servers {
+		off := g.skew(server)
+		if off.Abs() <= maxSkew {
+			continue
+		}
+		name, minutes := agent.CleanText(server, 64), int(off.Abs().Round(time.Minute)/time.Minute)
+		way := "ahead"
+		if off < 0 {
+			way = "behind"
+		}
+		for _, end := range ends {
+			if end <= now {
+				continue
+			}
+			// A clock ahead reaches the end that much sooner.
+			if end-now-int64(max(off, 0)/time.Second) < 3600 {
+				return "", actions.ConflictCode("guard_clock", "the clock of %s is %d minutes %s, so an end less than an hour away would not be kept: set the clock right, or choose a later end", name, minutes, way)
+			}
+			warning = fmt.Sprintf("The clock of %s is %d minutes %s: end times are that much off there.", name, minutes, way)
+		}
+	}
+	return warning, nil
 }
 
 // cleanCounters bounds what a server says about one app.

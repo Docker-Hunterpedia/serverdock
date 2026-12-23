@@ -7,7 +7,15 @@ import (
 )
 
 func TestAppProtectionRules(t *testing.T) {
-	m := func(cidrs ...string) edgepolicy.Match { return edgepolicy.Match{CIDRs: cidrs} }
+	// Short names stand for ranges.
+	ranges := map[string]string{"a": "198.51.100.1/32", "b": "198.51.100.2/32", "c": "198.51.100.3/32", "z": "203.0.113.9/32"}
+	m := func(names ...string) edgepolicy.Match {
+		var out []string
+		for _, n := range names {
+			out = append(out, ranges[n])
+		}
+		return edgepolicy.Match{CIDRs: out}
+	}
 	rule := func(id int64, action string, match edgepolicy.Match) edgepolicy.Rule {
 		return edgepolicy.Rule{ID: id, Action: action, Match: match}
 	}
@@ -35,8 +43,8 @@ func TestAppProtectionRules(t *testing.T) {
 		"block removed":        {p(block), p(), true},
 		"block narrowed":       {p(block), p(rule(1, "block", m("a"))), true},
 		"block widened":        {p(block), p(rule(1, "block", m("a", "b", "c"))), false},
-		"block new condition":  {p(block), p(rule(1, "block", edgepolicy.Match{CIDRs: []string{"a", "b"}, Methods: []string{"POST"}})), true},
-		"block less condition": {p(rule(1, "block", edgepolicy.Match{CIDRs: []string{"a"}, Methods: []string{"POST"}})), p(rule(1, "block", m("a"))), false},
+		"block new condition":  {p(block), p(rule(1, "block", edgepolicy.Match{CIDRs: m("a", "b").CIDRs, Methods: []string{"POST"}})), true},
+		"block less condition": {p(rule(1, "block", edgepolicy.Match{CIDRs: m("a").CIDRs, Methods: []string{"POST"}})), p(rule(1, "block", m("a"))), false},
 		"block to watch":       {p(block), p(watch(block)), true},
 		"block gets an end":    {p(block), p(until(block, 9)), true},
 		"block loses its end":  {p(until(block, 9)), p(block), false},
@@ -80,5 +88,65 @@ func TestAppProtectionRules(t *testing.T) {
 	}
 	if !Classify(Settings{}, Settings{Guard: GuardView{MemberAddresses: true}}).Weakens {
 		t.Error("addresses for members")
+	}
+}
+
+// The ways round the second factor that reviews found, and their likes for other rules.
+func TestAppProtectionDetours(t *testing.T) {
+	const now = 1000
+	r := func(id int64, action, cidr string) edgepolicy.Rule {
+		x := edgepolicy.Rule{ID: id, Action: action, Match: edgepolicy.Match{CIDRs: []string{cidr}}}
+		if action == "limit" {
+			x.PerMin = 10
+		}
+		return x
+	}
+	ended := func(x edgepolicy.Rule) edgepolicy.Rule { x.Until = now - 1; return x }
+	watch := func(x edgepolicy.Rule) edgepolicy.Rule { x.State = edgepolicy.ModeWatch; return x }
+	until := func(x edgepolicy.Rule, u int64) edgepolicy.Rule { x.Until = u; return x }
+	country := func(id int64) edgepolicy.Rule {
+		return edgepolicy.Rule{ID: id, Action: "block", Match: edgepolicy.Match{Countries: []string{"DE"}, CountriesNot: true}}
+	}
+	const office, world = "198.51.100.0/24", "0.0.0.0/0"
+	l := func(x ...edgepolicy.Rule) []edgepolicy.Rule { return x }
+	for name, c := range map[string]struct {
+		old, new []edgepolicy.Rule
+		others   []edgepolicy.Rule
+		weaker   bool
+	}{
+		"only: second added in watch":         {old: l(r(1, "only", office)), new: l(r(1, "only", office), watch(r(2, "only", world)))},
+		"only: second switched on":            {old: l(r(1, "only", office), watch(r(2, "only", world))), new: l(r(1, "only", office), r(2, "only", world)), weaker: true},
+		"only: end of an ended one removed":   {old: l(ended(r(1, "only", office))), new: l(r(1, "only", office)), weaker: true},
+		"only: new list equal to an ended":    {old: l(ended(r(1, "only", office))), new: l(ended(r(1, "only", office)), r(2, "only", office)), weaker: true},
+		"allow: switched on from watch":       {old: l(watch(r(1, "allow", office))), new: l(r(1, "allow", office)), weaker: true},
+		"allow: end of an ended removed":      {old: l(ended(r(1, "allow", office))), new: l(r(1, "allow", office)), weaker: true},
+		"allow: equal to an ended one":        {old: l(ended(r(1, "allow", office))), new: l(ended(r(1, "allow", office)), r(2, "allow", office)), weaker: true},
+		"block: ended one removed":            {old: l(ended(r(1, "block", office))), new: l()},
+		"block: end set in the past":          {old: l(r(1, "block", office)), new: l(ended(r(1, "block", office))), weaker: true},
+		"block: replaced by a watching one":   {old: l(r(1, "block", office)), new: l(watch(r(2, "block", office))), weaker: true},
+		"block: split in two":                 {old: l(r(1, "block", office)), new: l(r(2, "block", "198.51.100.0/25"), r(3, "block", "198.51.100.128/25"))},
+		"limit: ended one removed":            {old: l(ended(r(1, "limit", office))), new: l()},
+		"limit: replaced by an ended one":     {old: l(r(1, "limit", office)), new: l(ended(r(2, "limit", office))), weaker: true},
+		"countries: moved to watch":           {old: l(country(1)), new: l(watch(country(1))), weaker: true},
+		"app: a block that all apps have too": {old: l(r(1, "block", office)), new: l(), others: l(r(5, "block", office))},
+		"app: an allow that all apps have":    {old: l(), new: l(r(1, "allow", office)), others: l(r(5, "allow", office))},
+		"app: the one for all ends sooner":    {old: l(r(1, "block", office)), new: l(), others: l(until(r(5, "block", office), now+9)), weaker: true},
+	} {
+		view := func(x []edgepolicy.Rule) Settings {
+			return Settings{Guard: GuardView{Policy: &edgepolicy.Policy{Rules: x}, Now: now, Others: c.others}}
+		}
+		if v := Classify(view(c.old), view(c.new)); v.Weakens != c.weaker {
+			t.Errorf("%s: %+v", name, v)
+		}
+	}
+	// Switched off at the console: switching on again is judged against what is enforced.
+	view := func(off bool, x edgepolicy.Rule) Settings {
+		return Settings{Guard: GuardView{Policy: &edgepolicy.Policy{Rules: l(x)}, Off: off, Now: now}}
+	}
+	if !Classify(view(true, r(1, "allow", world)), view(false, r(1, "allow", world))).Weakens {
+		t.Error("switching on again let everybody through")
+	}
+	if !Classify(Settings{}, Settings{Guard: GuardView{Policy: &edgepolicy.Policy{Log: &edgepolicy.Log{Mode: "all", ShowUUIDs: true}}}}).Weakens {
+		t.Error("a log that starts with UUIDs shown")
 	}
 }

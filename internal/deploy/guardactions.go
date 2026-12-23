@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,6 +62,10 @@ func stampUntil(u int64, now time.Time) string {
 }
 
 func (g *GuardDeps) get(ctx context.Context, actor actions.Actor, in GuardGetIn) (GuardGetOut, error) {
+	// The rules for all apps are the administrators': their names may hold addresses.
+	if in.Service == "" && (actor.Kind() != actions.KindUser || actor.Role() != actions.RoleAdmin) {
+		return GuardGetOut{}, &actions.DeniedError{Reason: "the rules for all apps are for administrators"}
+	}
 	t, err := g.target(ctx, in.Service)
 	if err != nil {
 		return GuardGetOut{}, err
@@ -95,11 +100,11 @@ func (g *GuardDeps) get(ctx context.Context, actor actions.Actor, in GuardGetIn)
 		if out.Domains, out.ClaimedDomain, err = domainsOf(ctx, g.DB.R, t.id); err != nil {
 			return GuardGetOut{}, err
 		}
-		if st.protective() {
+		if st.live(now).protective() {
 			out.Counters = g.counters(ctx, t.server, t.id)
 		}
 	}
-	out.Status = g.status(t.server, t.id, st, out.Counters)
+	out.Status = g.status(t.server, t.id, st)
 	return out, nil
 }
 
@@ -144,7 +149,7 @@ func (g *GuardDeps) set(ctx context.Context, c actions.Call, in GuardSetIn) (Gua
 	if s.Proxy != nil {
 		s.Proxy = &edgepolicy.OwnProxy{Header: s.Proxy.Header, CIDRs: plainRanges(s.Proxy.CIDRs)}
 	}
-	return g.change(ctx, c, t, func(tx *sql.Tx, before storedGuard) error {
+	out, err := g.change(ctx, c, t, func(tx *sql.Tx, before storedGuard) error {
 		if before.version != in.Version && (before.exists || in.Version != 0) {
 			return actions.ConflictCode("guard_changed", "the protection was changed meanwhile: load it again")
 		}
@@ -179,6 +184,20 @@ func (g *GuardDeps) set(ctx context.Context, c actions.Call, in GuardSetIn) (Gua
 		}
 		return writeSettings(ctx, tx, t.id, before, s, in.SkipWatch, g.now())
 	})
+	if err == nil && s.Proxy != nil && wideProxy(s.Proxy.CIDRs) {
+		out.Notice = strings.TrimSpace(out.Notice + " A proxy range is wider than /24 (IPv6 /48): anyone who rents an address in it can forge visitors.")
+	}
+	return out, err
+}
+
+func wideProxy(cidrs []string) bool {
+	return slices.ContainsFunc(cidrs, func(c string) bool {
+		p, err := netip.ParsePrefix(c)
+		if err != nil {
+			return false
+		}
+		return p.Addr().Is4() && p.Bits() < 24 || p.Addr().Is6() && p.Bits() < 48
+	})
 }
 
 // change is one write of an app's protection (or of the rules for all apps) and its send.
@@ -197,12 +216,13 @@ func (g *GuardDeps) change(ctx context.Context, c actions.Call, t guardTarget, w
 	if weak != nil {
 		weak()
 	}
-	g.WriteRestricted(context.WithoutCancel(ctx))
+	ctx = context.WithoutCancel(ctx) // it is saved: a caller who left changes nothing now
+	g.WriteRestricted(ctx)
 	st, err := loadStoredGuard(ctx, g.DB.R, t.id)
 	if err != nil {
 		return GuardChangeOut{}, err
 	}
-	return GuardChangeOut{Version: st.version, Status: g.status(t.server, t.id, st, nil), Notice: notice}, nil
+	return GuardChangeOut{Version: st.version, Status: g.status(t.server, t.id, st), Notice: notice}, nil
 }
 
 // GuardRulesIn is the input of guard.rules_set.
@@ -240,7 +260,8 @@ func (g *GuardDeps) rulesSet(ctx context.Context, c actions.Call, in GuardRulesI
 	if err := g.countryCheck(ctx, t, rules); err != nil {
 		return GuardChangeOut{}, err
 	}
-	return g.change(ctx, c, t, func(tx *sql.Tx, before storedGuard) error {
+	warning := ""
+	out, err := g.change(ctx, c, t, func(tx *sql.Tx, before storedGuard) error {
 		if before.version != in.Version && (before.exists || in.Version != 0) {
 			return actions.ConflictCode("guard_changed", "the protection was changed meanwhile: load it again")
 		}
@@ -257,6 +278,21 @@ func (g *GuardDeps) rulesSet(ctx context.Context, c actions.Call, in GuardRulesI
 				if r.State != "off" && byAddress && claimed != "" {
 					return actions.ConflictCode("guard_edge_claims", "%s is behind Cloudflare, so ServerDock cannot prove who a visitor is. Use an access rule in Cloudflare for this name", agent.CleanText(claimed, 253))
 				}
+			}
+		}
+		ends := changedEnds(before.rules, rules)
+		if len(ends) > 0 {
+			servers := []string{t.server}
+			if t.id == 0 {
+				names, err := txServers(ctx, tx)
+				if err != nil {
+					return err
+				}
+				servers = append(servers, names...)
+			}
+			var err error
+			if warning, err = g.checkClocks(servers, ends); err != nil {
+				return err
 			}
 		}
 		if err := writeRules(ctx, tx, t.id, before.rules, rules, g.now()); err != nil {
@@ -281,6 +317,24 @@ func (g *GuardDeps) rulesSet(ctx context.Context, c actions.Call, in GuardRulesI
 		}
 		return nil
 	})
+	if err == nil && warning != "" {
+		out.Notice = strings.TrimSpace(out.Notice + " " + warning)
+	}
+	return out, err
+}
+
+// changedEnds are the ends that this save sets or moves.
+func changedEnds(before, rules []GuardRule) (ends []int64) {
+	was := map[int64]string{}
+	for _, r := range before {
+		was[r.ID] = r.Until
+	}
+	for _, r := range rules {
+		if until, err := r.until(); err == nil && until != 0 && r.State != "off" && (r.ID == 0 || was[r.ID] != r.Until) {
+			ends = append(ends, until)
+		}
+	}
+	return ends
 }
 
 func txServers(ctx context.Context, q queryer) (names []string, err error) {
@@ -315,20 +369,30 @@ func (g *GuardDeps) attackSet(ctx context.Context, c actions.Call, in GuardAttac
 	if err != nil {
 		return GuardChangeOut{}, err
 	}
-	return g.change(ctx, c, t, func(tx *sql.Tx, _ storedGuard) error {
-		var until any
-		if in.Hours > 0 {
-			until = g.now().Add(time.Duration(in.Hours) * time.Hour).Unix()
+	var until any
+	warning := ""
+	if in.Hours > 0 {
+		end := g.now().Add(time.Duration(in.Hours) * time.Hour).Unix()
+		if warning, err = g.checkClocks([]string{t.server}, []int64{end}); err != nil {
+			return GuardChangeOut{}, err
 		}
+		until = end
+	}
+	out, err := g.change(ctx, c, t, func(tx *sql.Tx, _ storedGuard) error {
 		_, err := tx.ExecContext(ctx, `UPDATE app_guard SET attack_until = ?, enabled = CASE WHEN ? IS NULL THEN enabled ELSE 1 END WHERE service_id = ?`, until, until, t.id)
 		return err
 	})
+	if err == nil && warning != "" {
+		out.Notice = strings.TrimSpace(out.Notice + " " + warning)
+	}
+	return out, err
 }
 
 // GuardSettingsIn is the input of guard.settings_set.
 type GuardSettingsIn struct {
-	LogMB           int  `json:"log_mb" doc:"request logs per server in MB, 50 to 2000"`
-	MemberAddresses bool `json:"member_addresses" doc:"members and API tokens see visitor addresses"`
+	Version         int64 `json:"version" doc:"rules_version of guard.overview"`
+	LogMB           int   `json:"log_mb" doc:"request logs per server in MB, 50 to 2000"`
+	MemberAddresses bool  `json:"member_addresses" doc:"members and API tokens see visitor addresses"`
 }
 
 // Validate implements actions.Validator.
@@ -340,7 +404,10 @@ func (in GuardSettingsIn) Validate() error {
 }
 
 func (g *GuardDeps) settingsSet(ctx context.Context, c actions.Call, in GuardSettingsIn) (GuardChangeOut, error) {
-	return g.change(ctx, c, guardTarget{}, func(tx *sql.Tx, _ storedGuard) error {
+	return g.change(ctx, c, guardTarget{}, func(tx *sql.Tx, before storedGuard) error {
+		if before.version != in.Version {
+			return actions.ConflictCode("guard_changed", "the protection was changed meanwhile: load it again")
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE guard_settings SET log_mb = ?, member_addresses = ? WHERE id = 1`, in.LogMB, in.MemberAddresses)
 		return err
 	})
@@ -389,23 +456,23 @@ func (g *GuardDeps) overview(ctx context.Context) (GuardOverviewOut, error) {
 		if err != nil {
 			return out, err
 		}
-		if !st.protective() {
+		if !st.live(g.now()).protective() {
 			continue
 		}
-		out.Apps = append(out.Apps, GuardOverviewApp{Service: t.ref, Server: t.server, Status: g.status(t.server, t.id, st, nil), AttackUntil: stampUntil(st.attackUntil, g.now())})
+		out.Apps = append(out.Apps, GuardOverviewApp{Service: t.ref, Server: t.server, Status: g.status(t.server, t.id, st), AttackUntil: stampUntil(st.attackUntil, g.now())})
 	}
 	all, err := loadStoredGuard(ctx, g.DB.R, 0)
 	if err != nil {
 		return out, err
 	}
 	out.RulesVersion, out.LogMB, out.MemberAddresses = all.version, all.logMB, all.memberAddresses
-	out.RulesStatus = g.status("", 0, all, nil)
+	out.RulesStatus = g.status("", 0, all)
 	names, err := g.serverNames(ctx)
 	if err != nil {
 		return out, err
 	}
 	for _, n := range names {
-		if len(all.policy().Rules) > 0 && g.status(n, 0, all, nil).State == GuardNotEnforced {
+		if len(all.live(g.now()).policy().Rules) > 0 && g.status(n, 0, all).State == GuardNotEnforced {
 			out.ServersBehind = append(out.ServersBehind, n)
 		}
 	}

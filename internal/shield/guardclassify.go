@@ -34,8 +34,10 @@ type GuardView struct {
 	// Off: `shield off`, the settings stay and nothing is refused.
 	Off             bool
 	MemberAddresses bool
-	// Now decides whether "Under attack" is still running.
+	// Now decides whether "Under attack" and rules with an end are still running.
 	Now int64
+	// Others are the rules enforced together with Policy's; see loosens.
+	Others []edgepolicy.Rule
 }
 
 // ruleGuard: removing or loosening anything weakens; tightening asks for nothing.
@@ -115,7 +117,20 @@ func ruleGuard(stored, proposed Settings) result {
 	add(logWeaker(o.Log, n.Log), o.Log == nil && n.Log != nil, ReasonAppLog)
 	add(o.LogMB != 0 && n.LogMB < o.LogMB, o.LogMB != 0 && n.LogMB > o.LogMB, ReasonAppLog)
 
-	ruleRules(o.Rules, n.Rules, add)
+	// The rules as they are stored, and as they are enforced: `shield off` holds them back,
+	// and switching on again can admit more than nothing did.
+	enforced := func(on bool, r []edgepolicy.Rule) []edgepolicy.Rule {
+		if on {
+			return r
+		}
+		return nil
+	}
+	for _, v := range [][2][]edgepolicy.Rule{{o.Rules, n.Rules}, {enforced(!s.Off, o.Rules), enforced(!p.Off, n.Rules)}} {
+		if reason := loosens(v[0], v[1], p.Others, p.Now); reason != "" {
+			add(true, false, reason)
+		}
+		add(false, loosens(v[1], v[0], p.Others, p.Now) != "", ReasonAppRule)
+	}
 	return res
 }
 
@@ -133,7 +148,7 @@ func subset(a, b []string) bool {
 
 func logWeaker(o, n *edgepolicy.Log) bool {
 	if o == nil {
-		return false
+		return n != nil && n.ShowUUIDs
 	}
 	if n == nil {
 		return true
@@ -172,54 +187,4 @@ func covers(wide, narrow edgepolicy.Match) bool {
 		}
 	}
 	return true
-}
-
-func ruleRules(o, n []edgepolicy.Rule, add func(weaker, stricter bool, reason string)) {
-	next := map[int64]edgepolicy.Rule{}
-	for _, r := range n {
-		next[r.ID] = r
-	}
-	on := func(r edgepolicy.Rule) bool { return r.State == "" }
-	ends := func(was, is int64) bool { return is != 0 && (was == 0 || is < was) }
-	var listed []string // who "only these" lets in now
-	only := false
-	seen := map[int64]bool{}
-	for _, r := range o {
-		if r.Action == edgepolicy.ActionOnly && on(r) {
-			only, listed = true, append(listed, r.Match.CIDRs...)
-		}
-		m, ok := next[r.ID]
-		seen[r.ID] = true
-		if r.Action == edgepolicy.ActionAllow {
-			// Loosening: more of it lets more in.
-			add(ok && on(m) && (!on(r) || !covers(r.Match, m.Match) || r.Until != 0 && (m.Until == 0 || m.Until > r.Until)),
-				on(r) && (!ok || !on(m)), ReasonAppAllow)
-			continue
-		}
-		if !ok || m.Action != r.Action {
-			add(true, ok, ReasonAppRule)
-			continue
-		}
-		loose := on(r) && !on(m) || ends(r.Until, m.Until)
-		if r.Action == edgepolicy.ActionOnly {
-			loose = loose || !subset(m.Match.CIDRs, r.Match.CIDRs)
-		} else {
-			loose = loose || !covers(m.Match, r.Match) || r.Action == edgepolicy.ActionLimit && m.PerMin > r.PerMin
-		}
-		add(loose, !loose && (!on(r) && on(m) || !slices.Equal(r.Match.CIDRs, m.Match.CIDRs) || m.PerMin < r.PerMin), ReasonAppRule)
-	}
-	for _, m := range n {
-		if seen[m.ID] {
-			continue
-		}
-		switch m.Action {
-		case edgepolicy.ActionAllow:
-			add(on(m), false, ReasonAppAllow)
-		case edgepolicy.ActionOnly:
-			// A second "only these" list lets more in than the first did.
-			add(only && on(m) && !subset(m.Match.CIDRs, listed), !only, ReasonAppAllow)
-		default:
-			add(false, true, ReasonAppRule)
-		}
-	}
 }
