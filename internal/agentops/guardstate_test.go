@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,6 +136,21 @@ func TestAnUnsavedProtectedStateRemovesTheOlderFile(t *testing.T) {
 		fail(s)
 		if b, err := os.ReadFile(s.path); err != nil || len(b) != 0 {
 			t.Error(name, len(b), err)
+		}
+	}
+	// A wildcard or a block row alone keeps the older file (block keeps it safe, plan 0041);
+	// with a protected app beside them it goes, so nothing is served after a restart.
+	names := []DomainSpec{{Host: "*.example.com", Challenge: "dns-01"}, {Host: "b.example.com", Block: true}}
+	s = older()
+	s.MarkStale(ApplyArgs{Domains: names})
+	if _, found, err := s.load(); !found || err != nil {
+		t.Error("names alone:", found, err)
+	}
+	for _, app := range []DomainSpec{{Host: "c.example.com", Guard: 1}, {Host: "c.example.com", Via: "tunnel"}} {
+		s = older()
+		s.MarkStale(ApplyArgs{Domains: append(slices.Clone(names), app)})
+		if _, found, _ := s.load(); found {
+			t.Error("mixed:", app)
 		}
 	}
 	// Neither removable nor emptiable: said so. A directory in the file's place.

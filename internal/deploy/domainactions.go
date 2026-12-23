@@ -461,6 +461,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			f.AgentKnown = false
 		}
 		s := domains.Derive(f)
+		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
+			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
+		}
 		o.State, o.Code, o.DaysLeft = s.Kind, s.Code, s.DaysLeft
 		if r.AcmePaused && r.PausedUntil != "" {
 			o.PausedUntil = r.PausedUntil
@@ -474,6 +477,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			}
 		}
 		o.Message = domainMessage(o, r, s, stat.ConfigError)
+		if r.RouteError != "" {
+			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
+		}
 		if res := decodeStoredCheck(r.DNSCheckJSON); res != nil {
 			o.DNS = &DNSSummaryOut{CheckedAt: res.CheckedAt, Code: res.Code, Message: res.Message}
 		}
