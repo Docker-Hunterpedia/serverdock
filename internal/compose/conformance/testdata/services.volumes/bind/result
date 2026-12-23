@@ -1,0 +1,2 @@
+refused
+services.web.volumes[0]: bind mounts are not allowed in a stack: a host path can take over the host (use a named volume)

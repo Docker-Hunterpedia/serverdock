@@ -636,3 +636,19 @@ func TestNoLinkIsFollowed(t *testing.T) {
 		t.Error("written through a link")
 	}
 }
+
+// A line that took its time just before the lock does not start the second's count again.
+func TestALateLineKeepsTheLimit(t *testing.T) {
+	r := newRig(t)
+	at := time.Unix(1_900_000_000, 0)
+	r.now = func() time.Time { return at }
+	for range RefusedPerSecond {
+		r.Admit(3, Refused, 1, 1)
+	}
+	at = at.Add(-time.Second)
+	late := r.Admit(3, Refused, 1, 1)
+	at = at.Add(time.Second)
+	if late || r.Admit(3, Refused, 1, 1) {
+		t.Error("more lines than the limit a second")
+	}
+}

@@ -1,0 +1,4 @@
+services:
+  web:
+    image: nginx:1.27
+    oom_kill_disable: true

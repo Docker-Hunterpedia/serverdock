@@ -263,13 +263,13 @@ func (p *Pebble) waitReady(running []*child) error {
 	var last error
 	for i := 0; i < 300; i++ {
 		for _, c := range running {
+			// Read first: the challenge server keeps running when its DNS port is taken.
+			if out := c.out.String(); strings.Contains(out, "address already in use") {
+				return fmt.Errorf("%w: %s", errPortTaken, out)
+			}
 			select {
 			case <-c.done:
-				out := c.out.String()
-				if strings.Contains(out, "address already in use") {
-					return fmt.Errorf("%w: %s", errPortTaken, out)
-				}
-				return fmt.Errorf("%s exited: %s", c.cmd.Path, out)
+				return fmt.Errorf("%s exited: %s", c.cmd.Path, c.out.String())
 			default:
 			}
 		}

@@ -1,0 +1,2 @@
+refused
+networks.front: only the default network is supported: the stack's services share one private network

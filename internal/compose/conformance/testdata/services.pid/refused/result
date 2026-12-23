@@ -1,0 +1,2 @@
+refused
+services.web.pid: a service cannot share the host's or another container's process namespace

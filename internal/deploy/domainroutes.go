@@ -194,6 +194,9 @@ func (p domainPart) hash() string {
 	sort.Slice(ds, func(i, j int) bool { return ds[i].Host < ds[j].Host })
 	for _, d := range ds {
 		fmt.Fprintf(&b, "\n%s|%s|%s|%d", d.Host, d.Upstream, d.Page, d.Rules)
+		if d.Proxied {
+			b.WriteString("|proxied") // a table value: it is sent, and costs no load
+		}
 		if d.Guard != 0 {
 			fmt.Fprintf(&b, "|guard %d %t", d.Guard, d.Closed)
 		}
@@ -264,6 +267,7 @@ type domainRow struct {
 	routeErr      string
 	challenge     string // "http" or "dns" (plan 0041)
 	via           string // "direct", "tunnel" or "moving"
+	proxied       bool   // marked as behind Cloudflare (plan 0041)
 	redirectTo    string // the domain this one sends its visitors to
 	permanent     bool
 }
@@ -276,7 +280,7 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 		SELECT dm.name, dm.cert_source, dm.test_certs, dm.acme_paused, dm.service_id,
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, ''),
-		       COALESCE(rt.name, ''), dm.redirect_permanent, dm.challenge, dm.via
+		       COALESCE(rt.name, ''), dm.redirect_permanent, dm.challenge, dm.via, dm.proxied
 		FROM domains dm LEFT JOIN domains rt ON rt.id = dm.redirect_to_id AND rt.service_id = dm.service_id JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE dm.kind = 'app' AND ifnull(p.server_name, '') = ? COLLATE NOCASE ORDER BY dm.id`, r.server)
 	if err != nil {
@@ -287,7 +291,7 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	for rs.Next() {
 		var x domainRow
 		var test, paused, permanent int
-		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via); err != nil {
+		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied); err != nil {
 			return nil, err
 		}
 		x.test, x.paused, x.permanent = test == 1, paused == 1, permanent == 1
@@ -368,7 +372,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			block(x.name)
 			continue // never send a stored certificate's key to another server
 		}
-		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME}
+		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME, Proxied: x.proxied}
 		if x.challenge == "dns" {
 			spec.Challenge = proxyspec.ChallengeDNS
 		}

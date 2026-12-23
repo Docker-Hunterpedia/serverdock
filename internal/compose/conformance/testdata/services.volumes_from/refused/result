@@ -1,0 +1,2 @@
+refused
+services.web.volumes_from: a service cannot mount another container's volumes

@@ -253,3 +253,43 @@ func TestWildcardIsNeverPrimaryNorARedirectTarget(t *testing.T) {
 		}
 	}
 }
+
+// Plan 0041: the boot part carries both marks. Without Proxied the proxy would judge
+// Cloudflare's addresses as visitors until the first sync; without Block a name that was left
+// out would be answered by the wildcard.
+func TestBootPartKeepsProxiedAndBlock(t *testing.T) {
+	g := newDomRigCfg(t, func(c *DomainConfig) { c.PanelHosts = func() []string { return nil } })
+	g.add("ok.example.com")
+	g.add("hidden.example.com")
+	mustExec(t, g.st, `UPDATE domains SET proxied = 1 WHERE name = 'ok.example.com'`)
+	wildcardRow(t, g, "*.example.com")
+	mustExec(t, g.st, `UPDATE domains SET proxied = 1 WHERE name = '*.example.com'`)
+	g.routes.dom.hide = map[string]bool{"hidden.example.com": true}
+	boot, _, err := g.routes.BootPart(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]proxy.Domain{}
+	for _, d := range boot.Domains {
+		got[d.Host] = d
+	}
+	if !got["ok.example.com"].Proxied || !got["*.example.com"].Proxied || !got["hidden.example.com"].Block {
+		t.Errorf("boot: %+v", boot.Domains)
+	}
+}
+
+// Plan 0040: a changed guard is sent. Without it in the send hash a table-only change of the
+// protection would never reach the proxy.
+func TestGuardIsInTheSendHash(t *testing.T) {
+	part := func(s agentops.DomainSpec) domainPart {
+		s.Host = "a.example.com"
+		return domainPart{specs: []agentops.DomainSpec{s}}
+	}
+	seen := map[string]bool{}
+	for _, s := range []agentops.DomainSpec{{}, {Guard: 1}, {Guard: 2}, {Guard: 1, Closed: true}} {
+		seen[part(s).hash()] = true
+	}
+	if len(seen) != 4 {
+		t.Errorf("%d different hashes of 4 guards", len(seen))
+	}
+}
