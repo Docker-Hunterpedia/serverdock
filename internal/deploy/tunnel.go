@@ -766,6 +766,7 @@ func (d *svcDeps) tunnelRemove(ctx context.Context, in TunnelRemoveIn) (TunnelRe
 		return out, err
 	}
 	defer unlock()
+	dropped := false
 	for _, t := range rows {
 		if c == nil {
 			out.Left = append(out.Left, t.Name)
@@ -773,27 +774,49 @@ func (d *svcDeps) tunnelRemove(ctx context.Context, in TunnelRemoveIn) (TunnelRe
 			// The row stays, so that the removal can be asked for again.
 			return out, actions.Unavailable("%s; the tunnel %s is still listed in your Cloudflare account: ask again, or delete it there", cfError(err), t.Name)
 		}
-		// A row stays until its container is known to be gone. A revoked server is never heard
-		// again, and its tunnel no longer exists.
-		if gone || revoked {
+		// A row stays only where Cloudflare did not delete the tunnel and its container may
+		// still run, or where this machine's own container still runs. On an enrolled server a
+		// dead tunnel's container goes with the next sync.
+		if gone || c != nil && out.Server != "" {
 			if err := store.DeleteTunnel(clean, t.ID); err != nil {
 				return out, err
 			}
+			dropped = true
 		}
+	}
+	if dropped {
+		// Without its row nothing could ever end this alert, of a name revoked and enrolled
+		// again for one.
+		s.resolve(alerts.TunnelRevokedKey(out.Server))
 	}
 	switch {
 	case revoked:
 		out.Problem = "the tunnel is deleted at Cloudflare and reaches nothing; cloudflared may still run on the revoked machine: remove its container there"
-		s.resolve(alerts.TunnelRevokedKey(out.Server))
 		s.resolve(alerts.TunnelDownKey(out.Server))
 	case gone:
 		s.resolve(alerts.TunnelDownKey(out.Server))
+	case dropped:
+		s.resolve(alerts.TunnelDownKey(out.Server))
+		out.Problem = why + "; the tunnel is deleted at Cloudflare, so it reaches nothing. cloudflared is removed when the server connects again"
 	default:
 		reach := "until then the tunnel may still reach that machine and its network"
 		if c != nil {
 			reach = "it is deleted at Cloudflare, so it reaches nothing"
 		}
 		out.Problem = why + "; " + reach + ". It stays here as being removed until cloudflared is gone; ServerDock tries again when the server connects and daily"
+	}
+	var lost []string
+	for _, t := range rows {
+		if t.State == domainstore.TunnelLost && c == nil {
+			lost = append(lost, t.Name)
+		}
+	}
+	if len(lost) > 0 {
+		// Nothing here can stop what still runs it: the old machine of a name enrolled again.
+		if out.Problem != "" {
+			out.Problem += ". "
+		}
+		out.Problem += "the tunnel " + listSome(lost) + " was lost here (the server was enrolled again, or the panel's admin was reset), and a machine that had it may still run it: delete it in Cloudflare (Zero Trust > Networks > Tunnels)"
 	}
 	return out, nil
 }

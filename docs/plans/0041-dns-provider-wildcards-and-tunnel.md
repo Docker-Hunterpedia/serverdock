@@ -586,7 +586,7 @@ A CNAME, always proxied, to `<tunnel id>.cfargotunnel.com`. That works only for 
 | The daily run, three short tasks | its existing queued job | record deletions, `cert_status` of each connected server, `ensure` |
 
 - **An enrolled agent has 1.2 MB left** below its 50 MB tripwire (48.8 MB measured, 2026-12-11), and the footprint review estimates about 50 MB with all four plans in and **everything off**, because the program is larger. So the base is measured first (S2 and S4 before the merge, then after each plan). If it goes over, that is reported; the tripwire is not raised here.
-- **New bench variants:** S2 and S4 with a wildcard certificate, and with the tunnel's socket server.
+- **New bench variants:** S2 and S4 with a wildcard certificate, and with the tunnel's socket server. **Not built yet (2026-12-23): put off until before the release,** when S2 and S4 are run with and without them.
 - **cloudflared is not measured.** Assumed: 20 to 40 MB idle, from a user's report of about 22 MB each ([thread](https://community.cloudflare.com/t/cloudflared-on-raspberry-pi/772794)). Cloudflare itself recommends 4 GB and 4 CPUs for a host that runs it ([requirements](https://developers.cloudflare.com/tunnel/downloads/system-requirements/)); that is sized for thousands of users, but the guide says that ServerDock's use on a small server is outside that advice. 41-E1 measures, with a **connected** tunnel (a quick tunnel, which needs no account, or the maintainer's test account):
   - memory and CPU at rest for 30 minutes;
   - memory (`memory.peak`), CPU and throttling with 200 connections at once, and during a 1 GB download;

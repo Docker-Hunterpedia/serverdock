@@ -185,3 +185,43 @@ func TestTunnelRetryAndHoldEnd(t *testing.T) {
 		}
 	}
 }
+
+// A name that is enrolled again leaves a 'lost' tunnel that the old machine may still run.
+func TestTunnelOfAReenrolledName(t *testing.T) {
+	x, _ := newTunnelRig(t)
+	mustExec(t, x.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	lose := func() string {
+		name := x.create("web1").Tunnel.Name
+		mustExec(t, x.st, `UPDATE tunnels SET secret = NULL, state = 'lost' WHERE server_name = 'web1'`)
+		return name
+	}
+	name := lose()
+	rm := x.must(x.user(true), "tunnel.remove", TunnelRemoveIn{Server: "web1"}).(TunnelRemoveOut)
+	if !strings.Contains(rm.Problem, name) || !strings.Contains(rm.Problem, "may still run it") || !strings.Contains(rm.Problem, "Zero Trust") || !x.wasResolved(alerts.TunnelRevokedKey("web1")) {
+		t.Errorf("without the token: %+v", rm)
+	}
+	lose()
+	x.mu.Lock()
+	x.resolved = nil
+	x.mu.Unlock()
+	rm = x.must(x.user(true), "tunnel.remove", TunnelRemoveIn{Server: "web1", AccountToken: accountToken}).(TunnelRemoveOut)
+	if rm.Problem != "" || !x.wasResolved(alerts.TunnelRevokedKey("web1")) {
+		t.Errorf("with the token: %+v", rm)
+	}
+}
+
+// Deleted at Cloudflare while the enrolled server is away: nothing is left to say later.
+func TestTunnelDeletedWhileTheServerIsOffline(t *testing.T) {
+	x, box := newTunnelRig(t)
+	mustExec(t, x.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	x.create("web1")
+	box.set(func() { box.forFail = serr("web1", ErrServerOffline) })
+	rm := x.must(x.user(true), "tunnel.remove", TunnelRemoveIn{Server: "web1", AccountToken: accountToken}).(TunnelRemoveOut)
+	if x.count(`SELECT count(*) FROM tunnels`) != 0 || len(x.cf.Tunnels()) != 0 || !strings.Contains(rm.Problem, "reaches nothing") {
+		t.Fatalf("%+v %v", rm, x.cf.Tunnels())
+	}
+	mustExec(t, x.st, `UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL, cert_not_after = NULL WHERE name = 'web1'`)
+	if said := x.dns.RevokedTunnel(context.Background(), "web1"); said != "" {
+		t.Errorf("a dead tunnel is said to reach the machine: %s", said)
+	}
+}
