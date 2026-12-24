@@ -14,6 +14,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -55,6 +56,9 @@ func bundleDecoders() map[string]bundleDecoder {
 		"dns_zones.token":                    text,
 		"tunnels.secret":                     text,
 		"cf_analytics.token":                 text,
+		// The text of a serverdock.toml: it should hold no secret, and nothing says it does not.
+		"service_config_files.body": func(pt []byte) ([]string, error) { return redact.FileLines(string(pt)), nil },
+		"compose_stacks.applied":    stackSecrets,
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}, nil
 		},
@@ -95,6 +99,20 @@ func fileSecrets(pt []byte) ([]string, error) {
 		if f.Secret {
 			out = append(out, redact.FileLines(f.Content)...)
 		}
+	}
+	return out, nil
+}
+
+// stackSecrets are every text of what a Compose file said when it was applied: which of them
+// are secret is not written there, so all are looked for.
+func stackSecrets(pt []byte) ([]string, error) {
+	texts, err := compose.RecordTexts(pt)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, t := range texts {
+		out = append(out, redact.FileLines(t)...)
 	}
 	return out, nil
 }

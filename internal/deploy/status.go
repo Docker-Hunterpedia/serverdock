@@ -67,6 +67,12 @@ type RestartStatus struct {
 	Of        int `json:"of" doc:"how many the restart goes through"`
 }
 
+// LastRestart is how the last restart job ended.
+type LastRestart struct {
+	State  string `json:"state" doc:"succeeded, failed or cancelled"`
+	Reason string `json:"reason,omitempty" doc:"why it did not succeed, with the container it stopped at"`
+}
+
 // The words of InstanceStatus.Visitors.
 const (
 	VisitorsYes     = "yes"

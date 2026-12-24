@@ -30,16 +30,17 @@ export function summary(list: Instance[]) {
 }
 
 /** The word of the badge when the service's own state does not say enough; undefined keeps the usual one. */
-export function severalMark(list: Instance[] | undefined): Mark | undefined {
+// `short` is for the phone's top bar, where the app's name must stay readable; the full words are beside the h1.
+export function severalMark(list: Instance[] | undefined, short = false): Mark | undefined {
 	if (!list?.length) return;
 	const s = summary(list);
 	if (s.running === s.of) return;
 	if (!s.running) return { icon: 'error', word: 'Stopped' };
 	if (!s.webUp) {
 		const others = [...new Set(list.filter((i) => i.state === 'running').map((i) => i.process))];
-		return { icon: 'error', word: `Web is down, ${others.join(' and ')} running` };
+		return { icon: 'error', word: short ? 'Web down' : `Web is down, ${others.join(' and ')} running` };
 	}
-	return { icon: 'warn', word: `${s.running} of ${s.of} running` };
+	return { icon: 'warn', word: short ? `${s.running} of ${s.of}` : `${s.running} of ${s.of} running` };
 }
 
 export const visitorWords = (v: string | undefined) => (v === 'yes' ? 'Gets visitors' : v === 'resting' ? 'Gets no visitors while it restarts' : v === 'no' ? 'Gets no visitors: it does not run' : '');
@@ -58,14 +59,18 @@ export function partlyBack(list: Instance[] | undefined): string | undefined {
 	return `A stop-first deploy failed and the previous version did not come back completely. Deploy again or roll back.${s.down.length ? ` Not running: ${names(s.down)}.` : ''} ${visitorsServed(list)}`;
 }
 
-type WithRestart = { restart?: { container: number; of: number } | null; instances?: Instance[] };
+type WithRestart = { restart?: { container: number; of: number } | null; instances?: Instance[]; last_restart?: { state: string; reason?: string } | null };
 /** What a Refresh adds about a restart of several containers: how far it is, or how it ended. */
 export function restartNews(before: WithRestart | undefined, now: WithRestart): string {
 	if (now.restart) return ` Restart: container ${now.restart.container} of ${now.restart.of}.`;
 	if (!before?.restart) return '';
-	const s = summary(now.instances ?? []);
-	if (!s.of) return ' The restart is over.';
-	return s.down.length ? ` The restart is over: ${s.running} of ${s.of} containers run. Not running: ${names(s.down)}.` : ` The restart is over: all ${s.of} containers run.`;
+	const c = summary(now.instances ?? []);
+	const runs = !c.of ? '' : c.down.length ? ` ${c.running} of ${c.of} containers run. Not running: ${names(c.down)}.` : ` ${c.of} of ${c.of} containers run.`;
+	// Containers that run prove nothing about the restart: only the server's record of it does.
+	const last = now.last_restart;
+	if (!last) return ` The restart is no longer running.${runs} This page does not know whether every one was restarted; see Recent activity.`;
+	if (last.state === 'succeeded') return ` The restart is over and succeeded.${runs}`;
+	return ` The restart ${last.state === 'cancelled' ? 'was cancelled' : 'failed'}${last.reason ? `: ${last.reason.replace(/[.\s]+$/, '')}` : ''}.${runs}`;
 }
 
 /** The sum of the memory limits of several containers against the server's memory, in the server's own words. */

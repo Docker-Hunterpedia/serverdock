@@ -139,6 +139,11 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 		return out, err
 	}
 	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}, Facts: deploy.UpgradeFacts(info.Engine, from.Version)}
+	pooler, err := deploy.PoolerNotes(ctx, d.DB.R, info.ServiceID)
+	if err != nil {
+		return out, err
+	}
+	out.Facts = append(out.Facts, pooler...)
 	problem := func(format string, a ...any) {
 		out.Problems = append(out.Problems, agent.CleanText(fmt.Sprintf(format, a...), 300))
 	}

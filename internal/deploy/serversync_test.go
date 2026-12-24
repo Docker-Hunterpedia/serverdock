@@ -705,6 +705,21 @@ func memInUse() uint64 {
 	return m.HeapInuse + m.StackInuse
 }
 
+// settledMem is memInUse once it no longer falls: what a sync or a closed connection used for a
+// moment goes some time after it, later on a busy machine, and is not what a server keeps.
+func settledMem() uint64 {
+	low := memInUse()
+	for same, end := 0, time.Now().Add(10*time.Second); same < 5 && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+		if m := memInUse(); m < low {
+			low, same = m, 0
+		} else {
+			same++
+		}
+	}
+	return low
+}
+
 // prepareMany adds n servers with 20 services each (a running container per service) to the
 // database and returns their boxes; nothing connects yet.
 func (g *syncRig) prepareMany(t *testing.T, n int) (names []string, boxes []*fakeBox) {
@@ -737,12 +752,17 @@ func (g *syncRig) connectMany(t *testing.T, names []string, boxes []*fakeBox) {
 	}
 }
 
-// perServerInUse connects three servers (20 services each) to a rig and returns the growth of
+// heapServers is how many servers one measure connects. HeapInuse counts whole spans, so a
+// measure is off by some hundred KiB whatever it holds: shared by three servers that was most
+// of the result (125 to 613 KiB in one CI run), shared by six it is not.
+const heapServers = 6
+
+// perServerInUse connects heapServers servers (20 services each) to a rig and returns the growth of
 // HeapInuse+StackInuse per server after a warm-up server has come and gone. With synced false the
 // hub does not sync them: the growth is then a bare session, both ends.
 func perServerInUse(t *testing.T, synced bool) int64 {
 	g := newSyncRigOpt(t, synced)
-	all, allBoxes := g.prepareMany(t, 4)
+	all, allBoxes := g.prepareMany(t, heapServers+1)
 	warmName, names, boxes := all[0], all[1:], allBoxes[1:]
 	// One server connects, syncs and leaves first, so the one-time costs (the TLS tables, the
 	// regexps, the JSON type caches, the database's statements) are not counted as growth per server.
@@ -759,8 +779,7 @@ func perServerInUse(t *testing.T, synced bool) int64 {
 			break
 		}
 	}
-	time.Sleep(200 * time.Millisecond)
-	before := memInUse()
+	before := settledMem()
 	for i, name := range names {
 		g.EnrolledAgent(t, name, boxes[i].handlers(), nil)
 	}
@@ -776,14 +795,13 @@ func perServerInUse(t *testing.T, synced bool) int64 {
 			t.Fatalf("%s did not finish connecting", name)
 		}
 	}
-	time.Sleep(200 * time.Millisecond) // the sync's transient buffers go
-	return (int64(memInUse()) - int64(before)) / 3
+	return (int64(settledMem()) - int64(before)) / heapServers
 }
 
 // TestHeapPerEnrolledServer: footprint note F7 and plan D14. HeapInuse plus StackInuse (the
-// session goroutines' stacks count) with 0 and with 3 synced enrolled servers of 20 services
+// session goroutines' stacks count) with 0 and with 6 synced enrolled servers of 20 services
 // each. The fake agents run in this process, so one measurement holds both ends of every
-// connection (TLS, WebSocket, yamux). The agent's end is taken from a baseline: the same three
+// connection (TLS, WebSocket, yamux). The agent's end is taken from a baseline: the same
 // agents connected to a hub that does not sync them (a bare session, both ends), half of which is
 // the agent's end (the two ends run the same machinery). The hub's share is the total less that
 // half: the hub's own end of the session plus everything the sync keeps.

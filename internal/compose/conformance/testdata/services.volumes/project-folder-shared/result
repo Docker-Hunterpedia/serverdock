@@ -1,0 +1,3 @@
+refused
+services.web.volumes[0]: the folder data, or one inside it, is also mounted in worker at /in: a volume belongs to one mount, so they would not share the data
+services.worker.volumes[0]: the folder data/in, or one inside it, is also mounted in web at /data: a volume belongs to one mount, so they would not share the data

@@ -1475,9 +1475,13 @@ func (rn *run) createWithFiles(ctx context.Context) *failure {
 		var res agentops.CreateResult
 		var err error
 		for try := 0; ; try++ {
+			before := c.sent
 			rn.createSent, c.sent = true, true
 			res, err = ops.ContainerCreate(ctx, c.create.Name, c.create.Spec, c.create.IP, c.create.ImageID)
 			rn.op(ctx, err)
+			if errors.Is(err, ErrNotSent) {
+				c.sent = before // the server was gone already: this call made no container
+			}
 			if err == nil {
 				break
 			}
@@ -2098,7 +2102,7 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		if sw := rn.snap.Switch; sw != nil {
 			note, query, arg := store.NewDataNote, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID
 			if sw.Reason != SwitchUpgrade {
-				note, query, arg = store.OtherDataNote, `SELECT EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage = 'start' AND state IN ('running', 'ok', 'failed'))`, rn.deploy
+				note, query, arg = store.OtherDataNote, `SELECT EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage IN ('before_deploy', 'start') AND state IN ('running', 'ok', 'failed'))`, rn.deploy
 			}
 			var ran bool
 			if err := tx.QueryRowContext(ctx, query, arg).Scan(&ran); err != nil {

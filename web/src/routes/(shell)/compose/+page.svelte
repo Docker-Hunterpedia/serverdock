@@ -61,9 +61,13 @@
 		await tick();
 		document.getElementById(`v-name-${k}`)?.focus();
 	}
-	function removeVar(k: number) {
+	async function removeVar(k: number) {
+		const at = vars.findIndex((v) => v.key === k);
 		vars = vars.filter((v) => v.key !== k);
 		status = 'Variable removed.';
+		await tick();
+		const next = vars[at] ?? vars[at - 1];
+		document.getElementById(next ? `v-name-${next.key}` : 'add-var')?.focus();
 	}
 
 	async function upload(e: Event) {
@@ -96,15 +100,22 @@
 		if (bad) {
 			alert = `Some lines pasted for ${bad} cannot be read. Fix them first.`;
 			await tick();
-			alerts?.focus();
+			document.getElementById(`env-${(check?.env_files ?? []).findIndex((f) => f.path === bad)}`)?.focus();
 			return;
 		}
 		busy = true;
 		status = 'Checking…';
 		try {
+			// An answer stays while its question and its answers do; one about a folder only while it is about the same folder.
+			const before = new Map(choosable.map((c) => [c.key, { about: c.about, use: choices[c.key] }]));
 			check = await runAction<StackCheck>('compose.check', input());
 			checkedFor = fingerprint();
-			choices = Object.fromEntries(choosable.filter((c) => !c.conflict).map((c) => [c.key, 'keep']));
+			choices = Object.fromEntries(
+				choosable.map((c) => {
+					const old = before.get(c.key);
+					return [c.key, old?.use && old.about === c.about ? old.use : c.conflict ? '' : 'keep'];
+				})
+			);
 			const asked = choosable.filter((c) => c.conflict).length;
 			status = check.ok ? `The file can be deployed: ${check.services.length} ${check.services.length === 1 ? 'service' : 'services'}${asked ? `, ${asked} ${asked === 1 ? 'choice' : 'choices'} to make` : ''}.` : `${check.problems.length} ${check.problems.length === 1 ? 'problem' : 'problems'} found. Nothing was changed.`;
 			await tick();
@@ -120,10 +131,17 @@
 	}
 
 	async function deploy() {
-		if (busy || !check?.ok || checkedFor !== fingerprint()) return;
-		const open = choosable.find((c) => !choices[c.key]);
+		if (busy || !check?.ok) return;
+		if (checkedFor !== fingerprint()) {
+			alert = 'The stack changed since this check. Check it again. Nothing was changed.';
+			await tick();
+			alerts?.focus();
+			return;
+		}
+		// A service that is left out needs no answer about its folders.
+		const open = choosable.find((c) => !choices[c.key] && !(c.options[0] === 'empty' && choices[`${c.service}-service`] === 'keep'));
 		if (open) {
-			alert = `Choose what to keep for ${open.service}, ${settingWords(open.setting)}. Nothing was changed.`;
+			alert = open.options[0] === 'empty' ? `Say that the folder of ${open.service} at ${open.setting.slice(7)} holds only data, or change the file. Nothing was changed.` : `Choose what to keep for ${open.service}, ${settingWords(open.setting)}. Nothing was changed.`;
 			await tick();
 			document.getElementById(`ch-${open.key}-${open.options[0]}`)?.focus();
 			return;
@@ -132,7 +150,7 @@
 		alert = null;
 		status = 'Deploying…';
 		try {
-			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: choosable.map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) }));
+			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: choosable.filter((c) => choices[c.key]).map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) }));
 			const notes = out.services.filter((s) => s.note).map((s) => `${s.service}: ${s.note}.`);
 			listNotice.message = [`Stack ${project.trim()}: ${out.notice}`, ...notes].join(' ');
 			await goto('/services');
@@ -152,12 +170,12 @@
 	const short = (service: string) => service.slice(service.indexOf('/') + 1);
 	// What the person can decide: every conflict, and a kept setting that the file could still take.
 	const choosable = $derived(
-		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.options?.length).map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [], conflict: c.kind === 'conflict' })))
+		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.options?.length).map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [], conflict: c.kind === 'conflict', about: JSON.stringify([c.options, c.options?.[0] === 'empty' ? [c.file, c.note] : null]) })))
 	);
 	function chooseWebPort(service: string, port: number) {
+		// Only kept: a select answers every arrow key, so the person checks when they are done.
 		webPorts = { ...(portsOf === file ? webPorts : {}), [service]: port };
 		portsOf = file;
-		void runCheck();
 	}
 	function stateWords(s: StackCheck['services'][number]) {
 		if (s.exists) return s.changes.length ? 'exists, compared below' : 'unchanged';
@@ -207,15 +225,18 @@
 						<button type="button" onclick={() => removeVar(v.key)}>Remove<span class="sr"> variable {v.name}</span></button>
 					</div>
 				{/each}
-				<button type="button" onclick={addVar}>Add variable</button>
+				<button type="button" id="add-var" onclick={addVar}>Add variable</button>
 			</fieldset>
 			{#each check?.env_files ?? [] as f, n (f.path)}
+				{@const unread = read(f.path).problems.length > 0}
 				<div class="field">
 					<label for="env-{n}">Paste the lines of <code>{f.path}</code> (used by {f.services.join(', ')}{f.required ? '' : ', optional'})</label>
 					<p id="env-{n}-hint" class="hint">ServerDock reads nothing from your computer or the server's disk. One NAME=value per line.</p>
-					<textarea id="env-{n}" rows="5" spellcheck="false" autocomplete="off" autocapitalize="none" aria-describedby="env-{n}-hint" value={pasted[f.path]?.text ?? ''} oninput={(e) => setPasted(f.path, e.currentTarget.value)}></textarea>
-					<ul class="rows" role="list">
+					<textarea id="env-{n}" rows="5" spellcheck="false" autocomplete="off" autocapitalize="none" aria-invalid={unread ? 'true' : undefined} aria-describedby={unread ? `env-${n}-hint env-${n}-errors` : `env-${n}-hint`} value={pasted[f.path]?.text ?? ''} oninput={(e) => setPasted(f.path, e.currentTarget.value)}></textarea>
+					<ul class="rows" role="list" id="env-{n}-errors">
 						{#each read(f.path).problems as p (p.line)}<li><span class="error">Line {p.line}: {p.text}</span></li>{/each}
+					</ul>
+					<ul class="rows" role="list">
 						{#each read(f.path).vars as v (v.name)}
 							<li><label class="chk"><input type="checkbox" checked={isSecret(f.path, v)} onchange={(e) => (pasted[f.path].secret[v.name] = e.currentTarget.checked)} /> <code>{v.name}</code> is secret</label></li>
 						{/each}
@@ -241,7 +262,7 @@
 					</ul>
 				{:else}
 					<ul class="rows" role="list">
-						{#each check.services as s (s.service)}
+						{#each check.services as s, si (s.service)}
 							{@const name = short(s.service)}
 							<li>
 								<strong>{s.service}</strong> ({stateWords(s)}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}{#if s.command?.length}, command <code>{JSON.stringify(s.command)}</code>{/if}{#if s.entrypoint?.length}, entrypoint <code>{JSON.stringify(s.entrypoint)}</code>{/if}{#if s.user}, user {s.user}{/if}{#if s.working_dir}, in {s.working_dir}{/if}{#if s.init}, with an init process{/if}{#if s.shm_mb}, shared memory {s.shm_mb} MB{/if}{#if s.replicas}, {s.replicas} copies{/if}{#if s.healthcheck}, waits for the health check <code>{s.healthcheck}</code>{/if}
@@ -255,16 +276,22 @@
 								{/if}
 								{#if s.changes.length}
 									<ul>
-										{#each s.changes as c (c.setting)}
+										{#each s.changes as c, ci (c.setting)}
 											{@const key = `${name}-${c.setting}`}
 											<li>
 												{#snippet values()}
 													{#if c.secret}{c.note}{c.note === 'the value differs' ? ' (not shown)' : ''}{:else if c.setting !== 'service' && c.setting !== 'source'}on the app: <code>{c.app || 'not set'}</code>, in the file: <code>{c.file || 'not set'}</code>{/if}
 												{/snippet}
-												{#if c.options?.length}
-													<fieldset>
+												{#if c.options?.[0] === 'empty'}
+													<fieldset aria-describedby="about-{si}-{ci}">
+														<legend>{s.service}: folder <code>{c.file}</code> at <code>{c.setting.slice(7)}</code></legend>
+														<p id="about-{si}-{ci}">{c.note}</p>
+														<label class="chk"><input type="checkbox" id="ch-{key}-empty" checked={choices[key] === 'empty'} onchange={(e) => (choices[key] = e.currentTarget.checked ? 'empty' : '')} /> It holds only data: use a volume</label>
+													</fieldset>
+												{:else if c.options?.length}
+													<fieldset aria-describedby="about-{si}-{ci}">
 														<legend>{s.service}, {settingWords(c.setting)}: choose</legend>
-														<p>{@render values()} {c.note && !c.secret ? c.note : ''}</p>
+														<p id="about-{si}-{ci}">{@render values()} {c.note && !c.secret ? c.note : ''}</p>
 														{#each c.options ?? [] as use (use)}
 															<label class="chk"><input type="radio" id="ch-{key}-{use}" name="ch-{key}" value={use} bind:group={choices[key]} /> {choiceWords(c.setting, use, c.note)}</label>
 														{/each}
@@ -296,7 +323,8 @@
 						</ul>
 					{/if}
 					<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Queue a deploy of every service</label>
-					<p class="hint">Your next step is a fresh authenticator code, because the stack sets storage.</p>
+					<p class="hint">You may be asked for a code from your authenticator app, because the stack sets storage.</p>
+					{#if stale}<p><StatusIcon name="warn" /> The stack changed since this check. Check it again before deploying.</p>{/if}
 					<div class="actions">
 						<button type="button" class="primary" onclick={deploy} aria-disabled={busy || stale ? 'true' : undefined}>Deploy the stack</button>
 					</div>
@@ -369,6 +397,11 @@
 	h3 {
 		font-size: 1rem;
 		margin: 1rem 0 0.25rem;
+	}
+	/* app.css lays a row out as a grid of three: these rows are running text. */
+	.stack .rows > li {
+		display: block;
+		overflow-wrap: anywhere;
 	}
 	.panel-pad {
 		padding: 1rem 1.125rem 1.125rem;

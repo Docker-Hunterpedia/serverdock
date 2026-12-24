@@ -352,16 +352,16 @@ A deploy job gets rows in `job_waits` **only for the services it names in `depen
 
 A mount whose source is a relative folder of the file's project (`./data:/data`, short or long form, judged after variables are filled in and the source is cleaned) is refused until the person says, per mount, that it holds only data.
 
-- **What the app has at a target always stays.** If the source differs from the record, nothing is asked; a note says that the app keeps its volume and the new folder is not used. Where a volume of that name is already kept, the words say that its old data comes back. Every mount that stays gets a note ("the app keeps its own; the file's folder is not used"); when the file says `:ro` and the app has it writable, the app's setting stays and the note says so.
+- **What the app has at a target always stays.** If the source differs from the record, nothing is asked; a note says that the app keeps its volume and the new folder is not used. Where a volume of that name is already kept, the words say that its old data comes back. Every mount that stays gets a note ("the app keeps its own; the file's folder is not used"); when the file says `:ro` and the app has it writable, the app's setting stays and the note says so. A config file at that target counts too: it stays, and the note says the file's own copy is not used. For a new stack the refusal of a mounted file says: take the line out, apply, then add the config file.
 - **The order:**
-  1. A mount whose target the app already has stays, also when it is read-only, looks like a file or is shared.
+  1. A mount whose target the app already has stays, also when it is read-only, looks like a file or is shared. A config file at that target counts too: it stays, and the note says the file's own copy is not used.
   2. Every other mount is checked against **all** mounts of the file, including those that stay: the same folder, or one inside another, is refused like a shared volume, whether two services mount it, one service at two targets, or one twice.
   3. Then what is **never offered**: a read-only mount; the project folder itself (`.`, `./`); a source that leaves it (`..`, `~`, an absolute path, also after variables: `${HOME}/x`, `./a/../../x`); and a mount whose **source or target looks like a file**: its last part has a dot in it (`Caddyfile.json`, `.htpasswd`, also `conf.d`) or is `Caddyfile`, `Dockerfile` or `Makefile`. Words: "this looks like a file: put its contents in a config file on the service page; if it is a folder, name a volume for it in the file". `bind:` options stay refused.
   4. Then the question.
 - **The words:** "`web`: `./data` at `/data`. A new volume. It starts with what the image has at that path, and with nothing from your folder. Settings and password files in it will be missing, and the app may start with its defaults."
 - **The answer** is a choice `{service, setting: "volume:/data", use: "empty"}` that the check lists with service, source and target; the page's box is never pre-set. `empty` is accepted only for this question, and `keep` and `file` are refused there. `compose.deploy` refuses without it, also for a new project, and needs the check's digest once such a choice is sent. A template can never answer it.
 - The volume is named as one without a name. The record keeps the source, so that a changed one is said.
-- Tests: refused without the choice; a table of sources and targets for "looks like a file"; every "never offered" and "refused" case; a second apply; a changed source; a template; an adopted stack followed by its own file; an adopted stack where `web` has `./data` and the file adds `worker` with `./data` (refused).
+- Tests: refused without the choice; a table of sources and targets for "looks like a file"; every "never offered" and "refused" case; a second apply; a changed source; a template; an adopted stack followed by its own file; an adopted stack where `web` has `./data` and the file adds `worker` with `./data` (refused); an adopted stack with a mounted single file, then its own Compose file.
 
 #### Row 3. A command written as one string
 
@@ -402,7 +402,7 @@ It is a plan of its own.
 
 Nothing of B6 runs when the server is idle: no loop, cache, table or dependency. Panel JavaScript: under 2 KB gzip for the paste fields and the choices.
 
-**Expected after all rows: 8 of the 29 ready apps and 5 of the 35 samples**, with variables filled, the env files pasted and "only data" answered where it may be asked. Counted by making the changes of rows 2 and 4b by hand in the files and loading them with the built reader, so it is an upper bound. The shared volumes that are not built stop 6 of the 29. Both samples are counted again when B6 is built, and the numbers go here.
+**Expected after all rows: 8 of the 29 ready apps and 5 of the 35 samples**, with variables filled, the env files pasted and "only data" answered where it may be asked. Counted by making the changes of rows 2 and 4b by hand in the files and loading them with the built reader, so it is an upper bound. The shared volumes that are not built stop 6 of the 29. Counted again with rows 2 and 4b built, the refusals of a new project's folders included: **8 of the 29 ready apps and 5 of the 35 samples**. Without variables filled: 6 and 4.
 
 ## C. `serverdock up`
 

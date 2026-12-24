@@ -210,6 +210,9 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 			mounts, dmounts := map[string]string{}, map[string]string{}
 			for _, v := range s.Volumes {
 				mounts[v.Target] = fmt.Sprint(v.Name, v.ReadOnly)
+				if v.Folder != "" { // ServerDock names a new volume; what it read is the folder
+					mounts[v.Target] = fmt.Sprint("folder ", v.Folder, v.ReadOnly)
+				}
 			}
 			for _, v := range d.Volumes {
 				source := volumeName(v.Source)
@@ -217,6 +220,13 @@ func TestIntegrationComposeSameReading(t *testing.T) {
 					source = anonymousName(s.Name, v.Target)
 				}
 				dmounts[v.Target] = fmt.Sprint(source, v.ReadOnly)
+				dir, err := filepath.Abs(filepath.Dir(file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rel, err := filepath.Rel(dir, v.Source); err == nil && filepath.IsAbs(v.Source) && filepath.IsLocal(rel) {
+					dmounts[v.Target] = fmt.Sprint("folder ", rel, v.ReadOnly)
+				}
 			}
 			same("volumes", mounts, dmounts)
 			same("memory", int64(s.MemoryMB)<<20, int64(max(d.MemLimit.float(), d.Deploy.Resources.Limits.Memory.float())))

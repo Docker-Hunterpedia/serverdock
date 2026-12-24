@@ -260,6 +260,18 @@ func TestARestartStopsAtTheContainerThatDoesNotComeBack(t *testing.T) {
 	if why := g.jobError(job); !strings.Contains(why, "container 2 of 4; the ones after it were not restarted") {
 		t.Error(why)
 	}
+	// services.get says so too, so a screen never has to guess how it ended.
+	last := must2[ServiceOut](t, g, "services.get", m{"service": "p/web"}).LastRestart
+	if last == nil || last.State != jobs.StateFailed || !strings.Contains(last.Reason, "container 2 of 4") {
+		t.Fatalf("%+v", last)
+	}
+	g.ops.restartFn = nil
+	if s := g.wait(g.restartJob()); s != jobs.StateSucceeded {
+		t.Fatal(s)
+	}
+	if last = must2[ServiceOut](t, g, "services.get", m{"service": "p/web"}).LastRestart; last == nil || *last != (LastRestart{State: jobs.StateSucceeded}) {
+		t.Fatalf("%+v", last)
+	}
 }
 
 // ---- the check after Docker or the server restarted ----

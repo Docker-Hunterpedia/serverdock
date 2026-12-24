@@ -153,6 +153,9 @@ type servicePlan struct {
 	last    *applied
 	changes []Change
 	envBase int
+	// Of a service that mounts folders of the project: the targets where the app keeps what
+	// it has, and the names of the volumes it keeps unmounted.
+	stays, detached map[string]bool
 }
 
 type stackPlan struct {
@@ -202,10 +205,12 @@ func (sp *stackPlan) sum(project string) (string, error) {
 		Last    *applied
 		EnvBase int
 		Unset   map[string][]string
+		Mounts  []Volume
+		Kept    map[string]bool
 	}
 	list := make([]one, len(sp.services))
 	for i, s := range sp.services {
-		list[i] = one{s.svc.Name, s.exists, s.built, s.f, s.p, s.last, s.envBase, s.svc.Unset}
+		list[i] = one{s.svc.Name, s.exists, s.built, s.f, s.p, s.last, s.envBase, s.svc.Unset, s.svc.Volumes, s.detached}
 	}
 	b, err := json.Marshal(struct {
 		Project string
@@ -319,6 +324,17 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		one.p = appState(so, env.Vars, values)
 		one.built = r.git || so.ImageRef == ""
 		keepSecret(one, st)
+		if !one.built && folderSources(svc) != nil {
+			configs, err := configPaths(s, ref)
+			if err != nil {
+				return nil, err
+			}
+			one.detached = map[string]bool{}
+			for _, v := range so.DetachedVolumes {
+				one.detached[v.Name] = true
+			}
+			keepMounted(one, st, configs)
+		}
 		one.changes = compare(one.f, one.p, one.last)
 		keepUnset(one.changes, one.p, svc.Unset)
 		keepNotPasted(one)
@@ -348,7 +364,7 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		}
 	}
 	st.Suggestions = suggest(st.Services, taken)
-	if problems := sp.problems(project, owners); len(problems) > 0 {
+	if problems := append(sp.askFolders(), sp.problems(project, owners)...); len(problems) > 0 {
 		return nil, &Error{Problems: problems}
 	}
 	sp.digest, err = sp.sum(project)
@@ -400,10 +416,11 @@ func (sp *stackPlan) questions(choices []Choice) (map[string]string, error) {
 			use, ok := answer[s.svc.Name+"\x00"+c.Setting]
 			switch {
 			case !ok && c.Kind != KindConflict: // the app's stays without a word
+			case !ok && slices.Equal(c.Options, []string{UseEmpty}) && answer[s.svc.Name+"\x00"+sService] == UseKeep: // left out
 			case !ok:
 				open = append(open, s.svc.Name+" "+c.Setting)
 			case !slices.Contains(c.Options, use):
-				return nil, actions.InvalidInput("choices: %s %s can only be kept", s.svc.Name, c.Setting)
+				return nil, actions.InvalidInput("choices: %s is not an answer for %s %s", clip(use, 10), s.svc.Name, c.Setting)
 			default:
 				asked++
 			}
@@ -413,7 +430,7 @@ func (sp *stackPlan) questions(choices []Choice) (map[string]string, error) {
 		if len(open) > 8 {
 			open = append(open[:8], fmt.Sprintf("and %d more", len(open)-8))
 		}
-		return nil, actions.Conflict("the app and the file differ, and only you can say which to keep: %s. Choose \"keep\" or \"file\" for each", strings.Join(open, ", "))
+		return nil, actions.Conflict("the app and the file differ, and only you can say which to keep: %s. Choose \"keep\" or \"file\" for each, and \"empty\" for a folder of the project that holds only data", strings.Join(open, ", "))
 	}
 	if asked != len(answer) {
 		return nil, actions.Conflict("the choices answer questions that are no longer asked: check again")
@@ -436,6 +453,14 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	st, err := Load(Inline(in.File), in.Project, in.vars(), in.envFiles()...)
 	if err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
+	}
+	if slices.ContainsFunc(in.Choices, func(c Choice) bool { return c.Use == UseEmpty }) {
+		switch {
+		case from.Source == SourceTemplate:
+			return DeployOut{}, actions.InvalidInput("choices: a template cannot say that a folder holds only data")
+		case in.Digest == "":
+			return DeployOut{}, actions.Conflict("check the file first: this answer is about what the check showed")
+		}
 	}
 	// One apply of a project at a time: two would mix their settings and write each other's
 	// record. It is tried, not waited for.
@@ -473,6 +498,9 @@ func apply(ctx context.Context, d Deps, c actions.Call, in StackIn, from Origin)
 	}
 	maps.DeleteFunc(sp.doc.Services, func(name string, _ *applied) bool { return !listed[name] })
 	save := func(name string, a applied) error {
+		if i := slices.IndexFunc(sp.services, func(p *servicePlan) bool { return p.svc.Name == name }); i >= 0 {
+			a.Folders = folderSources(sp.services[i].svc)
+		}
 		sp.doc.Services[name] = &a
 		return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 			var pid int64

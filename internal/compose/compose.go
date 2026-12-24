@@ -8,6 +8,7 @@ package compose
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -80,6 +81,9 @@ type EnvVar struct {
 type Volume struct {
 	Name, Target string
 	ReadOnly     bool
+	// Folder is the cleaned source of a mounted folder of the project ("data" for
+	// "./data"), and Path the place of its line. See folders.go.
+	Folder, Path string
 }
 
 // Problem is one refused key or value. Path is the place in the file
@@ -171,6 +175,9 @@ type loader struct {
 	volumes  map[string]string // top-level volumes: the name in the file -> ServerDock's
 	volUser  map[string]string // volume -> the service that mounts it
 	anon     map[string]bool   // names given to volumes the file does not name
+	// networks are the file's own, true without a setting; joined those each service names.
+	networks map[string]bool
+	joined   map[string][]string
 	// unset collects, for the service being read, the settings a missing variable went into.
 	unset map[string][]string
 	// pasted are the request's env_files, refFiles those the stack names.
@@ -373,6 +380,11 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 			st.Services = append(st.Services, svc)
 		}
 	}
+	names := make([]string, len(sps))
+	for i, p := range sps {
+		names[i] = p[0].Value
+	}
+	l.judgeNetworks(names)
 	if len(l.problems) == 0 {
 		order, err := deployOrder(st.Services)
 		if err != nil {
@@ -425,9 +437,19 @@ func (l *loader) topVolumes(n *yaml.Node) {
 		for _, q := range vps {
 			switch q[0].Value {
 			case "external":
+				if s, ok := l.plain(path+".external", q[1]); ok && s == "false" {
+					l.note(path+".external", "not external is what a volume is without it")
+					continue
+				}
 				l.bad(path+".external", "external volumes are not allowed: a stack may only use volumes ServerDock creates for it")
-			case "driver", "driver_opts":
-				l.bad(path+"."+q[0].Value, "volume drivers and their options are not allowed (they can mount host paths)")
+			case "driver":
+				if s, ok := l.plain(path+".driver", q[1]); ok && s == "local" {
+					l.note(path+".driver", "a volume is local without it")
+					continue
+				}
+				l.bad(path+".driver", "volume drivers and their options are not allowed (they can mount host paths)")
+			case "driver_opts":
+				l.bad(path+".driver_opts", "volume drivers and their options are not allowed (they can mount host paths)")
 			default:
 				l.bad(path+"."+q[0].Value, "not supported by ServerDock")
 			}
@@ -435,7 +457,15 @@ func (l *loader) topVolumes(n *yaml.Node) {
 	}
 }
 
+// The stack has one private network, on which every service reaches every other. A file may
+// name it: one network of its own, without settings, that every service joins and only it.
+const (
+	separating = "networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file"
+	ownNetwork = "every service joins it, so it is the stack's own private network: every app of this project reaches every other"
+)
+
 func (l *loader) topNetworks(n *yaml.Node) {
+	l.networks, l.joined = map[string]bool{}, map[string][]string{}
 	if n == nil {
 		return
 	}
@@ -444,24 +474,66 @@ func (l *loader) topNetworks(n *yaml.Node) {
 		return
 	}
 	for _, p := range ps {
-		path := "networks." + p[0].Value
+		name, path := p[0].Value, "networks."+p[0].Value
 		v := l.deref(p[1])
+		ok := true
 		if v.Kind == yaml.MappingNode && len(v.Content) > 0 {
 			vps, _ := l.pairs(path, v)
 			for _, q := range vps {
-				if q[0].Value == "external" {
-					l.bad(path+".external", "external networks are not allowed: the stack's services share their own private network")
-				} else {
-					l.bad(path+"."+q[0].Value, "network settings are not supported: the stack's services share one private network")
+				key := path + "." + q[0].Value
+				switch q[0].Value {
+				case "external":
+					if s, plain := l.plain(key, q[1]); plain && s == "false" {
+						l.note(key, "not external is what a network is without it")
+						continue
+					}
+					l.bad(key, "external networks are not allowed: the stack's services share their own private network")
+				case "internal":
+					if s, plain := l.plain(key, q[1]); plain && s == "true" {
+						l.bad(key, "a network without internet access is not supported")
+						break
+					}
+					l.bad(key, "network settings are not supported: the stack's services share one private network")
+				default:
+					l.bad(key, "network settings are not supported: the stack's services share one private network")
 				}
+				ok = false
 			}
-			continue
 		}
-		if p[0].Value != "default" {
-			l.bad(path, "only the default network is supported: the stack's services share one private network")
-		} else {
+		switch {
+		case name != "default":
+			l.networks[name] = ok
+		case ok:
 			l.note(path, "every stack has one private network of its own")
 		}
+	}
+}
+
+// judgeNetworks holds the services' networks against the file's, after every service was
+// read.
+func (l *loader) judgeNetworks(services []string) {
+	own := slices.Sorted(maps.Keys(l.networks))
+	declared := true
+	for _, s := range services {
+		for _, name := range l.joined[s] {
+			if _, ok := l.networks[name]; !ok && name != "default" {
+				l.bad("services."+s+".networks", "the network %s is not declared under the top-level networks", clip(name, 40))
+				declared = false
+			}
+		}
+	}
+	if !declared || len(own) == 0 {
+		return
+	}
+	one := len(own) == 1
+	for _, s := range services {
+		one = one && len(l.joined[s]) == 1 && l.joined[s][0] == own[0]
+	}
+	switch {
+	case !one:
+		l.bad("networks", separating)
+	case l.networks[own[0]]:
+		l.note("networks."+clip(own[0], 40), ownNetwork)
 	}
 }
 

@@ -1,0 +1,10 @@
+services:
+  web:
+    image: nginx:1.27
+    networks: [front]
+  db:
+    image: postgres:17
+    networks: [back]
+networks:
+  front:
+  back:
