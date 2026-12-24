@@ -327,7 +327,7 @@ func TestStopFirstStartsEveryOldContainerAgain(t *testing.T) {
 			if row.appSafe != AppSafeYes {
 				t.Error(row)
 			}
-			if broken && (!strings.Contains(row.reason, "3 of 4 containers of the previous version are serving; web.") || g.attentionOf().String != AttentionPreviousDown) {
+			if broken && (!strings.Contains(row.reason, "3 of 4 containers of the previous version are serving; web.") || !strings.Contains(row.reason, " is not running: it could not be started: ") || g.attentionOf().String != AttentionPreviousDown) {
 				t.Error(row.reason, g.attentionOf().String)
 			}
 		})
@@ -627,5 +627,28 @@ func TestTheCheckStageSaysWhatTheContainersMayUse(t *testing.T) {
 	}
 	if !strings.Contains(detail, "1536 MB, 3072 MB while a blue-green deploy") || !strings.Contains(detail, "1024 MB; a stop-first deploy") {
 		t.Error(detail)
+	}
+}
+
+// A copy that was gone before the deploy is named as that, not as one that could not be
+// started.
+func TestStopFirstSaysThatAContainerWasAlreadyGone(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	g.ops.startFn = func(c *fcont) {
+		if strings.HasSuffix(c.name, "-i4") && !strings.HasPrefix(c.id, "dddd") {
+			c.running, c.exit = false, 3
+		}
+	}
+	g.ops.mu.Lock()
+	delete(g.ops.cs, oldIDs[1])
+	g.ops.mu.Unlock()
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if row := g.row(d); !strings.Contains(row.reason, "web.2 is not running: its container no longer exists") {
+		t.Error(row.reason)
 	}
 }

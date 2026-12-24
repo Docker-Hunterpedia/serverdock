@@ -419,6 +419,7 @@ func (rn *run) startOld(ctx context.Context) (reason string, unverified bool, pa
 			whys[i] += ": " + rn.opText(errs[i], "Docker did not answer")
 		}
 		reason = cmp.Or(reason, whys[i])
+		started.down[id] = whys[i]
 	}
 	if !web {
 		return cmp.Or(reason, "it has no container to start"), false, ""
@@ -430,29 +431,32 @@ func (rn *run) startOld(ctx context.Context) (reason string, unverified bool, pa
 	return "", false, rn.partlyServing(ctx, o, &started)
 }
 
-// partlyServing says how many of the previous version's containers serve and which do not,
-// "" when all do.
+// partlyServing says how many of the previous version's containers serve, which are not
+// running and why, "" when all serve.
 func (rn *run) partlyServing(ctx context.Context, all, started *oldVersion) string {
 	wanted, err := versionInstances(ctx, rn.r.cfg.DB.R, rn.svc.activeDeploy)
 	if err != nil || len(wanted) < 2 {
 		return ""
 	}
-	serving := map[string]bool{}
-	for _, id := range started.ids {
-		if _, down := started.down[id]; !down {
-			serving[all.addr[id]] = true
-		}
+	at := map[string]string{} // the container that was stopped, by address
+	for _, id := range all.ids {
+		at[all.addr[id]] = id
 	}
 	var not []string
 	for _, w := range wanted {
-		if !serving[w.ip] {
-			not = append(not, w.label())
+		id, had := at[w.ip]
+		why, down := started.down[id]
+		switch {
+		case !had:
+			not = append(not, w.label()+" is not running: its container no longer exists")
+		case down:
+			not = append(not, w.label()+" is not running: "+agent.CleanText(why, 160))
 		}
 	}
 	if len(not) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d of %d containers of the previous version are serving; %s could not be started", len(wanted)-len(not), len(wanted), strings.Join(not, ", "))
+	return fmt.Sprintf("%d of %d containers of the previous version are serving; %s", len(wanted)-len(not), len(wanted), strings.Join(not, "; "))
 }
 
 // startOldOne starts one previous container if it is down and says why it cannot; err is what
