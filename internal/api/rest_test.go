@@ -32,8 +32,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
-	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
-	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
@@ -46,7 +44,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -495,6 +495,17 @@ func validInput(name string) string {
 		return `{"project":"p","name":"db","engine":"postgres"}`
 	case "compose.check", "compose.deploy":
 		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
+	// Templates and registering a database (plan 0044, E).
+	case "databases.register":
+		return `{"service":"p/x"}`
+	case "templates.get":
+		return `{"template":"wordpress"}`
+	case "templates.install":
+		return `{"template":"wordpress","project":"p"}`
+	case "templates.claimed", "templates.status", "templates.update_check":
+		return `{"project":"p"}`
+	case "templates.update":
+		return `{"project":"p","digest":"` + strings.Repeat("a", 64) + `"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
 	// Builds (plan 0007).
@@ -628,6 +639,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "templates.status", "templates.update_check":
+						want = 404 // the fixture has no project from a template
 					case "databases.upgrade_check":
 						want = 409 // the fixture's database has no known version
 					}

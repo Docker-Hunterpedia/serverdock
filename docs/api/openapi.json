@@ -40661,7 +40661,7 @@
                   "type": "string"
                 },
                 "use": {
-                  "description": "keep or file",
+                  "description": "keep or file; empty, only for a mounted folder of the project: it holds only data",
                   "type": "string"
                 }
               },
@@ -41033,7 +41033,7 @@
                   "type": "string"
                 },
                 "use": {
-                  "description": "keep or file",
+                  "description": "keep or file; empty, only for a mounted folder of the project: it holds only data",
                   "type": "string"
                 }
               },

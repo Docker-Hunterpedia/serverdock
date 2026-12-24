@@ -18000,7 +18000,7 @@ export interface components {
                 service: string;
                 /** @description the setting compose.check named */
                 setting: string;
-                /** @description keep or file */
+                /** @description keep or file; empty, only for a mounted folder of the project: it holds only data */
                 use: string;
             }[];
             /** @description queue the deploys of what changed */
@@ -18115,7 +18115,7 @@ export interface components {
                 service: string;
                 /** @description the setting compose.check named */
                 setting: string;
-                /** @description keep or file */
+                /** @description keep or file; empty, only for a mounted folder of the project: it holds only data */
                 use: string;
             }[];
             /** @description queue the deploys of what changed */
