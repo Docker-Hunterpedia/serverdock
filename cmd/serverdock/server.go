@@ -1120,7 +1120,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)
-	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
+	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,
 	// run daily as tasks of M7b's housekeeping job (no timer of its own), and live logs

@@ -66,7 +66,7 @@ import (
 // It is written out, not built at load; a test checks it equals activityAudit plus the
 // two sign-in actions.
 const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
-	`'projects.clone','tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.files_set','services.set_resources','services.set_volumes','services.set_source','services.set_processes',` +
+	`'projects.clone','tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.files_set','services.set_resources','services.set_volumes','services.set_source','services.set_config_file','services.set_processes',` +
 	`'services.set_public_port','ports.set','ports.close','ports.confirm','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','certificates.add','certificates.replace','certificates.delete','domains.use_certificate','certificates.moved','domains.record_cert_event',` +
 	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded','system.restart_recorded','system.restart_check',` +
 	`'environments.create','environments.set','environments.delete','members.invite','members.set_role','members.remove','auth.join'`
@@ -157,6 +157,7 @@ var activityAudit = map[string]auditKind{
 	"services.set_resources":     {"resources_changed", true},
 	"services.set_volumes":       {"volumes_changed", true},
 	"services.set_source":        {"source_changed", true},
+	"services.set_config_file":   {"source_changed", true},
 	"services.set_processes":     {"processes_changed", true},
 	"services.set_public_port":   {"public_port_changed", true},
 	"ports.set":                  {"port_opened", true},
