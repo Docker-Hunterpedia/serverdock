@@ -5,8 +5,10 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // v6files is a host as the IPv6 checks see it: file -> content; a content of "!" cannot be read.
@@ -21,6 +23,26 @@ func (f v6files) ReadFile(name string, _ int) ([]byte, error) {
 	default:
 		return []byte(v), nil
 	}
+}
+
+// Changed: "@name" says when in seconds; else a file or directory that exists is at 0, and
+// Docker's pid file at 100.
+func (f v6files) Changed(name string) (time.Time, error) {
+	if v, ok := f["@"+name]; ok {
+		n, err := strconv.Atoi(v)
+		return time.Unix(int64(n), 0), err
+	}
+	if name == "/run/docker.pid" {
+		if _, ok := f[name]; ok {
+			return time.Unix(100, 0), nil
+		}
+	}
+	for n := range f {
+		if n == name || strings.HasPrefix(n, name+"/") {
+			return time.Unix(0, 0), nil
+		}
+	}
+	return time.Time{}, fs.ErrNotExist
 }
 
 func (f v6files) ReadDir(name string) ([]string, error) {
@@ -54,6 +76,7 @@ ExecStart=/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
 
 func goodV6Host() v6files {
 	return v6files{
+		"/run/docker.pid":                               "4242",
 		"/proc/net/ipv6_route":                          v6Link + v6Default + v6Reject,
 		"/proc/sys/net/ipv6/conf/all/forwarding":        "0\n",
 		"/proc/sys/net/ipv6/conf/eth0/accept_ra":        "2\n",
@@ -209,5 +232,72 @@ func TestIPv6FirewallBackendOfTheRunningDaemon(t *testing.T) {
 		if err := IPv6Firewall(goodV6Host(), Engine{Version: "28.3.0", API: tc.api, Firewall: tc.backend}); (err == nil) != tc.ok {
 			t.Errorf("API %q backend %q: %v", tc.api, tc.backend, err)
 		}
+	}
+}
+
+// The files are judged as the running Docker read them only if none changed since it started.
+func TestIPv6FirewallSettingsChangedAfterDockerStarted(t *testing.T) {
+	const unit, daemon = "/usr/lib/systemd/system/docker.service", "/etc/docker/daemon.json"
+	const dropIn, envFile = "/etc/systemd/system/docker.service.d/a.conf", "/etc/default/docker"
+	env := "[Service]\nEnvironmentFile=-" + envFile + "\n"
+	for name, tc := range map[string]struct {
+		set v6files
+		ok  bool
+	}{
+		"all older":                             {set: v6files{daemon: "{}", "@" + daemon: "99", "@" + unit: "99"}, ok: true},
+		"daemon.json changed":                   {set: v6files{daemon: "{}", "@" + daemon: "101"}},
+		"daemon.json in the same second":        {set: v6files{daemon: "{}", "@" + daemon: "100"}},
+		"unit changed":                          {set: v6files{"@" + unit: "101"}},
+		"drop-in changed":                       {set: v6files{dropIn: "[Service]\n", "@" + dropIn: "101"}},
+		"a drop-in removed":                     {set: v6files{dropIn: "[Service]\n", "@" + path.Dir(dropIn): "101"}},
+		"environment file changed":              {set: v6files{dropIn: env, envFile: "A=1\n", "@" + envFile: "101"}},
+		"environment file removed":              {set: v6files{dropIn: env, "/etc/default/x": "", "@/etc/default": "101"}},
+		"its directory changed, the file stays": {set: v6files{dropIn: env, envFile: "A=1\n", "@/etc/default": "101"}, ok: true},
+		"daemon.json removed":                   {set: v6files{"/etc/docker/x": "", "@/etc/docker": "101"}},
+		"daemon.json there, its directory new":  {set: v6files{daemon: "{}", "@/etc/docker": "101"}, ok: true},
+		"no pid file":                           {set: v6files{"/run/docker.pid": "-"}},
+		"pid file unreadable":                   {set: v6files{"/run/docker.pid": "!"}},
+	} {
+		host := goodV6Host()
+		maps.Copy(host, tc.set)
+		if host["/run/docker.pid"] == "-" {
+			delete(host, "/run/docker.pid")
+		}
+		err := IPv6Firewall(host, engineV("28.0.1"))
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && (len(err.Error()) > 110 || !strings.Contains(err.Error(), "restart Docker")) {
+			t.Errorf("%s: not a text to show: %q", name, err)
+		}
+	}
+	for _, set := range []v6files{{daemon: `{"ip6tables":false}`}, {dropIn: "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd --ip6tables=false\n"}} {
+		host := goodV6Host()
+		maps.Copy(host, set)
+		if err := IPv6Firewall(host, engineV("28.0.1")); err == nil || !strings.Contains(err.Error(), "restart Docker") || len(err.Error()) > 110 {
+			t.Errorf("turned off: %v", err)
+		}
+	}
+}
+
+// Drop-ins for all services count, and a backslash before a space continues no line.
+func TestIPv6FirewallServiceDropInsAndTrailingSpace(t *testing.T) {
+	const all, dropIn = "/etc/systemd/system/service.d/z.conf", "/etc/systemd/system/docker.service.d/a.conf"
+	off := "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd --ip6tables=false\n"
+	for name, set := range map[string]v6files{
+		"service.d":      {all: off},
+		"trailing space": {dropIn: "[Service]\nEnvironment=A=1 \\ \nExecStart=/usr/bin/dockerd --ip6tables=false\n"},
+	} {
+		host := goodV6Host()
+		maps.Copy(host, set)
+		if err := IPv6Firewall(host, engineV("28.0.1")); err == nil || !strings.Contains(err.Error(), "ip6tables off") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	host := goodV6Host()
+	host[all] = off
+	host["/etc/systemd/system/docker.service.d/z.conf"] = "[Service]\n" // the unit's own of that name wins
+	if err := IPv6Firewall(host, engineV("28.0.1")); err != nil {
+		t.Errorf("shadowed: %v", err)
 	}
 }

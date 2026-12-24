@@ -31,6 +31,14 @@ func (f hostFiles) ReadFile(name string, _ int) ([]byte, error) {
 	return []byte(v), nil
 }
 
+// Changed: Docker started after every file.
+func (f hostFiles) Changed(name string) (time.Time, error) {
+	if name == "/run/docker.pid" {
+		return time.Unix(100, 0), nil
+	}
+	return time.Unix(0, 0), nil
+}
+
 func (f hostFiles) ReadDir(name string) ([]string, error) {
 	var out []string
 	for n := range f {
@@ -54,6 +62,7 @@ func useHost(t *testing.T, mods ...func(hostFiles)) hostFiles {
 		"/proc/sys/net/ipv6/conf/eth0/accept_ra": "1",
 		"/lib/systemd/system/docker.service":     "[Service]\nExecStart=/usr/bin/dockerd -H fd://\n",
 		nfFile:                                   "1",
+		"/run/docker.pid":                        "4242",
 	}
 	for _, m := range mods {
 		m(f)
@@ -73,6 +82,7 @@ type v6docker struct {
 	refuse6      bool // a create with IPv6 fails
 	refuseDelete bool
 	foreign      bool // the network is not ours
+	stopped      bool // a stopped container is on the app network
 }
 
 var apiPrefix = regexp.MustCompile(`^/v[0-9.]+`)
@@ -88,6 +98,12 @@ func (d *v6docker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"Version":"27.3.1","ApiVersion":"1.47","MinAPIVersion":"1.24"}`)
 	case p == "/info":
 		io.WriteString(w, `{"MemTotal":1073741824,"NCPU":2}`)
+	case p == "/containers/json":
+		if d.stopped {
+			io.WriteString(w, `[{"Id":"`+strings.Repeat("c", 64)+`","State":"exited","NetworkSettings":{"Networks":{"`+testNet+`":{}}}}]`)
+		} else {
+			io.WriteString(w, `[]`)
+		}
 	case p == "/networks/create":
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -248,6 +264,7 @@ func TestAppNetworkThatExistsStays(t *testing.T) {
 
 	d = &v6docker{}
 	first := ensure(t, newV6(t, d, true))
+	d.stopped = true   // an app's container is on it
 	host[nfFile] = "0" // the next start finds the firewall check failing
 	for _, on := range []bool{true, false} {
 		h = newV6(t, d, on)
@@ -375,5 +392,22 @@ func TestIPv6StatusDoesNotWaitAndSaysWhy(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Error("server_info waits for network_ensure")
+	}
+}
+
+// A new, unused network that was never checked (ServerDock was stopped in between) is not taken
+// for an existing one: without containers it is removed and made without IPv6.
+func TestIPv6EmptyNetworkAfterARestart(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		host := useHost(t)
+		d := &v6docker{}
+		ensure(t, newV6(t, d, true))
+		host[nfFile] = "0"
+		if n := ensure(t, newV6(t, d, on)); n.EnableIPv6 {
+			t.Errorf("on=%v: %+v", on, n)
+		}
+		if _, deletes := d.state(); deletes != 1 {
+			t.Errorf("on=%v: %d deletes", on, deletes)
+		}
 	}
 }

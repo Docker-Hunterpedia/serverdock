@@ -12,8 +12,10 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -73,40 +75,114 @@ func it6Get(t *testing.T, from, addr string) int {
 	return -1
 }
 
+// it6Must is for a request that has to be answered: it is tried for about ten seconds, as an
+// address can be unusable for a moment after a container starts. A request that must fail is
+// never tried again.
+func it6Must(t *testing.T, from, addr string) bool {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+		if it6Get(t, from, addr) == 0 {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
+}
+
 // it6LinkLocal is the link-local address of the container's eth0, with the zone to ask it by.
 func it6LinkLocal(t *testing.T, name string) string {
 	t.Helper()
-	f := strings.Fields(itDocker(t, "exec", name, "ip", "-6", "-o", "addr", "show", "dev", "eth0", "scope", "link"))
-	for i := range f {
-		if f[i] == "inet6" && i+1 < len(f) {
-			addr, _, _ := strings.Cut(f[i+1], "/")
-			return addr + "%25eth0"
+	out := ""
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		out = itDocker(t, "exec", name, "ip", "-6", "-o", "addr", "show", "dev", "eth0", "scope", "link")
+		f := strings.Fields(out)
+		for i := range f {
+			if f[i] == "inet6" && i+1 < len(f) {
+				addr, _, _ := strings.Cut(f[i+1], "/")
+				return addr + "%25eth0"
+			}
 		}
 	}
-	t.Fatalf("%s has no link-local address: %q", name, f)
+	t.Fatalf("%s has no link-local address: %q", name, out)
 	return ""
 }
 
-// Apps cannot reach each other over IPv6, by their global or link-local address, also on a
-// network made again; an existing IPv6 network is left alone by an ensure without IPv6 (what
-// the release before plan 0043 sends). It needs only the kernel's IPv6 and Docker.
+func it6Addr(t *testing.T, name string) string {
+	t.Helper()
+	addr := itDocker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.GlobalIPv6Address}}{{end}}", name)
+	if addr == "" {
+		t.Fatalf("%s has no IPv6 address", name)
+	}
+	return addr
+}
+
+// it6RestartDocker restarts the Docker the test runs against, when that Docker is a container
+// of the machine's own one (the CI's Docker 27 leg), and waits until it answers again.
+func it6RestartDocker(t *testing.T, container string) {
+	t.Helper()
+	outer := func(args ...string) ([]byte, error) {
+		cmd := exec.Command("docker", args...)
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "DOCKER_HOST=") })
+		return cmd.CombinedOutput()
+	}
+	if out, err := outer("restart", container); err != nil {
+		t.Fatalf("docker restart %s: %v %s", container, err, out)
+	}
+	var out []byte
+	var err error
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Second) {
+		// The new socket is root's again.
+		if out, err = outer("exec", container, "chmod", "0666", "/run/sd/docker.sock"); err == nil {
+			if out, err = exec.Command("docker", "version").CombinedOutput(); err == nil {
+				return
+			}
+		}
+	}
+	t.Fatalf("Docker did not come back: %v %s", err, out)
+}
+
+// Apps cannot reach each other over IPv6, by their global or link-local address, and an app of
+// another network cannot reach them; also on a network made again, and after a restart of
+// Docker when SD_IPV6_DOCKER_CONTAINER names the container Docker runs in. An existing IPv6
+// network is left alone by an ensure without IPv6 (what the release before plan 0043 sends).
+// It needs only the kernel's IPv6 and Docker.
 func TestIntegrationAppNetworkIPv6Isolation(t *testing.T) {
 	docker, ref := it6(t)
 	ctx := context.Background()
 	name := "sd-43e-" + itRandHex(4)
 	spec := dockerapi.NetworkSpec{Name: name, Subnet: itSubnet(t), Subnet6: randomSubnet6(), Labels: map[string]string{LabelInstance: itRandHex(16)}}
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", name, name+"-open").Run() })
+	a, b, c, d := name+"-a", name+"-b", name+"-c", name+"-d"
 
-	// The control: with inter-container traffic on, the same requests are answered.
+	// Another network, with inter-container traffic on: it is the control for every probe.
 	itDocker(t, "network", "create", "--ipv6", "--subnet", randomSubnet6(), name+"-open")
-	open := it6Start(t, ref, name+"-open", name+"-c")
-	it6Start(t, ref, name+"-open", name+"-d")
-	if it6Get(t, name+"-d", open) != 0 {
-		t.Fatal("the control request failed, so the test proves nothing")
-	}
-	linkLocal := it6Get(t, name+"-d", it6LinkLocal(t, name+"-c")) == 0
-	if !linkLocal {
-		t.Error("the link-local control request failed, so link-local isolation is NOT PROVEN")
+	it6Start(t, ref, name+"-open", c)
+	it6Start(t, ref, name+"-open", d)
+
+	probe := func(round string) {
+		t.Helper()
+		open, addrA, addrB := it6Addr(t, c), it6Addr(t, a), it6Addr(t, b)
+		if !it6Must(t, d, open) || !it6Must(t, d, it6LinkLocal(t, c)) {
+			t.Fatalf("%s: a control request failed, so the test proves nothing", round)
+		}
+		llA, llB := it6LinkLocal(t, a), it6LinkLocal(t, b)
+		if !it6Must(t, a, addrA) || !it6Must(t, a, llA) || !it6Must(t, b, addrB) || !it6Must(t, b, llB) {
+			t.Fatalf("%s: an app does not answer itself over IPv6", round)
+		}
+		if it6Get(t, b, addrA) == 0 {
+			t.Errorf("%s: one app reached another over IPv6", round)
+		}
+		if it6Get(t, b, llA) == 0 {
+			t.Errorf("%s: one app reached another over its link-local address", round)
+		}
+		if it6Get(t, d, addrA) == 0 {
+			t.Errorf("%s: an app of another network reached the app over IPv6", round)
+		}
+		// The askers still ask and answer: the refusals above were not a broken container.
+		if !it6Must(t, b, addrB) || !it6Must(t, d, open) {
+			t.Fatalf("%s: an asking app stopped answering", round)
+		}
 	}
 
 	for _, round := range []string{"new", "made again"} {
@@ -118,29 +194,22 @@ func TestIntegrationAppNetworkIPv6Isolation(t *testing.T) {
 			t.Fatalf("%s: %+v", round, n)
 		}
 		if err := checks.BridgeFilter6(osFiles{}); err != nil {
-			t.Error(err)
+			t.Error(err) // of this machine, also when Docker runs in a container on it
 		}
 		old := spec
 		old.Subnet6 = ""
 		if again, err := docker.NetworkEnsure(ctx, old); err != nil || again.ID != n.ID || !again.EnableIPv6 {
 			t.Fatalf("an ensure without IPv6: %+v %v", again, err)
 		}
-		a := it6Start(t, ref, name, name+"-a")
-		b := it6Start(t, ref, name, name+"-b")
-		if it6Get(t, name+"-a", a) != 0 || it6Get(t, name+"-b", b) != 0 {
-			t.Fatalf("%s: an app does not answer itself over IPv6", round)
+		it6Start(t, ref, name, a)
+		it6Start(t, ref, name, b)
+		probe(round)
+		if dind := os.Getenv("SD_IPV6_DOCKER_CONTAINER"); dind != "" && round == "made again" {
+			it6RestartDocker(t, dind)
+			itDocker(t, "start", c, d, a, b)
+			probe("after a restart of Docker")
 		}
-		if it6Get(t, name+"-b", a) == 0 {
-			t.Errorf("%s: one app reached another over IPv6", round)
-		}
-		if linkLocal && it6Get(t, name+"-b", it6LinkLocal(t, name+"-a")) == 0 {
-			t.Errorf("%s: one app reached another over its link-local address", round)
-		}
-		// b still asks and answers: the refusals above were not a broken container.
-		if it6Get(t, name+"-b", b) != 0 {
-			t.Fatalf("%s: the asking app stopped answering", round)
-		}
-		itDocker(t, "rm", "-f", "-v", name+"-a", name+"-b")
+		itDocker(t, "rm", "-f", "-v", a, b)
 		itDocker(t, "network", "rm", name)
 	}
 	t.Log("NOT PROVEN by this test: outgoing IPv6, and what other hosts or the host's own programs can reach")
@@ -188,6 +257,37 @@ func TestIntegrationAppNetworkIPv6OutgoingOwnOutside(t *testing.T) {
 	// An answer arrives only if the request left with an address of the server's side.
 	if out, err := exec.Command("docker", "exec", name+"-a", "ping6", "-c", "3", "-W", "3", prefix+"2").CombinedOutput(); err != nil {
 		t.Errorf("the app did not reach the test's outside over IPv6: %v %s", err, out)
+	}
+}
+
+// routeFile is this machine's files with an IPv6 default route on eth0 added.
+type routeFile struct{ osFiles }
+
+func (r routeFile) ReadFile(name string, limit int) ([]byte, error) {
+	if name == "/proc/net/ipv6_route" {
+		return []byte(strings.Repeat("0", 32) + " 00 " + strings.Repeat("0", 32) + " 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003     eth0\n"), nil
+	}
+	return r.osFiles.ReadFile(name, limit)
+}
+
+// The real decision ends in a network with IPv6: this machine's own units, daemon.json, pid
+// file and kernel settings, and Docker's answers. Only the default route is made up, as a CI
+// runner has none.
+func TestIntegrationAppNetworkIPv6RealDecision(t *testing.T) {
+	docker, _ := it6(t)
+	old := hostFS
+	hostFS = routeFile{}
+	t.Cleanup(func() { hostFS = old })
+	instance := itRandHex(16)
+	h := &handlers{Deps: Deps{Docker: docker, Instance: instance, AppIPv6: true, Log: quiet}, network: NetworkName(instance)}
+	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", h.network).Run() })
+	h.initIPv6()
+	n, err := h.ensureAppNetwork(context.Background(), dockerapi.NetworkSpec{Name: h.network, Subnet: itSubnet(t), Labels: map[string]string{LabelInstance: instance}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := h.ipv6Status(); !n.EnableIPv6 || !st.On || st.Reason != "" {
+		t.Errorf("network %+v, status %+v", n, st)
 	}
 }
 

@@ -2,7 +2,7 @@ package agentops
 
 // IPv6 for the app network (plan 0043, E). Only the app network, only outgoing, and off unless
 // --app-ipv6=on. The agent decides alone, once per start; the hub sends nothing. A network
-// that exists is never changed. One that vanishes is made again, with IPv6 only when the
+// with containers is never changed. One that vanishes is made again, with IPv6 only when the
 // firewall checks pass: none is made, or kept new, with IPv6 while they fail.
 
 import (
@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -32,9 +33,6 @@ type ipv6State struct {
 	decided bool
 	// seen: the network exists, or existed since this start.
 	seen bool
-	// unfiltered is the id of a network made with IPv6 that failed the bridge check and could
-	// not be removed.
-	unfiltered string
 	// subnet is the /64 a missing network is made with, or the existing one's; "": IPv4 only.
 	subnet string
 	// reason is why there is no IPv6, or the warning about a network that has it.
@@ -64,6 +62,18 @@ func (osFiles) ReadFile(name string, limit int) ([]byte, error) {
 		err = checks.ErrTooLarge
 	}
 	return b, err
+}
+
+func (osFiles) Changed(name string) (time.Time, error) {
+	st, err := os.Stat(name)
+	if err != nil {
+		return time.Time{}, err
+	}
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	if !ok {
+		return time.Time{}, fs.ErrInvalid
+	}
+	return time.Unix(int64(sys.Ctim.Sec), int64(sys.Ctim.Nsec)), nil
 }
 
 func (osFiles) ReadDir(name string) ([]string, error) {
@@ -139,7 +149,7 @@ func (h *handlers) observeIPv6(ctx context.Context, n dockerapi.NetworkInfo) {
 		return
 	}
 	defer h.ipv6.mu.Unlock()
-	if h.ipv6.seen || n.ID == h.ipv6.unfiltered {
+	if h.ipv6.seen {
 		return
 	}
 	h.sawNetwork(ctx, n)
@@ -233,25 +243,29 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 	if err != nil {
 		return n, err // nothing is recorded: the next call tries again
 	}
-	if n.EnableIPv6 && (n.Created || n.ID == h.ipv6.unfiltered) {
-		if why := checks.BridgeFilter6(hostFS); why != nil {
+	// A network that fails the bridge check is removed when nothing was ever on it: it was made
+	// just now, or ServerDock stopped before it could check it.
+	if why := checks.BridgeFilter6(hostFS); n.EnableIPv6 && why != nil {
+		unused, err := h.unusedNetwork(ctx, spec.Name, n)
+		if err != nil {
+			return none, err
+		}
+		if unused {
 			rerr := h.Docker.NetworkRemoveIf(ctx, spec.Name, func(x dockerapi.NetworkInfo) error {
 				if x.ID != n.ID || len(x.Used) != 0 {
 					return errors.New("the network is in use")
 				}
 				return nil
 			})
-			if rerr != nil {
-				h.ipv6.unfiltered = n.ID
+			if rerr != nil { // the next call tries again
 				h.ipv6.reason = sentence(why.Error())
-				return none, fmt.Errorf("the app network was made with IPv6, %w; removing it failed: %w", why, rerr)
+				return none, fmt.Errorf("the app network has IPv6, %w; removing it failed: %w", why, rerr)
 			}
 			refusal, spec.Subnet6 = sentence(why.Error()), ""
 			if n, err = h.Docker.NetworkEnsure(ctx, spec); err != nil {
 				return n, err
 			}
 		}
-		h.ipv6.unfiltered = ""
 	}
 	h.sawNetwork(ctx, n)
 	if refusal != "" && !n.EnableIPv6 {
@@ -259,6 +273,26 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 		h.Log.Warn("the app network uses IPv4", "reason", refusal)
 	}
 	return n, nil
+}
+
+// unusedNetwork says whether no container, running or stopped, is on the network.
+func (h *handlers) unusedNetwork(ctx context.Context, name string, n dockerapi.NetworkInfo) (bool, error) {
+	if n.Created {
+		return true, nil
+	}
+	if len(n.Used) != 0 {
+		return false, nil
+	}
+	list, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true})
+	if err != nil {
+		return false, err
+	}
+	for _, c := range list {
+		if _, on := c.Networks[name]; on {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // ipv6Status is what server_info says about it; nil when IPv6 was not asked for and the app

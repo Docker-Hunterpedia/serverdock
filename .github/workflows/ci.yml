@@ -731,8 +731,18 @@ jobs:
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: app network isolation over IPv6, checked to have run (plan 0043)
+        # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker version
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
+          .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
       - name: app network isolation over IPv6 on Docker 27 (plan 0043)
-        # The oldest Engine ServerDock makes IPv6 networks on, in a container of its own; only this test.
+        # The oldest Engine ServerDock makes IPv6 networks on, in a container of its own; only this test,
+        # which restarts that Docker once and probes again.
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/dind27"; mkdir -p "$d"
@@ -744,8 +754,11 @@ jobs:
             sleep 1
           done
           sudo chmod 0666 "$d/docker.sock"
+          DOCKER_HOST="unix://$d/docker.sock" docker version
+          server=$(DOCKER_HOST="unix://$d/docker.sock" docker version --format '{{.Server.Version}}')
+          [[ "$server" == 27.* ]] || { echo "this is Docker $server, not 27"; exit 1; }
           docker save "$SD_TEST_APP_IMAGE" | DOCKER_HOST="unix://$d/docker.sock" docker load
-          DOCKER_HOST="unix://$d/docker.sock" DOCKER_SOCK="$d/docker.sock" \
+          DOCKER_HOST="unix://$d/docker.sock" DOCKER_SOCK="$d/docker.sock" SD_IPV6_DOCKER_CONTAINER=sd-dind27 \
             go test -race -tags integration -count=1 -timeout 5m -v -run '^TestIntegrationAppNetworkIPv6Isolation$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6-27.log
           .github/scripts/pass-check.sh ipv6-27.log TestIntegrationAppNetworkIPv6Isolation
           docker rm -f -v sd-dind27 >/dev/null
@@ -1028,6 +1041,14 @@ jobs:
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
+      - name: app network isolation over IPv6, checked to have run (plan 0043)
+        # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker version
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
+          .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
       - name: go test -race -tags integration, the kill -9 suite
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
