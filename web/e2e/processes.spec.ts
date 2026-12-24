@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, nextCode, signIn, test } from './fixtures';
-import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { deployFixture, mockAction, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
 // Plan 0043 track F: the screens for copies and workers. The containers are faked (no Docker here); what is saved
@@ -220,15 +220,16 @@ test('Recent activity names a change of copies and workers', async ({ page, serv
 });
 
 test('A command that needs a fresh code: asked with the reason, what was typed stays, and it is sent again', async ({ page, server, admin }) => {
-	seeded(server, 'shop');
+	const id = seeded(server, 'shop');
+	// A folder of the server: a new or changed command there needs a fresh code.
+	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", id);
 	await signIn(page, server, admin);
 	await open(page, server, '/settings');
 	const card = page.getByRole('region', { name: 'Copies and workers' });
 	await card.getByRole('button', { name: 'Add a worker' }).click();
 	await card.getByLabel('Name', { exact: true }).fill('worker');
 	await card.getByLabel('Command', { exact: true }).fill('run jobs');
-	// The server asks only for an app with a folder of the server; here its answer is faked, twice.
-	await mockActionError(page, 'services.set_processes', 403, 'mfa_required', 'fresh two-factor confirmation required', 2);
+	expireStepUp(server);
 	const save = card.getByRole('button', { name: 'Save copies and workers' });
 	await save.click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
@@ -242,6 +243,13 @@ test('A command that needs a fresh code: asked with the reason, what was typed s
 	await step.getByRole('button', { name: 'Confirm' }).click();
 	await expect(card.getByRole('status')).toContainText('Saved.');
 	expect(server.query('SELECT processes_json FROM services')).toEqual([{ processes_json: expect.stringContaining('"run jobs"') }]);
+	// Only the copies change: no code is asked, although the last one has expired.
+	expireStepUp(server);
+	await card.getByLabel('Copies of the app (web)').fill('1');
+	await card.locator('fieldset').getByLabel('Copies').fill('1');
+	await save.click();
+	await expect(card.getByRole('status')).toContainText('Saved.');
+	await expect(step).toHaveCount(0);
 });
 
 test('A member sees the containers and the saved set, and is offered no change', async ({ page, server, admin }) => {
