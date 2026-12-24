@@ -87,7 +87,16 @@ func (g *renewRig) startRenewing(t *testing.T, name string, withDial bool) *hub.
 	case <-time.After(10 * time.Second):
 		t.Fatal("the session did not sync")
 	}
-	return s
+	// Synced is said before the sync gives the server's gate back, and a renewal needs the gate for itself.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if release, ok := g.res.TryExclusive(name); ok {
+			release()
+			return s
+		}
+		if time.Now().After(end) {
+			t.Fatal("the first sync did not give the server's gate back")
+		}
+	}
 }
 
 func (g *renewRig) row(t *testing.T, name string) servers.Server {
@@ -222,7 +231,7 @@ func TestDailyRenewalSkipsBusyServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary := g.ss.DailyServerCerts(context.Background())
-	if !strings.Contains(summary, "web1") || !strings.Contains(summary, "a deploy is running on web1") {
+	if !strings.Contains(summary, "web1") || !strings.Contains(summary, "a deploy or another operation is running on web1") {
 		t.Fatalf("summary %q", summary)
 	}
 	if st, _ := g.ss.Renewal("web1"); st.Skipped == "" || st.Done {
@@ -385,7 +394,7 @@ func TestRenewNowRefusalsName409Reason(t *testing.T) {
 	lease, _ := g.res.For(ctx, RemoteServer("web1"), agent.CapDeploy)
 	_, err := g.ss.RenewNow(ctx, "web1", "user", "1")
 	lease.Release()
-	if err == nil || refusalOf(t, err).Msg != "a deploy is running on web1" {
+	if err == nil || refusalOf(t, err).Msg != "a deploy or another operation is running on web1" {
 		t.Fatalf("busy: %v", err)
 	}
 	// A confirmed takeover pauses it.
@@ -562,8 +571,8 @@ func TestRefusalKeepsARecordedFailure(t *testing.T) {
 	s := g.startRenewing(t, "web1", false)
 	g.box.installErr = errors.New("no space left on device")
 	g.ahead(250)
-	if _, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew); err == nil {
-		t.Fatal("the failed install reported success")
+	if _, err := g.ss.RenewIfDue(context.Background(), s, SystemRenew); err == nil || !strings.Contains(err.Error(), "did not take") {
+		t.Fatalf("the failed install: %v", err)
 	}
 	s2 := g.WaitSession(t, "web1", s.Seq)
 	if _, err := g.ss.RenewIfDue(context.Background(), s2, SystemRenew); err == nil {
