@@ -136,7 +136,7 @@ func hang(t *testing.T, kind string) (release func()) {
 	t.Helper()
 	gate := make(chan struct{})
 	var once atomic.Bool
-	diskCall = func(k string) {
+	DiskCall = func(k string) {
 		if k == kind && once.CompareAndSwap(false, true) {
 			<-gate
 		}
@@ -146,10 +146,10 @@ func hang(t *testing.T, kind string) (release func()) {
 		close(gate)
 		for range 500 {
 			stuckMu.Lock()
-			n := stuck
+			n := jobHangs.total + lookHangs.total
 			stuckMu.Unlock()
 			if n == 0 {
-				diskCall = func(string) {}
+				DiskCall = func(string) {}
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -221,11 +221,14 @@ func TestLocalHungDisk(t *testing.T) {
 			if err := call(l, dir); !errors.Is(err, errHung) {
 				t.Error("given up:", err)
 			}
-			if _, err := l.HeadObject(ctx, key); !errors.Is(err, errHung) {
-				t.Error("while one hangs:", err)
+			// A hung look refuses the next look at once and no job; a hung call of a job
+			// refuses both.
+			looks := kind == "look" || kind == "mark" || kind == "mkdir"
+			if _, err := Look(ctx, dir, dir, allowDir); !errors.Is(err, errHung) {
+				t.Error("a look while one hangs:", err)
 			}
-			if _, err := FreeBytes(ctx, dir); !errors.Is(err, errHung) {
-				t.Error("while one hangs:", err)
+			if _, err := l.HeadObject(ctx, key); errors.Is(err, errHung) == looks {
+				t.Error("a job while one hangs:", err)
 			}
 			if time.Since(start) > 3*time.Second {
 				t.Error("waited", time.Since(start))
@@ -261,5 +264,44 @@ func TestLocalLateWriteLeavesANewerFile(t *testing.T) {
 	release()
 	if b, err := os.ReadFile(partial); err != nil || string(b) != "newer" {
 		t.Fatal(string(b), err)
+	}
+}
+
+// A slow look, and one whose page was closed, leave a running upload alone.
+func TestLooksDoNotFailAnUpload(t *testing.T) {
+	old := lookLimit
+	t.Cleanup(func() { lookLimit = old })
+	for name, c := range map[string]struct {
+		limit  time.Duration
+		cancel bool
+		want   error
+	}{"slow": {50 * time.Millisecond, false, errHung}, "cancelled": {time.Minute, true, context.Canceled}} {
+		t.Run(name, func(t *testing.T) {
+			lookLimit = c.limit
+			_, l, dir := localSubject(t)
+			up, err := l.NewUpload(context.Background(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := hang(t, "look")
+			defer release()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if c.cancel {
+				time.AfterFunc(50*time.Millisecond, cancel)
+			}
+			if _, err := Look(ctx, dir, dir, allowDir); !errors.Is(err, c.want) {
+				t.Fatal(err)
+			}
+			if _, err := up.Write([]byte("copy")); err != nil {
+				t.Fatal("write:", err)
+			}
+			if err := up.Close(); err != nil {
+				t.Fatal("close:", err)
+			}
+			if _, err := l.HeadObject(context.Background(), key); err != nil {
+				t.Fatal("head:", err)
+			}
+		})
 	}
 }

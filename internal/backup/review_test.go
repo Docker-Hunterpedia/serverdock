@@ -215,3 +215,51 @@ func TestTargetUseSaysWhatStays(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+// A .partial that a cut-off backup left is removed by a later backup, after a restart too,
+// and only where the marker is.
+func TestLeftoverPartialIsRemoved(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.deps.Dirs = targets.Dirs{Data: t.TempDir()}
+	local := g.must(obj{"kind": "local"})
+	const key = "serverdock/shop-db/cut.sdbk"
+	partial := filepath.Join(local.Dir, key+".partial")
+	if err := os.MkdirAll(filepath.Dir(partial), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(partial, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, error, object_key, started_at, finished_at, target_id) VALUES (1, 'shop/db', 'postgres', 'manual', 'failed', 'interrupted by restart', ?, '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z', ?)`, key, local.ID)
+	// The same over SFTP.
+	g.deps.S3Dial = dialLoopback
+	srv := startSFTP(t)
+	remote := g.must(obj{"kind": "sftp", "name": "N", "host": "sftp.test", "port": srv.Port, "user": "backup", "auth": "password", "password": sftpPassword, "host_key": srv.HostKey})
+	if !g.works(remote.ID) {
+		t.Fatal("sftp")
+	}
+	there := filepath.Join(srv.Dir, key+"2.partial")
+	if err := os.MkdirAll(filepath.Dir(there), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(there, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g.exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, error, object_key, started_at, finished_at, target_id) VALUES (1, 'shop/db', 'postgres', 'manual', 'failed', 'x', ?, '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z', ?)`, key+"2", remote.ID)
+	// The restart finds the disk away.
+	mount := unmount(t, local.Dir)
+	g.deps.SettleInterrupted(context.Background(), g.now.AddDate(-1, 0, 0))
+	g.run.sweepPartials(context.Background(), 1)
+	mount()
+	if _, err := os.Stat(partial); err != nil {
+		t.Fatal(err)
+	}
+	g.manualBackup()
+	if _, err := os.Stat(partial); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("still there:", err)
+	}
+	if _, err := os.Stat(there); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("still on the SFTP server:", err)
+	}
+}

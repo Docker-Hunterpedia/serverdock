@@ -18,7 +18,7 @@ import (
 // auto_update is the only deploy the system actor runs.
 
 // AutoUpdateRunReason is the written reason jobs.run_auto_update may run unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const AutoUpdateRunReason = "auto-update: run the deploy a human-approved policy queued, after checking the policy, its approver and its repository again"
 
 // runSystemDeploy runs a deploy job the system queued. Nothing is rebuilt from the

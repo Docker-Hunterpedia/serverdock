@@ -37,6 +37,8 @@ func (r *Runner) runBackup(ctx context.Context, job int64, kind string) (runOut,
 	}
 	r.checkMissing(ctx, p.Service, id) // before retention, so it keeps N copies that really exist
 	r.prune(ctx, p.Service)
+	// Last: a disk that is slow to answer it must not cost the backup.
+	r.sweepPartials(ctx, p.Service)
 	if kind == "scheduled" {
 		r.queueDueTest(ctx, p.Service, id)
 	}

@@ -97,7 +97,7 @@ type Def[In Validator, Out any] struct {
 	SessionOnly bool
 	// System, when non-empty, lets the SystemInvoker run a mutate or destructive
 	// action unattended; the text is the written reason. A destructive action
-	// with a System reason must be listed in docs/security.md "Unattended
+	// with a System reason must be listed in docs/security-unattended.md "Unattended
 	// destructive actions" (a test checks).
 	System string
 	// RemovesAccess marks an action that only takes access away (revoke a session or
