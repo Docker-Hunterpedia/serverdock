@@ -227,7 +227,8 @@ func (m *Manager) give(t *ticket) {
 	t.e = nil
 }
 
-// replace drops the UDP client longest silent, to make a place for a new one of p: of p
+// replace drops a UDP client to make a place for a new one of p: the longest silent of
+// those that never answered back, as forged senders never do, else the longest silent. Of p
 // itself when p has all it may or holds its share, else of a port that holds more than its
 // share. Manager.mu is held.
 func (m *Manager) replace(p *port) {
@@ -249,7 +250,7 @@ func (m *Manager) replace(p *port) {
 	var oldest *udpClient
 	for _, x := range from {
 		for _, c := range x.clients {
-			if oldest == nil || c.last.Before(oldest.last) {
+			if oldest == nil || !c.confirmed && oldest.confirmed || c.confirmed == oldest.confirmed && c.last.Before(oldest.last) {
 				of, oldest = x, c
 			}
 		}

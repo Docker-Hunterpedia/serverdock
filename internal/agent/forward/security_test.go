@@ -674,3 +674,46 @@ func TestAFullForwarderStillServesTheNextApp(t *testing.T) {
 		t.Error("a port with as much as the others took a place")
 	}
 }
+
+// A flood of senders that never answer back does not end a real session of the same port:
+// its datagrams go on from the same socket.
+func TestAFloodDoesNotEndARealSession(t *testing.T) {
+	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() { // answers with the address it saw: the session's socket
+		b := make([]byte, 64)
+		for {
+			_, from, err := pc.ReadFromUDPAddrPort(b)
+			if err != nil {
+				return
+			}
+			_, _ = pc.WriteToUDPAddrPort([]byte(from.String()), from)
+		}
+	}()
+	m, port := rig(t, clock()), freePort(t)
+	apply(t, m, udp(port, pc.LocalAddr().(*net.UDPAddr).AddrPort(), local))
+	visitor := udpOpen(t, port)
+	socket := ask(visitor, []byte("a"), 3*time.Second)
+	if again := ask(visitor, []byte("b"), 3*time.Second); len(socket) == 0 || !bytes.Equal(socket, again) {
+		t.Fatal("no session:", socket, again)
+	}
+	for i := range udpLimit.perPort + 100 {
+		c, err := net.DialUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 30, byte(i/250), byte(1+i%250))}, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(port)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = c.Write([]byte("x"))
+		c.Close()
+		if i%64 == 63 { // not faster than the socket is read
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	eventually(t, "the port to be full", func() bool { return active(m) == udpLimit.perPort })
+	time.Sleep(200 * time.Millisecond)
+	if got := ask(visitor, []byte("c"), 3*time.Second); !bytes.Equal(got, socket) {
+		t.Fatalf("the session was ended: %q, then %q", socket, got)
+	}
+}
