@@ -935,7 +935,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.set_deploy_commands": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_output": {actions.RiskRead, actions.ScopeWrite},
 		"services.site": {actions.RiskRead, actions.ScopeRead}, "services.set_maintenance": {actions.RiskMutate, actions.ScopeWrite},
 		"services.set_static": {actions.RiskMutate, actions.ScopeAdmin},
-		"services.set_login": {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_login":  {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.set_redirects": {actions.RiskMutate, actions.ScopeAdmin},
 		"cron.list":              {actions.RiskRead, actions.ScopeRead}, "cron.runs": {actions.RiskRead, actions.ScopeRead},
 		"cron.create": {actions.RiskMutate, actions.ScopeAdmin}, "cron.update": {actions.RiskMutate, actions.ScopeAdmin}, "cron.remove": {actions.RiskMutate, actions.ScopeAdmin},
