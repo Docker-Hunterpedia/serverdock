@@ -168,7 +168,8 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 			settled = append(settled, settledJob{reqID: j.reqID, ok: jobState == jobs.StateSucceeded, errText: jobErr})
 			n++
 		}
-		return nil
+		// An adoption that was under way goes back, before the scheduler runs (plan 0044).
+		return jobs.ReturnWorkingTx(ctx, tx, now)
 	})
 	if err != nil || aud == nil {
 		return n, err

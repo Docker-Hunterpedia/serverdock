@@ -662,6 +662,9 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 	// A build that waits for its queued job.
 	insertID(t, st.W, `INSERT INTO builds(service_id, number, job_id, status, trigger, ref, actor_kind, actor_id, created_at)
 		VALUES (1, 1, (SELECT id FROM jobs WHERE state = 'queued'), 'queued', 'user', 'main', 'user', '1', '2026-12-01T00:00:00.000Z')`)
+	for _, state := range []string{"starting", "adopted"} {
+		insertID(t, st.W, `INSERT INTO adoptions(project_name, source_name, digest, choices_json, state, created_at) VALUES ('p', 'shop', 'd', '{}', ?, 'x')`, state)
+	}
 	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -676,6 +679,8 @@ func TestRestoreEndsOldAccess(t *testing.T) {
 		`SELECT count(*) FROM sessions`:                              0,
 		`SELECT count(*) FROM auth_pending`:                          0,
 		`SELECT count(*) FROM member_invites`:                        0,
+		`SELECT count(*) FROM adoptions WHERE state = 'attention'`:   1,
+		`SELECT count(*) FROM adoptions WHERE state = 'adopted'`:     1,
 		`SELECT count(*) FROM api_tokens WHERE revoked_at IS NULL`:   0,
 		`SELECT count(*) FROM api_tokens`:                            1,
 		`SELECT count(*) FROM jobs WHERE state = 'queued'`:           0,

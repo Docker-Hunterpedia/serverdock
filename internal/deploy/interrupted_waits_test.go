@@ -23,3 +23,21 @@ func TestBootEndsTheFollowersOfACutOffJob(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Every adoption that was under way at a restart goes back (plan 0044).
+func TestBootSendsAWorkingAdoptionBack(t *testing.T) {
+	g := newRRig(t)
+	for _, state := range []string{"copying", "starting", "adopted", "attention", "returned"} {
+		holdService(t, g.st, g.svc, state)
+	}
+	if _, err := ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := g.st.R.QueryRow(`SELECT group_concat(a.state || ':' || COALESCE(j.kind, ''), ' ') FROM adoptions a LEFT JOIN jobs j ON j.id = a.job_id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "returning:adopt_return returning:adopt_return adopted: attention: returned:" {
+		t.Fatal(got)
+	}
+}

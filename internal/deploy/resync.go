@@ -446,6 +446,13 @@ func (p *pass) finishLocked(sv *rsvc) {
 	if p.unrecorded[sv.id] { // its containers may be all that tells where its data is
 		return
 	}
+	// An adoption's own job starts and removes what it holds (plan 0044).
+	if err := jobs.Held(p.ctx, rc.cfg.DB.R, sv.id, 0); err != nil {
+		if !errors.Is(err, jobs.ErrHeld) {
+			rc.cfg.Log.Warn("whether an adoption holds the service could not be read; nothing is changed for it", "service", sv.id, "err", err.Error())
+		}
+		return
+	}
 	mine := p.itemsOf(sv.id)
 	busy, err := p.runningJob(sv.id)
 	if err != nil {

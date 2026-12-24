@@ -244,8 +244,20 @@ type Registry struct {
 // is the action's.
 type Guard func(ctx context.Context, name string, in any) error
 
-// SetGuard installs the guard. It must be cheap: it sees every action that is not a read.
-func (r *Registry) SetGuard(g Guard) { r.guard.Store(&g) }
+// SetGuard adds a guard, asked after the ones added before it. It must be cheap: it sees
+// every action that is not a read.
+func (r *Registry) SetGuard(g Guard) {
+	if old := r.guard.Load(); old != nil {
+		first, next := *old, g
+		g = func(ctx context.Context, name string, in any) error {
+			if err := first(ctx, name, in); err != nil {
+				return err
+			}
+			return next(ctx, name, in)
+		}
+	}
+	r.guard.Store(&g)
+}
 
 // ErrWritesClosed is the message of an action refused while writes are closed.
 const ErrWritesClosed = "ServerDock is updating itself, so changes are refused until it has restarted. Try again in a minute."

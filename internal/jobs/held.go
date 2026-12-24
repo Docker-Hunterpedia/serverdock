@@ -112,6 +112,14 @@ const notHeldSQL = ` AND NOT EXISTS (SELECT 1 FROM adoption_containers c JOIN ad
 // that other apps do not lengthen an outage.
 const returnFirstSQL = `kind <> 'adopt_return', NOT EXISTS (SELECT 1 FROM adoptions a WHERE a.step_job_id = jobs.id), `
 
+// AdoptionUnderWay says that an adoption is in a working state: a ServerDock update waits,
+// since a paused scheduler would never run its next deploy.
+func AdoptionUnderWay(ctx context.Context, q RowQuerier) (bool, error) {
+	var yes bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM adoptions WHERE state IN `+WorkingAdoptionSQL+`)`).Scan(&yes)
+	return yes, err
+}
+
 // ReturnTx sends adoption the way back, in the caller's transaction: the state becomes
 // returning, the queued jobs of all its services are cancelled, the running ones flagged,
 // and a job adopt_return is queued, by the person by (the zero Actor: the system). from the

@@ -511,6 +511,37 @@ func TestUpdateDefersOnARunningJobButNotOnAnOrphan(t *testing.T) {
 	}
 }
 
+// An adoption in a working state defers the update; its next deploy must be able to run
+// (plan 0044). One that waits for a person does not.
+func TestUpdateDefersWhileAnAdoptionIsUnderWay(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	data := installedData(t)
+	withVersion(t, suOld)
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.update.FreeSpace = func(p string) (uint64, error) {
+		if p == data {
+			return 1 << 20, nil
+		}
+		return 1 << 40, nil
+	}
+	addrs, stop := startServer(t, cfg)
+	defer stop()
+	if _, err := addrs.db.W.Exec(`INSERT INTO adoptions(project_name, source_name, digest, choices_json, state, created_at) VALUES ('p', 'shop', 'd', '{}', 'returning', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	id := queueUpdate(t, addrs)
+	waitFor(t, "the job", func() bool { st, _ := jobRow(t, data, id); return st == jobs.StateDeferred })
+	if _, msg := jobRow(t, data, id); !strings.Contains(msg, "adoption") {
+		t.Fatalf("message %q", msg)
+	}
+	if _, err := addrs.db.W.Exec(`UPDATE adoptions SET state = 'attention'`); err != nil {
+		t.Fatal(err)
+	}
+	// Past the wait: it gets to the snapshot's space check, which this test makes fail.
+	id2 := queueUpdate(t, addrs)
+	waitFor(t, "the job", func() bool { st, _ := jobRow(t, data, id2); return st == jobs.StateFailed })
+}
+
 // Tampered, downgrade, same-version, wrong-arch and unknown-root-key manifests are
 // refused before anything is downloaded beyond the manifest.
 func TestUpdateVerifyRefusals(t *testing.T) {
