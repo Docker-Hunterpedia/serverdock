@@ -344,6 +344,10 @@ type Routes struct {
 	// rules are the site rules of the list being built, read at the start of a send (guarded by
 	// the route lock).
 	rules ruleSet
+	// Plan 0043, under the route lock: the addresses of the main process of each deploy with
+	// several copies, and the pools of the list being built.
+	replicas map[int64][]string
+	pools    poolList
 	// Plan 0040, under the route lock: the protection of the list being built, what the agent
 	// is known to hold, whether that has to be read again and whether it can protect at all.
 	// guardState is read under statusMu.
@@ -592,6 +596,10 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 		return fmt.Errorf("reading the site rules: %w", err)
 	}
 	r.rules = rules
+	if r.replicas, err = replicaAddrs(ctx, r.db.R); err != nil {
+		return fmt.Errorf("reading the copies of the apps: %w", err)
+	}
+	r.pools = poolList{}
 	// Plan 0043: forwards that are gone close before a route may take their port.
 	// Neither call fails the apply: a service without a forward cannot fail by one. Whoever
 	// is about to move or stop a container asks portsConfirm for its own service.
@@ -626,7 +634,7 @@ func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 	if err != nil {
 		return err
 	}
-	h := hashRoutes(routes) + r.rules.hash()
+	h := hashRoutes(routes) + r.rules.hash() + r.pools.hash()
 	if h == r.lastHash && !(retry && r.hasFailed()) {
 		return nil
 	}
@@ -660,14 +668,14 @@ func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 // client that cannot carry them must not be sent a protected app without its logins.
 func (r *Routes) applyRoutesOnly(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
 	guarded := slices.ContainsFunc(routes, func(x agentops.Route) bool { return x.Guard != 0 })
-	if len(r.rules.list) == 0 && !guarded {
+	if len(r.rules.list) == 0 && !guarded && len(r.pools.list) == 0 {
 		return r.px.ProxyApply(ctx, routes, retry)
 	}
 	px, ok := r.px.(ArgsApplier)
 	if !ok {
 		return agentops.ApplyResult{}, errors.New("this proxy client cannot carry site rules or app protection")
 	}
-	return px.ProxyApplyArgs(ctx, agentops.ApplyArgs{Routes: routes, RetryFailed: retry, Rules: r.rules.list})
+	return px.ProxyApplyArgs(ctx, agentops.ApplyArgs{Routes: routes, RetryFailed: retry, Rules: r.rules.list, Pools: r.pools.list})
 }
 
 // Load replaces the whole state map with all (a resync's list and inspect) and
@@ -894,17 +902,104 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 				}
 			}
 		}
-		if deploy > 0 && port > 0 && ownRunningContainer(containers, x.service, deploy, ip) {
-			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Upstream: ip + ":" + strconv.Itoa(port)})
+		if upstream, pool := r.upstreamOf(containers, x.service, deploy, ip, port); upstream != "" {
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Upstream: upstream, Pool: pool})
 		} else {
 			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageNotRunning})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
 	if r.noGuard {
-		return withoutGuard(agentops.ApplyArgs{Routes: out}).Routes, nil
+		return dropStrayPools(withoutGuard(agentops.ApplyArgs{Routes: out})).Routes, nil
 	}
 	return out, nil
+}
+
+// upstreamOf is where a service's visitors go when deploy is the version served: "" for
+// nothing running. With several copies of the main process the upstream is the first that
+// runs and the pool holds all that run; extra processes receive no visitors. A copy that is
+// restarting is only routed to when no other runs.
+func (r *Routes) upstreamOf(containers []Container, service, deploy int64, ip string, port int) (string, *int) {
+	if deploy <= 0 || port <= 0 {
+		return "", nil
+	}
+	ips := r.replicas[deploy]
+	if len(ips) < 2 {
+		if !ownRunningContainer(containers, service, deploy, ip) {
+			return "", nil
+		}
+		return ip + ":" + strconv.Itoa(port), nil
+	}
+	var up []string
+	fallback := ""
+	for _, a := range ips {
+		switch {
+		case ownContainerIn(containers, service, deploy, a, StateRunning):
+			up = append(up, a+":"+strconv.Itoa(port))
+		case fallback == "" && ownRunningContainer(containers, service, deploy, a):
+			fallback = a + ":" + strconv.Itoa(port)
+		}
+	}
+	switch len(up) {
+	case 0:
+		return fallback, nil
+	case 1:
+		return up[0], nil
+	}
+	return up[0], r.pools.add(up)
+}
+
+// replicaAddrs is the addresses of the main process's copies, in their order, of every deploy
+// that serves or may be switched to and has more than one.
+func replicaAddrs(ctx context.Context, q queryer) (map[int64][]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT i.deploy_id, i.ip FROM deploy_instances i WHERE i.process = ''
+		AND EXISTS (SELECT 1 FROM deploy_instances j WHERE j.deploy_id = i.deploy_id AND j.process = '' AND j.replica = 2)
+		AND (i.live = 1 OR i.deploy_id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL))
+		ORDER BY i.deploy_id, i.k`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var deploy int64
+		var ip string
+		if err := rows.Scan(&deploy, &ip); err != nil {
+			return nil, err
+		}
+		out[deploy] = append(out[deploy], ip)
+	}
+	return out, rows.Err()
+}
+
+// poolList is the pools of one list being sent: each set of addresses once, however many
+// routes and domains name it.
+type poolList struct {
+	list [][]string
+	at   map[string]int
+}
+
+func (p *poolList) add(addrs []string) *int {
+	key := strings.Join(addrs, " ")
+	i, ok := p.at[key]
+	if !ok {
+		if p.at == nil {
+			p.at = map[string]int{}
+		}
+		i = len(p.list)
+		p.at[key] = i
+		p.list = append(p.list, addrs)
+	}
+	return &i
+}
+
+// hash is "" with no pool, so a list without one hashes as before.
+func (p poolList) hash() string {
+	var b strings.Builder
+	for _, a := range p.list {
+		b.WriteString("pool " + strings.Join(a, " ") + "\n")
+	}
+	return b.String()
 }
 
 // ownRunningContainer is the upstream rule: the state map must hold a container
@@ -914,11 +1009,15 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 // an address collision can never route one service's traffic to another's
 // container.
 func ownRunningContainer(containers []Container, service, deploy int64, ip string) bool {
+	return ownContainerIn(containers, service, deploy, ip, StateRunning) || ownContainerIn(containers, service, deploy, ip, StateRestarting)
+}
+
+func ownContainerIn(containers []Container, service, deploy int64, ip, state string) bool {
 	if ip == "" {
 		return false
 	}
 	for _, c := range containers {
-		if c.Service == service && c.Deploy == deploy && c.IP == ip && (c.State == StateRunning || c.State == StateRestarting) {
+		if c.Service == service && c.Deploy == deploy && c.IP == ip && c.State == state {
 			return true
 		}
 	}
@@ -934,6 +1033,9 @@ func hashRoutes(routes []agentops.Route) string {
 		}
 		if r.Guard != 0 {
 			fmt.Fprintf(&b, "guard %d %t\n", r.Guard, r.Closed)
+		}
+		if r.Pool != nil {
+			fmt.Fprintf(&b, "in pool %d\n", *r.Pool)
 		}
 	}
 	sum := sha256.Sum256([]byte(b.String()))

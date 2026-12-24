@@ -38,9 +38,33 @@ type appEntry struct {
 	body       []byte // converted once when the table is built: no per-response allocation
 	retryAfter string // "" = no header
 	upstream   string // "ip:port"
+	pool       *pool  // several containers to share requests between; nil: only upstream
 	rules      *siteRules
 	site       *SiteRef // a static site (plan 0043)
 	guardRef            // plan 0040
+}
+
+// pool is the addresses a route's requests are shared between, taken in turn. The counter
+// is in the table, so a new table starts again from the first.
+type pool struct {
+	addrs []string
+	n     atomic.Uint32
+}
+
+// newPool is nil for fewer than two addresses.
+func newPool(addrs []string) *pool {
+	if len(addrs) < 2 {
+		return nil
+	}
+	return &pool{addrs: addrs}
+}
+
+// next is where the next request goes: the entry's upstream, or the pool's next address.
+func (p *pool) next(upstream string) string {
+	if p == nil {
+		return upstream
+	}
+	return p.addrs[(p.n.Add(1)-1)%uint32(len(p.addrs))]
 }
 
 // appTable maps a public port to its entry. A table is never modified after it
@@ -71,7 +95,7 @@ func newTable(routes []AppRoute) *appTable {
 			}
 			t[r.Port] = e
 		} else {
-			t[r.Port] = appEntry{upstream: r.Upstream, rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
+			t[r.Port] = appEntry{upstream: r.Upstream, pool: newPool(r.Pool), rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
 		}
 	}
 	return &t
@@ -145,7 +169,7 @@ func answerPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, 
 		writePage(w, e.status, e.body, e.retryAfter)
 		return nil
 	}
-	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
+	caddyhttp.SetVar(r.Context(), upstreamVar, e.pool.next(e.upstream))
 	StripForged(r, visit)
 	return next.ServeHTTP(w, r)
 }
