@@ -122,7 +122,7 @@ export const namesQuestion = (names: string[], confirm: string) => ({
 });
 
 /** The part of the guide that limits what a tunnel can reach. */
-export const TUNNEL_GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/cloudflare.md#close-it-with-firewall-rules';
+export const TUNNEL_GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/cloudflare-tunnel.md#close-it-with-firewall-rules';
 const TUNNEL_STATUS: Record<string, string> = { connected: 'Connected', starting: 'Starting', not_connected: 'Not connected' };
 export const tunnelStatus = (s: string | undefined) => (s ? (TUNNEL_STATUS[s] ?? s) : 'Not known');
 const TUNNEL_STATE: Record<string, string> = { on: 'On', removing: 'Being removed, until the server has stopped cloudflared', lost: 'Its secret is gone: remove it and create a new one' };

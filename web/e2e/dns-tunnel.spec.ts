@@ -46,7 +46,7 @@ test('Create a tunnel: the warning whole, accepted, with a token that is used on
 	await server2(page, server, admin, NONE);
 	const card = page.getByTestId('tunnel');
 	await expect(card).toContainText('No tunnel.');
-	await expect(card.getByRole('link', { name: /firewall rules/ })).toHaveAttribute('href', /guides\/cloudflare\.md#close-it-with-firewall-rules$/);
+	await expect(card.getByRole('link', { name: /firewall rules/ })).toHaveAttribute('href', /guides\/cloudflare-tunnel\.md#close-it-with-firewall-rules$/);
 	await page.getByRole('button', { name: 'Create a tunnel for web-2' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Create a tunnel for web-2' });
 	await expect(dialog).toContainText(WARNING);
