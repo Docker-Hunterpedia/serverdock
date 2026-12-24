@@ -241,7 +241,7 @@
 						<p class="hint">After the deploy, open the ones you want on the Ports card of the service.</p>
 						<ul class="rows" role="list">
 							{#each check.ports as p, i (i)}
-								<li>{p.service}: {p.protocol.toUpperCase()} {p.host_ip ? `${p.host_ip}:` : ''}{p.published || 'no port'} to container port {p.container_port}. {p.why}.{p.free ? ` Port ${p.free} is free.` : ''}</li>
+								<li>{p.service}: {p.protocol.toUpperCase()} {p.host_ip ? `${p.host_ip}:` : ''}{p.published || 'no port'} to container port {p.container_port}. {p.why}.{p.free ? ` Try port ${p.free}.` : ''}</li>
 							{/each}
 						</ul>
 					{/if}

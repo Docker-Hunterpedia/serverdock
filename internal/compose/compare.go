@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -259,13 +260,42 @@ type Change struct {
 	Note    string   `json:"note,omitempty"`
 }
 
-func shown(key, v string) string {
+func shown(key, v string) string { return clip(words(key, v), maxShown) }
+
+const maxShown = 200
+
+// apart is how two different values are shown: never as the same text, which would leave a
+// person to choose between two things that look alike.
+func apart(key, p, f string) (string, string) {
+	a, b := words(key, p), words(key, f)
+	if a == b { // they differ in something the words leave out, such as where arguments end
+		a, b = p, f
+	}
+	if clip(a, maxShown) != clip(b, maxShown) {
+		return clip(a, maxShown), clip(b, maxShown)
+	}
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	from := max(0, i-60)
+	for from > 0 && from < len(a) && !utf8.RuneStart(a[from]) {
+		from--
+	}
+	x, y := "…"+clip(a[from:], maxShown), "…"+clip(b[from:], maxShown)
+	if x == y { // only in characters that are not printed
+		x, y = clip(strconv.Quote(a[from:]), maxShown), clip(strconv.Quote(b[from:]), maxShown)
+	}
+	return x, y
+}
+
+func words(key, v string) string {
 	switch {
 	case v == "":
 		return ""
 	case strings.HasPrefix(key, sEnv):
 		val, _ := splitEnv(v)
-		return clip(val, 200)
+		return val
 	case strings.HasPrefix(key, sVolume):
 		source, bind, ro := splitMount(v)
 		if bind {
@@ -281,11 +311,11 @@ func shown(key, v string) string {
 		if line == "" {
 			line = strings.Join(h.Command, " ")
 		}
-		return clip(fmt.Sprintf("%s (every %ds, timeout %ds, %d retries, start period %ds)", line, h.IntervalS, h.TimeoutS, h.Retries, h.StartPeriodS), 200)
+		return fmt.Sprintf("%s (every %ds, timeout %ds, %d retries, start period %ds)", line, h.IntervalS, h.TimeoutS, h.Retries, h.StartPeriodS)
 	case key == sCommand || key == sEntrypoint:
-		return clip(strings.Join(valueArgv(v), " "), 200)
+		return strings.Join(valueArgv(v), " ")
 	}
-	return clip(v, 200)
+	return v
 }
 
 func change(key, kind, p, f string, secret bool) Change {
@@ -300,7 +330,7 @@ func change(key, kind, p, f string, secret bool) Change {
 	if secret {
 		c.Secret, c.Note = true, "the value differs"
 	} else {
-		c.App, c.File = shown(key, p), shown(key, f)
+		c.App, c.File = apart(key, p, f)
 	}
 	if kind == KindConflict {
 		c.Options = []string{UseKeep, UseFile}

@@ -28,3 +28,20 @@ func TestCloneCopiesTheAppliedStack(t *testing.T) {
 		t.Fatalf("%s %q %v (project %s)", plain, rest, err, strconv.FormatInt(pid, 10))
 	}
 }
+
+// The record holds the values of secret variables: a copy without secrets does not get it.
+func TestCloneWithoutSecretsLeavesTheAppliedStackBehind(t *testing.T) {
+	c := cloneRig(t)
+	ct, err := c.box.Seal(stackAAD(1), []byte(`{"web":{"env.PW":"s\\u0000hunter2-hunter2"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, c.st, `INSERT INTO compose_stacks(project_id, applied, source, applied_at) VALUES (1, ?, 'file', 'x')`, ct)
+	if _, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": "names"}); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := c.st.R.QueryRow(`SELECT count(*) FROM compose_stacks s JOIN projects p ON p.id = s.project_id WHERE p.name = 'staging' AND s.applied IS NULL AND s.source = 'file'`).Scan(&left); err != nil || left != 1 {
+		t.Fatal(left, err)
+	}
+}

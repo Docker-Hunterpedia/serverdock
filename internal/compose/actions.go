@@ -185,6 +185,8 @@ type Deps struct {
 	// either (a key that could not be loaded) a comparison answers 503.
 	DB  *store.Store
 	Box *secretbox.Box
+	// ReservedPorts are ServerDock's own: no port is suggested among them.
+	ReservedPorts []int
 }
 
 // Register registers compose.check and compose.deploy.

@@ -331,7 +331,7 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		}
 		out.Services = append(out.Services, ref)
 	}
-	return out, d.cloneStack(ctx, tx, pid, npid)
+	return out, d.cloneStack(ctx, tx, pid, npid, in.Secrets == CloneCopySecrets)
 }
 
 // stackAAD is what compose_stacks.applied of a project is sealed under.
@@ -340,8 +340,9 @@ func stackAAD(project int64) string {
 }
 
 // cloneStack copies what the project's Compose file last said (plan 0044), sealed for the
-// copy. The copy's first account is nobody's yet.
-func (d *svcDeps) cloneStack(ctx context.Context, tx *sql.Tx, from, to int64) error {
+// copy. The copy's first account is nobody's yet. It holds the values of secret variables, so
+// a copy that leaves those out gets none of it: its first apply asks about every difference.
+func (d *svcDeps) cloneStack(ctx context.Context, tx *sql.Tx, from, to int64, secrets bool) error {
 	var applied []byte
 	err := tx.QueryRowContext(ctx, `SELECT applied FROM compose_stacks WHERE project_id = ?`, from).Scan(&applied)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -349,6 +350,9 @@ func (d *svcDeps) cloneStack(ctx context.Context, tx *sql.Tx, from, to int64) er
 	}
 	if err != nil {
 		return err
+	}
+	if !secrets {
+		applied = nil
 	}
 	if applied != nil {
 		plain, err := d.Box.Open(stackAAD(from), applied)

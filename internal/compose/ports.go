@@ -10,7 +10,7 @@ type PortSuggestion struct {
 	Protocol      string `json:"protocol" doc:"tcp or udp"`
 	HostIP        string `json:"host_ip,omitempty" doc:"the single address the file binds it to"`
 	Published     int    `json:"published,omitempty" doc:"the port the file asks for on the server"`
-	Free          int    `json:"free,omitempty" doc:"a port to use instead, when the file's cannot be had"`
+	Free          int    `json:"free,omitempty" doc:"a port to try instead, when the file's cannot be had; other programs on the server are not checked"`
 	Why           string `json:"why"`
 }
 
@@ -43,7 +43,7 @@ func suggest(services []Service, taken map[string]bool) []PortSuggestion {
 			case p.Published != 0 && (p.Published < 1024 || taken[fmt.Sprintf("%s/%d", p.Protocol, p.Published)]):
 				sg.Why = "ports below 1024 cannot be opened for an app"
 				if p.Published >= 1024 {
-					sg.Why = "another app of this server uses this port"
+					sg.Why = "this port is in use on this server"
 				}
 				for f := max(p.Published%1000+8000, 1024); f <= 65535; f++ {
 					if k := fmt.Sprintf("%s/%d", p.Protocol, f); !used[k] {

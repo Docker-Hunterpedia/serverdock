@@ -372,6 +372,11 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 			if !ok {
 				continue
 			}
+			// A variable's name is shown to everyone who can read the service.
+			if _, fromSecret, _ := l.ip.expand(writtenName(l.deref(c).Value)); fromSecret {
+				l.bad(p, "a secret variable cannot be part of a variable's name")
+				continue
+			}
 			name, value, has := strings.Cut(s, "=")
 			add(p, name, value, sec, has)
 		}
@@ -386,6 +391,26 @@ func (l *loader) environment(path string, n *yaml.Node) []EnvVar {
 		seen[v.Name] = true
 	}
 	return out
+}
+
+// writtenName is the part of a NAME=value entry, as written, that its name comes from: up to
+// the first "=" outside a ${}, or all of it.
+func writtenName(s string) string {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '$' && i+1 < len(s) && (s[i+1] == '{' || s[i+1] == '$'):
+			if s[i+1] == '{' {
+				depth++
+			}
+			i++
+		case s[i] == '}' && depth > 0:
+			depth--
+		case s[i] == '=' && depth == 0:
+			return s[:i]
+		}
+	}
+	return s
 }
 
 // Port is one entry of a service's ports.
@@ -585,8 +610,7 @@ func (l *loader) mounts(path, svc string, n *yaml.Node) []Volume {
 				case "target":
 					target, _ = l.plain(p+".target", kv[1])
 				case "read_only":
-					s, _ := l.plain(p+".read_only", kv[1])
-					ro = s == "true"
+					ro = l.boolean(p+".read_only", kv[1])
 				case "bind":
 					l.bad(p+".bind", "bind mounts are not allowed in a stack: a host path or the Docker socket can take over the host")
 				default:

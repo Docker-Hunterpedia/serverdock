@@ -328,7 +328,7 @@ func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st
 		}
 	}
 	slices.Sort(sp.kept)
-	taken, err := takenPorts(ctx, d, project)
+	taken, err := takenPorts(ctx, d, project, listed)
 	if err != nil {
 		return nil, err
 	}
@@ -767,24 +767,30 @@ func pickWeb(svc *Service, last *applied, web []WebPort) error {
 	return nil
 }
 
-// takenPorts are the server's ports that other projects use.
-func takenPorts(ctx context.Context, d Deps, project string) (map[string]bool, error) {
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT 'tcp', s.public_port FROM services s JOIN projects p ON p.id = s.project_id
-		WHERE s.public_port IS NOT NULL AND p.name <> ?1
-		UNION ALL SELECT f.proto, f.public_port FROM port_forwards f JOIN services s ON s.id = f.service_id
-		JOIN projects p ON p.id = s.project_id WHERE p.name <> ?1`, project)
+// takenPorts are the server's ports that are not this file's to have: ServerDock's own, every
+// forwarded one, and the public port of every service the file does not list. What other
+// programs on the server use is not known.
+func takenPorts(ctx context.Context, d Deps, project string, listed map[string]bool) (map[string]bool, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT 'tcp', s.public_port, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE s.public_port IS NOT NULL
+		UNION ALL SELECT f.proto, f.public_port, '', '' FROM port_forwards f`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := map[string]bool{}
+	for _, port := range d.ReservedPorts {
+		out[fmt.Sprintf("tcp/%d", port)], out[fmt.Sprintf("udp/%d", port)] = true, true
+	}
 	for rows.Next() {
-		var proto string
+		var proto, of, name string
 		var port int
-		if err := rows.Scan(&proto, &port); err != nil {
+		if err := rows.Scan(&proto, &port, &of, &name); err != nil {
 			return nil, err
 		}
-		out[fmt.Sprintf("%s/%d", proto, port)] = true
+		if of != project || !listed[name] {
+			out[fmt.Sprintf("%s/%d", proto, port)] = true
+		}
 	}
 	return out, rows.Err()
 }
