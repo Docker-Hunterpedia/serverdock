@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -44,6 +45,10 @@ const runtimeMaxContainers = 2 * MaxContainersPerService
 
 // runtimeInspectTimeout bounds each container_inspect (the op is local and quick).
 const runtimeInspectTimeout = 3 * time.Second
+
+// runtimeReadTimeout bounds the inspects of one read together: a Docker that hangs does not
+// cost one timeout for every few rows.
+const runtimeReadTimeout = 5 * time.Second
 
 // RuntimeIn is the input of services.runtime.
 type RuntimeIn struct {
@@ -200,20 +205,41 @@ func RegisterRuntimeActions(r *actions.Registry, d RuntimeDeps) {
 			// The inspects run a few at a time, so that 40 do not add up.
 			states, errs := make([]agentops.ContainerState, len(cs)), make([]error, len(cs))
 			if inspect != nil {
+				rctx, stop := context.WithTimeout(ctx, runtimeReadTimeout)
+				defer stop()
 				inParallel(len(cs), func(i int) {
-					ictx, cancel := context.WithTimeout(ctx, runtimeInspectTimeout)
+					if errs[i] = rctx.Err(); errs[i] != nil {
+						return
+					}
+					ictx, cancel := context.WithTimeout(rctx, runtimeInspectTimeout)
 					defer cancel()
 					states[i], errs[i] = inspect(ictx, cs[i].ID)
 				})
 			}
+			var unread []string // the rows of a version of several that were not read
 			for i, c := range cs {
 				rc := RuntimeContainer{State: c.State, Role: [...]string{"live", "candidate", "old"}[rank(c)], Instance: of[fmt.Sprint(c.Deploy, " ", c.IP)].label}
 				switch st := states[i]; {
 				case inspect == nil:
 					notes = append(notes, "Docker was not asked.")
+				case errs[i] != nil && rc.Instance != "":
+					label := rc.Instance
+					if rc.Role != "live" {
+						label = rc.Role + " " + label
+					}
+					unread = append(unread, label)
 				case errs[i] != nil:
 					notes = append(notes, fmt.Sprintf("A %s container could not be inspected.", rc.Role))
 				default:
+					// The inspect is newer than the state map, and the exit code is its own.
+					switch {
+					case st.Restarting:
+						rc.State = StateRestarting
+					case st.Running:
+						rc.State = StateRunning
+					default:
+						rc.State = cmp.Or(st.State, "exited")
+					}
 					if st.StartedAt != "" {
 						if t, err := time.Parse(time.RFC3339Nano, st.StartedAt); err == nil {
 							rc.StartedAt = t.UTC().Format(time.RFC3339)
@@ -234,6 +260,9 @@ func RegisterRuntimeActions(r *actions.Registry, d RuntimeDeps) {
 					}
 				}
 				out.Containers = append(out.Containers, rc)
+			}
+			if len(unread) > 0 {
+				notes = append(notes, "Not read: "+strings.Join(unread, ", ")+".")
 			}
 			out.Note = strings.Join(dedupe(notes), " ")
 			return out, nil

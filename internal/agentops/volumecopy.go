@@ -305,7 +305,8 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		return nil, err
 	}
 	// Looked again while the app is still stopped: a container started during the stop or the
-	// reading, one of the app's own started by hand too, would have written unseen.
+	// reading, one of the app's own started by hand too, would have written unseen. One that both
+	// starts and ends between the two looks is missed.
 	if !a.Live {
 		if err := h.noOtherWriter(ctx, v, nil); err != nil {
 			_ = fw.Abort()
