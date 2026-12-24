@@ -388,6 +388,9 @@ test('An invitation the server never answers ends by itself, and the dialog can 
 	await page.clock.runFor(29_000);
 	await page.keyboard.press('Escape');
 	await expect(dialog.getByRole('status')).toContainText('The link is being made. Wait for it');
+	// The list is read again after a lost answer, and that read can be slow: the message asks to
+	// close, so closing works already.
+	await page.route('**/api/v1/actions/members.list', () => {});
 	await page.clock.runFor(2_000);
 	await expect(dialog.getByRole('alert')).toContainText(UNSURE);
 	await page.keyboard.press('Escape');

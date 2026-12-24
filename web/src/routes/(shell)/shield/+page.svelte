@@ -302,6 +302,15 @@
 			</ul>
 		</Card>
 
+		<Card id="apps" title="App protection" testid="app-protection">
+			<ul class="rows" role="list">
+				<li><span><a href="/shield/apps">Protected apps</a><span class="small">Their state, Under attack, rules for all apps and the request logs.</span></span></li>
+				<li><span><a href="/shield/bans">Bans</a><span class="small">Banned and slowed addresses.</span></span></li>
+				<li><span><a href="/shield/network">Network data</a><span class="small">Country, Tor and hosting lists.</span></span></li>
+				<li><span><a href="/shield/cloudflare">Cloudflare lookups</a><span class="small">Zones and their read-only tokens.</span></span></li>
+			</ul>
+		</Card>
+
 		<Card id="host" title="Host checks" testid="host-checks">
 			<ul class="rows" role="list">
 				{#each shield.checks as c (c.id)}
