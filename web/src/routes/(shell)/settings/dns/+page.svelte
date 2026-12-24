@@ -205,10 +205,11 @@
 		result = undefined;
 		await say(`Asking Cloudflare to delete the records of ${r.name}…`);
 		try {
-			const out = await runAction<Schemas['DomainsDnsFixOutput']>('domains.dns_fix', { name: r.name }, giveUpAfter(60_000));
+			const out = await runAction<Schemas['DomainsDnsFixOutput']>('domains.dns_fix', { name: r.name, delete_only: true }, giveUpAfter(60_000));
 			result = out.record_result;
 			await load();
-			await done(out.record_result.done ? `Deleted the waiting records of ${r.name}.` : `Not everything was deleted for ${r.name}: see below.`);
+			const all = out.record_result.done && !out.record_result.left?.length && !out.record_result.kept?.length;
+			await done(all ? `Deleted the waiting records of ${r.name}.` : `Not everything was deleted for ${r.name}: see below.`);
 		} catch (e) {
 			await fail(e, 'look at the list before trying again');
 		} finally {
@@ -220,6 +221,7 @@
 <SettingsSection section="DNS" description="The Cloudflare zones ServerDock may create records in. It changes only records it made itself." />
 <Alerts {error} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirm} />
+
 
 {#if !data}
 	{#if error}<p><button type="button" onclick={() => load(true)}>Try again</button></p>{:else}<p class="note">Loading the zones…</p>{/if}

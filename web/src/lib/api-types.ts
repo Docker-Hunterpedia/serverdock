@@ -1390,7 +1390,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted. */
+        /** Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted; delete_only does nothing but that. */
         post: operations["domains.dns_fix"];
         delete?: never;
         options?: never;
@@ -6449,6 +6449,8 @@ export interface components {
             stored: boolean;
         };
         DomainsDnsFixInput: {
+            /** @description only delete the records of a removed name that wait to be deleted; refused when a domain has the name again, so nothing is ever created */
+            delete_only?: boolean;
             name: string;
         };
         DomainsDnsFixOutput: {

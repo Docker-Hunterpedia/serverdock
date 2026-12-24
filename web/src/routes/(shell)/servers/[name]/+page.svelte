@@ -253,6 +253,51 @@
 		}
 	}
 
+	/** A revoked server's records are still at Cloudflare until somebody deletes them: the same revoke, asked again. */
+	async function deleteRecords() {
+		if (!s || busy || reading) return;
+		const n = s.name;
+		reading = true;
+		let records: string[] | undefined;
+		try {
+			records = await recordsHere();
+		} catch (e) {
+			return void (await fail(e, 'No record was deleted'));
+		} finally {
+			reading = false;
+		}
+		const ok = await confirmDialog?.ask({
+			title: `Delete the DNS records of ${n}?`,
+			lines: [
+				`ServerDock deletes the DNS records it made that point at ${n}. Records made by hand stay.`,
+				...(records?.length ? [`Among them: ${records.join('; ')}.`] : []),
+				'You will be asked for a fresh code from your authenticator app.'
+			],
+			confirm: 'Delete the records',
+			danger: true
+		});
+		if (!ok) {
+			status = 'Cancelled. No record was deleted.';
+			return;
+		}
+		busy = true;
+		alert = null;
+		revoked = undefined;
+		status = `Asking Cloudflare to delete the DNS records of ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, delete_dns: true }), `to delete the DNS records of ${n}`, 'Delete the records');
+			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
+			await load(false, true);
+			status = revoked ? `Asked Cloudflare to delete the DNS records of ${n}: see below.` : `No DNS record points at ${n}.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			await fail(err, 'No record was deleted');
+		} finally {
+			busy = false;
+		}
+	}
+
 	const unknown = (why: string) => `Unknown: ${why}`;
 	const offlineWhy = 'not connected, so nothing was read just now';
 </script>
@@ -289,7 +334,8 @@
 				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
-				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
+				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
+				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>{/if}
 			{/if}
 		</div>
 	</div>

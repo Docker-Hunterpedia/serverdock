@@ -144,12 +144,15 @@ test('Delete now: what stayed is named; a failure says why', async ({ page, serv
 	const dialog = page.getByRole('dialog', { name: 'Delete the records of gone.example.com now?' });
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(del).toBeFocused();
+	const asked: unknown[] = [];
+	page.on('request', (r) => r.url().endsWith('/domains.dns_fix') && asked.push(r.postDataJSON()));
 	await mockAction(page, 'domains.dns_fix', { name: 'gone.example.com', record_result: { done: false, message: 'Cloudflare did not answer; the record was not deleted. Try again.', left: [{ ...RECORD, type: 'AAAA', content: '2606:4700::1111' }] } });
 	await del.click();
 	await dialog.getByRole('button', { name: 'Delete now' }).click();
 	await expect(page.getByTestId('record-result')).toContainText('was not deleted');
 	await expect(page.getByTestId('record-result')).toContainText('AAAA gone.example.com to 2606:4700::1111');
 	await expect(status(page)).toContainText('Not everything was deleted');
+	expect(asked).toEqual([{ name: 'gone.example.com', delete_only: true }]);
 	await sound(page, 'pending deletions');
 });
 
@@ -187,3 +190,54 @@ test('The list cannot be read: it says so and offers Try again', async ({ page, 
 	await page.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByRole('heading', { name: 'Zones' })).toBeVisible();
 });
+
+// Security review of F1: the button after a save sends what was saved, whatever the page could read again.
+for (const reload of ['slow', 'failing'] as const) {
+	test(`Changing records sends the saved address, not the page's old one, with a ${reload} reload`, async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await open(page, server, admin, zones());
+		const sent: Record<string, unknown>[] = [];
+		await page.route('**/api/v1/actions/dns.address_set', (r) => {
+			const body = r.request().postDataJSON();
+			sent.push(body);
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { ipv4: '93.184.216.50', records: [{ ...RECORD, updated: !!body.update_records }] } }) });
+		});
+		await page.getByRole('button', { name: 'Change address of this server' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Address of this server' });
+		await dialog.getByLabel('Public IPv4 address').fill('93.184.216.50');
+		await page.unroute('**/api/v1/actions/dns.zones_list');
+		await page.route('**/api/v1/actions/dns.zones_list', (r) =>
+			reload === 'slow' ? new Promise(() => {}) : r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify(refusal('unavailable', 'The database is busy.')) })
+		);
+		await dialog.getByRole('button', { name: 'Save address' }).click();
+		await expect(dialog).toBeHidden();
+		await page.getByRole('button', { name: 'Change this record at Cloudflare' }).click();
+		await expect.poll(() => sent.length).toBe(2);
+		expect(sent[1]).toEqual({ ipv4: '93.184.216.50', ipv6: '', update_records: true });
+	});
+
+	test(`A cleared address says the records are deleted, with a ${reload} reload`, async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await open(page, server, admin, zones());
+		const sent: Record<string, unknown>[] = [];
+		await page.route('**/api/v1/actions/dns.address_set', (r) => {
+			const body = r.request().postDataJSON();
+			sent.push(body);
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { records: [{ ...RECORD, updated: !!body.update_records }] } }) });
+		});
+		await page.getByRole('button', { name: 'Change address of this server' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Address of this server' });
+		await dialog.getByLabel('Public IPv4 address').fill('');
+		await page.unroute('**/api/v1/actions/dns.zones_list');
+		await page.route('**/api/v1/actions/dns.zones_list', (r) =>
+			reload === 'slow' ? new Promise(() => {}) : r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify(refusal('unavailable', 'The database is busy.')) })
+		);
+		await dialog.getByRole('button', { name: 'Save address' }).click();
+		await expect(page.getByTestId('stale-records')).toContainText('these records are deleted');
+		await expect(page.getByTestId('stale-records')).toContainText('A gone.example.com to 93.184.216.34');
+		await expect(page.getByRole('button', { name: /Change .* at Cloudflare/ })).toHaveCount(0);
+		await page.getByRole('button', { name: 'Delete this record at Cloudflare' }).click();
+		await expect(page.getByTestId('stale-records')).toContainText(': deleted');
+		expect(sent[1]).toEqual({ ipv4: '', ipv6: '', update_records: true });
+	});
+}

@@ -110,3 +110,37 @@ test('Revoke without records offers no choice; declining the code changes nothin
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(page.locator('main')).toContainText('Cancelled. web-2 was not revoked.');
 });
+
+// Security review of F3: the alert of a revoked server asks for its records to be deleted, so the page keeps that way.
+for (const reload of ['slow', 'failing'] as const) {
+	test(`A revoked server's records can still be deleted, after a ${reload} reload`, async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await signIn(page, server, admin);
+		await mockAction(page, 'servers.get', SERVER);
+		await mockAction(page, 'services.list', { services: [] });
+		await mockDomains(page, []);
+		await mockAction(page, 'dns.zones_list', zones());
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		const sent = await capture(page, 'servers.revoke', { name: 'web-2', disconnected: true, dns_records: ['A shop.example.com 93.184.216.50'], dns_notice: 'These DNS records still point to the server.' });
+		await page.getByRole('button', { name: 'Revoke web-2' }).click();
+		await page.unroute('**/api/v1/actions/servers.get');
+		let gets = 0;
+		await page.route('**/api/v1/actions/servers.get', (r) => {
+			gets++;
+			// The read after the revoke does not come back; a later one says revoked.
+			if (gets === 1) return reload === 'slow' ? new Promise(() => {}) : r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify(refusal('unavailable', 'the database is busy')) });
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { ...SERVER, state: 'revoked', status: 'revoked', connected: false } }) });
+		});
+		await page.getByRole('dialog', { name: 'Revoke web-2?' }).getByRole('button', { name: 'Revoke web-2' }).click();
+		await expect.poll(() => gets).toBe(1);
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await page.getByRole('button', { name: 'Delete its DNS records of web-2' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Delete the DNS records of web-2?' });
+		await expect(dialog).toContainText('Records made by hand stay');
+		await sound(page, 'delete the records of a revoked server');
+		await dialog.getByRole('button', { name: 'Delete the records' }).click();
+		await expect.poll(() => sent.length).toBe(2);
+		expect(sent[1]).toEqual({ name: 'web-2', delete_dns: true });
+		await expect(page.getByTestId('revoked-records')).toContainText('A shop.example.com');
+	});
+}

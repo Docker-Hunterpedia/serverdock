@@ -31,6 +31,17 @@
 	/** The server's note for the records it did not get to speaks to an API caller: here the button below goes on. */
 	const note = (n: string) => (n.startsWith('Not tried:') ? 'Not tried: Cloudflare did not answer or asked to wait. Use the button below to go on.' : n);
 	const waiting = $derived((change?.records ?? []).filter((r) => !r.updated));
+	/** The server has no address of this record's kind now: updating it deletes it. */
+	const goes = (r: { type: string }) => !!change && !(r.type === 'A' ? change.ipv4 : r.type === 'AAAA' ? change.ipv6 : true);
+	const dels = $derived(waiting.filter(goes));
+	const records = (n: number) => (n === 1 ? 'record' : 'records');
+	const action = $derived.by(() => {
+		const d = dels.length;
+		const c = waiting.length - d;
+		if (!d) return c === 1 ? 'Change this record at Cloudflare' : `Change these ${c} records at Cloudflare`;
+		if (!c) return d === 1 ? 'Delete this record at Cloudflare' : `Delete these ${d} records at Cloudflare`;
+		return `Change ${c} ${records(c)} and delete ${d} ${records(d)} at Cloudflare`;
+	});
 
 	function open() {
 		v4 = ipv4;
@@ -53,17 +64,18 @@
 			const out = await send(a, b, update);
 			change = out;
 			const n = out.records.filter((r) => !r.updated).length;
-			const done = update ? `${out.records.length - n} of ${out.records.length} records changed.` : out.ipv4 || out.ipv6 ? `The address of ${where} is saved.` : `The address of ${where} is forgotten.`;
+			const done = update ? `${out.records.length - n} of ${out.records.length} records done.` : out.ipv4 || out.ipv6 ? `The address of ${where} is saved.` : `The address of ${where} is forgotten.`;
 			dialog?.close();
-			await onsaved();
 			onsay(n ? `${done} ${n} ${n === 1 ? 'record still holds' : 'records still hold'} another address: see below.` : done);
+			// Not waited for: a slow reload must not keep the buttons here dead.
+			void onsaved();
 		} catch (e) {
 			if (e instanceof Cancelled) error = 'Cancelled. Nothing was changed.';
 			else if (!(e instanceof ApiError)) throw e;
 			else if (e.status === 401) await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 			else {
 				error = e.code === 'network' ? unknownOutcome('close this and look at the address before trying again') : mutationMessage(e);
-				if (e.code === 'network') await onsaved();
+				if (e.code === 'network') void onsaved();
 			}
 			// Pressed outside the dialog (the records below): the page says it.
 			if (error && !dialog?.opened()) onsay(error);
@@ -90,13 +102,17 @@
 		<p>ServerDock's records that held another address:</p>
 		<ul>
 			{#each change.records as r (r.type + r.name + r.content)}
-				<li>{recordText(r)}: {r.updated ? 'changed' : 'not changed'}{r.note ? `. ${note(r.note)}` : ''}</li>
+				<li>{recordText(r)}: {r.updated ? (goes(r) ? 'deleted' : 'changed') : 'not changed'}{r.note ? `. ${note(r.note)}` : ''}</li>
 			{/each}
 		</ul>
 		{#if waiting.length}
-			<p><StatusIcon name="warn" /> Until they are changed, visitors of these names are sent to the other address.</p>
+			<p><StatusIcon name="warn" /> Until then, visitors of these names are sent to the other address.</p>
+			{#if dels.length}
+				<p><StatusIcon name="warn" /> No new address of their kind is entered, so these records are deleted, and their names stop pointing at {where}: {dels.map(recordText).join('; ')}.</p>
+			{/if}
 			<div class="actions">
-				<button type="button" onclick={() => run(ipv4, ipv6, true)} aria-disabled={busy ? 'true' : undefined}>Change {waiting.length === 1 ? 'this record' : `these ${waiting.length} records`} at Cloudflare</button>
+				<!-- The address as the save answered it: the page's own may not have been read again yet. -->
+				<button type="button" onclick={() => run(change?.ipv4 ?? '', change?.ipv6 ?? '', true)} aria-disabled={busy ? 'true' : undefined}>{action}</button>
 			</div>
 		{/if}
 	</div>

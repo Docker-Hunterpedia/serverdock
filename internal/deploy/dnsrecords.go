@@ -826,7 +826,7 @@ func (s *DNS) syncRevokedAlerts(ctx context.Context) error {
 		}
 		s.notice(alerts.Alert{Key: revokedRecordsKey(name), Kind: alerts.KindDNSRevokedServer,
 			Title:  "DNS records still point to the revoked server " + name,
-			Detail: "The address of a cancelled server can go to a stranger, who could then get a valid certificate for these names. Revoke the server again with its DNS records deleted, or remove the domains."})
+			Detail: "The address of a cancelled server can go to a stranger, who could then get a valid certificate for these names. Use \"Delete its DNS records\" on the server's page, or remove the domains."})
 	}
 	return nil
 }
@@ -1589,7 +1589,13 @@ func (d *svcDeps) fixRecords(ctx context.Context, row domainstore.Domain, server
 	return res, nil
 }
 
-func (d *svcDeps) dnsFix(ctx context.Context, c actions.Call, in DomainRefIn, check func(context.Context, string) (*DomainCheckOut, error)) (DNSFixOut, error) {
+// DNSFixIn is the input of domains.dns_fix.
+type DNSFixIn struct {
+	DomainRefIn
+	DeleteOnly bool `json:"delete_only,omitempty" doc:"only delete the records of a removed name that wait to be deleted; refused when a domain has the name again, so nothing is ever created"`
+}
+
+func (d *svcDeps) dnsFix(ctx context.Context, c actions.Call, in DNSFixIn, check func(context.Context, string) (*DomainCheckOut, error)) (DNSFixOut, error) {
 	var out DNSFixOut
 	if err := d.needDomains(); err != nil {
 		return out, err
@@ -1623,6 +1629,9 @@ func (d *svcDeps) dnsFix(ctx context.Context, c actions.Call, in DomainRefIn, ch
 	}
 	if err != nil {
 		return out, mapDomainErr(err)
+	}
+	if in.DeleteOnly {
+		return out, actions.Conflict("%s is a domain again, so nothing was deleted: its records are on the domain's page", name)
 	}
 	if row.Kind != domainstore.KindApp {
 		return out, actions.Conflict("this is the panel's domain: its record is set in Settings, with a signed-in session")
@@ -1825,10 +1834,10 @@ func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
 	})
 	// Fix it checks DNS again with domains.check's own code, without its rate limit: it has
 	// just written the record itself.
-	actions.Register(r, actions.Def[DomainRefIn, DNSFixOut]{
-		Name: "domains.dns_fix", Summary: "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainRefIn) string { return in.Name },
-		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DNSFixOut, error) {
+	actions.Register(r, actions.Def[DNSFixIn, DNSFixOut]{
+		Name: "domains.dns_fix", Summary: "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted; delete_only does nothing but that.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DNSFixIn) string { return in.Name },
+		Execute: func(ctx context.Context, c actions.Call, in DNSFixIn) (DNSFixOut, error) {
 			var check func(context.Context, string) (*DomainCheckOut, error)
 			if d.Check != nil {
 				check = d.runCheck
