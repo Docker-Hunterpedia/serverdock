@@ -18,18 +18,21 @@
 		ask: (spec: Ask) => Promise<boolean>;
 		/** Said, and focused, because the button that asked may be gone. */
 		onsay: (text: string) => Promise<void> | void;
+		/** Said without moving focus: after Cancel it stays on the button that asked. */
+		onnote: (text: string) => Promise<void> | void;
 		onfail: (e: unknown) => Promise<void> | void;
 		onchanged: () => Promise<unknown>;
 		onwarnings: (list: string[]) => void;
 	};
-	let { domain, server, problem = '', ask, onsay, onfail, onchanged, onwarnings }: Props = $props();
+	let { domain, server, problem = '', ask, onsay, onnote, onfail, onchanged, onwarnings }: Props = $props();
 
 	const name = $derived(domain.name);
 	const via = $derived(domain.via ?? '');
 	const to = $derived(domain.via_to ?? '');
 	const moving = $derived(via === 'moving');
-	/** The server has a tunnel that is wanted running. */
-	let hasTunnel = $state(false);
+	/** The server has a tunnel that is wanted running; undefined until it says, or if it does not. */
+	let hasTunnel: boolean | undefined = $state();
+	let askFailed = $state(false);
 	let busy = $state(false);
 	/** Why the last step left the move waiting, in the server's words. */
 	let waits = $state('');
@@ -40,7 +43,8 @@
 			const t = await runAction<Schemas['TunnelStatusOutput']>('tunnel.status', server ? { server } : {}, ctrl.signal);
 			hasTunnel = t.exists && t.state === 'on';
 		} catch {
-			// Without it the card offers no move into the tunnel; the server would refuse one anyway.
+			// No move into the tunnel is offered then, and the card says that it is not known.
+			askFailed = true;
 		}
 	});
 	onDestroy(() => ctrl.abort());
@@ -48,7 +52,7 @@
 	type Options = { switch_now?: boolean; finish?: boolean };
 	async function move(target: 'tunnel' | 'direct', opts: Options, spec?: Ask, deep = false) {
 		if (busy) return;
-		if (spec && !(await ask(spec))) return void (await onsay('Cancelled. Nothing was changed.'));
+		if (spec && !(await ask(spec))) return void (await onnote('Cancelled. Nothing was changed.'));
 		busy = true;
 		onwarnings([]);
 		await onsay(`Asking ServerDock and Cloudflare about ${name}…`);
@@ -160,7 +164,9 @@
 	{:else}
 		<p>Visitors reach {name} directly, at the server's address.</p>
 		{#if waits}<p data-testid="move-waits"><StatusIcon name="warn" /> {waits}</p>{/if}
-		{#if hasTunnel && domain.zone}
+		{#if hasTunnel === undefined}
+			<p class="hint">{askFailed ? 'Whether this server has a tunnel is not known, so no move into one is offered. Reload the page to ask again.' : 'Asking whether this server has a tunnel…'}</p>
+		{:else if hasTunnel && domain.zone}
 			<div class="actions"><button type="button" onclick={intoTunnel} aria-disabled={busy ? 'true' : undefined}>Move into the tunnel</button></div>
 		{:else}
 			<p class="hint">{hasTunnel ? 'To move it into the tunnel, store the Cloudflare zone of this name in Settings › DNS.' : `To send visitors through a Cloudflare tunnel, create one on the server's page first.`}</p>

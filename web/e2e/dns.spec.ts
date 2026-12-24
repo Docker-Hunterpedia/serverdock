@@ -223,6 +223,7 @@ for (const reload of ['slow', 'failing'] as const) {
 		);
 		await dialog.getByRole('button', { name: 'Save address' }).click();
 		await expect(dialog).toBeHidden();
+		await expect(status(page)).toBeFocused();
 		await page.getByRole('button', { name: 'Change this record at Cloudflare' }).click();
 		await expect.poll(() => sent.length).toBe(2);
 		expect(sent[1]).toEqual({ ipv4: '93.184.216.50', ipv6: '', update_records: true });

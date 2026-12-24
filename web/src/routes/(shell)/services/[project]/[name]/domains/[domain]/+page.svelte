@@ -526,6 +526,7 @@
 						problem={checked?.move_problem}
 						ask={async (spec) => !!(await confirm?.ask(spec))}
 						onsay={done}
+						onnote={say}
 						onfail={(e) => fail(e)}
 						onchanged={() => watch.changed()}
 						onwarnings={(w) => {

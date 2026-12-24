@@ -125,6 +125,9 @@ test('Move into the tunnel: what happens, what still waits, and finishing', asyn
 	});
 	await page.getByRole('button', { name: 'Move into the tunnel' }).click();
 	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByRole('button', { name: 'Move into the tunnel' })).toBeFocused();
+	await page.getByRole('button', { name: 'Move into the tunnel' }).click();
 	await expect(dialog).toContainText('serves shop.example.com both ways');
 	await page.unroute('**/api/v1/actions/domains.list');
 	await mockDomains(page, [dom({ name: NAME, state: 'secure', zone: 'example.com', via: 'moving', via_to: 'tunnel' } as never)]);
@@ -224,4 +227,27 @@ test('A tunnel that is not up can be tried again, and what still fails is said',
 	await expect(page.getByTestId('tunnel')).toContainText('cloudflared could not be started.');
 	expect(sent).toEqual([{ server: 'web-2' }]);
 	await sound(page, 'tunnel tried again');
+});
+
+test('While the tunnel is not known, the page says so and does not tell to create one', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await domain(page, server, admin, {}, NONE);
+	await expect(page.locator('main')).toContainText('create one on');
+	await page.unroute('**/api/v1/actions/tunnel.status');
+	await mockAction(page, 'tunnel.status', refusal('unavailable', 'the database is busy'), 503);
+	await page.reload();
+	await expect(page.locator('main')).toContainText('Whether this server has a tunnel is not known');
+	await expect(page.locator('main')).not.toContainText('create one on');
+});
+
+test('After a tunnel is removed, focus is on the result', async ({ page, server, admin }) => {
+	await server2(page, server, admin, { ...ON, server: 'web-2' });
+	await mockAction(page, 'tunnel.remove', { server: 'web-2', left: [] });
+	await page.getByRole('button', { name: 'Remove the tunnel of web-2' }).click();
+	await page.unroute('**/api/v1/actions/tunnel.status');
+	await mockAction(page, 'tunnel.status', { ...NONE, server: 'web-2' });
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove the tunnel' }).click();
+	await expect(page.getByTestId('tunnel')).toContainText('No tunnel.');
+	await expect(status(page)).toHaveText('The tunnel of web-2 is being removed.');
+	await expect(status(page)).toBeFocused();
 });
