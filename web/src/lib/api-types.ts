@@ -6587,6 +6587,8 @@ export interface components {
                 allow: string[];
                 container_port: number;
                 database?: {
+                    /** @description how this engine's client is given the CA file (databases.access_ca) */
+                    ca_usage: string;
                     db_name?: string;
                     engine: string;
                     /** @description the names of its certificate; connect to one of them */
@@ -10313,6 +10315,8 @@ export interface components {
                 allow: string[];
                 container_port: number;
                 database?: {
+                    /** @description how this engine's client is given the CA file (databases.access_ca) */
+                    ca_usage: string;
                     db_name?: string;
                     engine: string;
                     /** @description the names of its certificate; connect to one of them */
@@ -10349,6 +10353,8 @@ export interface components {
                 allow: string[];
                 container_port: number;
                 database?: {
+                    /** @description how this engine's client is given the CA file (databases.access_ca) */
+                    ca_usage: string;
                     db_name?: string;
                     engine: string;
                     /** @description the names of its certificate; connect to one of them */
@@ -10378,6 +10384,8 @@ export interface components {
                 allow: string[];
                 container_port: number;
                 database?: {
+                    /** @description how this engine's client is given the CA file (databases.access_ca) */
+                    ca_usage: string;
                     db_name?: string;
                     engine: string;
                     /** @description the names of its certificate; connect to one of them */
@@ -10420,6 +10428,8 @@ export interface components {
                 allow: string[];
                 container_port: number;
                 database?: {
+                    /** @description how this engine's client is given the CA file (databases.access_ca) */
+                    ca_usage: string;
                     db_name?: string;
                     engine: string;
                     /** @description the names of its certificate; connect to one of them */
