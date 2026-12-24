@@ -98,6 +98,8 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 	if err := d.HelpersGone(ctx, dd.Service); err != nil {
 		return err
 	}
+	deploy.PausePoint("password:before")
+	defer deploy.PausePoint("password:after")
 	err = ops.DBSetPassword(ctx, agentops.DBSetPasswordArgs{Deploy: dd.Deploy, Service: dd.Service, Volume: name, Image: dd.ImageID,
 		Version: version, Engine: info.Engine, MemoryMB: dd.Input.MemoryMB, Env: agentops.Hide(checkEnv(info, env))})
 	if err != nil {

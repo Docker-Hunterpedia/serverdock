@@ -3,7 +3,9 @@ package localops
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -153,5 +155,25 @@ func TestChangedServerState(t *testing.T) {
 	}
 	if got := changed(before, before[:1]); !strings.HasPrefix(got, "removed: pg_hba.conf") {
 		t.Fatal(got)
+	}
+}
+
+type failingDumps struct{ Dumps }
+
+func (failingDumps) Load(context.Context, agentops.BackupArgs) error {
+	return errors.New("the client lost the connection")
+}
+
+// The service's memory limit ends the new server, and the client only sees its connection drop.
+func TestConvertLoadSaysWhenTheNewDatabaseRanOutOfMemory(t *testing.T) {
+	f := &helperFake{list: []dockerapi.ContainerSummary{{ID: "h", State: "running", Labels: map[string]string{
+		agentops.LabelManaged: "1", agentops.LabelInstance: convInst, agentops.LabelConvert: "3", agentops.LabelConvertService: "7"}}},
+		info: map[string]dockerapi.ContainerInfo{"h": {State: dockerapi.ContainerState{Running: true, OOMKilled: true}}}}
+	raw, _ := json.Marshal(map[string]any{"deploy": 3, "service": 7, "key": "p/x.sdb", "data_key": base64.StdEncoding.EncodeToString(make([]byte, 32)),
+		"dump_bytes": 1, "dump_sha256": strings.Repeat("a", 64), "raw_bytes": 1, "dump": agentops.DumpSpec{Engine: "redis", Cmd: []string{"x"}},
+		"target": agentops.TargetArgs{Kind: agentops.TargetLocal, Local: &agentops.LocalTarget{Dir: "/x", Marker: "m"}}})
+	_, err := Handlers(Deps{Docker: f, Instance: convInst, Helpers: &Helpers{Docker: f, Dumps: failingDumps{}}})[agent.OpConvertLoad](context.Background(), raw, nil)
+	if !agentops.IsCode(err, agent.CodeOutOfMemory) {
+		t.Fatal(err)
 	}
 }

@@ -433,6 +433,7 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.trace("commit")
 	}
 	if err == nil && rn.snap.Switch != nil {
+		pausePoint("data_commit:after")
 		reportSwitch(ctx, rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
 	}
 	if err == nil {
