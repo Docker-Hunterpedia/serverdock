@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -814,3 +816,57 @@ func TestRecoverVolumeCopiesOfSeveralContainers(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// The most containers one copy stops are all started again after the agent ended during it.
+// A helper whose label cannot be read is not skipped in silence, and not removed.
+func TestRecoverVolumeCopiesOfTheMostContainers(t *testing.T) {
+	more, ids := map[string]bool{}, []string{}
+	for i := range 20 {
+		id := strings.Repeat("0", 62) + fmt.Sprintf("%02d", i)
+		more[id], ids = false, append(ids, id)
+	}
+	helper := func(held string) *volDocker {
+		labels := map[string]string{agentops.LabelInstance: vcInstance}
+		if held != "" {
+			labels[policy.LabelVolumeCopy] = held
+		}
+		return &volDocker{more: maps.Clone(more), left: []any{map[string]any{"Id": vcHelper, "State": "created", "Labels": labels}}}
+	}
+	f := helper(strings.Join(ids, ","))
+	if _, err := volumeRig(t, f).ContainerList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.seen()
+	if len(got) != 21 || !slices.Contains(got, "remove") {
+		t.Fatalf("%d calls: %q", len(got), got)
+	}
+	for _, id := range ids {
+		if !f.more[id] {
+			t.Fatal("not started:", id)
+		}
+	}
+
+	for _, held := range []string{"", "nonsense", ids[0] + ",x", strings.Repeat("y", 2000)} {
+		f := helper(held)
+		var log syncBuffer
+		c := volumeRig(t, f, func(d *agentops.Deps) { d.Log = slog.New(slog.NewTextHandler(&log, nil)) })
+		if _, err := c.ContainerList(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.seen(); len(got) != 0 || !strings.Contains(log.String(), "does not say which containers") {
+			t.Errorf("%.20q: %q, log %q", held, got, log.String())
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }

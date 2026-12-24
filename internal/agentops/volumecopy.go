@@ -501,15 +501,18 @@ func (h *handlers) recoverCopies(ctx context.Context, starting bool) {
 	}
 	h.recovered = true
 	for _, c := range all {
-		held := c.Labels[policy.LabelVolumeCopy]
-		if c.Labels[LabelInstance] != h.Instance || held == "" { // the filter is Docker's; check anyway
+		if c.Labels[LabelInstance] != h.Instance { // the filter is Docker's; check anyway
 			continue
 		}
-		if ids := strings.Split(held, ","); held != heldNone {
+		held := c.Labels[policy.LabelVolumeCopy]
+		ids := strings.Split(held, ",")
+		if held != heldNone && slices.ContainsFunc(ids, func(id string) bool { return !dockerapi.ValidFullID(id) }) {
+			// The helper stays: it is what says that an app may still be down.
+			h.Log.Error("a volume copy was interrupted and its helper does not say which containers it had stopped: none was started by it; check that the app runs, redeploy it if not, and remove the helper", "helper", c.ID[:12])
+			continue
+		}
+		if held != heldNone {
 			for _, id := range ids {
-				if !dockerapi.ValidFullID(id) {
-					continue
-				}
 				if err := h.recoverHeld(ctx, id, ids); err != nil {
 					h.Log.Warn("an app stopped for a volume copy was not started; the next resync looks at it", "id", id[:12], "err", opLogText(ctx, err))
 				}

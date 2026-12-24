@@ -233,11 +233,15 @@ const (
 	maxOurLabels     = 16
 	maxOurLabelKey   = 64
 	maxOurLabelValue = 256
+	// The one longer value: the label of a volume copy's helper (policy.LabelVolumeCopy) is
+	// the ids of up to 20 containers, each 64 characters and a comma.
+	labelVolumeCopy = "serverdock.volume_copy"
+	maxVolumeCopy   = 20 * 65
 )
 
 // ourLabels keeps only the serverdock.* labels: at most maxOurLabels, a key of at
 // most maxOurLabelKey bytes, and a value only if it is already clean text of at
-// most maxOurLabelValue bytes (CleanText(v) == v). The rest came from an image or
+// most maxOurLabelValue bytes (CleanText(v) == v; labelVolumeCopy may be longer). The rest came from an image or
 // a user and the deploy path never needs them.
 //
 // A serverdock.* label that is not kept (too many, an over-long key, a value that
@@ -251,7 +255,11 @@ func ourLabels(in map[string]string) (out map[string]string, dropped bool) {
 		if !strings.HasPrefix(k, "serverdock.") {
 			continue
 		}
-		if len(out) >= maxOurLabels || len(k) > maxOurLabelKey || agent.CleanText(v, maxOurLabelValue) != v {
+		bound := maxOurLabelValue
+		if k == labelVolumeCopy {
+			bound = maxVolumeCopy
+		}
+		if len(out) >= maxOurLabels || len(k) > maxOurLabelKey || agent.CleanText(v, bound) != v {
 			dropped = true
 			continue
 		}

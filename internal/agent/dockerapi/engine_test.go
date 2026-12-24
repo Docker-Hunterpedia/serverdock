@@ -1069,6 +1069,8 @@ func TestOurLabelsDropAndReport(t *testing.T) {
 		{"bidi value dropped", map[string]string{"serverdock.a": "a\u202eb"}, 0, true},
 		{"over-long value dropped", map[string]string{"serverdock.a": strings.Repeat("x", 257)}, 0, true},
 		{"max-length value kept", map[string]string{"serverdock.a": strings.Repeat("x", 256)}, 1, false},
+		{"the helper of a copy of 20 containers", map[string]string{"serverdock.volume_copy": strings.Repeat("x", 20*65)}, 1, false},
+		{"over-long helper value dropped", map[string]string{"serverdock.volume_copy": strings.Repeat("x", 20*65+1)}, 0, true},
 		{"over-long key dropped", map[string]string{"serverdock." + strings.Repeat("k", 60): "1"}, 0, true},
 		{"seventeen labels", long, 16, true},
 		{"non-serverdock never counts", map[string]string{"a": "\u001b", "b": strings.Repeat("x", 999)}, 0, false},
