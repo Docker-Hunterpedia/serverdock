@@ -631,18 +631,19 @@ func (s *DNS) replaceMoveProblem(ctx context.Context, name string, why error) {
 	}
 }
 
-// moveProblem is what is wrong with the way of name: a record that names an old tunnel, or why
-// a move waits; "" for neither.
+// moveProblem is what is wrong with the way of name: why a move waits, or a record that names
+// an old tunnel; "" for neither.
 func (s *DNS) moveProblem(ctx context.Context, name string) string {
-	if why := s.staleReason(ctx, name); why != "" {
-		return why
-	}
 	var why string
 	err := s.DB.R.QueryRowContext(ctx, `SELECT m.value FROM meta m JOIN domains d ON d.name = ? AND d.via = 'moving' WHERE m.key = ?`, name, moveProblemKey+name).Scan(&why)
-	if err != nil {
+	if err == nil && why != "" {
+		return why
+	}
+	// A name moving to direct keeps its record until it names the address: no daily repair.
+	if way, _, err := domainstore.Way(ctx, s.DB.R, name); err != nil || way.ViaTo == viaDirect {
 		return ""
 	}
-	return why
+	return s.staleReason(ctx, name)
 }
 
 // holdsRecord says why the record must not change yet, or "".

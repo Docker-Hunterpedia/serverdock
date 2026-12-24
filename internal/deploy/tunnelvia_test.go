@@ -493,6 +493,10 @@ func TestNewTunnelRepointsItsNames(t *testing.T) {
 	if !strings.Contains(out.Problem, "back.tunnel-zone.com") || strings.Contains(out.Problem, viaName1) {
 		t.Errorf("problem: %q", out.Problem)
 	}
+	// Its record is not repaired daily, so the check says why the move itself waits.
+	if why := v.dns.moveProblem(context.Background(), "back.tunnel-zone.com"); why == "" || strings.Contains(why, "old tunnel") {
+		t.Errorf("move problem: %q", why)
+	}
 	// A repoint that failed is done by set_via with the same way.
 	v.cf.Fail(cftest.Failure{Method: "PUT", Status: 502})
 	out = v.newTunnel()
