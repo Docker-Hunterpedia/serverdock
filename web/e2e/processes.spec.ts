@@ -320,3 +320,20 @@ test('Long names: the phone bar keeps the app name readable, and nothing overflo
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 	await sound(page, 'the overview with long names at 200% text');
 });
+
+test('A restart that failed stays said on the overview, and one queued here is told on the next Refresh', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const all = [at('web.1', 'running', 'yes'), at('web.2', 'running', 'yes')];
+	await mockServiceDetail(page, several(all), live);
+	await runtime(page, []);
+	await open(page, server);
+	await expect(page.getByTestId('restart-failed')).toHaveCount(0);
+	await mockAction(page, 'services.restart', { status: 'queued' });
+	await mockAction(page, 'services.get', several(all, { last_restart: { state: 'failed', reason: 'the app is not healthy' } }));
+	await page.getByRole('button', { name: 'Restart', exact: true }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Restart now' }).click();
+	await expect(page.getByTestId('restart-failed')).toContainText('The last restart failed: the app is not healthy.');
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Updated. The restart failed: the app is not healthy. 2 of 2 containers run.');
+	await sound(page, 'a failed restart');
+});

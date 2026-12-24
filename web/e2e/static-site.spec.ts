@@ -36,6 +36,7 @@ test('a new static site asks for a folder and sends no container settings', asyn
 	await expect(page.locator('main')).toContainText('A folder of an image starts with /');
 	await page.getByRole('radio', { name: 'A git repository' }).check();
 	await page.locator('#f-repo').fill('https://github.com/owner/repo');
+	await expect(page.locator('#f-dir')).toHaveAccessibleDescription(/becomes public: backup files, source maps and config files too/);
 	await page.getByRole('checkbox', { name: /Single-page app/ }).check();
 	await page.getByText('Advanced', { exact: true }).click();
 	await expect(page.getByRole('group', { name: 'Health check' })).toHaveCount(0);
@@ -71,6 +72,7 @@ test('a static site shows its files, not a container, and its settings change th
 		return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { service: 'shop/docs', applied: true, notice: 'Saved. Redeploy to use it.' } }) });
 	});
 	const form = page.getByRole('region', { name: 'Static site' });
+	await expect(form.getByLabel('Folder with the files')).toHaveAccessibleDescription(/becomes public/);
 	await form.getByLabel('Folder with the files').fill('/srv/www');
 	await form.getByRole('button', { name: 'Save settings' }).click();
 	await expect(form.getByRole('status')).toContainText('Saved. Redeploy to use it.');

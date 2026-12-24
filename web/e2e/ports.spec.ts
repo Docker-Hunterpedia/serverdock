@@ -38,6 +38,8 @@ test('a port is confirmed before it is opened, is never said open without the se
 	await card.getByLabel('Addresses or ranges').fill('203.0.113.7');
 	await open.click();
 	const ask = page.getByRole('dialog', { name: 'Open TCP 40000 on shop/mqtt?' });
+	// However tall the text is on this screen, the dialog opens with its title in view.
+	await expect(ask.getByRole('heading')).toBeInViewport();
 	await expect(ask).toContainText('Only these can connect: 203.0.113.7.');
 	await ask.getByRole('button', { name: 'Open port' }).click();
 	await expect(card.getByRole('alert')).toContainText("port 80 is the app's web port");
@@ -49,7 +51,7 @@ test('a port is confirmed before it is opened, is never said open without the se
 	await expect(ask).toContainText('Everyone on the internet can connect');
 	await ask.getByRole('button', { name: 'Open port' }).click();
 	// Without Docker the server waits for its own bound before it answers.
-	await expect(card.getByRole('status')).toContainText('TCP 40000: saved, but the server has not confirmed it', slow);
+	await expect(card.locator('.alerts [role="status"]')).toContainText('TCP 40000: saved, but the server has not confirmed it', slow);
 	const row = card.getByTestId('port');
 	await expect(row).toContainText('TCP 40000 to port 1883 of the app.');
 	await expect(row).toContainText('Closed');
@@ -60,6 +62,9 @@ test('a port is confirmed before it is opened, is never said open without the se
 	await large(page, true);
 	await sound(page, 'a saved port at 200% text');
 	await large(page, false);
+
+	await row.getByRole('button', { name: 'Try again TCP 40000' }).click();
+	await expect(page.getByRole('heading', { name: 'TCP and UDP ports' })).toBeFocused(slow);
 
 	await row.getByRole('button', { name: 'Change TCP 40000' }).click();
 	await expect(card.getByLabel('Port of the app')).toBeFocused();
@@ -97,7 +102,7 @@ const opened = {
 	allow: ['203.0.113.7/32'],
 	public: false,
 	state: 'open',
-	database: { engine: 'postgres', names: ['db.example.com'], password_variable: 'DB_PASSWORD', url: 'postgres://app:<password>@db.example.com:15432/app?sslmode=verify-full&sslrootcert=serverdock-ca.pem' }
+	database: { engine: 'postgres', ca_usage: 'Put serverdock-ca.pem beside your program and keep sslrootcert in the string.', names: ['db.example.com'], password_variable: 'DB_PASSWORD', url: 'postgres://app:<password>@db.example.com:15432/app?sslmode=verify-full&sslrootcert=serverdock-ca.pem' }
 };
 
 async function database(page: Page, server: TestServer, admin: Admin, ports: object[]) {
@@ -116,6 +121,9 @@ test('access from outside is checked first, every running command is accepted by
 	await card.getByRole('button', { name: 'Set up access' }).click();
 	await expect(card.getByLabel('Port on this server')).toBeFocused();
 	await expect(card.getByLabel('Names your program connects to')).toHaveValue('127.0.0.1');
+	await card.getByRole('button', { name: 'Cancel' }).click();
+	await expect(card.getByRole('button', { name: 'Set up access' })).toBeFocused();
+	await card.getByRole('button', { name: 'Set up access' }).click();
 	await card.getByRole('button', { name: 'Check' }).click();
 	await expect(page.locator('main .alerts [role="alert"]').first()).toContainText('Check what is marked.');
 	await card.getByLabel('Port on this server').fill('15432');
@@ -125,13 +133,15 @@ test('access from outside is checked first, every running command is accepted by
 	let code = true;
 	await page.route('**/api/v1/actions/databases.open_access', (route) => {
 		const body = route.request().postDataJSON() as Record<string, unknown>;
+		// A dry run is asked for by its header, and answers a plan.
+		const dry = route.request().headers()['sd-dry-run'] === '1';
 		sent.push(body);
 		const json = (status: number, b: object) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
 		if (code) {
 			code = false;
 			return json(403, { error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } });
 		}
-		if (body.dry_run) return json(200, { audit: 'not_audited', data: { summary: 'Open shop/db to 1 range.', steps: ['cron job nightly: pg_dump'] } });
+		if (dry) return json(200, { plan: { summary: 'Open shop/db to 1 range.', steps: ['cron job nightly: pg_dump'] } });
 		return json(200, { audit: 'recorded', data: { port: { ...opened, state: 'checking', reason: 'the database is being checked before the port opens' }, applied: true } });
 	});
 	expireStepUp(server);
@@ -151,7 +161,9 @@ test('access from outside is checked first, every running command is accepted by
 	await large(page, false);
 	await card.getByRole('button', { name: 'Open access' }).click();
 	await mockAction(page, 'ports.list', { ports: [{ ...opened, state: 'checking', reason: 'the database is being checked before the port opens' }] });
-	await page.getByRole('dialog', { name: 'Open shop/db to outside?' }).getByRole('button', { name: 'Open access' }).click();
+	const sure = page.getByRole('dialog', { name: 'Open shop/db to outside?' });
+	await expect(sure.getByRole('heading')).toBeInViewport();
+	await sure.getByRole('button', { name: 'Open access' }).click();
 	await expect(page.locator('main .alerts [role="status"]').first()).toContainText('TCP 15432 is saved. It is checking: the database is being checked before the port opens.');
 	await expect(card).toContainText('Checking');
 	await expect(card).not.toContainText('● Open');
@@ -168,6 +180,7 @@ test('an open database shows the string without a password and the CA, and is cl
 	await expect(card).toContainText('<password>@db.example.com:15432');
 	await expect(card).toContainText('DB_PASSWORD');
 	await expect(card).toContainText('do not install it system-wide');
+	await expect(card).toContainText('Put serverdock-ca.pem beside your program');
 	await mockAction(page, 'databases.access_ca', { pem: '-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----\n' });
 	const download = page.waitForEvent('download');
 	await card.getByRole('button', { name: 'Download certificate authority' }).click();
@@ -186,6 +199,38 @@ test('an open database shows the string without a password and the CA, and is cl
 	await page.goto(`${server.baseURL}/databases`);
 	await page.goto(`${server.baseURL}/databases/shop/db#access`);
 	await expect(card.getByRole('heading', { name: 'Access from outside' })).toBeFocused();
+});
+
+test('the end of checking is said even when the first read already shows it, and so is a read that fails', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	const card = await database(page, server, admin, []);
+	let next: object = { ...opened };
+	await page.route('**/api/v1/actions/databases.open_access', (route) =>
+		route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify(route.request().headers()['sd-dry-run'] ? { plan: { summary: 'Open shop/db.' } } : { audit: 'recorded', data: { port: { ...opened, state: 'checking' }, applied: true } })
+		})
+	);
+	const openIt = async () => {
+		await card.getByLabel('Port on this server').fill('15432');
+		await card.getByLabel('Addresses that may connect').fill('203.0.113.7');
+		await card.getByRole('button', { name: 'Check' }).click();
+		await card.getByRole('button', { name: 'Open access' }).click();
+		await mockAction(page, 'ports.list', { ports: [next] });
+		await page.getByRole('dialog').getByRole('button', { name: 'Open access' }).click();
+	};
+	const status = page.locator('main .alerts [role="status"]').first();
+	await card.getByRole('button', { name: 'Set up access' }).click();
+	await openIt();
+	await expect(status).toHaveText('TCP 15432 is saved. It is open.');
+
+	next = { ...opened, state: 'checking' };
+	await card.getByRole('button', { name: 'Change access' }).click();
+	await openIt();
+	await expect(card).toContainText('Checking');
+	await page.route('**/api/v1/actions/ports.list', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'no answer' } }) }));
+	await expect(page.locator('main .alerts [role="alert"]').first()).toContainText('Whether access is open could not be read.', { timeout: 10_000 });
 });
 
 test('Needs attention links to the ports and the database, one line per port; activity names the changes', async ({ page, server, admin }) => {

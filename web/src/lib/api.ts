@@ -79,7 +79,7 @@ export function signedOutReason(code: string | undefined): string {
 
 let csrf = '';
 
-type Options = { signal?: AbortSignal; body?: unknown; confirm?: string };
+type Options = { signal?: AbortSignal; body?: unknown; confirm?: string; dryRun?: boolean };
 
 async function call<T>(method: string, path: string, opts: Options = {}): Promise<T> {
 	const headers: Record<string, string> = { Accept: 'application/json' };
@@ -87,6 +87,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		headers['Content-Type'] = 'application/json';
 		if (csrf) headers['X-SD-CSRF'] = csrf;
 		if (opts.confirm) headers['SD-Confirm'] = opts.confirm;
+		if (opts.dryRun) headers['SD-Dry-Run'] = '1';
 	}
 	let res: Response;
 	try {
@@ -168,6 +169,11 @@ export async function runAction<T>(...[name, input = {}, signal, confirm]: Actio
 	const res = await call<{ data: T; audit?: string }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, confirm });
 	if (res.audit === 'unrecorded') onAudit?.();
 	return res.data;
+}
+
+/** The same action run dry: every check, no change; the answer says what would happen. */
+export async function planAction(...[name, input = {}, signal]: ActionCall): Promise<{ summary: string; steps?: string[] | null }> {
+	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
 }
 
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);

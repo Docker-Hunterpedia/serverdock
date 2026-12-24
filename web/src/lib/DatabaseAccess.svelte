@@ -1,9 +1,9 @@
 <script lang="ts">
 	// Database > Access from outside (plan 0043 D). Off unless an administrator opens it, to named addresses, after the
 	// server has checked the database. "Open" is said only when the server says it.
-	// The open, close and CA actions are not in the generated types yet (contract d4-access-api.md), so they are called by name.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp } from './api';
+	import { ApiError, Cancelled, giveUpAfter, planAction, runAction, unknownOutcome, withStepUp } from './api';
+	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { copyText } from './copy';
@@ -22,7 +22,6 @@
 		onstep: (why: string, verb: string) => void;
 	};
 	let { database, engine, onstatus, onalert, onstep }: Props = $props();
-	const call = runAction as <T>(name: string, input: object, signal?: AbortSignal) => Promise<T>;
 	const ref = untrack(() => database);
 
 	/** null: off. undefined: not read. */
@@ -45,7 +44,7 @@
 		clearTimeout(timer);
 		const was = port?.state;
 		try {
-			const out = await runAction<{ ports: (Port & { database?: unknown })[] }>('ports.list', { service: ref });
+			const out = await runAction<{ ports: Port[] }>('ports.list', { service: ref });
 			port = out.ports.find((p) => p.database) ?? null;
 			failed = false;
 			if (port?.state === 'checking') {
@@ -53,11 +52,12 @@
 			} else if (was === 'checking') onstatus(port ? changeWords({ port, applied: true }) : 'Access from outside was not opened.');
 		} catch {
 			failed = true;
+			// The check was being waited for: its end must not go unsaid.
+			if (was === 'checking') await onalert('Whether access is open could not be read. Choose Refresh to see how it stands.');
 		}
 	}
 	const seen = () => document.visibilityState !== 'hidden' && port?.state === 'checking' && void load();
-	type Detail = { names: string[]; user?: string; db_name?: string; password_variable: string; url: string };
-	const detail = $derived((port as { database?: Detail } | null | undefined)?.database);
+	const detail = $derived(port?.database);
 	onMount(async () => {
 		await load();
 		if (location.hash !== '#access') return;
@@ -86,6 +86,14 @@
 		void tick().then(() => document.getElementById('access-port')?.focus());
 	}
 
+	/** The form goes, and the focus with it unless it is put back on the button that opened it. */
+	async function cancel() {
+		editing = false;
+		steps = undefined;
+		await tick();
+		document.getElementById(port ? 'access-change' : 'access-setup')?.focus();
+	}
+
 	const input = () => ({ service: ref, public_port: portNumber(outside, 1024)!, allow: linesOf(ranges), names: linesOf(names) });
 
 	/** The first step: the server runs every check that needs no connection, and says what runs with the password. */
@@ -104,7 +112,7 @@
 		onstatus('Checking what runs with the password…');
 		onstep(`to open ${ref} to outside`, 'Check');
 		try {
-			const out = await withStepUp(() => call<{ summary: string; steps?: string[] | null }>('databases.open_access', { ...input(), accept: [], dry_run: true }, giveUpAfter(30_000)));
+			const out = await withStepUp(() => planAction('databases.open_access', { ...input(), accept: [] }, giveUpAfter(30_000)));
 			steps = { summary: out.summary, list: out.steps ?? [] };
 			ticked = steps.list.map(() => false);
 			onstatus('Checked. Read what is listed, then open access.');
@@ -128,9 +136,11 @@
 		onstatus('Checking the database. This can take 30 seconds.');
 		onstep(`to open ${ref} to outside`, 'Open access');
 		try {
-			const out = await withStepUp(() => call<PortChange>('databases.open_access', { ...sent, accept }, giveUpAfter(90_000)));
+			const out = await withStepUp(() => runAction<components['schemas']['DatabasesOpenAccessOutput']>('databases.open_access', { ...sent, accept }, giveUpAfter(90_000)));
 			steps = undefined;
 			editing = false;
+			// The state the answer says is the one the next read is compared with: a check that ended meanwhile is still said.
+			port = out.port;
 			onstatus(changeWords(out));
 			await load();
 			await focusStatus();
@@ -146,7 +156,7 @@
 		busy = true;
 		onstatus('Closing…');
 		try {
-			const out = await call<{ applied: boolean; notice?: string }>('databases.close_access', { service: ref });
+			const out = await runAction<{ applied: boolean; notice?: string }>('databases.close_access', { service: ref });
 			onstatus(out.applied ? 'Access from outside is closed.' : (out.notice ?? 'Removed, but the server has not confirmed that the port is closed.'));
 			editing = false;
 			await load();
@@ -160,7 +170,7 @@
 
 	async function ca() {
 		try {
-			const { pem } = await call<{ pem: string }>('databases.access_ca', {});
+			const { pem } = await runAction<{ pem: string }>('databases.access_ca', {});
 			const url = URL.createObjectURL(new Blob([pem], { type: 'application/x-pem-file' }));
 			const a = document.createElement('a');
 			a.href = url;
@@ -193,20 +203,21 @@
 			<p class="wrap">Who may connect: <bdi>{port.allow.join(', ')}</bdi></p>
 			{#if detail}
 				<p class="wrap">Connection string (the password is in the variable <code>{detail.password_variable}</code>, on the service’s Environment tab):<br /><code><bdi>{detail.url}</bdi></code></p>
+				<p class="wrap">{detail.ca_usage}</p>
 				<p class="wrap">The certificate is made for: <bdi>{detail.names.join(', ')}</bdi></p>
 			{/if}
 			<p class="hint">Give the certificate authority to your program only; do not install it system-wide.</p>
 			<div class="actions">
 				{#if detail}<button type="button" onclick={() => copy(detail.url)}>Copy<span class="sr"> connection string</span></button>{/if}
 				<button type="button" onclick={ca}>Download certificate authority</button>
-				<button type="button" onclick={edit}>Change access</button>
+				<button type="button" id="access-change" onclick={edit}>Change access</button>
 				<button type="button" onclick={close} aria-disabled={busy ? 'true' : undefined}>Close access</button>
 				<PortActivity service={ref} proto="tcp" port={port.public_port} />
 			</div>
 			<p class="hint">While it is open, changes that run something with the password need a fresh code, and API tokens cannot make them. Upgrades and volume switches need it closed. Not checked: users you made inside the database, and what an app does with its password.</p>
 		{/if}
 		{#if !port && !editing}
-			<div class="actions"><button type="button" onclick={edit}>Set up access</button></div>
+			<div class="actions"><button type="button" id="access-setup" onclick={edit}>Set up access</button></div>
 		{:else if editing}
 			<form novalidate onsubmit={check} oninput={() => (steps = undefined)}>
 				<Field id="access-port" label="Port on this server" bind:value={outside} inputmode="numeric" error={errors['access-port']} hint="1024 to 65535. 20 connections at once, 10 from one address." />
@@ -224,7 +235,7 @@
 				{/each}
 				<div class="actions">
 					<button type="submit" aria-disabled={busy ? 'true' : undefined}>Check</button>
-					<button type="button" onclick={() => ((editing = false), (steps = undefined))}>Cancel</button>
+					<button type="button" onclick={cancel}>Cancel</button>
 				</div>
 			</form>
 			{#if steps}

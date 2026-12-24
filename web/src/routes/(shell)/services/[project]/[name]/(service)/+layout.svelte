@@ -58,6 +58,7 @@
 			ctx.project = p;
 			ctx.name = n;
 			ctx.service = undefined;
+			ctx.restartQueued = false;
 			ctx.runtime = undefined;
 			ctx.runtimeFailed = false;
 			ctx.deploys = undefined;
@@ -276,7 +277,11 @@
 			confirm: 'Restart now'
 		});
 		if (ok && ctx.ref === ref)
-			await act(ref, 'Restarting…', () => runAction<{ status: string }>('services.restart', { service: ref }), () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
+			await act(ref, 'Restarting…', async () => {
+				const out = await runAction<{ status: string }>('services.restart', { service: ref });
+				ctx.restartQueued = true;
+				return out;
+			}, () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
 	}
 </script>
 

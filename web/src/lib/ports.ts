@@ -4,7 +4,7 @@ import type { components } from './api-types';
 import type { Mark } from './mark';
 
 export type Port = components['schemas']['PortsListOutput']['ports'][number];
-export type PortChange = { port: Port; applied: boolean; notice?: string };
+export type PortChange = components['schemas']['PortsSetOutput'];
 
 const STATES: Record<string, Mark> = {
 	open: { symbol: '●', word: 'Open' },

@@ -144,7 +144,10 @@
 		if (await send('ports.confirm', key(p), changeWords)) document.getElementById('h-ports')?.focus();
 	}
 
-	const retry = (p: Port) => send('ports.set', { ...key(p), container_port: p.container_port, ...(p.public ? { public: true } : { allow: p.allow }) }, changeWords);
+	// "Try again" goes when the port opens: the focus goes to the section.
+	async function retry(p: Port) {
+		if (await send('ports.set', { ...key(p), container_port: p.container_port, ...(p.public ? { public: true } : { allow: p.allow }) }, changeWords)) document.getElementById('h-ports')?.focus();
+	}
 </script>
 
 <ConfirmDialog bind:this={confirm} />

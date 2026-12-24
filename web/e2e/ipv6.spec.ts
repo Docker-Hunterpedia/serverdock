@@ -15,7 +15,7 @@ test('the server page says whether apps have IPv6, and why not', async ({ page, 
 	await page.goto(`${server.baseURL}/servers/local`);
 	const card = page.getByTestId('server-status');
 	const value = card.locator('dt:text-is("IPv6 for apps") + dd');
-	await expect(value).toContainText('Off');
+	await expect(value).toContainText('Not reported as on');
 	await expect(value).toContainText('Visitors need none of it.');
 	await expect(value.getByRole('button')).toHaveCount(0);
 

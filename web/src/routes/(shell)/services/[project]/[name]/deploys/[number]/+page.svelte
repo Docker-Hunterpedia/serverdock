@@ -11,14 +11,15 @@
 	import { getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
@@ -103,6 +104,12 @@
 		return () => document.removeEventListener('visibilitychange', onVisibility);
 	});
 	onDestroy(() => watch.destroy());
+	let stepUp: StepUpDialog | undefined = $state();
+	// A rollback asks for a fresh code while the database is open from outside.
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(`to roll back ${ref}`, 'Roll back'));
+		return () => setStepUpHandler(undefined);
+	});
 	beforeNavigate(() => dialog?.close());
 
 	const d = $derived(watch.data?.deploy);
@@ -140,7 +147,7 @@
 	}
 
 	async function fail(e: unknown) {
-		if (e instanceof Cancelled) return;
+		if (e instanceof Cancelled) return void (await watch.announce('Cancelled. Nothing was queued.'));
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
@@ -191,11 +198,14 @@
 			await say(`Deploy #${number} is no longer the live version, so Redeploy was not started. Redeploy it from the service page.`);
 			return;
 		}
+		// A static site has no container and no strategy; if the service cannot be read, the usual words stay.
+		const site = !!(await getService(forRef).catch(() => undefined))?.static;
+		if (forRef !== ref) return;
 		const ok = await dialog?.ask({
 			title: `Redeploy ${forRef}?`,
 			lines: [
-				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings, in a fresh container. Nothing is pulled again.`,
-				strategyConsequence(cur.strategy || 'blue_green')
+				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings${site ? '' : ', in a fresh container'}. Nothing is pulled again.`,
+				site ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(cur.strategy || 'blue_green')
 			],
 			confirm: 'Redeploy'
 		});
@@ -211,7 +221,7 @@
 		if (forRef !== ref) return;
 		const ok = await dialog?.ask(spec);
 		if (!ok || forRef !== ref) return;
-		await queue('Rollback request sent, waiting for the answer…', () => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number }), forRef);
+		await queue('Rollback request sent, waiting for the answer…', () => withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number })), forRef);
 	}
 
 	/** Queues the work, then opens the new deploy's page: it is queued, not done. */
@@ -246,6 +256,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={dialog} />
+<StepUpDialog bind:this={stepUp} />
 <RunOutput bind:this={output} />
 
 {#if watch.notFound}

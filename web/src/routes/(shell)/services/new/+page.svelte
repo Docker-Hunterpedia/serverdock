@@ -378,7 +378,8 @@
 			{/if}
 			{#if site}
 				<div class="full">
-					<Field id="f-dir" label="Folder with the files" bind:value={dir} autocomplete="off" error={errors.dir} hint={git ? 'The folder of the repository that holds index.html, such as dist. ServerDock runs no build for it. A folder that starts with / is taken from the image the Dockerfile builds.' : 'The folder of the image that holds index.html, such as /usr/share/nginx/html.'} />
+					<Field id="f-dir" label="Folder with the files" bind:value={dir} autocomplete="off" error={errors.dir} hint={git ? 'The folder of the repository that holds index.html, such as dist. ServerDock runs no build for it. A folder that starts with / is taken from the image the Dockerfile builds.' : 'The folder of the image that holds index.html, such as /usr/share/nginx/html.'} describedby="f-dir-public" />
+					<p id="f-dir-public" class="hint under">Everything with an ordinary name in this folder becomes public: backup files, source maps and config files too.</p>
 					<label class="chk"><input type="checkbox" bind:checked={spa} /> Single-page app: an unknown address gets index.html</label>
 					{#if onRemote}<p class="hint">A static site runs on this server only: choose a project that is here.</p>{/if}
 				</div>

@@ -263,13 +263,26 @@ test('a rollback past a release step warns that the database keeps its newer sch
 	const old = deployFixture({ number: 1, was_live: true, rollback: 'ready', schema_ahead: 2 });
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 3 }), [deployFixture({ number: 3, active: true, was_live: true }), old]);
 	await mockAction(page, 'deploys.get', { service: 'shop/api', deploy: { ...old, strategy: 'blue_green' }, stages: [] });
-	await mockAction(page, 'services.rollback', { service: 'shop/api', deploy: 4, status: 'queued', warning: '2 releases after #1 ran a command that may have changed the database.' });
+	// While the database is open from outside, a rollback asks for a fresh code.
+	let code = true;
+	await page.route('**/api/v1/actions/services.rollback', (route) => {
+		const ask = code;
+		code = false;
+		const body = ask ? { error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } } : { audit: 'recorded', data: { service: 'shop/api', deploy: 4, status: 'queued', warning: '2 releases after #1 ran a command that may have changed the database.' } };
+		return route.fulfill({ status: ask ? 403 : 200, contentType: 'application/json', body: JSON.stringify(body) });
+	});
 	await signIn(page, server, admin);
+	expireStepUp(server);
 	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
 	await page.locator('[data-row="1"]:visible').getByRole('button', { name: 'Roll back to #1' }).click();
 	const ask = page.getByRole('dialog', { name: 'Roll back shop/api to #1?' });
 	await expect(ask).toHaveAccessibleDescription(/2 releases after #1 ran a command that may have changed the database\. A rollback doesn't undo that\./);
+	await expect(ask.getByRole('heading')).toBeInViewport();
 	await sound(page, 'the roll back dialog with a schema warning');
 	await ask.getByRole('button', { name: 'Roll back to #1' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to roll back shop/api');
+	await step.getByRole('textbox').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Roll back' }).click();
 	await expect(status(page)).toContainText('2 releases after #1 ran a command');
 });

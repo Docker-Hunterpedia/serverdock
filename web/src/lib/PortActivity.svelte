@@ -24,17 +24,18 @@
 </script>
 
 <button type="button" aria-expanded={shown} onclick={toggle}>Activity<span class="sr"> of {proto.toUpperCase()} {port}</span></button>
-{#if shown}
-	<div class="activity" role="status">
+<!-- The status region is always there and holds only the summary: the lines are read when the person goes to them. -->
+<div class="activity" role="status">
+	{#if shown}
 		{#if failed}<p class="small">{failed}</p>
 		{:else if !data}<p class="small">Reading…</p>
 		{:else}
 			<p class="small">{data.active} connected now.{#each Object.entries(data.counts) as [r, n] (r)}{' '}{n} {WORDS[r] ?? r}.{/each}{#if !data.last.length}{' '}Nobody has tried since ServerDock started.{/if}</p>
-			{#if data.last.length}
-				<ul class="small">{#each data.last.slice(-10).reverse() as s, i (i)}<li><bdi>{s.addr}</bdi>, {WORDS[s.result] ?? s.result}, {absolute(s.at)}</li>{/each}</ul>
-			{/if}
 		{/if}
-	</div>
+	{/if}
+</div>
+{#if shown && data?.last.length}
+	<ul class="activity small">{#each data.last.slice(-10).reverse() as s, i (i)}<li><bdi>{s.addr}</bdi>, {WORDS[s.result] ?? s.result}, {absolute(s.at)}</li>{/each}</ul>
 {/if}
 
 <style>

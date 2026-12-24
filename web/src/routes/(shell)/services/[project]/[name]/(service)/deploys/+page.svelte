@@ -1,11 +1,13 @@
 <script lang="ts">
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
+	import { onMount } from 'svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import KeptVersions from '../../../../../../../lib/KeptVersions.svelte';
 	import PromoteCard from '../../../../../../../lib/PromoteCard.svelte';
-	import { runAction } from '../../../../../../../lib/api';
+	import { runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
@@ -18,6 +20,12 @@
 	// When cell's second line. Where even that does not fit (just above the 900 px switch), the rows show as cards
 	// (cardsWhenTight), so the actions are never cut off.
 	let dialog: ConfirmDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	// A rollback asks for a fresh code while the database is open from outside.
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(`to roll back ${ctx.ref}`, 'Roll back'));
+		return () => setStepUpHandler(undefined);
+	});
 
 	const folder = $derived(!isAdmin() && usesServerFolder(ctx.service));
 	const columns = [
@@ -41,7 +49,7 @@
 		const end = ctx.begin('Rollback request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const q = await runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number });
+			const q = await withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number }));
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
 			ctx.say([queuedMessage(`Rollback to #${d.number}`, q), q.warning].filter(Boolean).join(' '));
@@ -54,6 +62,7 @@
 </script>
 
 <ConfirmDialog bind:this={dialog} />
+<StepUpDialog bind:this={stepUp} />
 
 <Card id="deploys" title="Deploys" subpage>
 	{#if ctx.deploys && ctx.deploys.length === 0}
