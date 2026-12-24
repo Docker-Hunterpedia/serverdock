@@ -516,6 +516,7 @@ func TestPortsListShowsADatabaseWithoutItsPassword(t *testing.T) {
 // The strings are the ones the engines' own clients take (checked against the real images).
 func TestDatabaseURLs(t *testing.T) {
 	for engine, want := range map[string]string{
+		"mysql":      "mysql://app:<password>@db.example.com:6000/app?ssl-mode=VERIFY_CA&ssl-ca=serverdock-mysql-ca.pem",
 		"redis":      "rediss://default:<password>@db.example.com:6000?ssl_ca_certs=serverdock-ca.pem",
 		"mongodb":    "mongodb://app:<password>@db.example.com:6000/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin",
 		"clickhouse": "clickhouse://app:<password>@db.example.com:6000/app?secure",
@@ -523,6 +524,77 @@ func TestDatabaseURLs(t *testing.T) {
 		if got := DatabaseURL(engine, "app", "app", "db.example.com:6000"); got != want {
 			t.Error(engine, got)
 		}
+	}
+}
+
+// authority is the forwarder's agent with a MySQL container that has a certificate file.
+type authority struct {
+	*fakeForwarder
+	mu    sync.Mutex
+	err   error
+	asked []string
+}
+
+func (a *authority) DBCaRead(_ context.Context, container string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.asked = append(a.asked, container)
+	return "-----BEGIN CERTIFICATE-----\n", a.err
+}
+
+// MySQL is passed through: its port has its own mode, it is opened only when its own
+// authority can be read, and root's password is held to the same length.
+func TestOpeningMySQL(t *testing.T) {
+	a := newAccessRig(t)
+	ca := &authority{fakeForwarder: a.fw}
+	a.r.StopPorts()
+	a.r.enablePorts(ca)
+	a.r.PrepareDatabaseCA = func() error { return errors.New("MySQL needs none of ours") }
+	mustExec(t, a.st, `UPDATE databases SET engine = 'mysql'`)
+	live := func(root string) {
+		t.Helper()
+		base := a.num(`SELECT v.version FROM service_env_versions v JOIN services s ON s.env_version_id = v.id WHERE s.name = 'db'`)
+		must[EnvSetOut](a.svcRig, "services.env_set", m{"service": "p/db", "base_version": base, "vars": []m{
+			{"name": "MYSQL_PASSWORD", "value": dbPass, "secret": true}, {"name": "MYSQL_USER", "value": "app", "secret": false},
+			{"name": "MYSQL_ROOT_PASSWORD", "value": root, "secret": true}}})
+		var id, number int64
+		if err := a.st.R.QueryRow(`SELECT v.id, v.version FROM service_env_versions v JOIN services s ON s.env_version_id = v.id WHERE s.id = ?`, a.db).Scan(&id, &number); err != nil {
+			t.Fatal(err)
+		}
+		var snap string
+		if err := a.st.R.QueryRow(`SELECT json_set(snapshot_json, '$.env_version', ?, '$.env_version_id', ?) FROM deploys WHERE id = ?`, number, id, a.deploy).Scan(&snap); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, a.st, `UPDATE deploys SET status = 'superseded' WHERE service_id = ?`, a.db)
+		a.deploy = addDeployWithSnap(t, a.st, a.db, int(a.num(`SELECT count(*) FROM deploys`))+1, "succeeded", dbIP, snap)
+		mustExec(t, a.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, a.deploy, a.db)
+		a.start("2026-12-24T11:00:00Z")
+	}
+	live("short-root-pw")
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn); err == nil || !strings.Contains(err.Error(), "MYSQL_ROOT_PASSWORD") {
+		t.Fatal(err)
+	}
+	live(dbPass + "-root")
+	ca.err = errors.New("no file")
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn); err == nil || a.rows() != 0 {
+		t.Fatal(err)
+	}
+	ca.err = nil
+	a.open()
+	if a.num(`SELECT count(*) FROM port_forwards WHERE mode = 'mysql'`) != 1 || a.target() != dbIP+":5432" {
+		t.Fatal(a.target())
+	}
+	if sent, _ := a.sent(); sent.Mode != agentops.PortModeMySQL {
+		t.Fatal(sent)
+	}
+	// Its authority is its container's; another engine's is this install's.
+	ca.asked = nil
+	must[DatabaseCAOut](a.svcRig, "databases.access_ca", m{"service": "p/db"})
+	must[DatabaseCAOut](a.svcRig, "databases.access_ca", m{})
+	mustExec(t, a.st, `UPDATE databases SET engine = 'postgres'`)
+	must[DatabaseCAOut](a.svcRig, "databases.access_ca", m{"service": "p/db"})
+	if !slices.Equal(ca.asked, []string{cid(9), "", ""}) {
+		t.Fatal(ca.asked)
 	}
 }
 
@@ -690,7 +762,7 @@ func TestAChangeDuringTheCheckIsNotOpenedOver(t *testing.T) {
 // A password that became short closes the port, whatever refused it before.
 func TestAShortPasswordKeepsTheDatabaseClosed(t *testing.T) {
 	a := newAccessRig(t)
-	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), func(context.Context, string, string, string, string, string) error { return nil })
+	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), func(context.Context, string, string, string, string, string, string) error { return nil })
 	a.open()
 	a.settle()
 	a.live("short-password")
@@ -722,13 +794,20 @@ func TestTheGateHoldsUntilTheCloseIsConfirmed(t *testing.T) {
 		}
 		change := m{"service": "p/db", "after": m{"command": []string{"psql"}}}
 		raw, _ := json.Marshal(change)
-		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
+		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "has not confirmed yet") {
 			t.Fatal(action, "lifted the gate:", err)
+		}
+		// Raw sockets stay refused for as long.
+		if open, err := DatabaseAccessOpen(t.Context(), a.st.R); err != nil || !open {
+			t.Fatal(action, "not counted as open:", err)
 		}
 		a.fw.mu.Lock()
 		a.fw.sendFails = false
 		a.fw.mu.Unlock()
 		a.apply()
+		if open, err := DatabaseAccessOpen(t.Context(), a.st.R); err != nil || open {
+			t.Fatal(action, "still counted as open:", err)
+		}
 		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); err != nil {
 			t.Fatal(action, "after the close was confirmed:", err)
 		}

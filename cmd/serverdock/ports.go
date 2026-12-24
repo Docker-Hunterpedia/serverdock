@@ -112,6 +112,6 @@ func databaseCA(data string) (get func() (*portca.CA, error), cert func() ([]byt
 }
 
 // refusalChecks are the engines' checks, over the path the forwarder takes to a container.
-func refusalChecks(ctx context.Context, engine, addr, user, dbName, password string) error {
-	return databases.CheckRefused(ctx, (&net.Dialer{}).DialContext, databases.Access{Engine: engine, Addr: addr, User: user, DBName: dbName, Password: password})
+func refusalChecks(ctx context.Context, engine, addr, user, dbName, password, rootPassword string) error {
+	return databases.CheckRefused(ctx, (&net.Dialer{}).DialContext, databases.Access{Engine: engine, Addr: addr, User: user, DBName: dbName, Password: password, RootPassword: rootPassword})
 }

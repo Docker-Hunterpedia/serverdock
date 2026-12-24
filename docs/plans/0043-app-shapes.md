@@ -785,6 +785,6 @@ Read on 2026-12-23 through `raw.githubusercontent.com` by a model that quoted th
 | ARP poisoning works today and stops with the drop; `ping` in the common images | S3 |
 | Docker's DNS returns all replicas for one name | A2 |
 | Clients of Redis, MongoDB and ClickHouse work when TLS ends in front of the server | D3 |
-| MySQL's image makes its own `ca.pem` and has TLS on; whether MySQL blocks the gateway after broken handshakes | D5 |
+| MySQL's image makes its own `ca.pem` and has TLS on; whether MySQL blocks the gateway after broken handshakes | D5: confirmed with MySQL 8.4.6 and 9.7.4. The image runs with `skip_name_resolve`, so nothing is blocked. After the TLS request, MySQL's own `connect_timeout` bounds the handshake |
 | Isolation between apps over IPv6 in practice | E1 |
 | All sizes and memory figures | M2 |

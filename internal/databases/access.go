@@ -35,12 +35,14 @@ const RefusalTimeout = 30 * time.Second
 
 // Access is one running database as the outside would reach it.
 type Access struct {
-	Engine string // postgres, redis, mongodb or clickhouse
+	Engine string // postgres, mysql, redis, mongodb or clickhouse
 	Addr   string // the container's address and port
 	User   string // the database's user ("" for redis)
 	DBName string
 	// Password is the stored one; secret.
 	Password string `json:"-"`
+	// RootPassword is MySQL's, which alone may read its list of accounts; secret.
+	RootPassword string `json:"-"`
 }
 
 // The password is in the value: printing and logging it leave it out.
@@ -63,6 +65,7 @@ type check func(c net.Conn, a Access, random string, dial func() (net.Conn, erro
 
 var refusals = map[string][3]check{
 	"postgres":   {postgresNoSignIn, postgresWrongPassword, postgresRules},
+	"mysql":      {mysqlNoSignIn, mysqlWrongPassword, mysqlAccounts},
 	"redis":      {redisNoSignIn, redisWrongPassword, redisUsers},
 	"mongodb":    {mongoNoSignIn, mongoWrongPassword, mongoAuthorization},
 	"clickhouse": {clickhouseNoSignIn, clickhouseWrongPassword, clickhouseUsers},

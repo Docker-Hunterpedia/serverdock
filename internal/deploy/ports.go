@@ -49,7 +49,13 @@ func forwardsToOpen(ctx context.Context, q queryer) ([]forward, error) {
 // outside. The local agent asks before it starts a container made with raw sockets.
 func DatabaseAccessOpen(ctx context.Context, db *sql.DB) (bool, error) {
 	list, err := forwardsToOpen(ctx, db)
-	return slices.ContainsFunc(list, func(f forward) bool { return f.database }), err
+	if err != nil || slices.ContainsFunc(list, func(f forward) bool { return f.database }) {
+		return err == nil, err
+	}
+	// A port that was removed and is not yet confirmed closed counts as open.
+	var closing bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM meta WHERE key LIKE ?)`, closingPrefix+"%").Scan(&closing)
+	return closing, err
 }
 
 // PortsAgent is what opens the public ports of this server: *agentops.Client.
@@ -513,8 +519,8 @@ func (r *Routes) buildForwards(ctx context.Context) ([]agentops.PortForward, map
 		}
 		if mode != "plain" {
 			f.Mode = agentops.PortModeTLS
-			if mode == agentops.PortModePostgres {
-				f.Mode = agentops.PortModePostgres
+			if mode == agentops.PortModePostgres || mode == agentops.PortModeMySQL {
+				f.Mode = mode
 			}
 			if err := json.Unmarshal([]byte(names), &f.Names); err != nil {
 				return nil, nil, nil, fmt.Errorf("reading the public ports: %w", err)

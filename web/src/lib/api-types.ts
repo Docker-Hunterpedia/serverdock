@@ -1186,7 +1186,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The certificate authority that clients of an opened database check it with. */
+        /** The certificate authority that clients of an opened database check it with. MySQL has its own: name the database. */
         post: operations["databases.access_ca"];
         delete?: never;
         options?: never;
@@ -1254,7 +1254,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let a Postgres, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps. */
+        /** Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps. */
         post: operations["databases.open_access"];
         delete?: never;
         options?: never;
@@ -6411,7 +6411,10 @@ export interface components {
             };
             notice?: string;
         };
-        DatabasesAccessCaInput: Record<string, never>;
+        DatabasesAccessCaInput: {
+            /** @description <project>/<service> of a MySQL database; without it, or for another engine, the authority of this install */
+            service?: string;
+        };
         DatabasesAccessCaOutput: {
             /** @description the certificate clients check the databases with; it holds no key */
             pem: string;

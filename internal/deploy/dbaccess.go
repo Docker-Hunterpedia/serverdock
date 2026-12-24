@@ -33,22 +33,35 @@ const acceptsWrongPassword = "this database accepts a wrong password over the ne
 
 // DatabaseCheck makes the check of one running database from the variables its live
 // version runs with. check is the engine's refusal checks.
-func DatabaseCheck(db *store.Store, box *secretbox.Box, check func(ctx context.Context, engine, addr, user, dbName, password string) error) func(context.Context, int64, string) error {
+func DatabaseCheck(db *store.Store, box *secretbox.Box, check func(ctx context.Context, engine, addr, user, dbName, password, rootPassword string) error) func(context.Context, int64, string) error {
 	return func(ctx context.Context, service int64, addr string) error {
 		creds, err := databaseCreds(ctx, db, box, service)
 		if err != nil {
 			return err
 		}
 		// Also after opening: a later change must not leave a short one reachable.
-		if len(creds.password) < minDatabasePassword {
-			return fmt.Errorf("the password in %s is shorter than %d characters: set a longer one and deploy", creds.passVar, minDatabasePassword)
+		if v := creds.shortPassword(); v != "" {
+			return fmt.Errorf("the password in %s is shorter than %d characters: set a longer one and deploy", v, minDatabasePassword)
 		}
-		return check(ctx, creds.engine, addr, creds.user, creds.dbName, creds.password)
+		return check(ctx, creds.engine, addr, creds.user, creds.dbName, creds.password, creds.rootPassword)
 	}
 }
 
 type dbCreds struct {
 	engine, user, dbName, password, passVar string
+	rootPassword, rootVar                   string // mysql only
+}
+
+// shortPassword names the variable of a password too short for a database that faces the
+// internet, "" when none is.
+func (c dbCreds) shortPassword() string {
+	switch {
+	case len(c.password) < minDatabasePassword:
+		return c.passVar
+	case c.rootVar != "" && len(c.rootPassword) < minDatabasePassword:
+		return c.rootVar
+	}
+	return ""
 }
 
 // String never shows the password.
@@ -59,6 +72,7 @@ func (c dbCreds) String() string { return "database " + c.engine }
 var accessVars = map[string][3]string{
 	"postgres":   {"POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB"},
 	"redis":      {"REDIS_PASSWORD", "", ""},
+	"mysql":      {"MYSQL_PASSWORD", "MYSQL_USER", "MYSQL_DATABASE"},
 	"mongodb":    {"MONGO_INITDB_ROOT_PASSWORD", "MONGO_INITDB_ROOT_USERNAME", ""},
 	"clickhouse": {"CLICKHOUSE_PASSWORD", "CLICKHOUSE_USER", ""},
 }
@@ -85,6 +99,9 @@ func databaseCreds(ctx context.Context, db *store.Store, box *secretbox.Box, ser
 	}
 	if v := live.Env[vars[2]]; vars[2] != "" && v != "" {
 		c.dbName = v
+	}
+	if c.engine == "mysql" {
+		c.rootVar, c.rootPassword = "MYSQL_ROOT_PASSWORD", live.Env["MYSQL_ROOT_PASSWORD"]
 	}
 	if c.engine == "clickhouse" {
 		c.dbName = "app"

@@ -731,8 +731,10 @@ func caUsage(engine string) string {
 	switch engine {
 	case "postgres":
 		return "The string names it (sslrootcert=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
+	case "mysql":
+		return "MySQL has its own certificate authority: take the file of this database, again after a restore or an upgrade. The clients check it, not the server's name. The mysql command takes no connection string: use --ssl-mode=VERIFY_CA --ssl-ca=serverdock-mysql-ca.pem."
 	case "redis":
-		return "redis-cli needs --tls --cacert serverdock-ca.pem; libraries that read the string use its ssl_ca_certs."
+		return "redis-cli needs --tls --cacert serverdock-ca.pem. redis-py reads the file from the string; other libraries take the CA file in their own TLS settings, so remove ssl_ca_certs from the string there."
 	case "mongodb":
 		return "The string names it (tlsCAFile=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
 	}
@@ -750,6 +752,8 @@ func databaseURL(c dbCreds, at string) string {
 	switch c.engine {
 	case "postgres":
 		return "postgres://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?sslmode=verify-full&sslrootcert=serverdock-ca.pem&require_auth=scram-sha-256"
+	case "mysql":
+		return "mysql://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?ssl-mode=VERIFY_CA&ssl-ca=serverdock-mysql-ca.pem"
 	case "redis":
 		return "rediss://default:<password>@" + at + "?ssl_ca_certs=serverdock-ca.pem"
 	case "mongodb":

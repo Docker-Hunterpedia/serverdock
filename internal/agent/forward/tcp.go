@@ -219,7 +219,7 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 	defer m.recovered(p)
 
 	var client net.Conn = c.raw
-	if f.Database {
+	if f.Handshake != nil {
 		if err := client.SetDeadline(time.Now().Add(m.t.handshake)); err != nil {
 			return
 		}
@@ -262,11 +262,32 @@ func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
 		return
 	}
 
+	if f.Greet != nil && !m.greet(ctx, p, c, f, tcp) {
+		return
+	}
+
 	var first time.Duration
 	if f.Database {
 		first = m.t.firstByte
 	}
 	m.relay(p, c, client, tcp, first)
+}
+
+// greet runs f.Greet under the handshake's deadline.
+func (m *Manager) greet(ctx context.Context, p *port, c *conn, f Forward, up *net.TCPConn) bool {
+	end := time.Now().Add(m.t.handshake)
+	if c.raw.SetDeadline(end) != nil || up.SetDeadline(end) != nil {
+		return false
+	}
+	gctx, done := context.WithTimeout(ctx, m.t.handshake)
+	err := f.Greet(gctx, c.raw, up)
+	done()
+	m.shook(c)
+	if err != nil {
+		m.refuseLater(p, c, failedHandshake)
+		return false
+	}
+	return c.raw.SetDeadline(time.Time{}) == nil && up.SetDeadline(time.Time{}) == nil
 }
 
 // relay copies both ways until both have ended. One side's end of data is passed on as an

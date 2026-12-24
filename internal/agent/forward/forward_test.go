@@ -202,6 +202,8 @@ func TestValidate(t *testing.T) {
 		"public database": {{Proto: TCP, Port: 5432, Public: true, Database: true, Handshake: hs}},
 		"udp database":    {{Proto: UDP, Port: 5432, Database: true, Handshake: hs, Allow: []netip.Prefix{other}}},
 		"no handshake":    {{Proto: TCP, Port: 5432, Database: true, Allow: []netip.Prefix{other}}},
+		"two starts": {{Proto: TCP, Port: 5432, Database: true, Handshake: hs, Allow: []netip.Prefix{other},
+			Greet: func(context.Context, net.Conn, net.Conn) error { return nil }}},
 		"database ranges": {{Proto: TCP, Port: 5432, Database: true, Handshake: hs, Allow: many[:51]}},
 		"ranges in all":   {plain(2000, to, many[:100]...), plain(2001, to, many...)},
 		"too many": func() (fs []Forward) {
