@@ -221,6 +221,8 @@ test.describe('Compose stack', () => {
 		await noHorizontalScroll(page);
 		await page.getByLabel('Web port of shop/app').selectOption('443');
 		await expect(page.getByLabel('Web port of shop/app')).toHaveValue('443');
+		// Choosing checks nothing by itself; the result says that it is stale.
+		await expect(page.getByText('changed since this check').first()).toBeVisible();
 		await page.getByLabel('Compose file').fill(file.replace('  app:', '  site:').replace('8092', '8093').replace('9444', '9445'));
 		await page.getByRole('button', { name: 'Check the file' }).click();
 		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
@@ -253,5 +255,57 @@ test.describe('Compose stack', () => {
 		await expect(page).toHaveURL(/\/services$/);
 		const got = await callAction<{ vars: { name: string; secret: boolean; value?: string }[] }>(page, server, 'services.env_get', { service: 'shop/web' });
 		expect(got.vars.map((v) => [v.name, v.secret])).toEqual([['API_TOKEN', true], ['MODE', false]]);
+	});
+
+	test('long names stay readable and fit; a stale result is said at the button; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/compose`);
+		const service = 'a-rather-long-service-name-30c';
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(`services:\n  ${service}:\n    image: nginx:1.27\n    privileged: true\n`);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		const path = page.locator('code', { hasText: `services.${service}.privileged` });
+		await expect(path).toBeVisible();
+		// One letter per line was what a path looked like in a grid's first column.
+		expect((await path.boundingBox())!.width).toBeGreaterThan(100);
+		await noHorizontalScroll(page);
+
+		const long = 'A_VERY_LONG_VARIABLE_NAME_THAT_HAS_NO_PLACE_TO_BREAK_ANYWHERE';
+		await page.getByLabel('Compose file').fill(`services:\n  ${service}:\n    image: nginx:1.27\n    environment: {${long}: a}\n`);
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expectNoAxeViolations(page, 'compose, long names');
+		await noHorizontalScroll(page);
+
+		await page.getByLabel('Stack name (project)').fill('shop2');
+		// The button says it is disabled, and a person can still press it: then it says why.
+		await page.getByRole('button', { name: 'Deploy the stack' }).press('Enter');
+		await expect(page.getByRole('alert').filter({ hasText: 'changed since this check' })).toBeVisible();
+	});
+
+	test('a folder of the project becomes a volume only after the person says it holds only data; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill('services:\n  web:\n    image: nginx:1.27\n    volumes: ["./data:/data"]\n');
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByText('with nothing from your folder')).toBeVisible();
+		const only = page.getByRole('checkbox', { name: 'It holds only data: use a volume' });
+		await expect(only).not.toBeChecked();
+		await expectNoAxeViolations(page, 'compose, a folder of the project');
+		await noHorizontalScroll(page);
+		await page.getByRole('checkbox', { name: /Queue a deploy/ }).uncheck();
+
+		// Without the answer nothing is sent.
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'holds only data' })).toBeVisible();
+		await expect(only).toBeFocused();
+
+		await only.check();
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		const got = await callAction<{ volumes: { name: string; target: string }[] }>(page, server, 'services.get', { service: 'shop/web' });
+		expect(got.volumes.map((v) => [v.name, v.target])).toEqual([['web-data', '/data']]);
 	});
 });
