@@ -275,7 +275,7 @@ func TestProbeAndTest(t *testing.T) {
 	if err != nil || !res.(TestOut).OK {
 		t.Fatal(res, err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(srv.Dir, "*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(srv.Dir, "*")); len(left) != 1 || filepath.Base(left[0]) != ".serverdock-target" {
 		t.Errorf("left: %q", left)
 	}
 	// The password is in no answer and not in the audit log.
@@ -354,5 +354,19 @@ func TestFirstStartMovesTheOldTarget(t *testing.T) {
 	g.st.R.QueryRow(`SELECT count(*) FROM backup_target`).Scan(&old)
 	if old != 0 {
 		t.Fatal("the old row is still there")
+	}
+}
+
+// The next copy is expected to be as large as the last verified one (the S3 part size
+// depends on it).
+func TestBackupRunCarriesTheEstimate(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	g.manualBackup()
+	g.exec(`UPDATE backups SET stored_bytes = ? WHERE state = 'verified'`, int64(stream.LargeFrom)+1)
+	g.manualBackup()
+	if n := len(g.ops.runs); n != 2 || g.ops.runs[0].Estimate != 0 || g.ops.runs[1].Estimate != stream.LargeFrom+1 {
+		t.Fatalf("%d runs", n)
 	}
 }

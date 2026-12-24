@@ -79,6 +79,8 @@ type settings struct {
 	Auth         string `json:"auth,omitempty"`       // key | password
 	PublicKey    string `json:"public_key,omitempty"` // the authorized_keys line
 	ThisServer   bool   `json:"this_server,omitempty"`
+	// Marked: the SFTP folder has been set up and its marker is in the row.
+	Marked bool `json:"marked,omitempty"`
 }
 
 // row is one row of backup_targets.
@@ -177,6 +179,9 @@ func (d *Deps) open(r row) (target, error) {
 	case agentops.TargetSFTP:
 		t.Args.SFTP = &agentops.SFTPTarget{Host: s.Host, Port: s.Port, User: s.User, Folder: s.Folder, HostKey: r.HostKey,
 			PrivateKey: sec.PrivateKey, Password: sec.Password, AllowPrivate: s.AllowPrivate}
+		if s.Marked {
+			t.Args.SFTP.Marker = r.Marker
+		}
 	default:
 		return t, actions.Unavailable("the backup target %q is of a kind this version does not know", r.Name)
 	}
@@ -652,15 +657,6 @@ func (d *Deps) targetSet(ctx context.Context, in TargetSetIn) (TargetOut, error)
 	if have {
 		w, f := place(old.Kind, old.Set)
 		moved = w != where || f != folder
-		if moved {
-			var copies int
-			if err := d.DB.R.QueryRowContext(ctx, copiesQuery, old.ID, old.ID).Scan(&copies); err != nil {
-				return TargetOut{}, err
-			}
-			if copies > 0 {
-				return TargetOut{}, actions.Conflict("%d copies are kept in %q, so its place cannot be changed: add a new target (only credentials can change here)", copies, old.Name)
-			}
-		}
 	}
 	hostKey := ""
 	if in.Kind == agentops.TargetSFTP {
@@ -687,6 +683,9 @@ func (d *Deps) targetSet(ctx context.Context, in TargetSetIn) (TargetOut, error)
 		set.ThisServer = thisServer(ctx, hostOf(set.Endpoint))
 	case agentops.TargetSFTP:
 		set.ThisServer = thisServer(ctx, set.Host)
+		if have && !moved { // the folder stays set up, and is not asked again
+			set.Marked, marker = old.Set.Marked, old.Marker
+		}
 		if keep {
 			break
 		}
@@ -700,6 +699,12 @@ func (d *Deps) targetSet(ctx context.Context, in TargetSetIn) (TargetOut, error)
 			sec.PrivateKey, set.PublicKey = agentops.Hide(private), public
 		}
 	case agentops.TargetLocal:
+		// The same place keeps its marker and no disk is touched: a disk that is not
+		// mounted now would get a new marker on the disk underneath.
+		if have && !moved {
+			marker = old.Marker
+			break
+		}
 		if err := d.Dirs.Prepare(set.Dir); err != nil {
 			return TargetOut{}, actions.Conflict("%v", err)
 		}
@@ -722,6 +727,16 @@ func (d *Deps) targetSet(ctx context.Context, in TargetSetIn) (TargetOut, error)
 	}
 	id := old.ID
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if moved {
+			// Counted here: a backup that starts now has its row before it opens a target.
+			var copies int
+			if err := tx.QueryRowContext(ctx, copiesQuery, old.ID, old.ID).Scan(&copies); err != nil {
+				return err
+			}
+			if copies > 0 {
+				return actions.Conflict("%d copies are kept in %q, so its place cannot be changed: add a new target (only credentials can change here)", copies, old.Name)
+			}
+		}
 		if have {
 			_, err := tx.ExecContext(ctx, `UPDATE backup_targets SET name = ?, settings_json = ?, host_key = ?, marker = ?, place_since = ?, updated_at = ?,
 				secret = CASE WHEN ? THEN secret ELSE NULL END WHERE id = ?`, name, string(js), hk, marker, since, now, keep, id)
@@ -1002,6 +1017,9 @@ func (d *Deps) targetTest(ctx context.Context, in TargetTestIn) (TestOut, error)
 	}
 	if err != nil {
 		return TestOut{}, err
+	}
+	if err := d.ensurePlaced(ctx, &t); err != nil {
+		return TestOut{OK: false, Message: d.clean(err, t.secret())}, nil
 	}
 	s, err := d.openTarget(t)
 	if err != nil {

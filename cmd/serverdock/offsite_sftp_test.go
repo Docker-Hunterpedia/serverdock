@@ -28,7 +28,11 @@ func TestOffsiteStateArchivesOverSFTP(t *testing.T) {
 	dial := func(ctx context.Context, n, a string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, n, a)
 	}
-	client, err := targets.NewSFTP(agentops.SFTPTarget{Host: srv.Host, Port: srv.Port, User: "backup", HostKey: srv.HostKey, Password: agentops.Hide("state-password-canary")}, stream.DialFunc(dial))
+	cfg := agentops.SFTPTarget{Host: srv.Host, Port: srv.Port, User: "backup", HostKey: srv.HostKey, Password: agentops.Hide("state-password-canary")}
+	if cfg.Marker, err = targets.MarkSFTP(context.Background(), cfg, stream.DialFunc(dial)); err != nil {
+		t.Fatal(err)
+	}
+	client, err := targets.NewSFTP(cfg, stream.DialFunc(dial))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -35,6 +36,8 @@ import (
 const (
 	// stall ends a connection when a dial, a handshake or one request makes no progress.
 	stall = 60 * time.Second
+	// finishLimit is the time to save an upload: an fsync of a large copy takes minutes.
+	finishLimit = 15 * time.Minute
 	// sftpPacket and inFlight bound what is asked at once.
 	sftpPacket = 32 << 10
 	inFlight   = 16
@@ -46,11 +49,14 @@ var ErrHostKey = errors.New("The server's key changed. Nothing was sent.") //nol
 // SFTP is a target on an SFTP server. It connects at its first use and reconnects after a
 // connection was ended.
 type SFTP struct {
-	cfg   agentops.SFTPTarget
-	dial  stream.DialFunc
-	auth  []ssh.AuthMethod
-	key   ssh.PublicKey // pinned
-	stall time.Duration
+	cfg    agentops.SFTPTarget
+	dial   stream.DialFunc
+	auth   func() []ssh.AuthMethod // a fresh one for each connection
+	key    ssh.PublicKey           // pinned
+	stall  time.Duration
+	finish time.Duration
+	// unmarked lets the hostile-server test reach what lies behind the marker.
+	unmarked bool
 
 	mu     sync.Mutex
 	client *sftp.Client
@@ -64,27 +70,29 @@ func NewSFTP(cfg agentops.SFTPTarget, dial stream.DialFunc) (*SFTP, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &SFTP{cfg: cfg, dial: dial, key: key, stall: stall}
+	s := &SFTP{cfg: cfg, dial: dial, key: key, stall: stall, finish: finishLimit}
 	if k := cfg.PrivateKey.Get(); k != "" {
 		signer, err := ssh.ParsePrivateKey([]byte(k))
 		if err != nil {
 			return nil, errors.New("the stored SSH key cannot be read")
 		}
-		s.auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+		s.auth = func() []ssh.AuthMethod { return []ssh.AuthMethod{ssh.PublicKeys(signer)} }
 		return s, nil
 	}
 	pw := cfg.Password.Get()
-	answered := false
-	s.auth = []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(func(_, _ string, questions []string, echo []bool) ([]string, error) {
-		switch {
-		case len(questions) == 0:
-			return nil, nil
-		case len(questions) == 1 && !echo[0] && !answered:
-			answered = true
-			return []string{pw}, nil
-		}
-		return nil, errors.New("the server asks more than a password")
-	})}
+	s.auth = func() []ssh.AuthMethod {
+		answered := false
+		return []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(func(_, _ string, questions []string, echo []bool) ([]string, error) {
+			switch {
+			case len(questions) == 0:
+				return nil, nil
+			case len(questions) == 1 && !echo[0] && !answered:
+				answered = true
+				return []string{pw}, nil
+			}
+			return nil, errors.New("the server asks more than a password")
+		})}
+	}
 	return s, nil
 }
 
@@ -112,6 +120,13 @@ func algorithms(typ string) []string {
 		return []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
 	}
 	return nil
+}
+
+// sshConfig is the modern set of methods: no SHA-1 anywhere, no CBC.
+func sshConfig() ssh.Config {
+	a := ssh.SupportedAlgorithms()
+	return ssh.Config{KeyExchanges: a.KeyExchanges, Ciphers: a.Ciphers,
+		MACs: []string{ssh.HMACSHA256ETM, ssh.HMACSHA512ETM, ssh.HMACSHA256, ssh.HMACSHA512}}
 }
 
 // NewKey makes a key pair: the private half to seal, and the line a person adds to the
@@ -209,7 +224,7 @@ func (s *SFTP) connect(ctx context.Context) (*sftp.Client, error) {
 	}
 	s.closeLocked()
 	changed := false
-	cfg := &ssh.ClientConfig{User: s.cfg.User, Auth: s.auth, HostKeyAlgorithms: algorithms(s.key.Type()),
+	cfg := &ssh.ClientConfig{Config: sshConfig(), User: s.cfg.User, Auth: s.auth(), HostKeyAlgorithms: algorithms(s.key.Type()),
 		HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
 			if string(k.Marshal()) != string(s.key.Marshal()) {
 				changed = true
@@ -218,13 +233,17 @@ func (s *SFTP) connect(ctx context.Context) (*sftp.Client, error) {
 			return nil
 		}}
 	raw, client, err := handshake(ctx, s.dial, s.cfg.Host, s.cfg.Port, cfg, s.stall)
+	var old *ssh.AlgorithmNegotiationError
 	switch {
 	case changed:
 		return nil, ErrHostKey
 	case err != nil && strings.Contains(err.Error(), "unable to authenticate"):
 		return nil, errors.New("the server did not accept the sign-in: check the user name and the key or password")
-	case err != nil && strings.Contains(err.Error(), "no common algorithm for host key"):
+	case errors.As(err, &old) && strings.Contains(old.What, "host key"):
 		return nil, ErrHostKey // it no longer has a key of the pinned type
+	case errors.As(err, &old):
+		// What is our own list's name for the step, never the server's words.
+		return nil, fmt.Errorf("the server offers only outdated methods (%s): ServerDock needs curve25519 or ECDH key exchange, an AES-GCM, AES-CTR or ChaCha20 cipher and an HMAC-SHA2 MAC", old.What)
 	case err != nil && strings.HasPrefix(err.Error(), "ssh:"):
 		return nil, errors.New("the SSH handshake with the server failed")
 	case err != nil:
@@ -268,7 +287,12 @@ func (s *SFTP) Close() {
 
 // do runs requests on the connection. They end when ctx does, or after stall without an
 // answer. what names the step in the error.
-func (s *SFTP) do(ctx context.Context, what string, fn func(c *sftp.Client) error) (err error) {
+func (s *SFTP) do(ctx context.Context, what string, fn func(c *sftp.Client) error) error {
+	return s.within(ctx, s.stall, what, fn)
+}
+
+// within is do with its own bound.
+func (s *SFTP) within(ctx context.Context, limit time.Duration, what string, fn func(c *sftp.Client) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -276,7 +300,7 @@ func (s *SFTP) do(ctx context.Context, what string, fn func(c *sftp.Client) erro
 	if err != nil {
 		return err
 	}
-	timer := time.AfterFunc(s.stall, s.kill)
+	timer := time.AfterFunc(limit, s.kill)
 	stop := context.AfterFunc(ctx, s.kill)
 	defer func() {
 		timer.Stop()
@@ -302,6 +326,8 @@ func (s *SFTP) clean(ctx context.Context, what string, err error) error {
 		return ctx.Err()
 	case dead:
 		return fmt.Errorf("sftp: %s: the connection stalled and was ended", what)
+	case errors.Is(err, ErrNoMarker):
+		return fmt.Errorf("sftp: %s: %w", what, ErrNoMarker)
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("sftp: %s: %w", what, fs.ErrNotExist)
 	case errors.Is(err, fs.ErrPermission):
@@ -347,6 +373,90 @@ func regularRemote(c *sftp.Client, p string) (os.FileInfo, error) {
 	return st, nil
 }
 
+// readRemoteMarker returns the marker in the folder, or ErrNoMarker.
+func (s *SFTP) readRemoteMarker(c *sftp.Client) (string, error) {
+	p := s.path(markerName)
+	if st, err := c.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		return "", ErrNoMarker
+	} else if err != nil {
+		return "", err
+	} else if !st.Mode().IsRegular() {
+		return "", ErrNoMarker
+	}
+	f, err := c.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close() //nolint:errcheck // read only
+	b, err := io.ReadAll(io.LimitReader(f, 64))
+	if err != nil {
+		return "", err
+	}
+	m := strings.TrimSpace(string(b))
+	if !markerRe.MatchString(m) {
+		return "", ErrNoMarker
+	}
+	return m, nil
+}
+
+// mounted proves that the folder is the one that was set up: a server whose disk is not
+// mounted shows another, and nothing is written to it or called gone there.
+func (s *SFTP) mounted(c *sftp.Client) error {
+	if s.unmarked {
+		return nil
+	}
+	m, err := s.readRemoteMarker(c)
+	if err == nil && m != s.cfg.Marker {
+		return ErrNoMarker
+	}
+	return err
+}
+
+// MarkSFTP sets the folder of a new target up and returns the marker in it: the one already
+// there (a removed target's folder used again), else a new one. It is called while the
+// target has no marker, so while no copy of it exists.
+func MarkSFTP(ctx context.Context, cfg agentops.SFTPTarget, dial stream.DialFunc) (string, error) {
+	s, err := NewSFTP(cfg, dial)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	marker := hex.EncodeToString(b[:])
+	err = s.do(ctx, "set the folder up", func(c *sftp.Client) error {
+		if !isDir(c, s.folder()) {
+			return ownError("the folder is not on the server: create it there first")
+		}
+		m, err := s.readRemoteMarker(c)
+		if err == nil {
+			marker = m
+			return nil
+		}
+		if !errors.Is(err, ErrNoMarker) {
+			return err
+		}
+		f, err := c.OpenFile(s.path(markerName), os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+		if err != nil {
+			// Another job may just have written it.
+			if m, rerr := s.readRemoteMarker(c); rerr == nil {
+				marker = m
+				return nil
+			}
+			return err
+		}
+		_ = f.Chmod(0o600) // not every server allows it
+		_, werr := f.Write([]byte(marker + "\n"))
+		return errors.Join(werr, f.Close())
+	})
+	if err != nil {
+		return "", err
+	}
+	return marker, nil
+}
+
 type sftpUpload struct {
 	s    *SFTP
 	ctx  context.Context
@@ -367,6 +477,9 @@ func (s *SFTP) NewUpload(ctx context.Context, key string) (stream.ObjectWriter, 
 	err := s.do(ctx, "start the upload", func(c *sftp.Client) error {
 		if !isDir(c, s.folder()) {
 			return ownError("the folder is not on the server: create it there first")
+		}
+		if err := s.mounted(c); err != nil {
+			return err
 		}
 		if err := c.MkdirAll(path.Dir(s.path(key))); err != nil {
 			return err
@@ -427,7 +540,11 @@ func (u *sftpUpload) Close() error {
 	if u.err != nil {
 		return u.err
 	}
-	u.err = u.s.do(u.ctx, "finish the upload", func(c *sftp.Client) error {
+	u.err = u.s.within(u.ctx, u.s.finish, "finish the upload", func(c *sftp.Client) error {
+		// The disk may have gone while the copy was written.
+		if err := u.s.mounted(c); err != nil {
+			return err
+		}
 		if _, ok := c.HasExtension("fsync@openssh.com"); ok {
 			if err := u.f.Sync(); err != nil {
 				return err
@@ -494,6 +611,9 @@ func (s *SFTP) GetObject(ctx context.Context, key string) (io.ReadCloser, int64,
 	r := sftpReader{s: s, ctx: ctx}
 	var size int64
 	err := s.do(ctx, "open the copy", func(c *sftp.Client) error {
+		if err := s.mounted(c); err != nil {
+			return err
+		}
 		st, err := regularRemote(c, s.path(key))
 		if err != nil {
 			return err
@@ -508,13 +628,15 @@ func (s *SFTP) GetObject(ctx context.Context, key string) (io.ReadCloser, int64,
 	return r, size, nil
 }
 
-// HeadObject says whether a copy is there. "Gone" needs ServerDock's own folder to be there:
-// a server whose disk is not mounted shows an empty one.
+// HeadObject says whether a copy is there. "Gone" needs the folder's marker.
 func (s *SFTP) HeadObject(ctx context.Context, key string) (found bool, err error) {
 	if err := checkKey(key); err != nil {
 		return false, err
 	}
 	err = s.do(ctx, "look for the copy", func(c *sftp.Client) error {
+		if err := s.mounted(c); err != nil {
+			return err
+		}
 		_, err := regularRemote(c, s.path(key))
 		if err == nil {
 			found = true
@@ -523,20 +645,16 @@ func (s *SFTP) HeadObject(ctx context.Context, key string) (found bool, err erro
 		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		top, _, nested := strings.Cut(key, "/")
-		if !nested {
-			top = "."
-		}
-		if !isDir(c, s.path(top)) {
-			return ownError("ServerDock's folder is not on the server; is its disk mounted?")
-		}
-		return nil
+		return s.mounted(c) // still the folder that was looked at
 	})
 	return found, err
 }
 
 func (s *SFTP) remove(ctx context.Context, what, p string) (removed bool, err error) {
 	err = s.do(ctx, what, func(c *sftp.Client) error {
+		if err := s.mounted(c); err != nil {
+			return err
+		}
 		if _, err := regularRemote(c, p); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		} else if err != nil {

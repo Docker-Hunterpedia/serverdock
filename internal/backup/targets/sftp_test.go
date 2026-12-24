@@ -122,6 +122,7 @@ func TestSFTPCutAndStalled(t *testing.T) {
 	_, sc := sftpServer(t, func(s *sftptest.Server) {
 		s.Handle = func(ch io.ReadWriteCloser) { _, _ = io.Copy(io.Discard, ch) }
 	})
+	sc.Marker = strings.Repeat("0", 32) // nothing to set up on a server that says nothing
 	q := newSFTP(t, sc)
 	q.stall = 300 * time.Millisecond
 	start := time.Now()
@@ -191,8 +192,9 @@ func hostile(ch io.ReadWriteCloser, answers []byte, raw bool) {
 func drive(t testing.TB, answers []byte, raw bool) {
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	_, cfg := sftpServer(t, func(s *sftptest.Server) { s.Handle = func(ch io.ReadWriteCloser) { hostile(ch, answers, raw) } })
+	cfg.Marker = strings.Repeat("0", 32)
 	s := newSFTP(t, cfg)
-	s.stall = 300 * time.Millisecond
+	s.stall, s.finish, s.unmarked = 300*time.Millisecond, time.Second, true
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = s.HeadObject(ctx, key)

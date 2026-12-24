@@ -108,7 +108,7 @@ func (r *Runner) runRestore(ctx context.Context, job int64) (runOut, error) {
 		return runOut{Restore: rid, State: "failed"}, errors.New(msg)
 	}
 	// 2. The restore.
-	pp, err := r.prepare(ctx, p.Service)
+	pp, err := r.prepare(ctx, p.Service, 0)
 	if err != nil {
 		msg := "nothing was restored: " + err.Error()
 		finish("failed", msg)

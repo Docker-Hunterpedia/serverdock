@@ -60,6 +60,9 @@ func (d *Deps) OpenOffsite(ctx context.Context) (*Offsite, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
+	if err := d.ensurePlaced(ctx, &t); err != nil {
+		return nil, true, err
+	}
 	s, err := d.openTarget(t)
 	if err != nil {
 		return nil, true, err
