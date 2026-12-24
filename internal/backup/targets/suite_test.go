@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +25,8 @@ func plainDial(bool) stream.DialFunc {
 	}
 }
 
+func allowDir(string) error { return nil }
+
 // subject is one target and what a test can see behind it.
 type subject struct {
 	t stream.Target
@@ -30,8 +36,40 @@ type subject struct {
 	unmount func()
 }
 
+func walk(dir string) []string {
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() != markerName {
+			rel, _ := filepath.Rel(dir, p)
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return out
+}
+
+func localSubject(t testing.TB) (subject, *Local, string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "disk")
+	marker, err := Mark(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := NewLocal(dir, marker, allowDir)
+	return subject{t: l, files: func() []string { return walk(dir) }, unmount: func() {
+		// What an unmounted disk looks like: the folder is there and empty.
+		if err := os.Rename(dir, dir+".away"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}}, l, dir
+}
+
 func subjects() map[string]func(t *testing.T) subject {
 	return map[string]func(t *testing.T) subject{
+		"local": func(t *testing.T) subject { s, _, _ := localSubject(t); return s },
 		"s3": func(t *testing.T) subject {
 			fake := s3test.New()
 			srv := httptest.NewServer(fake)
@@ -73,7 +111,7 @@ func TestTargets(t *testing.T) {
 			s := make_(t)
 			data := make([]byte, 3<<20+17)
 			_, _ = rand.Read(data)
-			if found, err := s.t.HeadObject(ctx, key); name != "sftp" && (found || err != nil) {
+			if found, err := s.t.HeadObject(ctx, key); found || err != nil {
 				t.Fatalf("missing: %v %v", found, err)
 			}
 			if _, _, err := s.t.GetObject(ctx, key); err == nil {
@@ -129,3 +167,155 @@ func TestTargets(t *testing.T) {
 	}
 }
 
+// Leftovers of an upload that was cut off are found by the key, and nothing but ServerDock's
+// own names is touched.
+func TestLeftoversAndForeignNames(t *testing.T) {
+	ctx := context.Background()
+	for name, make_ := range subjects() {
+		if name == "s3" {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			s := make_(t)
+			up, err := s.t.NewUpload(ctx, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = up.Write(make([]byte, 1<<20))
+			if f := s.files(); len(f) != 1 || f[0] != key+".partial" {
+				t.Fatalf("an unfinished upload: %q", f)
+			}
+			if n, err := s.t.AbortIncomplete(ctx, key); n != 1 || err != nil || len(s.files()) != 0 {
+				t.Fatalf("%d %v %q", n, err, s.files())
+			}
+			for _, bad := range []string{"", "/etc/passwd", "../x", "serverdock/../../x", "other/file.sdbk", "serverdock//x", "serverdock-test-a/b", "serverdock/x\n"} {
+				if err := s.t.DeleteObject(ctx, bad); err == nil {
+					t.Errorf("delete %q", bad)
+				}
+				if _, err := s.t.NewUpload(ctx, bad); err == nil {
+					t.Errorf("upload %q", bad)
+				}
+				if _, _, err := s.t.GetObject(ctx, bad); err == nil {
+					t.Errorf("get %q", bad)
+				}
+			}
+		})
+	}
+}
+
+func TestLocalRefusesLinksAndAMissingDisk(t *testing.T) {
+	ctx := context.Background()
+	s, l, dir := localSubject(t)
+	outside := filepath.Join(t.TempDir(), "secret.sdbk")
+	if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A link where a copy should be, one leading out and one staying inside.
+	if err := os.MkdirAll(filepath.Join(dir, "serverdock/shop-db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{outside, "../../" + markerName} {
+		p := filepath.Join(dir, key)
+		_ = os.Remove(p)
+		if err := os.Symlink(to, p); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := l.GetObject(ctx, key); err == nil {
+			t.Errorf("%s: read through a link", to)
+		}
+		if err := l.DeleteObject(ctx, key); err == nil {
+			t.Errorf("%s: a link was deleted as a copy", to)
+		}
+		if _, err := l.HeadObject(ctx, key); err == nil {
+			t.Errorf("%s: a link counted", to)
+		}
+	}
+	// A folder on the way that is a link.
+	if err := os.RemoveAll(filepath.Join(dir, "serverdock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "elsewhere"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("elsewhere", filepath.Join(dir, "serverdock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.NewUpload(ctx, key); err == nil {
+		t.Error("wrote through a link")
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep" || walk(filepath.Join(dir, "elsewhere")) != nil {
+		t.Error("something was written or deleted through a link")
+	}
+	if err := os.Remove(filepath.Join(dir, "serverdock")); err != nil {
+		t.Fatal(err)
+	}
+	// Without the marker nothing is read, written, deleted or counted as gone.
+	put(t, l, key, []byte("x"))
+	s.unmount()
+	check := func(what string, err error) {
+		if !errors.Is(err, ErrNoMarker) || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	_, err := l.HeadObject(ctx, key)
+	check("head", err)
+	_, _, err = l.GetObject(ctx, key)
+	check("get", err)
+	_, err = l.NewUpload(ctx, key)
+	check("upload", err)
+	check("delete", l.DeleteObject(ctx, key))
+	_, err = l.AbortIncomplete(ctx, key)
+	check("abort", err)
+	if walk(dir) != nil {
+		t.Errorf("written to the empty folder: %q", walk(dir))
+	}
+	// Another target's marker is as good as none.
+	if _, err := Mark(dir); err != nil {
+		t.Fatal(err)
+	}
+	_, err = l.HeadObject(ctx, key)
+	check("another marker", err)
+	// The folder gone altogether: still no "gone".
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := l.HeadObject(ctx, key); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("no folder: %v %v", found, err)
+	}
+	// The check of the folder's place comes before all.
+	l.check = func(string) error { return errors.New("not below a backup root") }
+	if _, err := l.NewUpload(ctx, key); err == nil || !strings.Contains(err.Error(), "backup root") {
+		t.Error(err)
+	}
+}
+
+func TestLocalFullDisk(t *testing.T) {
+	_, l, dir := localSubject(t)
+	l.free = func(*os.File) (uint64, error) { return 0, nil }
+	if _, err := l.NewUpload(context.Background(), key); err == nil || !strings.Contains(err.Error(), "full") {
+		t.Fatal(err)
+	}
+	room := uint64(1 << 40)
+	l.free = func(*os.File) (uint64, error) { return room, nil }
+	up, err := l.NewUpload(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room = 0
+	chunk := make([]byte, 8<<20)
+	for range spaceEvery / len(chunk) {
+		if _, err = up.Write(chunk); err != nil {
+			break
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "full") {
+		t.Fatal(err)
+	}
+	if err := up.Close(); err == nil {
+		t.Fatal("closed a copy that was not written")
+	}
+	up.Abort()
+	if walk(dir) != nil {
+		t.Errorf("left: %q", walk(dir))
+	}
+}
