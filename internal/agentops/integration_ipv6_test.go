@@ -268,12 +268,31 @@ func TestIntegrationAppNetworkIPv6OutgoingOwnOutside(t *testing.T) {
 	}
 }
 
-// routeFile is this machine's files with an IPv6 default route on eth0 added.
-type routeFile struct{ osFiles }
+// routeFile is this machine's files with an IPv6 default route on iface added.
+type routeFile struct {
+	osFiles
+	iface string
+}
+
+// defaultIface is the interface of this machine's IPv4 default route. CI runners differ in its name.
+func defaultIface(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) > 7 && f[1] == "00000000" && f[7] == "00000000" {
+			return f[0]
+		}
+	}
+	t.Fatalf("no IPv4 default route:\n%s", b)
+	return ""
+}
 
 func (r routeFile) ReadFile(name string, limit int) ([]byte, error) {
 	if name == "/proc/net/ipv6_route" {
-		return []byte(strings.Repeat("0", 32) + " 00 " + strings.Repeat("0", 32) + " 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003     eth0\n"), nil
+		return []byte(strings.Repeat("0", 32) + " 00 " + strings.Repeat("0", 32) + " 00 fe800000000000000000000000000001 00000400 00000001 00000000 00000003 " + r.iface + "\n"), nil
 	}
 	return r.osFiles.ReadFile(name, limit)
 }
@@ -284,7 +303,7 @@ func (r routeFile) ReadFile(name string, limit int) ([]byte, error) {
 func TestIntegrationAppNetworkIPv6RealDecision(t *testing.T) {
 	docker, _ := it6(t)
 	old := hostFS
-	hostFS = routeFile{}
+	hostFS = routeFile{iface: defaultIface(t)}
 	t.Cleanup(func() { hostFS = old })
 	instance := itRandHex(16)
 	h := &handlers{Deps: Deps{Docker: docker, Instance: instance, AppIPv6: true, Data: t.TempDir(), Log: quiet}, network: NetworkName(instance)}
