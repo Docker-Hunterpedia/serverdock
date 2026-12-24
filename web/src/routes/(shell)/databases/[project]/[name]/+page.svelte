@@ -15,6 +15,7 @@
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
 	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
+	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
@@ -38,6 +39,7 @@
 	let stepVerb = 'Restore';
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
+	let pooler: PoolerCard | undefined = $state();
 	/** A target was saved and could not be read back: the one shown before is not the truth. */
 	let targetStale = $state(false);
 	let ctrl: AbortController | undefined;
@@ -231,7 +233,7 @@
 		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
 	</div>
 	<div class="actions">
-		<button type="button" onclick={() => load(true)}>Refresh</button>
+		<button type="button" onclick={() => (void pooler?.load(), void load(true))}>Refresh</button>
 	</div>
 </div>
 
@@ -261,6 +263,22 @@
 				<dd><code class="wrap">{db.url}</code></dd>
 			</dl>
 		</Card>
+	{/if}
+
+	{#if may && db?.engine === 'postgres'}
+		<PoolerCard
+			bind:this={pooler}
+			database={ref}
+			onstatus={(s) => ((alert = null), (links = []), (status = s))}
+			onalert={async (msg, l = []) => {
+				status = '';
+				alert = msg;
+				links = l;
+				await tick();
+				alerts?.focus();
+			}}
+			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+		/>
 	{/if}
 
 	<Card id="schedule" title="Backup schedule">

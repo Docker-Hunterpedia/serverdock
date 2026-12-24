@@ -169,7 +169,10 @@ export const JS_TRACKS = {
 	backupTargets: 8_200,
 	// Plan 0042 C5 (MongoDB and ClickHouse in the form for a new database, their problems and ports): measured +1,563 B
 	// (438,716 -> 440,279 B), rounded up to 1,600 B. Lazy route chunks.
-	databaseEngines: 1_600
+	databaseEngines: 1_600,
+	// Plan 0042 E (the connection pooler card on a Postgres database's page): measured +2,601 B (440,279 -> 442,880 B),
+	// rounded up to 2,700 B. A lazy route chunk.
+	databasePooler: 2_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
