@@ -111,6 +111,7 @@ type Deps struct {
 
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
+	freeInodes    func(path string) (uint64, bool)
 	diskEvery     time.Duration // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -175,6 +176,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.freeBytes == nil {
 		d.freeBytes = freeBytes
+	}
+	if d.freeInodes == nil {
+		d.freeInodes = freeInodes
 	}
 	if d.diskEvery <= 0 {
 		d.diskEvery = restoreTestDiskEvery

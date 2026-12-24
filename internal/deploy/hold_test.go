@@ -84,6 +84,15 @@ func TestHoldApp(t *testing.T) {
 		t.Fatal(err, held)
 	}
 
+	// What a list asks before it says that the app is still down.
+	if r.AppAnswers(ctx, svc) {
+		t.Fatal("an app that does not pass its check answers")
+	}
+	ops.healthy = true
+	if !r.AppAnswers(ctx, svc) || r.AppAnswers(ctx, svc+100) {
+		t.Fatal("AppAnswers")
+	}
+
 	// A command that runs has the same volumes: refused.
 	mustExec(t, st, `INSERT INTO task_runs(service_id, kind, state, command_json, started_at) VALUES (?, 'run', 'running', '["sh"]', 1)`, svc)
 	var running *CommandRunningError

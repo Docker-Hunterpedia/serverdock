@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,9 @@ type volDocker struct {
 	// archives, when set, answers one reading after the other (the last one again and again).
 	archives [][]byte
 	put      []byte // the body of the last PUT of an archive
+	// stopGate, when set, is a stop that Docker takes its time over: it ends when this closes,
+	// whether or not the caller still waits.
+	stopGate chan struct{}
 }
 
 // sent is the last PUT's body: a handler of a cut upload may still be running.
@@ -62,6 +66,8 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v"), "/")
 	reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	switch {
+	case p == "info":
+		reply(map[string]any{"DockerRootDir": "/var/lib/docker"})
 	case p == "volumes/"+vcVolume:
 		reply(map[string]any{"Name": vcVolume, "Driver": "local", "Labels": map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: vcInstance, agentops.LabelService: "7"}})
 	case p == "images/serverdock.local/volume-helper:1/json":
@@ -86,6 +92,9 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case p == "containers/"+vcApp+"/stop":
 		f.log("stop")
+		if f.stopGate != nil {
+			<-f.stopGate
+		}
 		f.mu.Lock()
 		f.running = false
 		f.mu.Unlock()
@@ -93,8 +102,13 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "containers/"+vcApp+"/start":
 		f.log("start")
 		f.mu.Lock()
+		already := f.running
 		f.running = true
 		f.mu.Unlock()
+		if already {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case p == "containers/"+vcHelper+"/archive" && r.Method == http.MethodPut:
 		f.log("put " + r.URL.Query().Get("path"))
@@ -132,7 +146,7 @@ func (f *volDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // volumeRig is a hub and a local agent with the real handlers, over a pipe.
-func volumeRig(t *testing.T, f *volDocker) *agentops.Client {
+func volumeRig(t *testing.T, f *volDocker, set ...func(*agentops.Deps)) *agentops.Client {
 	t.Helper()
 	quiet := slog.New(slog.DiscardHandler)
 	sock := filepath.Join(t.TempDir(), "d.sock")
@@ -150,7 +164,11 @@ func volumeRig(t *testing.T, f *volDocker) *agentops.Client {
 	})
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
-	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet})
+	deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet}
+	for _, s := range set {
+		s(&deps)
+	}
+	ops, err := agentops.Handlers(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +379,7 @@ func TestVolumeOutLiveGoesPastACut(t *testing.T) {
 	f := &volDocker{archives: [][]byte{cut}}
 	var names []string
 	_, err := volumeRig(t, f).VolumeOut(context.Background(), args, readAll(&names))
-	if err == nil || !strings.Contains(err.Error(), "m kept changing") || !strings.Contains(err.Error(), "Stop the app") {
+	if err == nil || !strings.Contains(err.Error(), "a file kept changing") || !strings.Contains(err.Error(), "Stop the app") {
 		t.Fatal(err)
 	}
 
@@ -499,6 +517,127 @@ func TestVolumeInSendsOnlyACheckedPlainTar(t *testing.T) {
 		return stop
 	})
 	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+}
+
+// A copy that is cancelled during the stop grace must not start the app before Docker has
+// finished stopping it: that start answers "already running", and the app stays down.
+func TestVolumeOutCancelledDuringTheStopStartsTheAppAfterIt(t *testing.T) {
+	f := &volDocker{running: true, archive: volumeTarBytes(t, 1), stopGate: make(chan struct{})}
+	c := volumeRig(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		var names []string
+		_, err := c.VolumeOut(ctx, agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Hold: vcApp, Grace: 1, MaxS: 60}, readAll(&names))
+		done <- err
+	}()
+	waitSeen := func(what string) {
+		t.Helper()
+		for range 500 {
+			if slices.Contains(f.seen(), what) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("never:", what, f.seen())
+	}
+	waitSeen("stop")
+	cancel()
+	time.Sleep(300 * time.Millisecond) // the agent hears of the cancel
+	close(f.stopGate)
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled copy succeeded")
+	}
+	waitSeen("remove")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.running {
+		t.Fatal("the app stayed down")
+	}
+}
+
+// Going back to where a live copy was cut off sends nothing: the agent says that it is reading.
+func TestVolumeOutLiveSaysItIsReading(t *testing.T) {
+	agentops.SetAliveEvery(t, 0)
+	whole, cut := cutTar(t, 1000)
+	f := &volDocker{archives: [][]byte{cut, whole}}
+	alive := 0
+	_, err := volumeRig(t, f).VolumeOut(context.Background(), agentops.VolumeOutArgs{Service: 7, Volume: vcVolume, Live: true, MaxS: 60}, func(r io.Reader) error {
+		r.(interface{ OnAlive(func()) }).OnAlive(func() { alive++ })
+		_, err := io.Copy(io.Discard, r)
+		return err
+	})
+	if err != nil || alive == 0 {
+		t.Fatal(err, alive)
+	}
+}
+
+func restoreArgs() agentops.VolumeInArgs {
+	return agentops.VolumeInArgs{Service: 7, Volume: vcVolume, Bytes: 10, Entries: 3}
+}
+
+func put(b []byte) func(io.Writer) error {
+	return func(w io.Writer) error { _, err := w.Write(b); return err }
+}
+
+// A restore is refused, and stopped on the way, for bytes and for inodes: millions of tiny
+// files fill a disk that their bytes would fit on.
+func TestVolumeInWatchesTheDisk(t *testing.T) {
+	empty := tarOf(t, &tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755})
+	full := tarOf(t, &tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755}, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 10})
+	run := func(free func() uint64, inodes func() uint64, a agentops.VolumeInArgs) (*volDocker, error) {
+		f := &volDocker{archive: empty}
+		c := volumeRig(t, f, func(d *agentops.Deps) { agentops.SetDiskProbes(d, free, inodes) })
+		_, err := c.VolumeIn(context.Background(), a, put(full))
+		return f, err
+	}
+	much := func() uint64 { return 1 << 40 }
+	entries := restoreArgs()
+	entries.Entries = 1_000_000
+	for name, c := range map[string]struct {
+		free, inodes func() uint64
+		a            agentops.VolumeInArgs
+	}{
+		"blocks of tiny files": {func() uint64 { return 2 << 30 }, much, entries},
+		"inodes":               {much, func() uint64 { return 500_000 }, entries},
+	} {
+		if f, err := run(c.free, c.inodes, c.a); !agentops.IsCode(err, agent.CodeDiskFull) || len(f.sent()) != 0 {
+			t.Error(name, err)
+		}
+	}
+	// Room at the start, none while it is filled.
+	for name, c := range map[string]struct{ free, inodes func() uint64 }{
+		"bytes while filling":  {after(1, 1<<40, 1<<20), much},
+		"inodes while filling": {much, after(1, 1<<40, 10)},
+	} {
+		if _, err := run(c.free, c.inodes, restoreArgs()); !agentops.IsCode(err, agent.CodeDiskFull) || !strings.Contains(err.Error(), "stopped") {
+			t.Error(name, err)
+		}
+	}
+}
+
+// after answers first for n looks and then then.
+func after(n int64, first, then uint64) func() uint64 {
+	var looks atomic.Int64
+	return func() uint64 {
+		if looks.Add(1) <= n {
+			return first
+		}
+		return then
+	}
+}
+
+func TestVolumeInGivesUpAReadingThatStandsStill(t *testing.T) {
+	agentops.SetReadStall(t, 200*time.Millisecond)
+	f := &volDocker{archive: tarOf(t, &tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755})[:512], stall: make(chan struct{})}
+	t.Cleanup(func() { close(f.stall) })
+	_, err := volumeRig(t, f, func(d *agentops.Deps) {
+		agentops.SetDiskProbes(d, func() uint64 { return 1 << 40 }, func() uint64 { return 1 << 30 })
+	}).
+		VolumeIn(context.Background(), restoreArgs(), put(nil))
+	if !agentops.IsCode(err, agent.CodeTimeout) || !strings.Contains(err.Error(), "no progress") {
 		t.Fatal(err)
 	}
 }

@@ -99,7 +99,7 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	q, err := d.Jobs.EnqueueDataDeploy(ctx, jobs.NewDataDeploy{ServiceID: id, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
 			var still int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM services s, spare_volumes x WHERE s.id = ? AND s.active_deploy_id = ? AND x.id = ? AND x.state = ?`, id, live, in.To, state).Scan(&still); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM services s, spare_volumes x WHERE s.id = ? AND s.active_deploy_id = ? AND x.id = ? AND x.state = ? AND x.error IS NOT ?`, id, live, in.To, state, beingRemoved).Scan(&still); err != nil {
 				return err
 			}
 			if still != 1 {
@@ -161,9 +161,21 @@ func (d *Deps) Committed(ctx context.Context, _ deploy.DataDeploy) error {
 	return err
 }
 
+// beingRemoved marks a spare row whose volume is being removed: no switch goes to it. It stays
+// after a crash, and removing it again is still allowed.
+const beingRemoved = "being removed"
+
 func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	id, err := d.serviceID(ctx, in.Service)
 	if err != nil {
+		return OKOut{}, err
+	}
+	switching := actions.Conflict("the data of this app is being switched; try again when that deploy has ended")
+	// Asked first without the lock: the running switch holds it, and the request would hang for
+	// as long as the deploy takes.
+	if err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error { return jobs.RefuseSwitching(ctx, tx, id) }); errors.Is(err, jobs.ErrDataSwitching) {
+		return OKOut{}, switching
+	} else if err != nil {
 		return OKOut{}, err
 	}
 	unlock, err := d.Lock(ctx, id)
@@ -180,9 +192,17 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 	if err != nil {
 		return OKOut{}, err
 	}
-	// A queued switch may be going to this volume.
-	if err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error { return jobs.RefuseSwitching(ctx, tx, id) }); errors.Is(err, jobs.ErrDataSwitching) {
-		return OKOut{}, actions.Conflict("the data of this app is being switched; try again when that deploy has ended")
+	// A queued switch may be going to this volume: looked for and the row claimed in one
+	// transaction, so that none can be queued while Docker removes it.
+	claim := func(tx *sql.Tx) error {
+		if err := jobs.RefuseSwitching(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET error = ? WHERE id = ?`, beingRemoved, in.Spare)
+		return err
+	}
+	if err := d.DB.WriteTx(ctx, claim); errors.Is(err, jobs.ErrDataSwitching) {
+		return OKOut{}, switching
 	} else if err != nil {
 		return OKOut{}, err
 	}
@@ -191,6 +211,9 @@ func (d *Deps) removeKept(ctx context.Context, in SpareIn) (OKOut, error) {
 		return OKOut{}, err
 	}
 	if err := d.Ops.VolumeRemove(ctx, name, id); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+		if _, uerr := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE spare_volumes SET error = NULL WHERE id = ? AND error = ?`, in.Spare, beingRemoved); uerr != nil {
+			d.Log.Error("a volume that could not be removed stays marked", "service", id, "err", uerr.Error())
+		}
 		return OKOut{}, actions.Conflict("the volume could not be removed: %s", opMessage(err))
 	}
 	if _, err := d.DB.W.ExecContext(ctx, `DELETE FROM spare_volumes WHERE id = ? AND state IN ('ready', 'kept')`, in.Spare); err != nil {

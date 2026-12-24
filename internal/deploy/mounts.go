@@ -109,11 +109,12 @@ func unlabelledVolumeHelp(short, docker string) string {
 // is a transient failure.
 func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *failure {
 	var err error
-	if part == "" {
+	if part == "" && rn.snap.Switch == nil {
 		_, err = rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
 	} else {
-		// A volume with a part holds the data a restore or an upgrade put there: an empty one
-		// made in its place would look like the database lost everything.
+		// A volume with a part holds the data a restore or an upgrade put there, and a switch
+		// (an undo included, back to a first volume) goes to data that exists: an empty volume
+		// made in its place would look like everything was lost.
 		err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
 	}
 	rn.op(ctx, err)

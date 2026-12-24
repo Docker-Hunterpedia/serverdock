@@ -34468,9 +34468,20 @@
       "VolumesAcceptCopyOutput": {
         "additionalProperties": false,
         "properties": {
-          "changed": {
-            "description": "the files that changed while a live copy read them",
+          "app_down": {
+            "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
             "type": "string"
+          },
+          "changed_files": {
+            "description": "how many files changed, or could not be read, while a live copy read them",
+            "type": "integer"
+          },
+          "changed_names": {
+            "description": "up to five of those files; only for a signed-in administrator",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "copy_ms": {
             "type": "integer"
@@ -34492,7 +34503,7 @@
             "type": "integer"
           },
           "kind": {
-            "description": "scheduled or manual",
+            "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
             "type": "string"
           },
           "label": {
@@ -34606,9 +34617,20 @@
             "items": {
               "additionalProperties": false,
               "properties": {
-                "changed": {
-                  "description": "the files that changed while a live copy read them",
+                "app_down": {
+                  "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                   "type": "string"
+                },
+                "changed_files": {
+                  "description": "how many files changed, or could not be read, while a live copy read them",
+                  "type": "integer"
+                },
+                "changed_names": {
+                  "description": "up to five of those files; only for a signed-in administrator",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "copy_ms": {
                   "type": "integer"
@@ -34630,7 +34652,7 @@
                   "type": "integer"
                 },
                 "kind": {
-                  "description": "scheduled or manual",
+                  "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
                   "type": "string"
                 },
                 "label": {
@@ -34723,9 +34745,20 @@
           "last_backup": {
             "additionalProperties": false,
             "properties": {
-              "changed": {
-                "description": "the files that changed while a live copy read them",
+              "app_down": {
+                "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                 "type": "string"
+              },
+              "changed_files": {
+                "description": "how many files changed, or could not be read, while a live copy read them",
+                "type": "integer"
+              },
+              "changed_names": {
+                "description": "up to five of those files; only for a signed-in administrator",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "copy_ms": {
                 "type": "integer"
@@ -34747,7 +34780,7 @@
                 "type": "integer"
               },
               "kind": {
-                "description": "scheduled or manual",
+                "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
                 "type": "string"
               },
               "label": {
@@ -34841,6 +34874,14 @@
                 "since": {
                   "type": "string"
                 },
+                "size_at": {
+                  "description": "when it was measured",
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "description": "what its files took when last measured (what removing it frees, about); absent: unknown",
+                  "type": "integer"
+                },
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
@@ -34907,9 +34948,20 @@
                 "last_backup": {
                   "additionalProperties": false,
                   "properties": {
-                    "changed": {
-                      "description": "the files that changed while a live copy read them",
+                    "app_down": {
+                      "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                       "type": "string"
+                    },
+                    "changed_files": {
+                      "description": "how many files changed, or could not be read, while a live copy read them",
+                      "type": "integer"
+                    },
+                    "changed_names": {
+                      "description": "up to five of those files; only for a signed-in administrator",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
                     },
                     "copy_ms": {
                       "type": "integer"
@@ -34931,7 +34983,7 @@
                       "type": "integer"
                     },
                     "kind": {
-                      "description": "scheduled or manual",
+                      "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
                       "type": "string"
                     },
                     "label": {
@@ -35024,6 +35076,14 @@
                       },
                       "since": {
                         "type": "string"
+                      },
+                      "size_at": {
+                        "description": "when it was measured",
+                        "type": "string"
+                      },
+                      "size_bytes": {
+                        "description": "what its files took when last measured (what removing it frees, about); absent: unknown",
+                        "type": "integer"
                       },
                       "state": {
                         "description": "filling, ready, kept, failed or found",
@@ -35189,9 +35249,20 @@
           "last_backup": {
             "additionalProperties": false,
             "properties": {
-              "changed": {
-                "description": "the files that changed while a live copy read them",
+              "app_down": {
+                "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
                 "type": "string"
+              },
+              "changed_files": {
+                "description": "how many files changed, or could not be read, while a live copy read them",
+                "type": "integer"
+              },
+              "changed_names": {
+                "description": "up to five of those files; only for a signed-in administrator",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "copy_ms": {
                 "type": "integer"
@@ -35213,7 +35284,7 @@
                 "type": "integer"
               },
               "kind": {
-                "description": "scheduled or manual",
+                "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
                 "type": "string"
               },
               "label": {
@@ -35306,6 +35377,14 @@
                 },
                 "since": {
                   "type": "string"
+                },
+                "size_at": {
+                  "description": "when it was measured",
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "description": "what its files took when last measured (what removing it frees, about); absent: unknown",
+                  "type": "integer"
                 },
                 "state": {
                   "description": "filling, ready, kept, failed or found",
@@ -40406,7 +40485,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a backup of a database now. It runs when the database has no other job; poll backups.list.",
+        "summary": "Queue a backup of a database now (an API token: at most once in 6 hours). It runs when the database has no other job; poll backups.list.",
         "tags": [
           "backups"
         ],
@@ -78846,7 +78925,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours.",
+        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and at most once in 6 hours.",
         "tags": [
           "volumes"
         ],

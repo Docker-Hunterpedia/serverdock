@@ -752,3 +752,32 @@ func TestPreUpgradeRetention(t *testing.T) {
 		t.Fatal("after it was removed:", got)
 	}
 }
+
+// A token cannot queue one backup after the other: retention would delete the older ones.
+func TestATokenBacksUpADatabaseOnceInSixHours(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": "shop/db"}
+	out, err := g.call(token, "backups.run", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call(token, "backups.run", in); !errors.Is(err, actions.ErrConflict) {
+		t.Fatal("while the first waits: ", err)
+	}
+	if err := g.runJob(out.(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call(token, "backups.run", in); !errors.Is(err, actions.ErrConflict) {
+		t.Fatal("after the first: ", err)
+	}
+	g.now = g.now.Add(7 * time.Hour)
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
+	}
+}

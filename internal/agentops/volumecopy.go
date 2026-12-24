@@ -192,15 +192,24 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	}()
 	if hold != nil {
 		stopped = time.Now()
-		if err := h.Docker.Stop(ctx, hold.ID, a.Grace); err != nil {
+		// A stop that Docker has begun goes on when its request is cancelled: a start sent
+		// meanwhile would find the app "already running", and it would stop afterwards. So the
+		// stop is waited for, whatever happens to the copy.
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(a.Grace)*time.Second+copyCleanupBound)
+		err := h.Docker.Stop(sctx, hold.ID, a.Grace)
+		scancel()
+		if err != nil {
 			return nil, h.fail(ctx, agent.OpVolumeOut, err)
+		}
+		if ctx.Err() != nil {
+			return nil, h.copyError(ctx, ctx.Err())
 		}
 		unwatch := context.AfterFunc(ctx, restart)
 		defer unwatch()
 	}
 
 	fw := NewFrameWriter(data)
-	res, err := h.copyOut(ctx, helper, target, fw, a.Live)
+	res, err := h.copyOut(ctx, helper, target, fw, a.Live, fw.Alive)
 	if err != nil {
 		_ = fw.Abort()
 		return nil, err
@@ -227,9 +236,9 @@ const (
 // fail the copy: the file is padded to its size, or left out when nothing of it was read, the
 // archive is read again and everything up to that name is skipped. Docker walks a directory in
 // byte order of the names, so "up to that name" means the same in every reading.
-func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writer, live bool) (VolumeStreamResult, error) {
+func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writer, live bool, alive func() error) (VolumeStreamResult, error) {
 	bw := bufio.NewWriterSize(w, MaxFrame)
-	c := &volumeCopy{tw: tar.NewWriter(bw), live: live, buf: make([]byte, 32<<10), left: map[string]bool{}}
+	c := &volumeCopy{tw: tar.NewWriter(bw), live: live, buf: make([]byte, 32<<10), left: map[string]bool{}, alive: alive}
 	stuck := 0
 	for attempt := 1; ; attempt++ {
 		before, had := c.resume, c.resumed
@@ -246,11 +255,10 @@ func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writ
 			stuck++
 		}
 		if stuck >= maxStuck || attempt >= maxCopyAttempts {
-			name := "a file"
-			if len(c.res.ChangedNames) > 0 {
-				name = c.res.ChangedNames[len(c.res.ChangedNames)-1]
-			}
-			return c.res, opErr(agent.CodeConflict, "%s kept changing while it was read, so the copy was given up: choose Stop the app", name)
+			// No name: this text is stored, alerted and readable with a read token. The agent's
+			// log has it.
+			h.Log.Warn("a live volume copy was given up: a file kept changing", "names", c.res.ChangedNames)
+			return c.res, opErr(agent.CodeConflict, "a file kept changing while it was read, so the copy was given up: choose Stop the app")
 		}
 	}
 	if err := c.tw.Close(); err != nil {
@@ -290,6 +298,31 @@ type volumeCopy struct {
 	resume  string // the walk name of the last entry dealt with
 	resumed bool
 	left    map[string]bool // walk names left out, so that no hard link points at nothing
+
+	alive    func() error // tells the reader of the copy that a reading is going on
+	skipping bool         // the present reading has not yet got past what was sent
+	told     time.Time
+}
+
+// aliveEvery is how often a reading that sends nothing says so; the copy's limit for no
+// progress is a minute.
+var aliveEvery = 5 * time.Second
+
+// skipReader says that the agent is at work while it reads what was sent before.
+type skipReader struct {
+	r io.Reader
+	c *volumeCopy
+}
+
+func (s skipReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if c := s.c; n > 0 && c.skipping && time.Since(c.told) >= aliveEvery {
+		c.told = time.Now()
+		if werr := c.alive(); werr != nil {
+			return n, werr
+		}
+	}
+	return n, err
 }
 
 // walkName is an entry's path as Docker walks it; "" is the volume's root.
@@ -318,7 +351,8 @@ func (c *volumeCopy) read(ctx context.Context, h *handlers, helper, target strin
 		return err
 	}
 	defer body.Close()
-	vt := NewVolumeTar(body, TarOptions{SkipDevices: true})
+	c.skipping = c.resumed
+	vt := NewVolumeTar(skipReader{body, c}, TarOptions{SkipDevices: true})
 	cut := func(err error) error {
 		if errors.Is(err, ErrTarTruncated) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return errCut
@@ -338,6 +372,7 @@ func (c *volumeCopy) read(ctx context.Context, h *handlers, helper, target strin
 		if c.resumed && !walksAfter(name, c.resume) {
 			continue
 		}
+		c.skipping = false
 		if hdr.Typeflag == tar.TypeLink && c.left[walkName(hdr.Linkname)] {
 			c.left[name] = true
 			c.changed(name)
