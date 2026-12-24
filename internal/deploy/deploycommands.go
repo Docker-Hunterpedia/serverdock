@@ -296,7 +296,11 @@ func (rn *run) before(ctx context.Context) *failure {
 	end := rn.command(ctx, TaskBefore, rn.snap.Before)
 	note := func(f *failure) *failure {
 		if rn.releaseStarted() {
-			f.msg = releaseNote(f.msg)
+			text := releaseNoteText
+			if end.Stopped {
+				text = releaseStoppedText
+			}
+			f.msg = addNote(f.msg, text)
 		}
 		return f
 	}

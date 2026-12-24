@@ -62,9 +62,11 @@ type DeployItem struct {
 	ImageRemoved bool `json:"image_removed" doc:"ServerDock removed this deploy's image from the server (disk cleanup or a version delete)"`
 	// Rollback is present only for a deploy that was live once and is not live now.
 	Rollback string `json:"rollback,omitempty" doc:"present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)"`
-	Active   bool   `json:"active" doc:"this is the service's live deploy"`
-	WasLive  bool   `json:"was_live" doc:"the deploy committed once: it can be rolled back to"`
-	LogKept  bool   `json:"log_kept" doc:"a deploy log file exists (read it with deploys.log)"`
+	// SchemaAhead is read from ServerDock's own rows, so it is there for every server.
+	SchemaAhead int  `json:"schema_ahead,omitempty" doc:"present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them"`
+	Active      bool `json:"active" doc:"this is the service's live deploy"`
+	WasLive     bool `json:"was_live" doc:"the deploy committed once: it can be rolled back to"`
+	LogKept     bool `json:"log_kept" doc:"a deploy log file exists (read it with deploys.log)"`
 	// TriggeredBy is the kind of caller that queued the deploy: user, token, mcp,
 	// webhook or system. It never names a user or a token.
 	TriggeredBy  string `json:"triggered_by,omitempty" doc:"who queued it: user, token, mcp, webhook or system"`
@@ -274,6 +276,11 @@ func (d *deployReads) list(ctx context.Context, in DeploysListIn, withNames bool
 		return DeploysListOut{}, err
 	}
 	rows.Close()
+	for i := range out.Deploys {
+		if err := d.schemaAhead(ctx, svc, &out.Deploys[i]); err != nil {
+			return DeploysListOut{}, err
+		}
+	}
 	if withNames {
 		names := auth.ActorNames(ctx, d.DB.R)
 		for i := range out.Deploys {
@@ -281,6 +288,14 @@ func (d *deployReads) list(ctx context.Context, in DeploysListIn, withNames bool
 		}
 	}
 	return out, nil
+}
+
+// schemaAhead counts the releases a rollback to item would leave in the database.
+func (d *deployReads) schemaAhead(ctx context.Context, service int64, item *DeployItem) (err error) {
+	if item.Rollback != "" {
+		item.SchemaAhead, err = releasesAfter(ctx, d.DB.R, service, item.Number)
+	}
+	return err
 }
 
 func (d *deployReads) one(ctx context.Context, ref string, number int, extra ...any) (itemRow, error) {
@@ -305,6 +320,9 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 	}
 	out := DeploysGetOut{Service: in.Service, Deploy: r.item, Stages: []StageItem{}, by: r.actorID}
 	r.item.LogKept = d.Logs.Kept(r.service)[r.id]
+	if err := d.schemaAhead(ctx, r.service, &r.item); err != nil {
+		return DeploysGetOut{}, err
+	}
 	out.Deploy = r.item
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT stage, state, started_at, finished_at, detail FROM deploy_stages WHERE deploy_id = ? ORDER BY rowid`, r.id)
 	if err != nil {

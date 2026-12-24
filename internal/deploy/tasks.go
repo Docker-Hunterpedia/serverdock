@@ -96,6 +96,7 @@ type taskEnd struct {
 	Cut      bool
 	Took     time.Duration
 	NotRun   bool // the command of a deploy was certainly not started
+	Stopped  bool // it did not end by itself: stopped, or ServerDock lost sight of it
 }
 
 func (e taskEnd) took() string { return "ended well after " + e.Took.Round(time.Second).String() }
@@ -266,7 +267,7 @@ func (r *Runner) runTask(ctx context.Context, s taskSpec) taskEnd {
 func (r *Runner) startTask(ctx context.Context, id int64, s taskSpec) (string, *taskEnd) {
 	fail := func(reason string) (string, *taskEnd) {
 		if ctx.Err() != nil {
-			return "", &taskEnd{State: TaskCancelled, Reason: stopReason(ctx)}
+			return "", &taskEnd{State: TaskCancelled, Reason: stopReason(ctx), Stopped: true}
 		}
 		return "", &taskEnd{State: TaskFailed, Reason: reason}
 	}
@@ -367,7 +368,7 @@ func (r *Runner) waitTask(ctx context.Context, ops TaskOps, cid string, deadline
 			fails = 0
 			continue
 		case agentops.IsCode(err, agent.CodeNotFound):
-			return taskEnd{State: TaskFailed, Reason: "its container was removed before it ended"}
+			return taskEnd{State: TaskFailed, Reason: "its container was removed before it ended", Stopped: true}
 		}
 		if fails++; fails > 5 {
 			return r.stopTask(ctx, ops, cid, taskEnd{State: TaskFailed, Reason: "ServerDock lost sight of it: " + taskErrText(err, s.Redact, s.Withhold)}, s)
@@ -398,6 +399,7 @@ func (r *Runner) stopTask(ctx context.Context, ops TaskOps, cid string, e taskEn
 	case res.Done:
 		return endOf(res, s) // it ended in the same moment
 	}
+	e.Stopped = true
 	e.Output, e.Cut = taskOutput(res, s)
 	return e
 }

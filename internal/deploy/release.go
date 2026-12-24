@@ -17,14 +17,22 @@ import (
 // and ServerDock says that the database may have been changed.
 
 // releaseNoteText is added to the reason of a deploy that failed after its command started.
-const releaseNoteText = "; it may have changed the database"
+// releaseStoppedText is for a command that did not end by itself: the database may go on
+// with a statement whose client is gone.
+const (
+	releaseNoteText    = "; the command before the deploy may have changed the database"
+	releaseStoppedText = releaseNoteText + " and may still be working in it; check before you deploy again"
+)
 
-// releaseNote adds that to a reason, which is cut first so the note is never the part lost.
-func releaseNote(reason string) string {
+// releaseNote adds releaseNoteText to a reason that has neither text yet.
+func releaseNote(reason string) string { return addNote(reason, releaseNoteText) }
+
+// addNote cuts the reason first, so the note is never the part lost.
+func addNote(reason, note string) string {
 	if strings.Contains(reason, releaseNoteText) {
 		return reason
 	}
-	return agent.CleanText(reason, agent.MaxReasonText-len(releaseNoteText)) + releaseNoteText
+	return agent.CleanText(reason, agent.MaxReasonText-len(note)) + note
 }
 
 // releaseStarted reports that the deploy's release command was started, after which any
@@ -123,7 +131,7 @@ func (r *Runner) settleLeftRows(ctx context.Context, service int64) error {
 		}
 		left = append(left, id)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return fail
 	}
 	for _, id := range left {

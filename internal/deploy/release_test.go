@@ -97,7 +97,37 @@ func TestCancelDuringReleaseSaysTheDatabaseMayHaveChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.wait(j)
-	if r := g.row(d); !strings.Contains(r.reason, "may have changed the database") {
+	if r := g.row(d); !strings.Contains(r.reason, stillWorking) {
+		t.Errorf("%+v", r)
+	}
+}
+
+const stillWorking = "the command before the deploy may have changed the database and may still be working in it; check before you deploy again"
+
+func TestTimedOutReleaseMayStillBeWorking(t *testing.T) {
+	g := newRRig(t)
+	g.live(g.svc, 1, "10.250.0.2")
+	g.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult { return agentops.TaskWaitResult{} }
+	g.start(false)
+	d, j := g.deploy(g.svc, withCommands(&DeployCommand{Command: []string{"migrate"}, TimeoutS: 10}, nil))
+	g.wait(j)
+	if r := g.row(d); r.code != CodeCommandTimeout || !strings.Contains(r.reason, stillWorking) {
+		t.Errorf("%+v", r)
+	}
+}
+
+// The command works and something after it fails: the reason still names the command.
+func TestLaterFailureNamesTheCommand(t *testing.T) {
+	g := newRRig(t)
+	g.live(g.svc, 1, "10.250.0.2")
+	g.ops.healthFn = func(context.Context, agentops.HealthArgs) (agentops.HealthResult, error) {
+		return agentops.HealthResult{Status: 500}, nil
+	}
+	g.start(false)
+	d, j := g.deploy(g.svc, withCommands(cmd("migrate"), nil), func(s *Snapshot) { s.Health.TimeoutS = 5 })
+	g.wait(j)
+	r := g.row(d)
+	if r.status != StatusFailed || r.code == CodeCommandFailed || !strings.HasSuffix(r.reason, "; the command before the deploy may have changed the database") {
 		t.Errorf("%+v", r)
 	}
 }
@@ -255,18 +285,62 @@ func TestReleaseDoesNotStartOverAnEarlierOne(t *testing.T) {
 func TestInterruptedReleaseIsSaidAfterARestart(t *testing.T) {
 	g := newRRig(t)
 	g.live(g.svc, 1, "10.250.0.2")
-	with := addDeploy(t, g.st, g.svc, 2, "failed", nil)
+	during := addDeploy(t, g.st, g.svc, 2, "failed", nil)
 	without := addDeploy(t, g.st, g.svc, 3, "failed", nil)
-	mustExec(t, g.st, `UPDATE deploys SET reason_code = 'interrupted', reason = 'interrupted by restart' WHERE id IN (?, ?)`, with, without)
-	mustExec(t, g.st, `UPDATE deploys SET release_ran = 1 WHERE id = ?`, with)
+	later := addDeploy(t, g.st, g.svc, 4, "failed", nil)
+	mustExec(t, g.st, `UPDATE deploys SET reason_code = 'interrupted', reason = 'interrupted by restart' WHERE id IN (?, ?, ?)`, during, without, later)
+	mustExec(t, g.st, `UPDATE deploys SET release_ran = 1 WHERE id IN (?, ?)`, during, later)
+	mustExec(t, g.st, `INSERT INTO task_runs(service_id, kind, deploy_id, state, started_at) VALUES (?, 'before_deploy', ?, 'running', 1)`, g.svc, during)
+	mustExec(t, g.st, `INSERT INTO task_runs(service_id, kind, deploy_id, state, exit_code, started_at, finished_at) VALUES (?, 'before_deploy', ?, 'succeeded', 0, 1, 2)`, g.svc, later)
 	c := NewCron(CronConfig{Runner: g.runner})
 	c.adopt(context.Background(), nil)
 	c.adopt(context.Background(), nil) // a second start adds nothing
-	if got := g.row(with).reason; got != "interrupted by restart"+releaseNoteText {
-		t.Errorf("reason %q", got)
+	for deploy, want := range map[int64]string{
+		during:  "interrupted by restart; " + stillWorking,
+		later:   "interrupted by restart; the command before the deploy may have changed the database",
+		without: "interrupted by restart",
+	} {
+		if got := g.row(deploy).reason; got != want {
+			t.Errorf("reason %q, want %q", got, want)
+		}
 	}
-	if got := g.row(without).reason; got != "interrupted by restart" {
-		t.Errorf("reason %q", got)
+}
+
+// deploys.list and deploys.get say it from ServerDock's own rows, without asking any
+// server, before a rollback is asked for.
+func TestDeploysCountTheReleasesAhead(t *testing.T) {
+	g := newRRig(t)
+	g.start(true)
+	g.services()
+	RegisterDeployReadActions(g.reg, DeployReadDeps{DB: g.st})
+	g.live(g.svc, 1, "10.250.0.2")
+	g.live(g.svc, 2, "10.250.0.3")
+	mustExec(t, g.st, `UPDATE deploys SET committed_at = 'x' WHERE service_id = ?`, g.svc)
+	mustExec(t, g.st, `UPDATE deploys SET release_ran = 1 WHERE service_id = ? AND number = 2`, g.svc)
+	list := must2[DeploysListOut](t, g, "deploys.list", m{"service": "p/web"})
+	if len(list.Deploys) != 2 || list.Deploys[0].SchemaAhead != 0 || list.Deploys[1].SchemaAhead != 1 {
+		t.Errorf("%+v", list.Deploys)
+	}
+	if got := must2[DeploysGetOut](t, g, "deploys.get", m{"service": "p/web", "number": 1}); got.Deploy.SchemaAhead != 1 {
+		t.Errorf("%+v", got.Deploy)
+	}
+}
+
+func TestCopyNotesTheCommandBeforeADeploy(t *testing.T) {
+	c := cloneRig(t)
+	mustExec(t, c.st, `UPDATE services SET before_deploy_json = '{"command":["migrate"],"timeout_s":60}' WHERE name = 'web'`)
+	out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "q", "secrets": "names"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, n := range out.Notes {
+		if strings.Contains(n.Text, "command before a deploy") {
+			found = append(found, n.Service+": "+n.Text)
+		}
+	}
+	if len(found) != 1 || !strings.HasPrefix(found[0], "q/web: ") || !strings.Contains(found[0], "DATABASE_URL") {
+		t.Errorf("%q", found)
 	}
 }
 
