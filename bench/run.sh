@@ -161,6 +161,7 @@ clean_host_docker() { # call after the bench's own containers are gone (a networ
   INSTANCE_IDS=""
 }
 
+DBG_VOL=sdbench-debug # set before the trap: a failed build cleans up too
 cleanup() {
   ids=$(docker ps -aq --filter label=sdbench=1 2>/dev/null || true)
   [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1 || true
@@ -190,7 +191,6 @@ ALPINE=alpine:3@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a
 BUSYBOX=busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 # Helper for the debug socket: curl, run as the server's uid on the shared volume.
 CURL=curlimages/curl:8.15.0@sha256:4026b29997dc7c823b51c164b71e2b51e0fd95cce4601f78202c513d97da2922
-DBG_VOL=sdbench-debug
 SRV_VOL=sdbench-srv-data
 AGENT_VOL=sdbench-agent-data
 
