@@ -11162,6 +11162,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -11669,6 +11676,13 @@ export interface components {
             last_known_state?: string;
             /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
             last_oom_at?: string;
+            /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+            last_restart?: {
+                /** @description why it did not succeed, with the container it stopped at */
+                reason?: string;
+                /** @description succeeded, failed or cancelled */
+                state: string;
+            } | null;
             /** @description maintenance mode is on: visitors see the maintenance page */
             maintenance?: boolean;
             /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -12005,6 +12019,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -12471,6 +12492,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -12927,6 +12955,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -13305,6 +13340,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -13689,6 +13731,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -14142,6 +14191,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -14510,6 +14566,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -14921,6 +14984,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -15287,6 +15357,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -15663,6 +15740,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
@@ -16072,6 +16156,13 @@ export interface components {
                 last_known_state?: string;
                 /** @description when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed */
                 last_oom_at?: string;
+                /** @description services.get only: how the last restart ended; left out while one is queued or runs, and when there was none */
+                last_restart?: {
+                    /** @description why it did not succeed, with the container it stopped at */
+                    reason?: string;
+                    /** @description succeeded, failed or cancelled */
+                    state: string;
+                } | null;
                 /** @description maintenance mode is on: visitors see the maintenance page */
                 maintenance?: boolean;
                 /** @description the memory limit the next deploy uses, in MB; absent when there is none */
