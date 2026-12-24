@@ -56,6 +56,7 @@ const (
 	TextPaused        = "ServerDock is paused (an update or a restore is under way)."
 	TextDeadman       = "A ShieldDock change is waiting for confirmation."
 	TextOtherJobs     = "Another job is running. A restart would cut it short."
+	TextAdopting      = "An app is being adopted. Try again when that has finished."
 	TextNoName        = "The server name is unknown, so an install or a restart cannot be confirmed."
 	TextNotOn         = "Server updates from the panel are not on for this server."
 )
@@ -120,6 +121,7 @@ type Deps struct {
 // JobInfo is the part of the jobs store the refusals use.
 type JobInfo interface {
 	HostUpdateActive(ctx context.Context) (bool, error)
+	AdoptionUnderWay(ctx context.Context) (bool, error)
 	OtherRunning(ctx context.Context, bootID string, except int64) ([]jobs.RunningJob, error)
 	LatestHostUpdate(ctx context.Context) (jobs.HostJob, bool, error)
 }
