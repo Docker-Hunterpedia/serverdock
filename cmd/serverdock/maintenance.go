@@ -10,9 +10,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -45,6 +47,8 @@ const (
 
 // maintenance holds what the M7b actions and the boot steps share.
 type maintenance struct {
+	// appIPv6 is the last state the local agent told (agentops.Deps.OnIPv6).
+	appIPv6 atomic.Pointer[agent.IPv6Status]
 	data    string
 	version string
 	st      *store.Store
@@ -71,6 +75,20 @@ type maintenance struct {
 	// tests that have no registry. panelDomain is the panel's domain ("" none).
 	firstService func(ctx context.Context) (service, state string, ok bool)
 	panelDomain  func() string
+}
+
+// noteIPv6 keeps what the local agent tells about the app network's IPv6, and records its /64
+// for the trusted-proxy check.
+func (m *maintenance) noteIPv6(st *agent.IPv6Status) {
+	m.appIPv6.Store(st)
+	if st == nil || st.Subnet == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.setMeta(ctx, deploy.MetaAppSubnet6, st.Subnet); err != nil {
+		m.log.Warn("the app network's IPv6 range was not recorded", "err", err)
+	}
 }
 
 func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
@@ -488,6 +506,11 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	_, statErr := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary))
 	u.Writable = statErr == nil
 	out.Attention = attention(out, now)
+	// This server's own app network has IPv6 and failed a check at this start (plan 0043, E);
+	// an enrolled server's warning is on its own row.
+	if st := m.appIPv6.Load(); st != nil && st.On && st.Reason != "" {
+		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Text: st.Reason})
+	}
 	return out, nil
 }
 

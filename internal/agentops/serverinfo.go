@@ -46,10 +46,17 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 	if instancesSupported {
 		r.Caps = append(r.Caps, agent.CapInstances)
 	}
-	if h.AppIPv6 {
+	if n, err := h.Docker.NetworkInspect(ctx, h.network); err == nil && n.Labels[LabelInstance] == h.Instance {
+		r.AppSubnet = n.Subnet
+		h.observeIPv6(ctx, n)
+	} else if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+		h.Log.Debug("server_info: app network not readable", "err", err)
+	}
+	// Listed also with the option off when the network has IPv6: its warning must reach the hub.
+	if st := h.ipv6Status(); st != nil {
 		r.Caps = append(r.Caps, agent.CapIPv6)
 		if args.IPv6 {
-			r.IPv6 = h.ipv6Status()
+			r.IPv6 = st
 		}
 	}
 	if h.Upgrade != nil {
@@ -71,11 +78,6 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.Caps = append(r.Caps, agent.CapGuard)
 		}
 		r.Proxy.On, r.Proxy.HTTP, r.Proxy.HTTPS = true, h.ProxyFacts.HTTP, h.ProxyFacts.HTTPS
-	}
-	if n, err := h.Docker.NetworkInspect(ctx, h.network); err == nil && n.Labels[LabelInstance] == h.Instance {
-		r.AppSubnet = n.Subnet
-	} else if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
-		h.Log.Debug("server_info: app network not readable", "err", err)
 	}
 	r.ProxyState.Saved = true
 	if h.ProxyState != nil {
