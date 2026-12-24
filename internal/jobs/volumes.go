@@ -44,6 +44,11 @@ func (s *Store) EnqueueScheduledVolumeBackup(ctx context.Context, service int64,
 	inserted := false
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		inserted = false
+		if err := Held(ctx, tx, service, 0); errors.Is(err, ErrHeld) {
+			return nil // nothing is scheduled for a held app
+		} else if err != nil {
+			return err
+		}
 		qerr := tx.QueryRowContext(ctx, `SELECT id`+queuedVolumeSQL, KindVolumeBackupScheduled, lock, volume).Scan(&id)
 		switch {
 		case qerr == nil:

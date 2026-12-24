@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -47,6 +48,8 @@ type NewJob struct {
 	MaxAttempts int       // 0 means 1
 	TimeoutS    int       // > 0
 	RunAfter    time.Time // zero means now
+	// adoption is the adoption this job is a step of: it may be queued for a held service.
+	adoption int64
 }
 
 func (n NewJob) validate() error {
@@ -54,6 +57,10 @@ func (n NewJob) validate() error {
 	case KindRestoreTest:
 		if n.LockKey != RestoreTestLockKey {
 			return invalid("the lock key of a restore test must be " + RestoreTestLockKey)
+		}
+	case KindAdopt:
+		if n.LockKey != AdoptLockKey {
+			return invalid("the lock key of an adoption must be " + AdoptLockKey)
 		}
 	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
 		if !lockKeyRe().MatchString(n.LockKey) {
@@ -132,6 +139,9 @@ const AttentionDeleteConfirmAgain = "delete_confirm_again"
 
 func insertJob(ctx context.Context, tx *sql.Tx, n NewJob, now time.Time) (int64, error) {
 	if id, ok := strings.CutPrefix(n.LockKey, "service:"); ok {
+		if err := refuseHeld(ctx, tx, id, n); err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, id, AttentionDeleteConfirmAgain); err != nil {
 			return 0, err
 		}
@@ -170,7 +180,29 @@ func insertJob(ctx context.Context, tx *sql.Tx, n NewJob, now time.Time) (int64,
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err == nil && n.adoption != 0 {
+		_, err = tx.ExecContext(ctx, `UPDATE adoptions SET step_job_id = ? WHERE id = ?`, id, n.adoption)
+	}
+	return id, err
+}
+
+// refuseHeld is Held at the queue's door. The adoption's own step passes while it is still
+// on its way there, and a returned app can be deleted.
+func refuseHeld(ctx context.Context, tx *sql.Tx, service string, n NewJob) error {
+	id, err := strconv.ParseInt(service, 10, 64)
+	if err != nil {
+		return invalid("lock key must be service:<id>")
+	}
+	err = Held(ctx, tx, id, 0)
+	var h *HeldError
+	if errors.As(err, &h) {
+		if h.Adoption == n.adoption && workingAdoption(h.State) && h.State != AdoptionReturning ||
+			h.State == AdoptionReturned && n.Kind == KindServiceDelete {
+			return nil
+		}
+	}
+	return err
 }
 
 // ReasonDeleted is the cancel reason of the jobs a queued service delete cancels or
@@ -222,6 +254,8 @@ type NewDeploy struct {
 	// is inserted; an error from it rolls everything back. services.deploy uses it
 	// to record the new image reference in the same transaction as the deploy.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// Adoption is set by an adoption's own job for the deploy it waits for next.
+	Adoption int64
 	// After are the jobs this one starts after (depends_on of a Compose file). It is passed
 	// in process only and is in the input of no action.
 	After []int64
@@ -303,7 +337,7 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 			Deploy int64 `json:"deploy"`
 		}{out.DeployID})
 		out.JobID, err = insertJob(ctx, tx, NewJob{
-			Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload,
+			Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
 			MaxAttempts: DeployAttempts, TimeoutS: timeoutS,
 		}, now)
 		if err != nil {
@@ -537,8 +571,8 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
 				AND (kind NOT IN `+longKindsSQL()+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL()+`))
-`+notBlockedSQL+`
-				ORDER BY kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
+`+notBlockedSQL+notHeldSQL+`
+				ORDER BY `+returnFirstSQL+`kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
 		j, err = scanJob(row)
@@ -613,7 +647,14 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 		}
 		n, _ := res.RowsAffected()
 		switch {
-		case n == 1 && (state == StateFailed || state == StateCancelled || state == StateDeferred):
+		case n != 1:
+			return nil
+		}
+		if _, err := endAdoptionJobTx(ctx, tx, id, state, now); err != nil {
+			return err
+		}
+		switch {
+		case state == StateFailed || state == StateCancelled || state == StateDeferred:
 			if err := EndFollowersTx(ctx, tx, id, now); err != nil {
 				return err
 			}
@@ -621,7 +662,7 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 				return err
 			}
 			return endDeployTx(ctx, tx, id, state, errText, denied, now)
-		case n == 1 && state == StateSucceeded:
+		case state == StateSucceeded:
 			return settleCommittedDeployTx(ctx, tx, id, now)
 		}
 		return nil
@@ -759,6 +800,13 @@ func (s *Store) Requeue(ctx context.Context, id int64, delay time.Duration, errT
 		}
 		n, err := res.RowsAffected()
 		ok = n == 1
+		if err != nil || !ok {
+			return err
+		}
+		// A return that has run finishes: from here on it is the system's, so that no
+		// signed-out session or removed person stops it half way.
+		_, err = tx.ExecContext(ctx, `UPDATE jobs SET actor_kind = 'system', actor_id = 'system', actor_blob = ?, actor_session = NULL
+			WHERE id = ? AND kind = 'adopt_return'`, SystemActorBlob, id)
 		return err
 	})
 	return ok, err
@@ -779,9 +827,13 @@ func (s *Store) cancel(ctx context.Context, id int64, reason string) (string, er
 }
 
 func (s *Store) cancelTx(ctx context.Context, tx *sql.Tx, id int64, reason string) (string, error) {
-	var state string
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM jobs WHERE id = ?`, id).Scan(&state); err != nil {
+	var state, kind string
+	var attempt int
+	if err := tx.QueryRowContext(ctx, `SELECT state, kind, attempt FROM jobs WHERE id = ?`, id).Scan(&state, &kind, &attempt); err != nil {
 		return "", err
+	}
+	if kind == KindAdoptReturn && (state == StateRunning || attempt > 1) {
+		return "", ErrNotCancellable // once it runs, it finishes
 	}
 	switch state {
 	case StateQueued:
@@ -815,6 +867,9 @@ func cancelQueuedTx(ctx context.Context, tx *sql.Tx, id int64, reason string, no
 	_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
 			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
 	if err != nil {
+		return err
+	}
+	if _, err := endAdoptionJobTx(ctx, tx, id, StateCancelled, now); err != nil {
 		return err
 	}
 	return EndFollowersTx(ctx, tx, id, now)
@@ -886,6 +941,9 @@ func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []
 		rows.Close()
 		for _, id := range ids {
 			state, err := s.cancelTx(ctx, tx, id, reason)
+			if errors.Is(err, ErrNotCancellable) {
+				continue
+			}
 			if err != nil {
 				return nil, 0, err
 			}
@@ -928,6 +986,9 @@ func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, 
 	rows.Close()
 	for _, id := range ids {
 		state, err := s.cancelTx(ctx, tx, id, reason)
+		if errors.Is(err, ErrNotCancellable) {
+			continue
+		}
 		if err != nil {
 			return nil, 0, err
 		}
