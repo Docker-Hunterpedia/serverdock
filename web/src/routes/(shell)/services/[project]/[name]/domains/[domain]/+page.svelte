@@ -236,7 +236,10 @@
 		const own = !!d.records?.length;
 		const deep = on && !!zone && deepName(name, zone);
 		const verb = on ? (zone ? "Turn on Cloudflare's proxy" : 'Mark as proxied') : zone ? "Turn off Cloudflare's proxy" : 'Remove the proxied mark';
-		const byDns = !!zone && !enrolled(svc?.server) && d.source !== 'upload';
+		const server = enrolled(svc?.server);
+		const byDns = !!zone && !server && d.source !== 'upload';
+		// On another server a DNS check is a choice of its own, because of what it lets that server do.
+		const offerDns = on && !!zone && !!server && d.source !== 'upload';
 		const lines = on
 			? [
 					zone && own ? `ServerDock marks ${name} as proxied and then switches its own DNS record to proxied.` : `ServerDock only marks ${name} as proxied. It changes no DNS record, and first looks up that DNS answers with Cloudflare's addresses.`,
@@ -247,9 +250,11 @@
 			title: `${verb} for ${name}?`,
 			lines: [...lines, 'You will be asked for a fresh code from your authenticator app.'],
 			warnings: deep ? [`${DEEP_NAME} By going on you accept that.`] : [],
-			confirm: deep ? `${verb} and accept the warning` : verb
+			confirm: deep ? `${verb} and accept the warning` : verb,
+			...(offerDns ? { check: { label: `Get the certificate by a DNS check on ${server}`, hint: `${server} can then get certificates for ${name} and every name below it. ${DNS_CHECK_STAYS(server)}` } } : {})
 		});
 		if (!ok) return;
+		const dns01 = offerDns && !!confirm?.checked();
 		busy = true;
 		result = undefined;
 		warnings = [];
@@ -258,7 +263,7 @@
 		stepVerb = 'Confirm';
 		try {
 			const out = await acceptingNames(
-				(accept) => withStepUp(() => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(deep ? { accept_deep_name: true } : {}), ...accept }, giveUpAfter(60_000))),
+				(accept) => withStepUp(() => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(dns01 ? { dns01: true } : {}), ...(deep ? { accept_deep_name: true } : {}), ...accept }, giveUpAfter(60_000))),
 				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and ${verb.toLowerCase()}`)))
 			);
 			result = out.record_result ?? undefined;

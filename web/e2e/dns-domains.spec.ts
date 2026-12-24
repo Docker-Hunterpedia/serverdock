@@ -192,8 +192,8 @@ test('Add a wildcard: it says what it serves and needs, and the server’s refus
 	await sound(page, 'Add a wildcard');
 	await atDoubleText(page, 'Add a wildcard');
 
-	const why = 'a wildcard domain for an app on web1 is not available yet';
-	await mockAction(page, 'domains.add', refusal('conflict', why), 409);
+	const why = 'web1 needs a newer agent for a certificate by DNS check: upgrade it first';
+	await mockAction(page, 'domains.add', refusal('server_agent_old', why), 409);
 	await page.getByRole('button', { name: 'Add domain' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('A wildcard needs a fresh code');
@@ -248,4 +248,32 @@ test('Remove a name below a wildcard: it says where its visitors go then', async
 	await expect(page.locator('main')).toContainText('Over HTTP');
 	await page.getByRole('button', { name: `Remove ${NAME}` }).click();
 	await expect(page.getByRole('dialog')).toContainText(`visitors of ${NAME}, their cookies included, reach shop/wild through *.example.com.`);
+});
+
+test('On another server a DNS check is offered with the proxy, and only sent when chosen', async ({ page, server, admin }) => {
+	await open(page, server, admin, DETAIL, [SECURE]);
+	await page.route('**/api/v1/actions/services.get', async (r) => {
+		const res = await r.fetch();
+		const body = await res.json();
+		body.data.server = 'web-2';
+		return r.fulfill({ response: res, json: body });
+	});
+	await page.reload();
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/domains.dns_set', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify(refusal('conflict', 'web-2 needs a newer agent for a certificate by DNS check: upgrade it first')) });
+	});
+	const on = page.getByRole('button', { name: "Turn on Cloudflare's proxy" });
+	await on.click();
+	const dialog = page.getByRole('dialog');
+	const check = dialog.getByLabel('Get the certificate by a DNS check on web-2');
+	await expect(dialog).toContainText(`web-2 can then get certificates for ${NAME} and every name below it.`);
+	await sound(page, 'proxy with a DNS check');
+	await dialog.getByRole('button', { name: "Turn on Cloudflare's proxy" }).click();
+	await expect(alert(page)).toContainText('needs a newer agent');
+	await on.click();
+	await check.check();
+	await dialog.getByRole('button', { name: "Turn on Cloudflare's proxy" }).click();
+	await expect.poll(() => sent).toEqual([{ name: NAME, proxied: true }, { name: NAME, proxied: true, dns01: true }]);
 });

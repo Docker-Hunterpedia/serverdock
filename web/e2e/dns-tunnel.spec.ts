@@ -151,7 +151,7 @@ test('Move into the tunnel: what happens, what still waits, and finishing', asyn
 test('Back to direct: “Switch now” warns that the site may be unreachable, and a refusal stays', async ({ page, server, admin }) => {
 	await domain(page, server, admin, { via: 'moving', via_to: 'direct' });
 	await expect(page.getByTestId('move-waits')).toContainText('press Check again');
-	await mockAction(page, 'domains.check', { result: { name: NAME, code: 'dns_ok', checked_at: '2026-12-20T10:00:00Z', message: { code: 'dns_ok', heading: '● DNS is right', happened: 'ok', todo: '' }, records: [] }, move_problem: 'Waiting for the certificate. The record changes once it is there; switch_now does not wait.', stored: true });
+	await mockAction(page, 'domains.check', { name: NAME, code: 'dns_ok', checked_at: '2026-12-20T10:00:00Z', message: { code: 'dns_ok', heading: '● DNS is right', happened: 'ok', todo: '' }, findings: [], stored: true, move_problem: 'Waiting for the certificate. The record changes once it is there; switch_now does not wait.' });
 	await page.getByRole('button', { name: `Check again for ${NAME}` }).click();
 	await expect(page.getByTestId('move-waits')).toContainText('“Switch now” does not wait');
 	await page.getByRole('button', { name: 'Switch now' }).click();
