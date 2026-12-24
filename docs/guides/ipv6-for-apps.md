@@ -6,7 +6,7 @@ Automatic tests on Docker 27.5, 29.4 and 29.10 show that apps stay separated ove
 
 ## What the server needs
 
-- **A working IPv6 route to the internet.** If the server learns it from router advertisements, set `net.ipv6.conf.<interface>.accept_ra=2` first. Docker turns IPv6 forwarding on, and the server could lose its own IPv6 otherwise.
+- **A working IPv6 route to the internet.** If the server learns it from router advertisements, set `net.ipv6.conf.<interface>.accept_ra=2` first, in a file in `/etc/sysctl.d` so that it survives a restart. Docker turns IPv6 forwarding on, and the server could lose its own IPv6 otherwise.
 - **Docker Engine 27 or later,** with its firewall switched on and using iptables (the default), not nftables.
 
 ServerDock checks this when it makes the app network. **Go through the list first:** you only learn that something is missing after the network was made again, and then with IPv4.
@@ -20,17 +20,18 @@ ServerDock checks this when it makes the app network. **Go through the list firs
 
 ## Switch it on
 
-Your apps are down from step 3 until each is deployed again.
+Your apps are down from step 3 of the recovery until each is deployed again.
 
-1. Add the option. Keep the options that are there, all on one line:
+1. Add the option at the end of the line. **Keep what is there:** without `--server` and `--ca-fingerprint` an agent cannot connect.
 
    | Server | File | Line |
    |---|---|---|
    | This server | `/etc/serverdock/server.env` | `SERVERDOCK_FLAGS=--app-ipv6=on` |
-   | One you added | `/etc/serverdock-agent/agent.env` | `SERVERDOCK_AGENT_FLAGS=--app-ipv6=on` |
+   | One you added | `/etc/serverdock-agent/agent.env` | `SERVERDOCK_AGENT_FLAGS=--server … --ca-fingerprint … --app-ipv6=on` |
 
-2. An existing network stays as it is, so the app network has to be made again. Follow [Gateway mode recovery](../architecture.md#gateway-mode-recovery) from its step 2. On a server you added, stop and start `serverdock-agent` instead of ServerDock.
-3. Remove only the network `serverdock-<first 8 characters of the instance id>`, not those that end in `-p` and a number.
+2. An existing network stays as it is, so the app network has to be made again. Follow [Gateway mode recovery](../architecture.md#gateway-mode-recovery) from its step 2, on that server. In its step 4, remove only `serverdock-<first 8 characters of the instance id>`, not the networks that end in `-p` and a number.
+
+   On a server you added, stop and start `serverdock-agent` instead of ServerDock. It has its own instance id: read the label there.
 
 Installing the agent again on a server writes `agent.env` anew: add the option again afterwards.
 

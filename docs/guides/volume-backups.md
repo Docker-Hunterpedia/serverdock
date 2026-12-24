@@ -57,7 +57,7 @@ The panel cannot choose any folder it likes. Allow a directory on the server fir
 
 A backup folder and a folder allowed with `--bind-root` may not contain each other: ServerDock does not start then.
 
-**If the disk goes away,** ServerDock finds its marker file missing. It then writes nothing, deletes nothing and calls no copy lost.
+**If the disk goes away,** ServerDock finds its marker file missing. It then writes nothing, deletes nothing and calls no copy lost. If you unmount the disk yourself, restart ServerDock before you unplug it: until then it can still be using it.
 
 **If the disk is missing, or the directory breaks a rule, when ServerDock starts,** everything else works and the Overview says why backups to it do not. Mount the disk or correct the directory, then restart ServerDock.
 
