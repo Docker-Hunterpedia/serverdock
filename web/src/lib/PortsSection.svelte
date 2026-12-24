@@ -109,7 +109,9 @@
 		errors = errs;
 		status = '';
 		summary = null;
-		links = Object.entries(errs).map(([id, text]) => ({ id, text }));
+		// The summary names the field: its text alone does not say which one is meant.
+		const field: Record<string, string> = { 'port-outside': 'Port on this server', 'port-inside': 'Port of the app', 'port-ranges': 'Addresses or ranges' };
+		links = Object.entries(errs).map(([id, text]) => ({ id, text: `${field[id]}: ${text}` }));
 		if (links.length) {
 			summary = 'Nothing was changed. Check what is marked.';
 			await tick();
@@ -132,6 +134,9 @@
 			editing = undefined;
 			outside = inside = ranges = '';
 			who = 'list';
+			// The line that says what became of it can be far above the button.
+			await tick();
+			alerts?.focusStatus();
 		}
 	}
 

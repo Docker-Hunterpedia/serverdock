@@ -29,6 +29,8 @@ test('a port is confirmed before it is opened, is never said open without the se
 	await open.click();
 	await expect(card.getByRole('alert')).toContainText('Nothing was changed. Check what is marked.');
 	await expect(card.getByLabel('Port on this server')).toHaveAttribute('aria-invalid', 'true');
+	await expect(card.getByRole('alert').getByRole('link', { name: /^Port on this server: A number/ })).toBeVisible();
+	await expect(card.getByRole('alert').getByRole('link', { name: /^Port of the app: A number/ })).toBeVisible();
 	await sound(page, 'the port form with errors');
 
 	// The web port: the server's own refusal, as it is.
@@ -52,6 +54,7 @@ test('a port is confirmed before it is opened, is never said open without the se
 	await ask.getByRole('button', { name: 'Open port' }).click();
 	// Without Docker the server waits for its own bound before it answers.
 	await expect(card.locator('.alerts [role="status"]')).toContainText('TCP 40000: saved, but the server has not confirmed it', slow);
+	await expect(card.locator('.alerts [role="status"]')).toBeFocused();
 	const row = card.getByTestId('port');
 	await expect(row).toContainText('TCP 40000 to port 1883 of the app.');
 	await expect(row).toContainText('Closed');
