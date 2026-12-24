@@ -183,6 +183,13 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	if err != nil {
 		return errors.New("the database no longer exists")
 	}
+	newEnv := map[string]string{}
+	for _, v := range dd.Input.Env {
+		newEnv[v.Name] = v.Value
+	}
+	if err := deploy.CheckPGData(info.Engine, newEnv); err != nil {
+		return err
+	}
 	version, err := d.engineVersion(ctx, dd.Service)
 	if err != nil {
 		return err
@@ -211,10 +218,6 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	p, _, err := r.prepareTarget(ctx, dd.Service, 0)
 	if err != nil {
 		return err
-	}
-	newEnv := map[string]string{}
-	for _, v := range dd.Input.Env {
-		newEnv[v.Name] = v.Value
 	}
 	oldSpec, err := dumpSpec(p, false)
 	if err != nil {

@@ -152,6 +152,8 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 		problem("the database has no live version: deploy it first")
 	case err != nil:
 		return out, actions.Conflict("the database's variables cannot be read")
+	case deploy.CheckPGData(info.Engine, live.Env) != nil:
+		problem("%s", deploy.CheckPGData(info.Engine, live.Env))
 	case imageRef.String != from.Image:
 		problem("it runs %s: only ServerDock's own image of version %s (%s) can be upgraded", imageRef.String, from.Version, from.Image)
 	default:

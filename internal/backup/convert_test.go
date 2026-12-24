@@ -171,6 +171,9 @@ func TestConvertRefusesAChangedDatabase(t *testing.T) {
 		"another version": func(dd *deploy.DataDeploy) { dd.Snapshot.Switch.FromVersion = "16" },
 		"another image":   func(dd *deploy.DataDeploy) { dd.Snapshot.ImageRef = "postgres:18-alpine" },
 		"not an upgrade":  func(dd *deploy.DataDeploy) { dd.Snapshot.Switch.Reason = deploy.SwitchUndo },
+		"PGDATA": func(dd *deploy.DataDeploy) {
+			dd.Input.Env = append(dd.Input.Env, policy.EnvVar{Name: "PGDATA", Value: "/var/lib/postgresql/data"})
+		},
 	} {
 		g, ops, dd := convertRig(t)
 		change(&dd)

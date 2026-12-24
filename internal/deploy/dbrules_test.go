@@ -321,3 +321,13 @@ func TestLostDatabaseFilesAreRepaired(t *testing.T) {
 		t.Fatalf("job %s: %+v", s, c.ops.names())
 	}
 }
+
+// PGDATA moves the data away from where ServerDock looks (plan 0042, D): refused.
+func TestCheckDatabaseEnvRefusesPGData(t *testing.T) {
+	for _, v := range []string{"/var/lib/postgresql/data", "/var/lib/postgresql/data/pgdata"} {
+		env := map[string]string{"POSTGRES_PASSWORD": "p", "PGDATA": v}
+		if err := CheckDatabaseEnv("postgres", env); err == nil || !strings.Contains(err.Error(), "PGDATA") {
+			t.Error(v, err)
+		}
+	}
+}

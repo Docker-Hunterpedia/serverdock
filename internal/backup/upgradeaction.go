@@ -188,6 +188,12 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 	if err := d.idle(ctx, info.ServiceID); err != nil {
 		return UpgradeOut{}, err
 	}
+	// The password step and the way back look where the image puts the data.
+	if live, err := deploy.Live(ctx, d.DB, d.Box, info.ServiceID); err == nil {
+		if err := deploy.CheckPGData(info.Engine, live.Env); err != nil {
+			return UpgradeOut{}, actions.Conflict("%s", err)
+		}
+	}
 	var version sql.NullString
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT engine_version FROM databases WHERE service_id = ?`, info.ServiceID).Scan(&version); err != nil {
 		return UpgradeOut{}, err
