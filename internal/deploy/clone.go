@@ -558,7 +558,7 @@ func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clo
 		{`SELECT name FROM domains WHERE service_id = ?1 ORDER BY name`, "domain %s is not copied"},
 		{`SELECT name FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, "volume %s starts empty"},
 		{`SELECT volume FROM volume_schedules WHERE service_id = ?1 AND schedule_cron IS NOT NULL ORDER BY volume`, "the copy schedule of volume %s is not copied"},
-		{`SELECT volume FROM spare_volumes WHERE service_id = ?1 AND state IN ('kept', 'found') ORDER BY id`, "the kept data of volume %s is not copied"},
+		{`SELECT volume FROM spare_volumes WHERE service_id = ?1 AND state IN ('ready', 'kept', 'found') ORDER BY id`, "the kept data of volume %s is not copied"},
 		{`SELECT name FROM cron_jobs WHERE service_id = ?2 ORDER BY name`, "job %s is switched off"},
 		{`SELECT 'before a deploy' FROM services WHERE id = ?2 AND before_deploy_json IS NOT NULL`, "the command %s is copied and runs at the copy's first deploy: check first that DATABASE_URL and the like do not point at a database outside the copy"},
 		{`SELECT COUNT(*) FROM site_logins WHERE service_id = ?1 HAVING COUNT(*) > 0`, "logins (%s) are not copied: the app is open to everyone once it has a domain"},
