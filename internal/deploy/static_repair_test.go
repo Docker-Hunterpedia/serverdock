@@ -5,13 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // shown is what services.get says of p/<name>: the state and the attention reason.
@@ -401,4 +404,32 @@ func TestStaticSiteIsUnknownWhileTheFoldersCannotBeListed(t *testing.T) {
 	r.ops.fakeSites.listErr = nil
 	r.ops.smu.Unlock()
 	r.back(svc, d)
+}
+
+// A write token rolls a static site back only to the folder it publishes now: another one is
+// a folder an admin may have retired. A site has no container port, exposed or not.
+func TestStaticRollbackByAWriteToken(t *testing.T) {
+	for _, exposed := range []bool{false, true} {
+		t.Run("exposed="+strconv.FormatBool(exposed), func(t *testing.T) {
+			g := newRRig(t)
+			svc := g.site("site")
+			g.start(false)
+			g.services()
+			if !exposed {
+				mustExec(t, g.st, `UPDATE services SET public_port = NULL WHERE id = ?`, svc)
+			}
+			g.publishOK(svc, func(s *Snapshot) { s.Static.Dir = "/a" })
+			g.publishOK(svc, func(s *Snapshot) { s.Static.Dir = "/b" })
+			g.publishOK(svc, func(s *Snapshot) { s.Static.Dir = "/b" })
+			mustExec(t, g.st, `UPDATE services SET static_json = '{"dir":"/b","spa":true}' WHERE id = ?`, svc)
+			var denied *actions.DeniedError
+			if _, err := g.invoke(rigWrite, "services.rollback", m{"service": "p/site", "to": 1}); !errors.As(err, &denied) || !strings.Contains(denied.Reason, "folder") {
+				t.Fatalf("another folder: %v", err)
+			}
+			out := g.deployOut(g.invoke(rigWrite, "services.rollback", m{"service": "p/site", "to": 2}))
+			if s := g.wait(out.Job); s != jobs.StateSucceeded {
+				t.Fatalf("job %s", s)
+			}
+		})
+	}
 }
