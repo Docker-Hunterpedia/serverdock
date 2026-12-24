@@ -59,8 +59,8 @@ A key below a refused one is not listed.
 | `services.depends_on.condition` | completed | refused | services.web.depends_on.db.condition: a service that runs once and ends is not supported: use the command before a deploy |
 | `services.depends_on.condition` | healthy | noted | services.web.depends_on.db.condition: a service is deployed after db's deploy passed its health check |
 | `services.depends_on.condition` | ok | noted | services.web.depends_on.db.condition: a service is deployed after db's deploy passed its health check |
-| `services.depends_on.required` | ok | noted | services.web.depends_on.db.required: no effect: only the order of the deploys is followed |
-| `services.depends_on.restart` | ok | noted | services.web.depends_on.db.restart: no effect: only the order of the deploys is followed |
+| `services.depends_on.required` | ok | noted | services.web.depends_on.db.condition: a service is deployed after db's deploy passed its health check<br>services.web.depends_on.db.required: no effect: only the order of the deploys is followed |
+| `services.depends_on.restart` | ok | noted | services.web.depends_on.db.condition: a service is deployed after db's deploy passed its health check<br>services.web.depends_on.db.restart: no effect: only the order of the deploys is followed |
 | `services.deploy` | limits | works |  |
 | `services.deploy.endpoint_mode` | refused | refused | services.web.deploy.endpoint_mode: not supported by ServerDock |
 | `services.deploy.labels` | refused | refused | services.web.deploy.labels: not supported by ServerDock |
