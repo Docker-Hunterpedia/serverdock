@@ -9,6 +9,7 @@ import { currentHref } from './settings';
 import { attentionLinkText, attentionIcon, type Maintenance } from './maintenance';
 import type { IconName } from './mark';
 export { checkState };
+import { severalMark } from './processes';
 import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, DOCKER_N13_URL, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
 import type { Database } from './databases';
 import type { ShieldStatus } from './shield';
@@ -252,7 +253,12 @@ export function factsOf(i: FactInput): Fact[] {
 	const list = i.services ?? [];
 	const running = list.filter((s) => s.state === 'running').length;
 	const others = new Map<string, number>();
-	for (const s of list) if (s.state !== 'running') others.set(stateInfo(s.state).word.toLowerCase(), (others.get(stateInfo(s.state).word.toLowerCase()) ?? 0) + 1);
+	for (const s of list) {
+		if (s.state === 'running') continue;
+		const several = severalMark(s.instances);
+		const word = several && several.word !== 'Stopped' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
+		others.set(word, (others.get(word) ?? 0) + 1);
+	}
 	out.push({ key: 'services', label: 'Services', href: '/services', text: list.length ? `${running} of ${list.length} running` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
 
 	if (!i.databases) out.push(unknown('databases', 'Databases', '/databases'));
@@ -300,14 +306,14 @@ export function subtitleOf(host: SystemHost | undefined): { lead: string; at?: {
 
 export type Top = Schemas['MetricsTopOutput'];
 export const getTop = (signal?: AbortSignal) => runAction<Top>('metrics.top', {}, signal);
-export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; state?: Service['state'] };
+export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; state?: Service['state']; instances?: Service['instances'] };
 
 /** The rows of the card; an absent figure is "◌" and a hidden-text suffix says what the CPU share is of. */
 export function topRows(top: Top | undefined, services: Service[]): TopRow[] {
 	return (top?.items ?? []).slice(0, 5).map((t) => {
 		const [project = '', name = ''] = t.service.split('/');
 		const mem = num(t.mem_bytes) ? (num(t.mem_limit_bytes) && t.mem_limit_bytes > 0 ? `${formatBytes(t.mem_bytes)} of ${formatBytes(t.mem_limit_bytes)}` : formatBytes(t.mem_bytes)) : '◌';
-		return { service: t.service, project, name, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state };
+		return { service: t.service, project, name, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state, instances: services.find((s) => s.service === t.service)?.instances };
 	});
 }
 
@@ -365,7 +371,7 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 			if (it.active_number) parts.push(`#${it.active_number} still serving`);
 		}
 	}
-	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|public_port)_changed$/.test(it.kind))) subjectHref = servicePath(ref);
+	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|processes|public_port)_changed$/.test(it.kind))) subjectHref = servicePath(ref);
 	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event') {
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);
