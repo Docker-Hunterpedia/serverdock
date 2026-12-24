@@ -7,15 +7,15 @@ import (
 	"testing"
 )
 
-// A database's delete must not go on past a pooler it cannot delete.
-func TestPoolerBeforeDeleteOutsideADeleteJob(t *testing.T) {
+// A database's delete is told which service goes first.
+func TestPoolerDeleteFirst(t *testing.T) {
 	g := newPoolRig(t)
-	if err := g.p.BeforeDelete(context.Background(), g.pg.service); err != nil {
-		t.Errorf("no pooler: %v", err)
+	if ids, err := g.p.DeleteFirst(context.Background(), g.pg.service); err != nil || len(ids) != 0 {
+		t.Errorf("no pooler: %v %v", ids, err)
 	}
 	g.set(t, map[string]any{"service": "shop/db"})
-	if err := g.p.BeforeDelete(context.Background(), g.pg.service); err == nil {
-		t.Error("the database's delete would leave its pooler")
+	if ids, err := g.p.DeleteFirst(context.Background(), g.pg.service); err != nil || len(ids) != 1 || ids[0] != g.id(t, "db-pool") {
+		t.Errorf("%v %v", ids, err)
 	}
 }
 

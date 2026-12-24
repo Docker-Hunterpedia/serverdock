@@ -123,6 +123,7 @@ func (g *poolRig) set(t *testing.T, in map[string]any) PoolerSetOut {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.goLive(t)
 	return out.(PoolerSetOut)
 }
 
@@ -145,7 +146,7 @@ func TestPoolerSetAndState(t *testing.T) {
 	out := g.set(t, ref)
 	p := out.Pooler
 	if out.Job == 0 || !p.Present || p.Pooler != "shop/db-pool" || p.Mode != "transaction" || p.MaxClients != 200 || p.PoolSize != 10 ||
-		p.Update || p.Applied || p.Password != PasswordCurrent || p.PooledURL != "postgres://app:<password>@db-pool:5432/app" {
+		p.Update || p.Password != PasswordMissing || p.PooledURL != "postgres://app:<password>@db-pool:5432/app" {
 		t.Fatalf("%+v", out)
 	}
 	_, files, err := deploy.Current(context.Background(), g.st, g.box, g.id(t, "db-pool"))
@@ -166,8 +167,8 @@ func TestPoolerSetAndState(t *testing.T) {
 		t.Errorf("%s %d %v", image, memory, err)
 	}
 	// A setting left out keeps its value; running it again is one pooler.
-	g.set(t, map[string]any{"service": "shop/db", "mode": "session", "max_clients": 500, "pool_size": 50})
-	if p := g.set(t, ref).Pooler; p.Mode != "session" || p.MaxClients != 500 || p.PoolSize != 50 {
+	g.set(t, map[string]any{"service": "shop/db", "mode": "session", "max_clients": 500, "pool_size": 33})
+	if p := g.set(t, ref).Pooler; p.Mode != "session" || p.MaxClients != 500 || p.PoolSize != 33 {
 		t.Errorf("%+v", p)
 	}
 
@@ -257,7 +258,8 @@ func TestPoolerAdoptsItsOwnHalfMadeService(t *testing.T) {
 	if _, err := g.call(admin(), "services.create", map[string]any{"project": "shop", "name": "db-pool", "image_ref": PoolerImage}); err != nil {
 		t.Fatal(err)
 	}
-	if p := g.set(t, map[string]any{"service": "shop/db"}).Pooler; !p.Present || p.Password != PasswordCurrent {
+	g.set(t, map[string]any{"service": "shop/db"})
+	if p := g.get(t); !p.Present || p.Password != PasswordCurrent {
 		t.Fatalf("%+v", p)
 	}
 }

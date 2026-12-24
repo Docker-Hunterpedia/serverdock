@@ -45,6 +45,9 @@ const (
 	poolModeTransaction, poolModeSession = "transaction", "session"
 
 	defaultMaxClients, defaultPoolSize = 200, 10
+	// poolShare: a pooler takes at most a third of max_connections. An update starts the new
+	// one before the old one stops, so for a moment there are two.
+	poolShare = 3
 )
 
 const (
@@ -75,17 +78,12 @@ type PoolerDeps struct {
 	Box      *secretbox.Box
 	Registry *actions.Registry // the pooler's service is made and changed through it
 	Ops      PoolerOps
-	Jobs     *jobs.Scheduler // the pooler is deleted before its database
 	Now      func() time.Time
 	Log      *slog.Logger
 }
 
 // Pooler is the connection poolers of the databases.
-type Pooler struct {
-	d PoolerDeps
-	// deleteWait bounds how long a database's delete waits for its pooler's.
-	deleteWait time.Duration
-}
+type Pooler struct{ d PoolerDeps }
 
 // PoolerSetIn is the input of databases.pooler_set. A setting left out keeps its value (a new
 // pooler gets the default), so the service alone is "Update pooler".
@@ -93,7 +91,7 @@ type PoolerSetIn struct {
 	Service    string `json:"service" doc:"<project>/<service> of the Postgres database"`
 	Mode       string `json:"mode,omitempty" doc:"transaction (default; LISTEN, session SET, session advisory locks and temporary tables do not work, prepared statements do) or session"`
 	MaxClients int    `json:"max_clients,omitempty" doc:"10 to 2000 client connections (default 200)"`
-	PoolSize   int    `json:"pool_size,omitempty" doc:"1 to 50 connections to Postgres (default 10), at most half of its max_connections"`
+	PoolSize   int    `json:"pool_size,omitempty" doc:"1 to 50 connections to Postgres (default 10), at most a third of its max_connections"`
 }
 
 // Validate implements actions.Validator.
@@ -141,11 +139,12 @@ type PoolerInfo struct {
 	PoolSize   int    `json:"pool_size,omitempty"`
 	DirectURL  string `json:"direct_url" doc:"the connection string to Postgres itself, with the password left as <password>; use it for migrations"`
 	PooledURL  string `json:"pooled_url,omitempty" doc:"the connection string through the pooler: only the host differs"`
-	Password   string `json:"password_state,omitempty" doc:"current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked)"`
+	Password   string `json:"password_state,omitempty" doc:"of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked)"`
 	Update     bool   `json:"update_available" doc:"the pooler's image or files differ from what Update pooler would write"`
 	Applied    bool   `json:"applied" doc:"the live pooler runs the saved image and files"`
 	// DirectHolders are the services that hold the direct address. ServerDock changes none.
 	DirectHolders []string `json:"direct_holders" doc:"services of the project whose variables hold the direct address"`
+	PooledHolders []string `json:"pooled_holders" doc:"services of the project whose variables hold the pooled address: they stop working if the pooler is removed"`
 }
 
 // PoolerSetOut is the output of databases.pooler_set.
@@ -158,7 +157,9 @@ type PoolerSetOut struct {
 // PoolerRemoveOut is the output of databases.pooler_remove.
 type PoolerRemoveOut struct {
 	Pooler string `json:"pooler"`
-	Job    int64  `json:"job" doc:"the delete of the pooler's service"`
+	// PooledHolders are the services whose variables still hold the removed address.
+	PooledHolders []string `json:"pooled_holders" doc:"services whose variables hold the pooled address, which no longer answers"`
+	Job           int64    `json:"job" doc:"the delete of the pooler's service"`
 }
 
 // RegisterPooler registers databases.pooler_get, pooler_set and pooler_remove.
@@ -172,9 +173,10 @@ func RegisterPooler(r *actions.Registry, d PoolerDeps) *Pooler {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	p := &Pooler{d: d, deleteWait: 2 * time.Minute}
+	p := &Pooler{d: d}
+	r.SetGuard(p.guard)
 	actions.Register(r, actions.Def[PoolerRef, PoolerInfo]{
-		Name: "databases.pooler_get", Summary: "A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct address.",
+		Name: "databases.pooler_get", Summary: "A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct or the pooled address. Each read asks the database: do not poll it. After the password is changed inside the database, the old one still signs in through the pooler until it is updated.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in PoolerRef) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in PoolerRef) (PoolerInfo, error) {
 			return p.get(ctx, in.Service)
@@ -349,6 +351,9 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 	if err != nil {
 		return out, err
 	}
+	if x.DBName == "pgbouncer" {
+		return out, actions.Conflict("a database named pgbouncer cannot have a pooler: PgBouncer keeps that name for itself")
+	}
 	if x.enrolled {
 		return out, actions.Conflict("a connection pooler is not available for a database on an enrolled server")
 	}
@@ -380,7 +385,7 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 		return out, actions.Conflict("%s", passwordNotAccepted)
 	}
 
-	set := poolerRow{mode: poolModeTransaction, maxClients: defaultMaxClients, poolSize: min(defaultPoolSize, max(check.MaxConnections/2, 1))}
+	set := poolerRow{mode: poolModeTransaction, maxClients: defaultMaxClients, poolSize: min(defaultPoolSize, max(check.MaxConnections/poolShare, 1))}
 	if x.row != nil {
 		set = *x.row
 	}
@@ -393,8 +398,8 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 	if in.PoolSize != 0 {
 		set.poolSize = in.PoolSize
 	}
-	if set.poolSize > check.MaxConnections/2 {
-		return out, actions.InvalidInput("pool_size %d is more than half of the database's max_connections (%d)", set.poolSize, check.MaxConnections)
+	if set.poolSize > check.MaxConnections/poolShare {
+		return out, actions.InvalidInput("pool_size %d is more than a third of the database's max_connections (%d)", set.poolSize, check.MaxConnections)
 	}
 	secret, err := p.d.Ops.DBScramSecret(ctx, agentops.DBScramSecretArgs{Container: container, Service: x.ServiceID, User: x.User})
 	if err != nil {
@@ -480,7 +485,10 @@ func (p *Pooler) ensureService(ctx context.Context, c actions.Call, x pooled, se
 		var image string
 		var used bool
 		find := func() error {
-			return p.d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.image_ref, s.env_version_id IS NOT NULL OR EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id)
+			return p.d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.image_ref, s.env_version_id IS NOT NULL OR s.file_version_id IS NOT NULL OR s.command_json IS NOT NULL
+				OR s.before_deploy_json IS NOT NULL OR s.after_deploy_json IS NOT NULL
+				OR EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id) OR EXISTS(SELECT 1 FROM git_sources g WHERE g.service_id = s.id)
+				OR EXISTS(SELECT 1 FROM service_volumes v WHERE v.service_id = s.id)
 				FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, x.project, x.poolerName()).Scan(&id, &image, &used)
 		}
 		err := find()
@@ -517,7 +525,8 @@ func (p *Pooler) call(ctx context.Context, c actions.Call, name string, in any, 
 	if err != nil {
 		return actions.Result{}, err
 	}
-	return p.d.Registry.Invoke(ctx, c.Actor, name, raw, actions.Options{RequestID: c.RequestID, Confirm: confirm})
+	// The pooler's own changes pass its guard.
+	return p.d.Registry.Invoke(context.WithValue(ctx, ownChange{}, true), c.Actor, name, raw, actions.Options{RequestID: c.RequestID, Confirm: confirm})
 }
 
 func (p *Pooler) remove(ctx context.Context, c actions.Call, in PoolerRef) (PoolerRemoveOut, error) {
@@ -529,11 +538,15 @@ func (p *Pooler) remove(ctx context.Context, c actions.Call, in PoolerRef) (Pool
 		return PoolerRemoveOut{}, actions.NotFound("%s has no connection pooler", in.Service)
 	}
 	ref := x.project + "/" + x.row.name
+	holders, err := p.holders(ctx, x, x.row.id, x.row.name)
+	if err != nil {
+		return PoolerRemoveOut{}, err
+	}
 	res, err := p.call(ctx, c, "services.delete", map[string]any{"service": ref}, ref)
 	if err != nil {
 		return PoolerRemoveOut{}, actions.Conflict("the pooler %s could not be deleted: %s", ref, userText(err))
 	}
-	out := PoolerRemoveOut{Pooler: ref}
+	out := PoolerRemoveOut{Pooler: ref, PooledHolders: holders}
 	if del, ok := res.Out.(deploy.DeleteOut); ok {
 		out.Job = del.Job
 	}
@@ -545,12 +558,12 @@ func (p *Pooler) get(ctx context.Context, ref string) (PoolerInfo, error) {
 	if err != nil {
 		return PoolerInfo{}, err
 	}
-	out := PoolerInfo{Service: x.Ref, DirectURL: x.url(x.name), DirectHolders: []string{}}
+	out := PoolerInfo{Service: x.Ref, DirectURL: x.url(x.name), DirectHolders: []string{}, PooledHolders: []string{}}
 	poolerID := int64(0)
 	if x.row != nil {
 		poolerID = x.row.id
 	}
-	if out.DirectHolders, err = p.directHolders(ctx, x, poolerID); err != nil {
+	if out.DirectHolders, err = p.holders(ctx, x, poolerID, x.name); err != nil {
 		return PoolerInfo{}, err
 	}
 	if x.row == nil {
@@ -559,6 +572,9 @@ func (p *Pooler) get(ctx context.Context, ref string) (PoolerInfo, error) {
 	out.Present, out.Pooler = true, x.project+"/"+x.row.name
 	out.Mode, out.MaxClients, out.PoolSize = x.row.mode, x.row.maxClients, x.row.poolSize
 	out.PooledURL = x.url(x.row.name)
+	if out.PooledHolders, err = p.holders(ctx, x, poolerID, x.row.name); err != nil {
+		return PoolerInfo{}, err
+	}
 
 	_, files, err := deploy.Current(ctx, p.d.DB, p.d.Box, x.row.id)
 	if err != nil {
@@ -571,7 +587,12 @@ func (p *Pooler) get(ctx context.Context, ref string) (PoolerInfo, error) {
 		return PoolerInfo{}, err
 	}
 	out.Update = image != PoolerImage || files[poolerIniFile] != poolerINI(x.name, x.DBName, x.row.mode, x.row.maxClients, x.row.poolSize)
-	out.Password = p.passwordState(ctx, x, secretOf(files[deploy.PoolerAuthFile]))
+	// The password is judged by what runs: the files of the live deploy, not the saved ones.
+	live, err := deploy.LiveFiles(ctx, p.d.DB, p.d.Box, x.row.id)
+	if err != nil {
+		return PoolerInfo{}, actions.Unavailable("the pooler's files cannot be read")
+	}
+	out.Password = p.passwordState(ctx, x, secretOf(live[deploy.PoolerAuthFile]))
 	return out, nil
 }
 
@@ -623,7 +644,8 @@ func holds(value, host string) bool {
 	return false
 }
 
-func (p *Pooler) directHolders(ctx context.Context, x pooled, pooler int64) ([]string, error) {
+// holders are the other services of the project whose variables hold the address of host.
+func (p *Pooler) holders(ctx context.Context, x pooled, pooler int64, host string) ([]string, error) {
 	rows, err := p.d.DB.R.QueryContext(ctx, `SELECT o.id, o.name FROM services o JOIN services d ON d.project_id = o.project_id
 		WHERE d.id = ? AND o.id <> d.id AND o.id <> ? ORDER BY o.name`, x.ServiceID, pooler)
 	if err != nil {
@@ -653,7 +675,7 @@ func (p *Pooler) directHolders(ctx context.Context, x pooled, pooler int64) ([]s
 			continue // lost with the master key: there is nothing to read
 		}
 		for _, v := range env {
-			if holds(v, x.name) {
+			if holds(v, host) {
 				out = append(out, x.project+"/"+o.name)
 				break
 			}

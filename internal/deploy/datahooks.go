@@ -57,8 +57,9 @@ type DataHooks struct {
 	// HelpersGone removes the database helpers of a service and returns nil only when none is
 	// left. Nothing is started while it fails.
 	HelpersGone func(ctx context.Context, service int64) error
-	// BeforeDelete runs before a service is deleted (the pooler of a database goes first).
-	BeforeDelete func(ctx context.Context, service int64) error
+	// DeleteFirst names the services that go before this one, in the same delete job (the
+	// pooler of a database). A job that waited for another job could wait for ever.
+	DeleteFirst func(ctx context.Context, service int64) ([]int64, error)
 	// Cloned runs in the clone's transaction for every cloned service.
 	Cloned func(ctx context.Context, tx *sql.Tx, source, clone int64, note func(string, ...any)) error
 	// Resynced runs after a resync of this server.

@@ -5026,11 +5026,18 @@
             "type": "string"
           },
           "password_state": {
-            "description": "current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked)",
+            "description": "of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked)",
             "type": "string"
           },
           "pool_size": {
             "type": "integer"
+          },
+          "pooled_holders": {
+            "description": "services of the project whose variables hold the pooled address: they stop working if the pooler is removed",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "pooled_url": {
             "description": "the connection string through the pooler: only the host differs",
@@ -5058,7 +5065,8 @@
           "direct_url",
           "update_available",
           "applied",
-          "direct_holders"
+          "direct_holders",
+          "pooled_holders"
         ],
         "type": "object"
       },
@@ -5082,12 +5090,20 @@
             "description": "the delete of the pooler's service",
             "type": "integer"
           },
+          "pooled_holders": {
+            "description": "services whose variables hold the pooled address, which no longer answers",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "pooler": {
             "type": "string"
           }
         },
         "required": [
           "pooler",
+          "pooled_holders",
           "job"
         ],
         "type": "object"
@@ -5104,7 +5120,7 @@
             "type": "string"
           },
           "pool_size": {
-            "description": "1 to 50 connections to Postgres (default 10), at most half of its max_connections",
+            "description": "1 to 50 connections to Postgres (default 10), at most a third of its max_connections",
             "type": "integer"
           },
           "service": {
@@ -5152,11 +5168,18 @@
                 "type": "string"
               },
               "password_state": {
-                "description": "current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked)",
+                "description": "of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked)",
                 "type": "string"
               },
               "pool_size": {
                 "type": "integer"
+              },
+              "pooled_holders": {
+                "description": "services of the project whose variables hold the pooled address: they stop working if the pooler is removed",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "pooled_url": {
                 "description": "the connection string through the pooler: only the host differs",
@@ -5184,7 +5207,8 @@
               "direct_url",
               "update_available",
               "applied",
-              "direct_holders"
+              "direct_holders",
+              "pooled_holders"
             ],
             "type": "object"
           }
@@ -45646,7 +45670,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct address.",
+        "summary": "A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct or the pooled address. Each read asks the database: do not poll it. After the password is changed inside the database, the old one still signs in through the pooler until it is updated.",
         "tags": [
           "databases"
         ],

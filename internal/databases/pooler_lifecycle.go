@@ -6,59 +6,22 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"time"
-
-	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 const poolerClonedNote = "the pooler's password file is not copied: deploy the database, then press Update pooler"
 
-// BeforeDelete deletes a database's pooler before the database (deploy.DataHooks). The
-// pooler's delete is a job of the same actor as the database's, so it outlives a kill; this
-// waits for it. A service without a pooler is left alone.
-func (p *Pooler) BeforeDelete(ctx context.Context, service int64) error {
+// DeleteFirst names a database's pooler: the database's delete job deletes it first
+// (deploy.DataHooks).
+func (p *Pooler) DeleteFirst(ctx context.Context, service int64) ([]int64, error) {
 	var id int64
-	var ref string
-	err := p.d.DB.R.QueryRowContext(ctx, `SELECT s.id, p.name || '/' || s.name FROM db_poolers d JOIN services s ON s.id = d.service_id
-		JOIN projects p ON p.id = s.project_id WHERE d.database_id = ?`, service).Scan(&id, &ref)
+	err := p.d.DB.R.QueryRowContext(ctx, `SELECT service_id FROM db_poolers WHERE database_id = ?`, service).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return errors.New("the database's pooler could not be read")
+		return nil, errors.New("the database's pooler could not be read")
 	}
-	var job int64
-	if err := p.d.DB.R.QueryRowContext(ctx, `SELECT id FROM jobs WHERE kind = ? AND lock_key = ? AND state = 'running'`,
-		jobs.KindServiceDelete, jobs.LockKey(service)).Scan(&job); err != nil || p.d.Jobs == nil {
-		return fmt.Errorf("delete the pooler %s first", ref)
-	}
-	j, err := jobs.NewStore(p.d.DB, p.d.Now).Get(ctx, job)
-	if err != nil {
-		return fmt.Errorf("delete the pooler %s first", ref)
-	}
-	if _, err := p.d.Jobs.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: id, Target: ref, Actor: j.Actor, StopGraceS: 10}); err != nil && !errors.Is(err, jobs.ErrServiceDeleting) {
-		return fmt.Errorf("the delete of the pooler %s could not be queued", ref)
-	}
-	ctx, cancel := context.WithTimeout(ctx, p.deleteWait)
-	defer cancel()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var there int
-		if err := p.d.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM services WHERE id = ?`, id).Scan(&there); err != nil {
-			break
-		}
-		if there == 0 {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("the pooler %s is still being deleted; delete the database again", ref)
-		case <-tick.C:
-		}
-	}
-	return fmt.Errorf("the pooler %s is still being deleted; delete the database again", ref)
+	return []int64{id}, nil
 }
 
 // Cloned gives a copied pooler its row, pointing at the copy's database (deploy.DataHooks).

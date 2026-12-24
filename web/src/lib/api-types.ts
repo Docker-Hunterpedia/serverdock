@@ -1135,7 +1135,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct address. */
+        /** A Postgres database's connection pooler: its settings, both connection strings (never a password), whether it has the current password, and which services hold the direct or the pooled address. Each read asks the database: do not poll it. After the password is changed inside the database, the old one still signs in through the pooler until it is updated. */
         post: operations["databases.pooler_get"];
         delete?: never;
         options?: never;
@@ -5787,9 +5787,11 @@ export interface components {
             direct_url: string;
             max_clients?: number;
             mode?: string;
-            /** @description current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked) */
+            /** @description of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked) */
             password_state?: string;
             pool_size?: number;
+            /** @description services of the project whose variables hold the pooled address: they stop working if the pooler is removed */
+            pooled_holders: string[];
             /** @description the connection string through the pooler: only the host differs */
             pooled_url?: string;
             /** @description <project>/<service> of the pooler */
@@ -5807,6 +5809,8 @@ export interface components {
         DatabasesPoolerRemoveOutput: {
             /** @description the delete of the pooler's service */
             job: number;
+            /** @description services whose variables hold the pooled address, which no longer answers */
+            pooled_holders: string[];
             pooler: string;
         };
         DatabasesPoolerSetInput: {
@@ -5814,7 +5818,7 @@ export interface components {
             max_clients?: number;
             /** @description transaction (default; LISTEN, session SET, session advisory locks and temporary tables do not work, prepared statements do) or session */
             mode?: string;
-            /** @description 1 to 50 connections to Postgres (default 10), at most half of its max_connections */
+            /** @description 1 to 50 connections to Postgres (default 10), at most a third of its max_connections */
             pool_size?: number;
             /** @description <project>/<service> of the Postgres database */
             service: string;
@@ -5832,9 +5836,11 @@ export interface components {
                 direct_url: string;
                 max_clients?: number;
                 mode?: string;
-                /** @description current, old (the pooler still has the old password), missing, or unchecked (the database could not be asked) */
+                /** @description of the running pooler: current, old (it still has the old password; until Update pooler the old password still signs in through it), missing (no pooler with a password runs), or unchecked (the database could not be asked) */
                 password_state?: string;
                 pool_size?: number;
+                /** @description services of the project whose variables hold the pooled address: they stop working if the pooler is removed */
+                pooled_holders: string[];
                 /** @description the connection string through the pooler: only the host differs */
                 pooled_url?: string;
                 /** @description <project>/<service> of the pooler */
