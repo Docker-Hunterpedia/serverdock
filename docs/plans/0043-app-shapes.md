@@ -309,7 +309,7 @@ Off by default. The database is not restarted and its configuration is not chang
 | Unfinished handshakes | – | 5 per port, 2 per address |
 | UDP clients per port; per address | 256; 32 | – |
 
-- **Over all ports** an address (IPv6: per /64) holds at most **64** TCP connections, and the last **100** of the 300 app places go only to a port that holds fewer than 32, so that idle connections on a few ports do not lock the other apps out. When every UDP place or a port's is taken, the client longest silent gives way; a port with fewer than 64 takes from one with more.
+- **Over all ports** an address (IPv6: per /64) holds at most **64** TCP connections, and the last **100** of the 300 app places go only to a port that holds fewer than 32, so that idle connections on a few ports do not lock the other apps out. With every place taken, a port that holds fewer than 32 takes the longest idle connection of the port that holds the most. When every UDP place or a port's is taken, the client longest silent gives way; a port with fewer than 64 takes from one with more.
 - **The form and the guide say:** visitors behind one shared address (a proxy, an office, a mobile carrier) share its cap: 32 connections on one app port and 64 over all ports (10 on a database port).
 - **A large buffer** is taken back from a connection that has moved nothing for 10 s and has nothing queued, when another needs it.
 - In all: 300 TCP connections of apps, 1,024 UDP clients, and **100 database connections counted on their own**, so busy app ports can't block them. **One deadline of 10 s** covers the time until TLS is done; dialing and every write have their own.

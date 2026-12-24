@@ -632,3 +632,45 @@ func TestIdleConnectionsGiveBuffersBack(t *testing.T) {
 		t.Fatal("the idle one holds", of(1), "and", active(m), "are connected")
 	}
 }
+
+// Every place taken by five addresses, six connections each on ten ports: no port holds
+// enough to be refused the last places, and the next app is still served. A port that
+// holds as much as the others takes nothing from them.
+func TestAFullForwarderStillServesTheNextApp(t *testing.T) {
+	g := newTarget(t, echo)
+	m := rig(t, clock())
+	var cfg Config
+	for range 11 {
+		cfg.Forwards = append(cfg.Forwards, plain(freePort(t), g.addr, local))
+	}
+	apply(t, m, cfg)
+	var first net.Conn
+	for a := range 5 {
+		for p := range 10 {
+			for range 6 {
+				c := dialFrom(t, cfg.Forwards[p].Port, 12, byte(1+a))
+				if first == nil {
+					first = c
+				}
+			}
+		}
+	}
+	held := func() (n int) {
+		for _, s := range m.Stats() {
+			n += s.Active
+		}
+		return n
+	}
+	eventually(t, "every place to be taken", func() bool { return held() == maxAppConns })
+	for _, f := range []Forward{cfg.Forwards[10], cfg.Forwards[10], cfg.Forwards[10]} {
+		if !served(dialFrom(t, f.Port, 12, 200)) {
+			t.Fatal("the next app is refused")
+		}
+	}
+	if n := held(); n != maxAppConns {
+		t.Fatal(n, "connections")
+	}
+	if c := dialFrom(t, cfg.Forwards[1].Port, 12, 201); served(c) {
+		t.Error("a port with as much as the others took a place")
+	}
+}

@@ -94,6 +94,7 @@ func (m *Manager) admit(p *port, ln net.Listener, nc net.Conn) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &conn{peer: peer, raw: tcp, cancel: cancel}
+	c.moved.Store(time.Now().UnixNano()) // a new connection is not the longest idle one
 	f, ok, burst := m.register(p, ln, c)
 	m.tellBurst(p, burst)
 	if !ok {

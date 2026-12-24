@@ -174,7 +174,8 @@ func (m *Manager) take(p *port, peer netip.Addr) (ticket, result) {
 		m.replace(p)
 		open = len(p.clients)
 	}
-	if open >= cl.perPort || e.conns >= cl.perAddr || *total >= most {
+	if open >= cl.perPort || e.conns >= cl.perAddr || *total >= most &&
+		!(tcp && !p.f.Database && open < smallPort && m.displace(open)) {
 		return ticket{}, refusedLimit
 	}
 	if p.f.Database {
@@ -256,4 +257,34 @@ func (m *Manager) replace(p *port) {
 	if oldest != nil {
 		m.dropClient(of, oldest)
 	}
+}
+
+// displace frees one app place for a port that holds open connections: with every place
+// taken, the longest idle connection of the port holding the most goes, if that port holds
+// clearly more. Idle connections on many ports so do not lock the next app out. Manager.mu
+// is held.
+func (m *Manager) displace(open int) bool {
+	var big *port
+	for _, x := range m.ports {
+		if x.f.Proto == TCP && !x.f.Database && len(x.conns) > open+1 && (big == nil || len(x.conns) > len(big.conns)) {
+			big = x
+		}
+	}
+	if big == nil {
+		return false
+	}
+	var idle *conn
+	for c := range big.conns {
+		if !c.dead && (idle == nil || c.moved.Load() < idle.moved.Load()) {
+			idle = c
+		}
+	}
+	if idle == nil {
+		return false
+	}
+	idle.cut()
+	delete(big.conns, idle)
+	m.give(&idle.ticket) // at once: finish finds nothing left to give
+	m.giveBack(idle)
+	return true
 }
