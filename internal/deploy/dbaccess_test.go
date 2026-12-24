@@ -423,11 +423,13 @@ func TestTheAccessGate(t *testing.T) {
 			t.Error(name, "a stale code:", err)
 		}
 	}
-	// The variables are refused and left as they were.
-	for _, who := range []actions.Actor{adminTok, stale} {
-		if err := invoke(who, "services.env_set"); err == nil {
-			t.Error("env_set was not refused")
-		}
+	// The variables are refused with the same reason, and left as they were.
+	if err := invoke(adminTok, "services.env_set"); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "database access from outside is open") {
+		t.Error("env_set as a token:", err)
+	}
+	var denied *actions.DeniedError
+	if err := invoke(stale, "services.env_set"); !errors.As(err, &denied) || denied.Code != "mfa_required" {
+		t.Error("env_set with a stale code:", err)
 	}
 	if n := a.num(`SELECT max(version) FROM service_env_versions`); n != base {
 		t.Error("the variables changed", n)
@@ -512,5 +514,15 @@ func TestDatabaseURLs(t *testing.T) {
 		if got := DatabaseURL(engine, "app", "app", "db.example.com:6000"); got != want {
 			t.Error(engine, got)
 		}
+	}
+}
+
+func TestAStaticSiteHasNoPortToOpen(t *testing.T) {
+	a := newAccessRig(t)
+	a.create("p", "site", m{"container_port": 8080})
+	mustExec(t, a.st, `UPDATE services SET static_json = '{}' WHERE name = 'site'`)
+	set := m{"service": "p/site", "proto": "tcp", "public_port": 6001, "container_port": 80, "public": true}
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "ports.set", set); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), StaticMessage) || a.rows() != 0 {
+		t.Fatal(err)
 	}
 }
