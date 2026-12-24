@@ -256,7 +256,8 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		}
 		r.cfg.Routes.RestartProgress(p.Service, i+1, len(o.ids), want)
 		if want != "" {
-			switch shutdown, deleted := rn.drain(); {
+			// Nothing has been touched yet, so a cancel ends the wait at once.
+			switch shutdown, deleted := rn.drain(true); {
 			case deleted:
 				return out, errors.New("the restart ended because the service is being deleted" + rest)
 			case shutdown:

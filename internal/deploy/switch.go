@@ -590,7 +590,7 @@ func (rn *run) afterCommit(ctx context.Context) *failure {
 	if !rn.stopFirst { // stop-first has no drain: the previous container stopped before the new one started
 		pausePoint("drain:before")
 		rn.trace("drain")
-		shutdown, cut := rn.drain()
+		shutdown, cut := rn.drain(false)
 		if shutdown {
 			return &failure{code: CodeShutdown, msg: "ServerDock was stopped while the previous version was draining"}
 		}
@@ -631,8 +631,9 @@ func (rn *run) afterCommit(ctx context.Context) *failure {
 // boot pass settles it); so does a queued service delete (cut: the rest of the wait
 // is skipped and the previous container is stopped with its normal grace, then the
 // delete runs). A supersede, a cancel or a session revoke closes the job's context
-// but cannot reach the drain.
-func (rn *run) drain() (shutdown, cut bool) {
+// but cannot reach the drain. A restart passes cancellable: it has touched nothing while it
+// waits, so a cancel ends it too.
+func (rn *run) drain(cancellable bool) (shutdown, cut bool) {
 	t := time.NewTimer(time.Duration(rn.snap.DrainS) * rn.r.cfg.DrainUnit)
 	defer t.Stop()
 	done := rn.jobCtx.Done()
@@ -653,6 +654,9 @@ func (rn *run) drain() (shutdown, cut bool) {
 				return true, false
 			case errors.As(context.Cause(rn.jobCtx), &cc) && cc.Reason == jobs.ReasonDeleted:
 				return false, true
+			}
+			if cancellable {
+				return false, false // the caller reads the cancel
 			}
 			done = nil // another cancel: not cancellable now, keep waiting
 		}
