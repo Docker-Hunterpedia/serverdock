@@ -397,3 +397,16 @@ func FuzzReadIsBounded(f *testing.F) {
 		}
 	})
 }
+
+func TestDockerfileOf(t *testing.T) {
+	for in, want := range map[string]string{"": "", "[app]\nport = 1": "", "[build]\ndockerfile = \"docker/Dockerfile\"": "docker/Dockerfile"} {
+		if got, err := DockerfileOf([]byte(in)); err != nil || got != want {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"[build", "[build]\ndockerfile = \"../up\"", "[build]\ndockerfile = \"/etc/passwd\"", strings.Repeat("#", MaxBytes+1)} {
+		if got, err := DockerfileOf([]byte(in)); err == nil {
+			t.Errorf("%.20q: %q was taken", in, got)
+		}
+	}
+}

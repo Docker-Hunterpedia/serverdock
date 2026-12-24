@@ -267,6 +267,7 @@ type BuildOut struct {
 	Ref         string `json:"ref"`
 	Commit      string `json:"commit,omitempty"`
 	ImageTag    string `json:"image_tag,omitempty"`
+	Source      string `json:"source" doc:"git, or upload for a folder sent with serverdock up"`
 	Deploy      *int   `json:"deploy,omitempty" doc:"the number of the deploy this build queued"`
 	CreatedAt   string `json:"created_at"`
 	StartedAt   string `json:"started_at,omitempty"`
@@ -645,13 +646,13 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 // ---- reads ----
 
 const buildCols = `b.number, b.status, COALESCE(b.stage, ''), COALESCE(b.reason_code, ''), COALESCE(b.reason, ''), b.trigger, b.actor_kind, b.ref,
-	COALESCE(b.commit_sha, ''), COALESCE(b.image_tag, ''), dd.number, b.created_at, COALESCE(b.started_at, ''), COALESCE(b.finished_at, '')`
+	COALESCE(b.commit_sha, ''), COALESCE(b.image_tag, ''), b.source, dd.number, b.created_at, COALESCE(b.started_at, ''), COALESCE(b.finished_at, '')`
 
 func scanBuild(sc interface{ Scan(...any) error }) (BuildOut, error) {
 	var b BuildOut
 	var actorKind string
 	var dep sql.NullInt64
-	err := sc.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt)
+	err := sc.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt)
 	if dep.Valid {
 		n := int(dep.Int64)
 		b.Deploy = &n
@@ -702,7 +703,7 @@ func (e *BuildEngine) one(ctx context.Context, d *svcDeps, service string, numbe
 	var b BuildOut
 	var actorKind string
 	var dep sql.NullInt64
-	err = row.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &id, &job)
+	err = row.Scan(&b.Number, &b.Status, &b.Stage, &b.ReasonCode, &b.Reason, &b.Trigger, &actorKind, &b.Ref, &b.Commit, &b.ImageTag, &b.Source, &dep, &b.CreatedAt, &b.StartedAt, &b.FinishedAt, &id, &job)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BuildOut{}, 0, job, actions.NotFound("no build #%d of %s/%s", number, project, name)
 	}

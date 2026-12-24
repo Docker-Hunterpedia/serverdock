@@ -192,6 +192,29 @@ type raw struct {
 
 var processName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`) })
 
+// DockerfileOf is [build] dockerfile of a file, "" when it names none. "serverdock up"
+// asks before it packs a folder; the build reads and checks the whole file again.
+func DockerfileOf(data []byte) (string, error) {
+	var r struct {
+		Build *struct {
+			Dockerfile *string `toml:"dockerfile"`
+		} `toml:"build"`
+	}
+	if len(data) > MaxBytes {
+		return "", &Error{Msg: fmt.Sprintf("the file is over %d KiB", MaxBytes>>10)}
+	}
+	if _, err := toml.Decode(string(data), &r); err != nil {
+		return "", &Error{Msg: "it is not valid TOML"}
+	}
+	if r.Build == nil || r.Build.Dockerfile == nil {
+		return "", nil
+	}
+	if err := build.ValidPath(*r.Build.Dockerfile, false); err != nil {
+		return "", &Error{Msg: "[build] dockerfile: " + err.Error()}
+	}
+	return *r.Build.Dockerfile, nil
+}
+
 // Read parses and checks a file. The error is an *Error: the first thing wrong.
 func Read(data []byte, opts Options) (File, error) {
 	var none File

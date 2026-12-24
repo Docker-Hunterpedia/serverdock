@@ -733,7 +733,7 @@ jobs:
         # Only packages that have integration-tagged tests; add new ones here.
         # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
@@ -1093,7 +1093,7 @@ jobs:
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/uploads ./internal/siteops
           .github/scripts/split-tests.sh ./internal/deploy 4 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.

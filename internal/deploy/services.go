@@ -90,6 +90,9 @@ type ServiceDeps struct {
 	// Containers lists this install's containers (*agentops.Client): the overlap rule
 	// counts every container's bind sources. Nil refuses a bind entry (no answer, no save).
 	Containers ContainerLister
+	// Images looks for a built image before it is deployed again. Nil: the deploy's own
+	// pull stage finds out.
+	Images ImageLooker
 	// Host gives the Docker host's totals (*Engine) for services.set_resources, which
 	// refuses a memory or CPU limit above them. Nil: a limit cannot be saved (503); a
 	// request that clears the limits needs nothing.

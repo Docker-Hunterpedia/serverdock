@@ -13,7 +13,7 @@ import (
 // below; then the service that the input names must be the token's, and what it is shown
 // names no other app. An action outside the list, a new one too, is refused.
 var uploadOnlyActions = map[string]bool{
-	"builds.upload_begin": true, "builds.start_upload": true,
+	"builds.upload_info": true, "builds.upload_begin": true, "builds.start_upload": true,
 	"builds.list": true, "builds.get": true, "builds.log": true,
 	"deploys.list": true, "deploys.get": true, "deploys.log": true,
 	// The runs of the build and of the deploy that it queued.

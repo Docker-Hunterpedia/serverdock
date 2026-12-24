@@ -164,7 +164,7 @@ func (a Actor) WithUploadOnly(service int64) Actor {
 func (a Actor) UploadOnly() (service int64, ok bool) { return a.uploadService, a.uploadOnly }
 
 // uploadActions bring new code to an app from somebody's computer.
-var uploadActions = map[string]bool{"builds.upload_begin": true, "builds.start_upload": true}
+var uploadActions = map[string]bool{"builds.upload_info": true, "builds.upload_begin": true, "builds.start_upload": true}
 
 // authorize applies the risk policy:
 //

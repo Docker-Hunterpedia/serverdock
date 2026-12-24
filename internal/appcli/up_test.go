@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func project(t *testing.T, files map[string]string) string {
@@ -31,10 +33,14 @@ func project(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+func info(contextDir, dockerfile, config string) m {
+	return m{"context_dir": contextDir, "dockerfile": dockerfile, "config_path": config}
+}
+
 // upPanel answers a whole upload; sent holds the names in each archive that arrived.
 func upPanel(t *testing.T) (*panel, *[][]string) {
 	p := newPanel(t).
-		on("services.get", m{"service": "shop/web"}).
+		on("builds.upload_info", info("", "Dockerfile", "serverdock.toml")).
 		on("services.create", m{}).
 		on("builds.upload_begin", m{"upload": "0123456789abcdef0123456789abcdef"}).
 		on("builds.start_upload", m{"service": "shop/web", "build": 3, "status": "queued"}).
@@ -147,7 +153,8 @@ func TestUpNeverSaysLiveWhenItIsNot(t *testing.T) {
 		"a failed deploy": {"deploys.get", m{"deploy": m{"status": "failed", "reason": "unhealthy", "app_safe": "yes"}}, "deploy #8 failed: unhealthy The version before it still runs."},
 		"a refused start": {"builds.start_upload", refuse{409, "conflict", "another build runs"}, "another build runs"},
 		"a refused begin": {"builds.upload_begin", refuse{403, "denied", "needs an administrator"}, "needs an administrator"},
-		"an unknown app":  {"services.get", refuse{404, "not_found", "no such service"}, "--create"},
+		"an unknown app":  {"builds.upload_info", refuse{404, "not_found", "no such service"}, "--create"},
+		"a refused read":  {"builds.upload_info", refuse{403, "denied", "not your app"}, "not your app"},
 	} {
 		before := p.ans[c.action]
 		p.on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}})
@@ -197,8 +204,7 @@ func TestUpPinsTheUpload(t *testing.T) {
 
 func TestUpWithAOneAppTokenAndCreate(t *testing.T) {
 	p, sent := upPanel(t)
-	p.on("services.get", refuse{403, "denied", "this token may only upload to one app"}).
-		on("system.info", refuse{403, "denied", "this token may only upload to one app"}).
+	p.on("system.info", refuse{403, "denied", "this token may only upload to one app"}).
 		on("builds.upload_begin", m{"upload": "0123456789abcdef0123456789abcdef", "replaced_by_push": true})
 
 	// Such a token is accepted at sign-in: the refusal of system.info says it works.
@@ -239,4 +245,178 @@ func TestUpDryRunAndCompose(t *testing.T) {
 		t.Error("sent")
 	}
 	r.up(t, exitUsage, "nonsense", dir, "--nonsense")
+}
+
+// The app's own settings say what is packed: a Dockerfile elsewhere, a context folder, the
+// ignore file there, and serverdock.toml over the saved Dockerfile.
+func TestUpPacksAsTheAppBuilds(t *testing.T) {
+	for name, c := range map[string]struct {
+		info   m
+		files  map[string]string
+		sent   []string
+		unsent []string
+	}{
+		"another Dockerfile": {
+			info("", "docker/Dockerfile", ""),
+			map[string]string{"docker/Dockerfile": "FROM scratch", ".dockerignore": "docker\n", "compose.yaml": "x"},
+			[]string{"docker/Dockerfile"}, nil,
+		},
+		"a context folder": {
+			info("apps/web", "Dockerfile", "apps/web/serverdock.toml"),
+			map[string]string{"apps/web/Dockerfile": "FROM scratch", "apps/web/.dockerignore": "node_modules\nconfig/credentials.json\n",
+				"apps/web/src/a": "x", "apps/web/node_modules/b": "x", "apps/web/config/credentials.json": "x", ".dockerignore": "apps\n", "other/c": "x"},
+			[]string{"apps/web/Dockerfile", "apps/web/src/a"},
+			[]string{"apps/web/node_modules/b", "apps/web/config/credentials.json", "other/c", ".dockerignore"},
+		},
+		"the Dockerfile's own ignore file": {
+			info("apps/web", "Dockerfile", ""),
+			map[string]string{"apps/web/Dockerfile": "FROM scratch", "apps/web/Dockerfile.dockerignore": "*\n!src\n", "apps/web/src/a": "x", "apps/web/b": "x"},
+			[]string{"apps/web/src/a", "apps/web/Dockerfile"}, []string{"apps/web/b"},
+		},
+		"serverdock.toml names it": {
+			info("", "Dockerfile", "serverdock.toml"),
+			map[string]string{"Dockerfile.prod": "FROM scratch", ".dockerignore": "Dockerfile*\n", "serverdock.toml": "[build]\ndockerfile = \"Dockerfile.prod\"\n"},
+			[]string{"Dockerfile.prod", "serverdock.toml"}, nil,
+		},
+		"a config file outside the context": {
+			info("app", "Dockerfile", "deploy/serverdock.toml"),
+			map[string]string{"app/Dockerfile.x": "FROM scratch", "deploy/serverdock.toml": "[build]\ndockerfile = \"Dockerfile.x\"\n", "deploy/notes": "x"},
+			[]string{"app/Dockerfile.x", "deploy/serverdock.toml"}, []string{"deploy/notes"},
+		},
+	} {
+		p, sent := upPanel(t)
+		p.on("builds.upload_info", c.info).on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}})
+		r := signedIn(t, p)
+		r.up(t, exitOK, "is live", project(t, c.files), "--service", "shop/web", "--yes")
+		if len(*sent) != 1 {
+			t.Errorf("%s: sent %v", name, *sent)
+			continue
+		}
+		for _, f := range c.sent {
+			if !slices.Contains((*sent)[0], f) {
+				t.Errorf("%s: %s was not sent: %v", name, f, (*sent)[0])
+			}
+		}
+		for _, f := range c.unsent {
+			if slices.Contains((*sent)[0], f) {
+				t.Errorf("%s: %s was sent", name, f)
+			}
+		}
+	}
+}
+
+// Nothing to build is said before anything is sent, and before --create makes an app.
+func TestUpWithoutADockerfile(t *testing.T) {
+	p, sent := upPanel(t)
+	r := signedIn(t, p)
+	dir := project(t, map[string]string{"main.go": "x"})
+	r.up(t, exitFailed, "there is no Dockerfile at Dockerfile", dir, "--service", "shop/web", "--yes", "--create")
+	p.on("builds.upload_info", info("apps/web", "Dockerfile", ""))
+	r.up(t, exitFailed, "give the root of the repository", dir, "--service", "shop/web", "--yes")
+	if n, _ := p.calls("services.create"); n != 0 || len(*sent) != 0 {
+		t.Errorf("made %d apps, sent %v", n, *sent)
+	}
+	if len(r.targets()) != 0 {
+		t.Errorf("remembered %v", r.targets())
+	}
+}
+
+func TestUpRemembersOnlyAnAppThePanelTook(t *testing.T) {
+	p, _ := upPanel(t)
+	r := signedIn(t, p)
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch"})
+	p.on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}}).
+		on("builds.upload_begin", refuse{403, "denied", "not your app"}, m{"upload": "0123456789abcdef0123456789abcdef"})
+	r.up(t, exitFailed, "Nothing was built", dir, "--service", "shop/wbe", "--yes")
+	if len(r.targets()) != 0 {
+		t.Fatalf("remembered %v", r.targets())
+	}
+	for _, app := range []string{"shop/web", "shop/api"} {
+		r.up(t, exitOK, "is live", dir, "--service", app, "--yes")
+		if got := slices.Collect(maps.Values(r.targets())); !slices.Equal(got, []string{app}) {
+			t.Errorf("remembered %v, want %s", got, app)
+		}
+	}
+}
+
+// What a failure part way means is said: whether anything may still be built.
+func TestUpSaysWhatIsLeftAfterAFailure(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch"})
+	args := []string{dir, "--service", "shop/web", "--yes"}
+	for name, c := range map[string]struct {
+		action string
+		answer any
+		want   []string
+	}{
+		"a lost start":           {"builds.start_upload", drop{}, []string{"It may have started all the same"}},
+		"a proxy's answer":       {"builds.start_upload", refuse{502, "bad_gateway", "bad gateway"}, []string{"It may have started all the same"}},
+		"panel away in a build":  {"builds.get", refuse{502, "bad_gateway", "bad gateway"}, []string{"Build #3 may still go on; its end is not known"}},
+		"token gone in a deploy": {"deploys.get", refuse{401, "unauthenticated", "no"}, []string{"Deploy #8 may still go on; its end is not known"}},
+	} {
+		p, _ := upPanel(t)
+		p.on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}}).on(c.action, c.answer)
+		r := signedIn(t, p)
+		for _, want := range c.want {
+			r.up(t, exitFailed, want, args...)
+		}
+		if text := r.stderr.String(); strings.Contains(text, "Nothing was built") || strings.Contains(r.stdout.String(), "is live") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	// The connection cut while sending; after --create the app is there.
+	p, _ := upPanel(t)
+	p.put = func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	r := signedIn(t, p)
+	r.up(t, exitFailed, "Nothing was built", args...)
+	r.up(t, exitFailed, "Nothing was built, but shop/web exists now: run this again without --create", append(args, "--create")...)
+
+	// Ctrl-C while the build is being queued: the program listens by then, and says the
+	// build goes on.
+	p, _ = upPanel(t)
+	p.on("builds.get", m{"build": m{"status": "running"}})
+	r = signedIn(t, p)
+	r.listen = func() {
+		if n, _ := p.calls("builds.start_upload"); n == 0 {
+			r.signals <- os.Interrupt
+			r.listen = func() {}
+		}
+	}
+	r.up(t, exitStopped, "no longer waiting; build #3 goes on", args...)
+}
+
+// A dry run shows what a real run would send, or says what it took for granted.
+func TestUpDryRunUsesTheApp(t *testing.T) {
+	p, sent := upPanel(t)
+	p.on("builds.upload_info", info("apps/web", "Dockerfile", ""))
+	r := signedIn(t, p)
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch", "apps/web/Dockerfile": "FROM scratch", "apps/web/a": "x"})
+	r.up(t, exitOK, "Sends: apps/web/a", dir, "--dry-run", "--service", "shop/web")
+	if strings.Contains(r.stderr.String(), "Sends: Dockerfile") || strings.Contains(r.stderr.String(), "Assumed") {
+		t.Error(r.stderr.String())
+	}
+	r.up(t, exitOK, "Assumed ./Dockerfile and all of the folder: no app is known", dir, "--dry-run")
+	r.up(t, exitOK, "Assumed ./Dockerfile and all of the folder: --create makes a new app", dir, "--dry-run", "--create", "--service", "shop/new")
+	r.up(t, exitUsage, "PROJECT/NAME", dir, "--dry-run", "--service", "web")
+	newRig(t).up(t, exitOK, "so shop/web was not looked up", dir, "--dry-run", "--service", "shop/web")
+	if n, _ := p.calls("builds.upload_begin"); n != 0 || len(*sent) != 0 || len(r.targets()) != 0 {
+		t.Error("a dry run sent or kept something")
+	}
+}
+
+// The upload has its own, longer limit than a call: a slow line is not cut after 90 s.
+func TestUpTheUploadOutlastsTheCallLimit(t *testing.T) {
+	p, _ := upPanel(t)
+	p.put = func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(300 * time.Millisecond)
+		_ = json.NewEncoder(w).Encode(m{"sha256": "x"})
+	}
+	cl, err := newClient(profile{URL: p.srv.URL, Pin: p.pin(), Token: goodToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl.http.Timeout = 100 * time.Millisecond
+	if got, err := cl.put(t.Context(), "0123456789abcdef0123456789abcdef", strings.NewReader("x"), 1); err != nil || got != "x" {
+		t.Fatalf("%q %v", got, err)
+	}
 }

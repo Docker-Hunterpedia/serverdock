@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uparchive"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
@@ -46,6 +47,9 @@ Sign in first: serverdock app login https://your-panel
   --json           print the panel's answer about the deploy as it is
 
 Files that .dockerignore names are left out, and so are .git, .env files and keys.
+For an app that builds a folder of its repository, give the repository's root.
+Ctrl-C while it builds or deploys does not stop the build.
+Exit code: 0 live, 1 not (or not known), 2 wrong use, 130 no longer waiting.
 `
 
 // Up runs `serverdock up`.
@@ -109,7 +113,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	in := bufio.NewReader(c.in)
 
 	var cl *client
-	service, remembered := o.service, ""
+	service, remembered, assumed := o.service, "", ""
 	if !o.dryRun {
 		if cl, err = c.client(); err != nil {
 			return err
@@ -126,29 +130,55 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			line, _ := in.ReadString('\n')
 			service = strings.TrimSpace(line)
 		}
+	} else if got, cerr := c.client(); cerr != nil {
+		assumed = "not signed in (" + plain(cerr) + ")"
+		if service != "" {
+			assumed += ", so " + agent.CleanText(service, 200) + " was not looked up"
+		}
+	} else {
+		if service == "" {
+			service = c.target(got.p.URL, folder)
+		}
+		if service == "" {
+			assumed = "no app is known for this folder (--service)"
+		} else {
+			cl = got
+		}
+	}
+	if service != "" {
 		if p, n, ok := strings.Cut(service, "/"); !ok || p == "" || n == "" {
 			return usageError("an app is named PROJECT/NAME")
 		}
 	}
 
-	opts := uparchive.Options{IncludeEnv: o.includeEnv, Include: o.include, List: o.dryRun}
-	dockerfile := "Dockerfile"
+	// A new app has no Git source: the plain names, and serverdock.toml at the top.
+	app := deploy.UploadInfoOut{Dockerfile: "Dockerfile", ConfigPath: appconfig.FileName}
 	if cl != nil && !o.create {
-		var s deploy.ServiceOut
+		var got deploy.UploadInfoOut
 		var ae *apiError
-		switch err := cl.call(ctx, "services.get", m{"service": service}, &s); {
-		case errors.As(err, &ae) && ae.Status == http.StatusForbidden: // a one-app token: the usual names
+		switch err := cl.call(ctx, "builds.upload_info", m{"service": service}, &got); {
 		case errors.As(err, &ae) && ae.Status == http.StatusNotFound:
 			return errors.New(plain(err) + " (add --create to make the app)")
 		case err != nil:
 			return err
-		case s.Git != nil:
-			dockerfile = path.Join(s.Git.ContextDir, first(s.Git.Dockerfile, "Dockerfile"))
-			opts.Dockerfile = dockerfile
 		}
+		app = got
+	} else if o.create && o.dryRun {
+		assumed = "--create makes a new app"
 	}
-	if err := composeOnly(folder, dockerfile, cl); err != nil {
+	named, err := configDockerfile(folder, app.ConfigPath)
+	if err != nil {
 		return err
+	}
+	// Where the build looks: the Dockerfile is inside the context folder.
+	dockerfile := path.Join(app.ContextDir, first(named, app.Dockerfile, "Dockerfile"))
+	if err := hasDockerfile(folder, dockerfile, app.ContextDir, cl); err != nil {
+		return err
+	}
+	opts := uparchive.Options{IncludeEnv: o.includeEnv, Include: o.include, List: o.dryRun,
+		Dockerfile: dockerfile, Context: app.ContextDir, Config: app.ConfigPath}
+	if assumed != "" {
+		c.note("Assumed ./Dockerfile and all of the folder: %s.", assumed)
 	}
 
 	// The archive has no name on disk, so nothing is left behind however this ends.
@@ -165,7 +195,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cl == nil {
+	if o.dryRun {
 		c.note("%s", folder)
 		c.report(rep)
 		c.note("Nothing was sent.")
@@ -183,12 +213,6 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			return errors.New("nothing was sent")
 		}
 	}
-	if remembered == "" {
-		if err := c.remember(cl.p.URL, folder, service); err != nil {
-			c.note("The app could not be remembered for this folder: %s", plain(err))
-		}
-	}
-
 	if o.create {
 		project, name, _ := strings.Cut(service, "/")
 		create := m{"project": project, "name": name, "upload": true}
@@ -200,9 +224,23 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		}
 		c.note("Created %s.", service)
 	}
+	// Until a build is queued, every failure leaves nothing built, and after --create an app.
+	nothing := func(err error) error {
+		text := plain(err) + ". Nothing was built"
+		if o.create {
+			text += ", but " + agent.CleanText(service, 200) + " exists now: run this again without --create"
+		}
+		return errors.New(text)
+	}
 	var begun deploy.UploadBeginOut
 	if err := cl.call(ctx, "builds.upload_begin", m{"service": service, "bytes": rep.Packed, "unpacked_bytes": rep.Unpacked}, &begun); err != nil {
-		return err
+		return nothing(err)
+	}
+	// Only a name that the panel took is kept; --service replaces what was kept.
+	if remembered != service {
+		if err := c.remember(cl.p.URL, folder, service); err != nil {
+			c.note("The app could not be remembered for this folder: %s", plain(err))
+		}
 	}
 	if begun.ReplacedByPush {
 		c.note("Note: %s is built from git too: the next push replaces this.", service)
@@ -214,32 +252,76 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	sha := hex.EncodeToString(sum.Sum(nil))
 	got, err := cl.put(ctx, begun.Upload, f, rep.Packed)
 	if err != nil {
-		return err
+		return nothing(err)
 	}
 	if got != sha {
-		return errors.New("what the panel received is not what was sent; try again")
+		return nothing(errors.New("what the panel received is not what was sent"))
 	}
+	// A Ctrl-C from here on is answered by followBuild: the build may be queued.
+	c.listen()
 	var b deploy.BuildStartOut
 	if err := cl.call(ctx, "builds.start_upload", m{"service": service, "upload": begun.Upload, "sha256": sha}, &b); err != nil {
+		var ae *apiError
+		switch {
+		case errors.As(err, &ae) && ae.Status < http.StatusInternalServerError:
+			return nothing(err)
+		case ae != nil: // something on the way answered, not the action: it may have run
+			return errors.New(plain(err) + ". It may have started all the same: look before you try again")
+		}
 		return unsure(err)
 	}
 	return c.followBuild(ctx, cl, service, b.Build)
 }
 
-// composeOnly refuses a folder that is a Compose project and has nothing to build alone.
-func composeOnly(folder, dockerfile string, cl *client) error {
+// configDockerfile is the Dockerfile that the folder's config file names, at where the
+// build reads it; "" for none, or when the app does not read the file. Nothing outside the
+// folder is read.
+func configDockerfile(folder, where string) (string, error) {
+	if where == "" {
+		return "", nil
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	// Not a plain file, or not there: the build says what it makes of that.
+	if st, err := root.Stat(filepath.FromSlash(where)); err != nil || !st.Mode().IsRegular() {
+		return "", nil
+	}
+	f, err := root.Open(filepath.FromSlash(where))
+	if err != nil {
+		return "", nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, appconfig.MaxBytes+1))
+	if err != nil {
+		return "", err
+	}
+	return appconfig.DockerfileOf(data)
+}
+
+// hasDockerfile refuses a folder with nothing to build, before anything is sent or made.
+func hasDockerfile(folder, dockerfile, contextDir string, cl *client) error {
 	has := func(name string) bool {
 		_, err := os.Lstat(filepath.Join(folder, filepath.FromSlash(name)))
 		return !errors.Is(err, fs.ErrNotExist)
 	}
-	if has(dockerfile) || has("serverdock.toml") || !slices.ContainsFunc([]string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}, has) {
+	if has(dockerfile) {
 		return nil
 	}
-	where := "the panel's Compose page"
-	if cl != nil {
-		where = cl.p.URL + ", on the Compose page"
+	if slices.ContainsFunc([]string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"}, has) {
+		where := "the panel's Compose page"
+		if cl != nil {
+			where = cl.p.URL + ", on the Compose page"
+		}
+		return errors.New("this folder is a Compose project without a Dockerfile: it is not sent from here. Add it in " + where)
 	}
-	return errors.New("this folder is a Compose project without a Dockerfile: it is not sent from here. Add it in " + where)
+	text := "there is no Dockerfile at " + agent.CleanText(dockerfile, 200) + " in this folder, so nothing was sent"
+	if contextDir != "" {
+		text += ". This app builds its folder " + agent.CleanText(contextDir, 200) + ": give the root of the repository, not that folder"
+	}
+	return errors.New(text)
 }
 
 // report says what goes and what stays, what may be secret first.

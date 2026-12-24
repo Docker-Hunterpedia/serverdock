@@ -136,7 +136,7 @@ func (c *cli) followBuild(ctx context.Context, cl *client, service string, build
 	if errors.Is(err, errInterrupted) {
 		return &codeError{exitStopped, fmt.Sprintf("no longer waiting; build #%d goes on", build)}
 	} else if err != nil {
-		return err
+		return fmt.Errorf("%s. Build #%d may still go on; its end is not known", plain(err), build)
 	}
 	if got.Build.Status != "succeeded" || got.Build.Deploy == nil {
 		return &codeError{exitFailed, agent.CleanText(fmt.Sprintf("build #%d %s: %s", build, got.Build.Status, first(got.Build.Reason, "no reason was recorded")), 1000)}
@@ -225,7 +225,7 @@ func (c *cli) follow(ctx context.Context, cl *client, service string, number int
 	if errors.Is(err, errInterrupted) {
 		return &codeError{exitStopped, fmt.Sprintf("no longer waiting; deploy #%d goes on", number)}
 	} else if err != nil {
-		return err
+		return fmt.Errorf("%s. Deploy #%d may still go on; its end is not known", plain(err), number)
 	}
 	if c.json {
 		if err := c.printValue(got); err != nil {

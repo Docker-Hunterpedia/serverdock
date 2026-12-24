@@ -33,7 +33,7 @@ func everyAction(t *testing.T) (*fixture, *actions.Registry) {
 func TestAOneAppTokenCanDoNothingElse(t *testing.T) {
 	_, reg := everyAction(t)
 	may := map[string]bool{
-		"builds.upload_begin": true, "builds.start_upload": true,
+		"builds.upload_info": true, "builds.upload_begin": true, "builds.start_upload": true,
 		"builds.list": true, "builds.get": true, "builds.log": true,
 		"deploys.list": true, "deploys.get": true, "deploys.log": true,
 	}
@@ -83,7 +83,7 @@ var moreInputs = map[string]string{
 	`{"job":1}`: "backups.run_scheduled backups.run_scheduled_test jobs.run_auto_update jobs.run_backup jobs.run_data_deploy jobs.run_deploy " +
 		"jobs.run_restart jobs.run_restore_test jobs.run_volume_backup jobs.run_volume_restore volumes.run_scheduled",
 	`{"job":1,"service":"p/x"}`:             "jobs.run_build jobs.run_restore jobs.run_service_delete",
-	`{"service":"p/x"}`:                     "logs.live metrics.service services.versions requests.search",
+	`{"service":"p/x"}`:                     "logs.live metrics.service services.versions requests.search builds.upload_info",
 	`{"service":"p/x","all_but_live":true}`: "services.remove_versions",
 	`{"query":"q"}`:                         "logs.search",
 	`{"kind":"build_cache","cutoff":"2026-01-01T00:00:00Z","items":[{"ref":"build_cache","fingerprint":"2026-01-01T00:00:00Z"}]}`: "docker.prune",

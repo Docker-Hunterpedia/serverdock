@@ -745,7 +745,9 @@ func (r *Registry) check(ctx context.Context, actor Actor, executor string, act 
 
 func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name string, raw json.RawMessage, opts Options) (Result, error) {
 	res, err := r.run(ctx, actor, executor, name, raw, opts)
-	if actor.uploadOnly {
+	// builds.upload_info answers only paths of the token's own app: a folder named like
+	// another app is not that app's name.
+	if actor.uploadOnly && (err != nil || name != "builds.upload_info") {
 		return r.hideOthers(ctx, actor, res, err)
 	}
 	return res, err

@@ -1,15 +1,18 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -67,6 +70,41 @@ func (in StartUploadIn) Validate() error {
 func lowerHex(s string, n int) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == n && strings.ToLower(s) == s
+}
+
+// UploadInfoIn is the input of builds.upload_info.
+type UploadInfoIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+}
+
+// Validate implements actions.Validator.
+func (in UploadInfoIn) Validate() error {
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// UploadInfoOut is what serverdock up needs to know before it packs a folder.
+type UploadInfoOut struct {
+	Dockerfile string `json:"dockerfile" doc:"the Dockerfile, relative to the context folder; serverdock.toml may name another"`
+	ContextDir string `json:"context_dir" doc:"the folder of the upload that is built; empty for all of it"`
+	ConfigPath string `json:"config_path" doc:"where in the upload serverdock.toml is read; empty when it is not read"`
+}
+
+func (e *BuildEngine) uploadInfo(ctx context.Context, c actions.Call, in UploadInfoIn) (UploadInfoOut, error) {
+	r, err := e.uploadTarget(ctx, c, in.Service)
+	if err != nil {
+		return UploadInfoOut{}, err
+	}
+	g, ok, err := loadGit(ctx, e.DB.R, r.id)
+	if err != nil {
+		return UploadInfoOut{}, err
+	}
+	out := UploadInfoOut{Dockerfile: cmp.Or(g.dockerfile, "Dockerfile"), ContextDir: g.contextDir}
+	// As the build does (runBuild): the Git source's switch, and always without one.
+	if g.configPath.Valid || !ok {
+		out.ConfigPath = cmp.Or(g.configPath.String, path.Join(g.contextDir, appconfig.FileName))
+	}
+	return out, nil
 }
 
 // UploadsInUse are the uploads that a queued or running build names: the sweep keeps them.
@@ -169,6 +207,7 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 	q, err := e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: r.id, Ref: "upload", Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
 		TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120,
 		Upload:   &jobs.BuildUpload{ID: in.Upload, SHA256: in.SHA256, Bytes: size}})
+	pausePoint("upload_claim:before")
 	done(err == nil)
 	switch {
 	case errors.Is(err, jobs.ErrDataSwitching):
@@ -241,6 +280,13 @@ func (e *BuildEngine) RegisterUploads(r *actions.Registry, store *uploads.Store)
 		panic("deploy: RegisterUploads comes after RegisterServiceActions")
 	}
 	r.SetUploadLimit(uploadLimit{e.DB})
+	actions.Register(r, actions.Def[UploadInfoIn, UploadInfoOut]{
+		Name: "builds.upload_info", Summary: "Where serverdock up finds an app's Dockerfile, context folder and serverdock.toml. An administrator, an admin token, or a token that may only upload to that app.",
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite, Target: func(in UploadInfoIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in UploadInfoIn) (UploadInfoOut, error) {
+			return e.uploadInfo(ctx, c, in)
+		},
+	})
 	actions.Register(r, actions.Def[UploadBeginIn, UploadBeginOut]{
 		Name: "builds.upload_begin", Summary: "Ask to send a folder to a service (serverdock up). Gives an id for ten minutes. An administrator, an admin token, or a token that may only upload to that app.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in UploadBeginIn) string { return in.Service },

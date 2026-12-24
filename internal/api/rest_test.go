@@ -330,6 +330,8 @@ func validInput(name string) string {
 		return in
 	}
 	switch name {
+	case "builds.upload_info":
+		return `{"service":"p/x"}`
 	case "builds.upload_begin":
 		return `{"service":"p/x","bytes":1,"unpacked_bytes":1}`
 	case "builds.start_upload":
@@ -632,7 +634,12 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
 					case "databases.upgrade_check":
 						want = 409 // the fixture's database has no known version
+					case "builds.upload_info":
+						want = 409 // the fixture's service is a database: it takes no upload
 					}
+				}
+				if info.Name == "builds.upload_info" && cred == "token write" {
+					want = 403 // as the other upload actions: an admin token or a one-app token
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {
 					// A real, state-changing action: assert the decision without running it,

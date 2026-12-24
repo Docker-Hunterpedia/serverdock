@@ -92,6 +92,34 @@ test.describe('Builds tab: an image service', () => {
 	});
 });
 
+test.describe('Builds tab: an app built from an uploaded folder', () => {
+	test('its builds, reason and log show without a git source, and Deploy offers no image to change', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'web', image: 'serverdock.invalid/pending:none' });
+		seedBuild(server, 1, { status: 'failed', reason: 'there is no such file', log: 'step 1\n' });
+		server.sql("UPDATE builds SET source = 'upload', ref = 'upload'");
+		await signIn(page, server, admin);
+		await openBuilds(page, server);
+		await expect(page.getByTestId('source-empty')).toContainText('built here from a folder sent with serverdock up');
+		const card = page.getByTestId('card-builds');
+		await expect(card).toContainText('Uploaded folder');
+		await expect(card).not.toContainText('Not fetched');
+		await expect(card.getByRole('button', { name: 'Build now' })).toHaveCount(0);
+		await card.getByRole('button', { name: /Build #1/ }).click();
+		const detail = page.getByTestId('build-detail');
+		await expect(detail.getByTestId('build-reason')).toContainText('there is no such file');
+		await expect(detail).toContainText('Run serverdock up again');
+		await expect(detail).toContainText('step 1');
+		await expect(page.getByTestId('card-webhook')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'builds tab, uploaded app');
+		await noHScroll(page);
+
+		await page.getByRole('button', { name: 'Deploy', exact: true }).first().click();
+		const ask = dialog(page, `Deploy ${REF}?`);
+		await expect(ask).toContainText('Nothing is pulled');
+		await expect(ask.getByRole('textbox')).toHaveCount(0);
+	});
+});
+
 test.describe('Builds tab: a git service', () => {
 	test('Build now queues a build; without Docker it waits, says so by its word, and Cancel stops it', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);

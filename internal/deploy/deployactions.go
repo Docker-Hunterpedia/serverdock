@@ -256,6 +256,12 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 	if image == placeholderImage && in.ImageRef == nil {
 		return DeployOut{}, actions.Conflict("nothing was uploaded to this service yet: run serverdock up")
 	}
+	if builtHere(image) {
+		if in.ImageRef != nil && *in.ImageRef != image {
+			return DeployOut{}, actions.InvalidInput("this app was built here from an uploaded folder, so it has no other tag to deploy: %s, or use Redeploy", uploadAgain)
+		}
+		return d.deployUpload(ctx, c, cur)
+	}
 	if in.ImageRef != nil {
 		pull, err := d.checkImage(*in.ImageRef)
 		if err != nil {

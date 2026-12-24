@@ -31,6 +31,9 @@ type panel struct {
 	put http.HandlerFunc // PUT /api/v1/uploads/{id}
 }
 
+// drop is an answer that never comes: the connection is cut.
+type drop struct{}
+
 type refuse struct {
 	status        int
 	code, message string
@@ -79,6 +82,9 @@ func (p *panel) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(a) > 1 {
 		p.ans[action] = a[1:]
+	}
+	if _, ok := a[0].(drop); ok {
+		panic(http.ErrAbortHandler)
 	}
 	if f, ok := a[0].(refuse); ok {
 		reply(f.status, m{"error": m{"code": f.code, "message": f.message}})

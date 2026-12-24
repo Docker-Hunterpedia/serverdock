@@ -53,6 +53,7 @@ const (
 	ReasonEnv     = "may hold secrets"
 	ReasonSecret  = "may hold a key or a password"
 	ReasonIgnored = ".dockerignore"
+	ReasonOutside = "outside the folder that is built"
 )
 
 // Options of an archive.
@@ -66,6 +67,10 @@ type Options struct {
 	// Dockerfile is sent even when .dockerignore names it, as Docker does; "" is
 	// "Dockerfile". Relative, with "/".
 	Dockerfile string
+	// Context is the folder inside the folder that is built, relative with "/"; "" is all
+	// of it. BuildKit reads the ignore file there, with patterns relative to it, and uses
+	// nothing outside it, so only the config file is sent from there.
+	Context string
 	// Config is the app's config file, sent even when .dockerignore names it; "" is
 	// "serverdock.toml".
 	Config string
@@ -154,6 +159,9 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 		opts.Config = "serverdock.toml"
 	}
 	opts.Dockerfile, opts.Config = path.Clean(opts.Dockerfile), path.Clean(opts.Config)
+	if opts.Context = path.Clean(opts.Context); opts.Context == "." {
+		opts.Context = ""
+	}
 	include := make([]string, len(opts.Include))
 	for i, n := range opts.Include {
 		include[i] = path.Clean(n)
@@ -172,7 +180,7 @@ func Write(ctx context.Context, w io.Writer, folder string, opts Options) (Repor
 		}
 	}
 	p := &packer{ctx: ctx, root: root, tw: tar.NewWriter(gz), opts: opts, dirs: map[string]bool{},
-		keep: []string{ignoreName, opts.Dockerfile, opts.Dockerfile + ignoreName, opts.Config}}
+		keep: []string{path.Join(opts.Context, ignoreName), opts.Dockerfile, opts.Dockerfile + ignoreName, opts.Config}}
 	if err := p.readIgnore(); err != nil {
 		return Report{}, err
 	}
@@ -213,12 +221,12 @@ func (p *packer) open(name string, dir bool) (*os.File, fs.FileInfo, error) {
 }
 
 // readIgnore reads the patterns as BuildKit chooses them: "<Dockerfile>.dockerignore"
-// beside the Dockerfile when there is one, else ".dockerignore".
+// beside the Dockerfile when there is one, else ".dockerignore" of the context folder.
 func (p *packer) readIgnore() error {
 	name := p.opts.Dockerfile + ignoreName
 	st, err := p.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		name = ignoreName
+		name = path.Join(p.opts.Context, ignoreName)
 		st, err = p.root.Lstat(name)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -365,6 +373,19 @@ func (p *packer) covered(name string) bool {
 	return slices.ContainsFunc(p.opts.Include, func(n string) bool { return name == n || strings.HasPrefix(name, n+"/") })
 }
 
+// inContext is name relative to the context folder ("" for the folder itself), and false
+// when it lies outside.
+func (p *packer) inContext(name string) (string, bool) {
+	c := p.opts.Context
+	if c == "" {
+		return name, true
+	}
+	if name == c {
+		return "", true
+	}
+	return strings.CutPrefix(name, c+"/")
+}
+
 // under says whether one of the kept paths is below dir.
 func (p *packer) under(dir string) bool {
 	return slices.ContainsFunc(p.keep, func(k string) bool { return strings.HasPrefix(k, dir+"/") })
@@ -423,16 +444,23 @@ func (p *packer) walk(dir string, parent patternmatcher.MatchInfo, secret bool) 
 				continue
 			}
 		}
+		rel, inside := p.inContext(name)
+		if !inside && !slices.Contains(p.keep, name) && (!isDir || !p.under(name)) {
+			if err := p.leaveOut(name, ReasonOutside); err != nil {
+				return err
+			}
+			continue
+		}
 		ignored := false
 		var info patternmatcher.MatchInfo
-		if p.ignore != nil {
-			ignored, info, err = p.ignore.MatchesUsingParentResults(name, parent)
+		if p.ignore != nil && inside && rel != "" {
+			ignored, info, err = p.ignore.MatchesUsingParentResults(rel, parent)
 			if err != nil {
 				return errors.New(".dockerignore has a pattern that cannot be read")
 			}
 		}
 		if ignored && !slices.Contains(p.keep, name) {
-			if !isDir || !p.under(name) && !p.reincluded(name) {
+			if !isDir || !p.under(name) && !p.reincluded(rel) {
 				if err := p.leaveOut(name, ReasonIgnored); err != nil {
 					return err
 				}

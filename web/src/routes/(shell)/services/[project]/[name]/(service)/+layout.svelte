@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { builtHere } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
 	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -184,8 +185,34 @@
 		}
 	}
 
+	/** An app built here from an uploaded folder has no tag to choose and nothing to pull: Deploy runs the newest upload's image again. */
+	async function deployUpload() {
+		if (!svc || !ctx.idle()) return;
+		const ref = ctx.ref;
+		const ok = await confirmDialog?.ask({
+			title: `Deploy ${ref}?`,
+			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.strategy)],
+			confirm: 'Deploy'
+		});
+		if (!ok || ctx.ref !== ref) return;
+		const end = ctx.begin('Deploy request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			const out = await runAction<QueuedDeploy>('services.deploy', { service: ref });
+			if (ctx.ref === ref) {
+				await ctx.load(false);
+				ctx.say(queuedMessage('Deploy', out));
+			}
+		} catch (e) {
+			if (ctx.ref === ref) await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+
 	async function deploy() {
 		if (svc?.git) return buildAndDeploy();
+		if (builtHere(svc?.image_ref)) return deployUpload();
 		if (!svc || !ctx.idle()) return;
 		const ref = ctx.ref; // what the dialog was opened for, whatever the page shows later
 		const cur = svc;

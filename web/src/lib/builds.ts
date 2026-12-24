@@ -6,8 +6,8 @@ import type { components } from './api-types';
 import { deployStatusInfo } from './services';
 
 type Schemas = components['schemas'];
-export type BuildItem = Schemas['BuildsListOutput']['builds'][number];
-export type BuildGet = Schemas['BuildsGetOutput'];
+export type BuildItem = Schemas['BuildsListOutput']['builds'][number] & { source?: string };
+export type BuildGet = Schemas['BuildsGetOutput'] & { build: BuildItem };
 export type BuildLog = Schemas['BuildsLogOutput'];
 export type BuildSettings = Schemas['BuildsSettingsGetOutput']['settings'];
 export type GitToken = Schemas['GitTokensListOutput']['tokens'][number];
