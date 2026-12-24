@@ -38,6 +38,8 @@ type DNS struct {
 	// Notice and Resolve raise and clear alerts; nil does nothing.
 	Notice  func(alerts.Alert)
 	Resolve func(key string)
+	// Moves invokes domains.finish_moves for one name as the system (nil: only the daily run).
+	Moves func(ctx context.Context, name string) error
 
 	// dbTimeout bounds the database work a client does on its own (0: 5 seconds).
 	dbTimeout time.Duration
