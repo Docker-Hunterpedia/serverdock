@@ -78,9 +78,6 @@ func (r Request) Validate() error {
 	return nil
 }
 
-// testGitURL is "" in every shipped build: only testhook_git_on.go sets it.
-var testGitURL string
-
 // gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
 // known, so the exact pushed commit is built.
 func (r Request) gitContext() string {
@@ -89,8 +86,8 @@ func (r Request) gitContext() string {
 		ref = r.Commit
 	}
 	base := r.Repo.FetchURL()
-	if testGitURL != "" {
-		base = testGitURL
+	if u := testGitURL(); u != "" {
+		base = u
 	}
 	s := base + "#" + ref
 	dir := r.ContextDir
