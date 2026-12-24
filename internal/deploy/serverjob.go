@@ -417,6 +417,9 @@ func (ss *ServerSync) CertStatus(ctx context.Context, server string, hosts []str
 		return nil, err
 	}
 	defer lease.Release()
+	if lease.HasCap(agent.CapDNS01) { // an older agent refuses the field
+		return lease.Ops.CertStatusFailures(ctx, hosts)
+	}
 	return lease.Ops.CertStatus(ctx, hosts)
 }
 
@@ -431,6 +434,18 @@ func domainGateConflict(err error, server string) error {
 // proxyGate refuses with a 409 unless the server is connected, synced and lists the proxy.
 func (d *svcDeps) proxyGate(ctx context.Context, server string) error {
 	if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy); err != nil {
+		return domainGateConflict(err, server)
+	}
+	return nil
+}
+
+// dns01Gate refuses a server whose agent does not ask for DNS-01 records.
+func (d *svcDeps) dns01Gate(ctx context.Context, server string) error {
+	err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy, agent.CapDNS01)
+	if errors.Is(err, ErrAgentTooOld) {
+		return actions.ConflictCode("server_agent_old", "%s needs a newer agent for a certificate by DNS check: upgrade it first", agent.CleanText(server, 64))
+	}
+	if err != nil {
 		return domainGateConflict(err, server)
 	}
 	return nil

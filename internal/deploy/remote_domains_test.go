@@ -22,6 +22,9 @@ type remoteDomRig struct {
 	local *fakeDomProxy
 	svc   int64 // on web1
 	lsvc  int64 // on this server
+
+	routes *Routes
+	al     actions.Sink
 }
 
 func newRemoteDomRig(t *testing.T) *remoteDomRig {
@@ -44,6 +47,7 @@ func newRemoteDomRig(t *testing.T) *remoteDomRig {
 	if err := routes.ApplyRoutes(context.Background(), func() error { routes.state.replace(nil); return nil }); err != nil {
 		t.Fatal(err)
 	}
+	g.routes, g.al = routes, al
 	RegisterServiceActions(g.reg, ServiceDeps{DB: g.DB, Routes: routes, DomainStore: g.ds, Servers: g.ss, Gate: g.res, Log: log})
 	g.svc = g.service(t, "web1", "shop", "api")
 	mustExec(t, g.DB, `INSERT INTO projects(name, created_at) VALUES ('p', 'x')`)

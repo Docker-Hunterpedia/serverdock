@@ -14,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -351,38 +352,20 @@ func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, 
 	})
 }
 
-// metaStateRestored is when the console last put a state archive back.
-const metaStateRestored = "restored_at"
-
-// MarkStateRestored is what `serverdock state restore` records in the restored database (plan
-// 0042). The records are from another time than Docker's volumes: a volume they call filling,
-// ready or failed may since have become the one the app runs on. Each such row becomes found, so
-// that a person decides, and from now on no spare volume is removed automatically.
-func MarkStateRestored(ctx context.Context, db *store.Store, now time.Time) error {
-	return db.WriteTx(ctx, func(tx *sql.Tx) error {
-		at := jobs.FormatTime(now)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, metaStateRestored, at); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'found', reason = 'found', error = NULL, job_id = NULL, since = ?
-			WHERE state IN ('filling', 'ready', 'failed')`, at)
-		return err
-	})
-}
-
 // CleanSpares removes the volume of every failed spare row of the given services of this
 // server, and then the row (plan 0042): a restore or an upgrade that failed, or that a crash
-// cut off, made it. It keeps too long rather than delete too early: nothing is removed once a
-// state archive was put back, nor a volume named in mounted (those a container listed in this
-// pass mounts or mounted). A volume Docker does not let go of keeps its row for the next time.
+// cut off, made it. It keeps too long rather than delete too early: nothing from before a state
+// archive was put back is removed, nor a volume named in mounted (those a container listed in
+// this pass mounts or mounted). A volume Docker does not let go of keeps its row for the next time.
 func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 	VolumeRemove(ctx context.Context, name string, service int64) error
 }, instance string, services []int64, mounted map[string]bool, log *slog.Logger) error {
 	if len(instance) < 8 {
 		return nil
 	}
-	var restored bool
-	if err := db.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)`, metaStateRestored).Scan(&restored); err != nil || restored {
+	// "" when no archive was ever put back: every row is newer.
+	var restored string
+	if err := db.R.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key = ?), '')`, statebackup.VolumesRestoredKey).Scan(&restored); err != nil {
 		return err
 	}
 	for _, service := range services {
@@ -391,8 +374,8 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 			short, part string
 		}
 		var failed []spare
-		rows, err := db.R.QueryContext(ctx, `SELECT x.id, x.volume, x.part FROM spare_volumes x WHERE x.service_id = ? AND x.state = 'failed'
-			AND NOT EXISTS (SELECT 1 FROM service_volumes v WHERE v.service_id = x.service_id AND v.kind = 'volume' AND v.name = x.volume AND v.part = x.part)`, service)
+		rows, err := db.R.QueryContext(ctx, `SELECT x.id, x.volume, x.part FROM spare_volumes x WHERE x.service_id = ? AND x.state = 'failed' AND x.created_at > ?
+			AND NOT EXISTS (SELECT 1 FROM service_volumes v WHERE v.service_id = x.service_id AND v.kind = 'volume' AND v.name = x.volume AND v.part = x.part)`, service, restored)
 		if err != nil {
 			return err
 		}

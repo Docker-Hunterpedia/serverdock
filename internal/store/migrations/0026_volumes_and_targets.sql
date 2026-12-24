@@ -152,6 +152,11 @@ CREATE TABLE spare_volumes (
 ) STRICT;
 CREATE UNIQUE INDEX spare_volumes_one_restore ON spare_volumes(service_id, volume)
 	WHERE state IN ('filling', 'ready') AND reason = 'restore';
+-- ServerDock removes the volume of a failed row by itself. One that a person is to decide
+-- about, or that holds the data from before a switch, must never become one.
+CREATE TRIGGER spare_volumes_no_silent_removal BEFORE UPDATE OF state ON spare_volumes
+WHEN OLD.state IN ('found', 'kept') AND NEW.state = 'failed'
+BEGIN SELECT RAISE(ABORT, 'a kept or found volume cannot become a failed one'); END;
 
 -- What each switch, upgrade and undo changed; an undo reads its way back here.
 CREATE TABLE volume_switches (

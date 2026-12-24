@@ -524,7 +524,7 @@ test.describe('sign in', () => {
 		await page.getByLabel('Password').fill('whatever password');
 		await page.route('**/api/v1/auth/login', (r) => r.abort());
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-		await expect(alert(page)).toContainText('Could not reach the server. The request may or may not have gone through: check before trying again.');
+		await expect(alert(page)).toContainText('Could not reach the server. Try again.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await page.unroute('**/api/v1/auth/login');
 		await page.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 503, headers: { 'Retry-After': '2' }, contentType: 'application/json', body: '{"error":{"code":"busy","message":"x","request_id":"r"}}' }));

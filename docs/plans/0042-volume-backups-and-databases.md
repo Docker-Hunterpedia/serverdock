@@ -818,7 +818,7 @@ Conditions from the security and systems reviews of step 0a.
 | B, D, E | A wrong password fails against the real image for every op that checks one (see "Where a password is really checked"); `db_check` uses the container's own address |
 | D, E | The helper's Postgres starts with its own `hba_file` |
 | B, D, E | Args carry the engine version, never a mount path (`agentops.DataDir`) |
-| B, D | A `spare_volumes` row turned `failed` is removed with its Docker volume by `deploy.CleanSpares` (at every resync of the panel's server; B also calls it before a restore). It never removes a volume a container of the pass mounts, never on an enrolled server before B7, and never anything once `serverdock state restore` ran (`meta.restored_at`), which turns `filling`, `ready` and `failed` rows into `found`. So when Docker answers that a new volume's name already existed, the job deletes its row instead of failing it: a `failed` row always means a volume the job made |
+| B, D | A `spare_volumes` row turned `failed` is removed with its Docker volume by `deploy.CleanSpares` (at every resync of the panel's server; B also calls it before a restore). It never removes a volume a container of the pass mounts, never on an enrolled server before B7, and never a row from before the last `serverdock state restore` (`meta.volumes_restored_at`, written into the extracted copy before it goes into service, and kept for good), which turns `filling`, `ready` and `failed` rows into `found`. So when Docker answers that a new volume's name already existed, the job deletes its row instead of failing it: a `failed` row always means a volume the job made |
 
 ## Steps
 

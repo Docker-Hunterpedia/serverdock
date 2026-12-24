@@ -7,8 +7,9 @@
 	import { currentOpener, trackOpener } from './opener';
 	type Props = { title: string; onclose?: () => void; children: Snippet; wide?: boolean; /** false: Escape does not close it (recovery codes that are not saved yet); the page closes it. */ dismissable?: boolean;
 		/** The id of the lead paragraph, read after the title when the dialog opens. */ describedby?: string;
-		/** For a dialog that is not dismissable: called when Escape or the browser tried to close it and it stayed open (say why). */ onrefuse?: () => void };
-	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse }: Props = $props();
+		/** For a dialog that is not dismissable: called when Escape or the browser tried to close it and it stayed open (say why). */ onrefuse?: () => void;
+		/** For a dialog that is read before it is used: focus goes to its heading, not to the first field. */ headingFirst?: boolean };
+	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse, headingFirst }: Props = $props();
 	let finishing = false;
 	let dialog: HTMLDialogElement | undefined = $state();
 	let isOpen = $state(false);
@@ -25,7 +26,7 @@
 	/** The children render after showModal(), so focus first sits on the dialog itself: move it to the first field, or the heading. */
 	function focusFirst() {
 		if (!dialog?.open) return;
-		const first = dismissable ? dialog.querySelector<HTMLElement>('input:not([type=hidden]):not([readonly]):not([disabled]), textarea:not([disabled]), select:not([disabled])') : null;
+		const first = dismissable && !headingFirst ? dialog.querySelector<HTMLElement>('input:not([type=hidden]):not([readonly]):not([disabled]), textarea:not([disabled]), select:not([disabled])') : null;
 		(first ?? dialog.querySelector<HTMLElement>('h2'))?.focus();
 	}
 	export function close() {

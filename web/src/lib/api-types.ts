@@ -1568,6 +1568,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/domains.set_via": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["domains.set_via"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/domains.use_automatic": {
         parameters: {
             query?: never;
@@ -5022,6 +5039,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 };
@@ -6370,6 +6391,8 @@ export interface components {
             }[];
         };
         DomainsAddInput: {
+            /** @description the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             dns?: {
                 /** @description proxied: accept that Cloudflare's free certificate does not cover a name this deep */
                 accept_deep_name?: boolean;
@@ -6386,6 +6409,8 @@ export interface components {
             source?: string;
             /** @description use Let's Encrypt's test service (automatic only) */
             test_certs?: boolean;
+            /** @description direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session with fresh two-factor confirmation) */
+            via?: string;
         };
         DomainsAddOutput: {
             /** @description the proxy serves this change now */
@@ -6461,6 +6486,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -6537,6 +6566,8 @@ export interface components {
                 heading: string;
                 todo: string;
             };
+            /** @description why a move between the tunnel and a direct record still waits, or that the record names an old tunnel */
+            move_problem?: string;
             name: string;
             provider?: {
                 /** @description the provider's help page for adding a DNS record (a fixed address) */
@@ -6587,6 +6618,8 @@ export interface components {
                     heading: string;
                     todo: string;
                 };
+                /** @description why a move between the tunnel and a direct record still waits, or that the record names an old tunnel */
+                move_problem?: string;
                 name: string;
                 provider?: {
                     /** @description the provider's help page for adding a DNS record (a fixed address) */
@@ -6642,6 +6675,8 @@ export interface components {
         DomainsDnsSetInput: {
             /** @description accept that Cloudflare's free certificate does not cover a name this deep */
             accept_deep_name?: boolean;
+            /** @description the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description on another server: get the certificate by a DNS check there too */
             dns01?: boolean;
             name: string;
@@ -6722,6 +6757,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -6844,6 +6883,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             }[];
@@ -6930,6 +6973,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -7051,6 +7098,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -7170,6 +7221,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -7294,6 +7349,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -7414,6 +7473,141 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        DomainsSetViaInput: {
+            /** @description tunnel: accept that Cloudflare's free certificate does not cover a name this deep */
+            accept_deep_name?: boolean;
+            /** @description close the old way now, without waiting for DNS to answer the new one */
+            finish?: boolean;
+            name: string;
+            /** @description direct: change the record without waiting for a certificate; visitors see a certificate error until there is one */
+            switch_now?: boolean;
+            /** @description tunnel or direct: where the name is to go. The same target again continues a move that waits */
+            via: string;
+        };
+        DomainsSetViaOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -7533,6 +7727,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -7654,6 +7852,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             };
@@ -8940,6 +9142,8 @@ export interface components {
                     heading: string;
                     todo: string;
                 };
+                /** @description why a move between the tunnel and a direct record still waits, or that the record names an old tunnel */
+                move_problem?: string;
                 name: string;
                 provider?: {
                     /** @description the provider's help page for adding a DNS record (a fixed address) */
@@ -10076,6 +10280,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -10532,6 +10740,10 @@ export interface components {
                 test_certs?: boolean;
                 /** @description the Unicode form, when it differs from the ASCII one */
                 unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
                 /** @description the stored Cloudflare zone this name is in */
                 zone?: string;
             }[];
@@ -10819,6 +11031,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -11232,6 +11448,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -11631,6 +11851,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -11958,6 +12182,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -12291,6 +12519,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -12682,6 +12914,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -13042,6 +13278,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -13357,6 +13597,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -13682,6 +13926,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -14040,6 +14288,10 @@ export interface components {
                     test_certs?: boolean;
                     /** @description the Unicode form, when it differs from the ASCII one */
                     unicode?: string;
+                    /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                    via?: string;
+                    /** @description where a moving name is going: tunnel or direct */
+                    via_to?: string;
                     /** @description the stored Cloudflare zone this name is in */
                     zone?: string;
                 }[];
@@ -25457,6 +25709,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["DomainsSetTestCertsOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "domains.set_via": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsSetViaInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsSetViaOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

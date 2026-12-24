@@ -17,8 +17,11 @@ import (
 // Step 5 adds the certificate-event subscription to its Provision (D7).
 type Deny struct {
 	// Events asks Provision to subscribe the certificate-event handler (server
-	// mode; the remote agent never emits this module).
+	// and edge mode).
 	Events bool `json:"events,omitempty"`
+	// DNSNames are the names proved by DNS-01: an order of one that fails without an answer
+	// from Let's Encrypt is explained by what the DNS check did.
+	DNSNames []string `json:"dns_names,omitempty"`
 
 	subscribed bool
 }
@@ -44,7 +47,7 @@ func (d *Deny) Provision(ctx caddy.Context) error {
 		return errSecondSubscription
 	}
 	d.subscribed = true
-	return subscribeEvents(ctx)
+	return subscribeEvents(ctx, d.DNSNames)
 }
 
 // CertificateAllowed refuses every name.

@@ -111,6 +111,8 @@ type DomainAddIn struct {
 	Name    string `json:"name" doc:"the domain name; Unicode names are converted"`
 	Source  string `json:"source,omitempty" doc:"automatic (default) or upload"`
 	Test    bool   `json:"test_certs,omitempty" doc:"use Let's Encrypt's test service (automatic only)"`
+	// AcceptNames is the list a names_covered refusal showed, sent back (plan 0041).
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names of apps on other servers that a DNS check covers, as the refusal names_covered listed them"`
 	dnsAddIn
 	viaAddIn
 }
@@ -128,8 +130,17 @@ func (in DomainAddIn) Validate() error {
 	if in.Source == "upload" && in.Test {
 		return errors.New("test certificates apply to automatic certificates only")
 	}
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds too many names")
+	}
 	if _, err := domains.ParseDomainName(in.Name); err != nil {
 		return errors.New("the domain name isn't valid")
+	}
+	if err := in.validateVia(); err != nil {
+		return err
+	}
+	if in.Via == "tunnel" && (in.dns().Create || in.dns().Proxied) {
+		return errors.New("a tunnel domain gets its own record: leave dns out")
 	}
 	return in.validateDNS()
 }
@@ -231,19 +242,13 @@ const WildcardGateMessage = "adding a wildcard domain needs a signed-in session 
 // wildcardGate is what adding a wildcard needs (plan 0041): a person's fresh second factor,
 // an app on this server, and for an automatic certificate a stored Cloudflare zone, whose id
 // it returns. wild is false for any other name, which needs none of this.
-func (d *svcDeps) wildcardGate(ctx context.Context, c actions.Call, name, source, server string) (wild bool, zone int64, err error) {
+func (d *svcDeps) wildcardGate(ctx context.Context, c actions.Call, name, source string) (wild bool, zone int64, err error) {
 	n, err := domains.ParseDomainName(name)
 	if err != nil || !domains.IsWildcard(n.ASCII) {
 		return false, 0, nil // the store refuses a bad name itself
 	}
-	if server != "" {
-		return true, 0, actions.Conflict("a wildcard domain for an app on %s is not available yet", agent.CleanText(server, 64))
-	}
-	if c.Actor.Kind() != actions.KindUser {
-		return true, 0, &actions.DeniedError{Reason: WildcardGateMessage}
-	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
-		return true, 0, &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + WildcardGateMessage, Code: "mfa_required"}
+	if err := d.freshGate(c, WildcardGateMessage); err != nil {
+		return true, 0, err
 	}
 	if source != domainstore.SourceACME {
 		return true, 0, nil
@@ -496,6 +501,10 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 				o.NotAfter = st.NotAfter
 			}
 			o.Issuer, o.SHA256 = st.Issuer, st.SHA256
+			// Another server sends no events: why its last order failed comes with its status.
+			if t, err := time.Parse(time.RFC3339, st.FailedAt); err == nil && server != "" && domains.KnownFailCode(st.FailCode) {
+				f.ErrCode, f.ErrAt = st.FailCode, t
+			}
 		} else {
 			f.AgentKnown = false
 		}
@@ -505,6 +514,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
 		}
 		o.State, o.Code, o.DaysLeft = s.Kind, s.Code, s.DaysLeft
+		if server != "" && o.Detail == "" && (s.Code == domains.CodeRejected || s.Code == domains.CodeOther) {
+			o.Detail = "The request failed on " + agent.CleanText(server, 64) + "; its proxy log has Let's Encrypt's words."
+		}
 		if r.AcmePaused && r.PausedUntil != "" {
 			o.PausedUntil = r.PausedUntil
 		}
@@ -517,7 +529,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			}
 		}
 		o.Message = domainMessage(o, r, s, stat.ConfigError)
-		if by := statuses[server+"\x00"+r.Name].CoveredBy; by != "" && s.Kind == domains.StateSettingUp {
+		if by := statuses[server+"\x00"+r.Name].CoveredBy; s.Kind == domains.StateSettingUp && d.servedBy(ctx, r.Name, by) {
 			o.Message = &domains.Message{Heading: "… Setting up HTTPS", Happened: "Served with the certificate of " + by + "; its own is still being issued."}
 		}
 		if r.RouteError != "" {
@@ -532,6 +544,17 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		return nil, err
 	}
 	return out, nil
+}
+
+// servedBy reports whether by is the stored wildcard over name. It comes from a server, so
+// nothing else it says is shown.
+func (d *svcDeps) servedBy(ctx context.Context, name, by string) bool {
+	_, parent, ok := strings.Cut(name, ".")
+	if !ok || by != "*."+parent {
+		return false
+	}
+	_, err := d.DomainStore.Get(ctx, by)
+	return err == nil
 }
 
 // fillDomains attaches the domains to service outputs (services.get, services.list).
@@ -586,7 +609,7 @@ func mapDomainErr(err error) error {
 	case errors.Is(err, domainstore.ErrTooManyForService), errors.Is(err, domainstore.ErrTooMany):
 		return actions.Conflict("%s", strings.TrimPrefix(err.Error(), "domainstore: "))
 	case errors.Is(err, domainstore.ErrNameNeedsGate):
-		return actions.Conflict("another server's DNS check covers this name: adding it needs a fresh two-factor confirmation, which ServerDock can't ask for yet")
+		return actions.ConflictCode("name_needs_gate", "%s: add it on the service's Domains page", CoveredGateMessage)
 	case errors.Is(err, domainstore.ErrNoZone):
 		return actions.Conflict("%s", err.Error())
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
@@ -599,6 +622,11 @@ func mapDomainErr(err error) error {
 // whether the proxy has it.
 func (d *svcDeps) applyDomainChange(ctx context.Context, mutate func() error, staged string) (applied bool, notice string, err error) {
 	applied, notice, _, err = d.applyDomainChangeSend(ctx, mutate, staged)
+	// The first DNS-01 name of a connected server starts the hub's question to it, and the
+	// last one gone ends it (plan 0041).
+	if asks, ok := d.Servers.(interface{ DNS01Changed(server string) }); ok && err == nil && domainServerOf(ctx) != "" {
+		asks.DNS01Changed(domainServerOf(ctx))
+	}
 	return
 }
 
@@ -676,6 +704,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	nameTarget := func(in DomainRefIn) string { return in.Name }
 	registerZoneActions(r, d)
 	registerDNSRecordActions(r, d)
+	registerViaActions(r, d)
 	registerTunnelActions(r, d)
 	actions.Register(r, actions.Def[DomainListIn, DomainsOut]{
 		Name: "domains.list", Summary: "List the domains with their certificate states. It never looks anything up on the network and never probes.",
@@ -718,9 +747,6 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
-			if err := newNameGate("", false); err != nil {
-				return DomainChangeOut{}, err
-			}
 			sv, err := d.serviceID(ctx, in.Service)
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -736,9 +762,14 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainChangeOut{}, err
 			}
-			wild, zone, err := d.wildcardGate(ctx, c, in.Name, src, server)
+			gated, zone, err := d.wildcardGate(ctx, c, in.Name, src)
 			if err != nil {
 				return DomainChangeOut{}, err
+			}
+			if !gated {
+				if gated, err = d.coveredGate(ctx, c, in.Name, server); err != nil {
+					return DomainChangeOut{}, err
+				}
 			}
 			if server != "" {
 				if src == domainstore.SourceUpload {
@@ -751,6 +782,11 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				if err := d.proxyGate(ctx, server); err != nil {
 					return DomainChangeOut{}, err
 				}
+				if zone != 0 {
+					if err := d.dns01Gate(ctx, server); err != nil {
+						return DomainChangeOut{}, err
+					}
+				}
 				ctx = withDomainServer(ctx, server)
 			}
 			warnings, err := d.checkDNSAdd(ctx, c, in)
@@ -761,8 +797,11 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				var e error
 				row, e = d.DomainStore.Add(ctx, domainstore.AddIn{Raw: in.Name, ServiceID: sv.id, Source: src, TestCerts: in.Test, PanelHosts: d.Routes.dom.cfg.PanelHosts(),
-					Gated: wild, DNSZone: zone,
+					Gated: gated, DNSZone: zone,
 					InTx: func(ctx context.Context, tx *sql.Tx, row domainstore.Domain) error {
+						if err := checkTrustTx(ctx, tx, row.Name, server, zone != 0, d.Routes.dom.cfg.PanelHosts(), in.AcceptNames); err != nil {
+							return err
+						}
 						if err := d.DNS.AddedTx(ctx, tx, row, in); err != nil {
 							return err
 						}
@@ -844,7 +883,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			}
 			// A wildcard decides who gets every name below it: moving one is as adding one. No
 			// source is given, so only who asks is checked here.
-			if _, _, err := d.wildcardGate(ctx, c, in.Name, "", ""); err != nil {
+			if _, _, err := d.wildcardGate(ctx, c, in.Name, ""); err != nil {
 				return DomainChangeOut{}, err
 			}
 			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
@@ -1228,6 +1267,15 @@ func (d *svcDeps) recordEvent(ctx context.Context, in CertEventIn) (CertEventOut
 	if err != nil {
 		return CertEventOut{}, err
 	}
+	if out.Known && ev.Obtained && d.DNS != nil {
+		// A move back to direct may have waited for this certificate. Apart: this runs on the
+		// certificate library's goroutine, which must not wait for the route lock.
+		go func() {
+			lctx, cancel := context.WithTimeout(d.DNS.life(), moveTimeout)
+			defer cancel()
+			d.lookAtMove(lctx, ev.Identifier)
+		}()
+	}
 	if !out.Known {
 		// An event for a name with no row (an issuance that finished after the load that
 		// removed it): dropped and counted, never stored, never a reason to pause or load.
@@ -1327,4 +1375,37 @@ func hadFailures(js string) bool {
 		return true
 	}
 	return len(raw) > 0
+}
+
+// CoveredGateMessage is why a name that another server's DNS check covers needs more.
+const CoveredGateMessage = "a DNS check of another server covers this name, so adding it needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+
+// freshGate lets only a person with a fresh second factor through.
+func (d *svcDeps) freshGate(c actions.Call, message string) error {
+	if c.Actor.Kind() != actions.KindUser {
+		return &actions.DeniedError{Reason: message}
+	}
+	if !c.Actor.MFAFreshUntil().After(d.Now()) {
+		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + message, Code: "mfa_required"}
+	}
+	return nil
+}
+
+// coveredGate runs the two-factor check when name, on server, is below a DNS-01 name of an
+// app on another server (domainstore.ErrNameNeedsGate without it).
+func (d *svcDeps) coveredGate(ctx context.Context, c actions.Call, name, server string) (bool, error) {
+	n, err := domains.ParseDomainName(name)
+	if err != nil {
+		return false, nil // the store refuses a bad name itself
+	}
+	all, err := domainstore.NamesByServer(ctx, d.DB.R)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range all {
+		if o.DNS && !strings.EqualFold(o.Server, server) && covers(dnsBase(o.Name), n.ASCII) {
+			return true, d.freshGate(c, CoveredGateMessage)
+		}
+	}
+	return false, nil
 }

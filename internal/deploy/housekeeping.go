@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -50,7 +51,7 @@ const (
 )
 
 // CleanupReason is the written reason the daily run may remove images unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or kept rollback version (each service's Versions kept setting) uses (never forced)"
 
 // UpdateCheckReason is the reason the daily run may ask registries for digests.
@@ -83,6 +84,8 @@ type Housekeeping struct {
 	ServerCerts func(ctx context.Context) string
 	// DNS is the DNS provider side (plan 0041) for the daily retries; nil does nothing.
 	DNS *DNS
+	// SiteCerts asks another server for its certificates (the daily task of plan 0041).
+	SiteCerts ServerCertStatus
 	// Guard reaches the request logs of every server (plan 0040) for their daily prune, and
 	// queues the downloads of network data that are due.
 	Guard *GuardDeps
@@ -120,6 +123,30 @@ type Housekeeping struct {
 	mu    sync.Mutex
 	parts []string // the summary of the daily run under way
 	ok    bool
+	// asked is how each server answered the certificate check of this run, so that
+	// SiteCertsTask does not ask it again.
+	asked map[string]error
+}
+
+// DailyCertStatus is SiteCerts for the daily certificate check, noting how the server answered.
+func (h *Housekeeping) DailyCertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	sts, err := h.SiteCerts(ctx, server, hosts)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.asked == nil {
+		h.asked = map[string]error{}
+	}
+	h.asked[server] = err
+	return sts, err
+}
+
+// takeAsked is what DailyCertStatus noted for server, once.
+func (h *Housekeeping) takeAsked(server string) (error, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	err, ok := h.asked[server]
+	delete(h.asked, server)
+	return err, ok
 }
 
 func (h *Housekeeping) now() time.Time {
@@ -209,7 +236,7 @@ func plural(n int, one, many string) string {
 // old alert rows (Daily). It is the first M8 task of the housekeeping job.
 func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 	h.mu.Lock()
-	h.parts, h.ok = nil, true
+	h.parts, h.ok, h.asked = nil, true, nil
 	h.mu.Unlock()
 	if h.Daily != nil {
 		h.Daily(ctx)
@@ -1193,21 +1220,24 @@ type UploadLister interface {
 }
 
 // CertExpiries lists the app and panel domains with their certificate's end date: an
-// uploaded certificate's from the database, an automatic one's from the agent
-// (cert_status, one call; test certificates are left out). A name whose state the agent
-// does not report has a zero NotAfter (no alert, never "expired").
-func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister) ([]CertExpiry, error) {
-	rows, err := db.R.QueryContext(ctx, `SELECT name, COALESCE(service_id, 0), cert_source, test_certs FROM domains WHERE via <> 'tunnel' ORDER BY name`)
+// uploaded certificate's from the database, an automatic one's from the server it is
+// served on (cert_status, one call each; remote asks another server; test certificates are
+// left out). A name whose state its server does not report has a zero NotAfter (no alert,
+// never "expired").
+func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister, remote ServerCertStatus) ([]CertExpiry, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT d.name, COALESCE(d.service_id, 0), d.cert_source, d.test_certs, COALESCE(p.server_name, '')
+		FROM domains d LEFT JOIN services s ON s.id = d.service_id LEFT JOIN projects p ON p.id = s.project_id
+		WHERE d.via <> 'tunnel' ORDER BY d.name`)
 	if err != nil {
 		return nil, err
 	}
 	var out []CertExpiry
-	var auto []string
+	auto := map[string][]string{} // by server, "" for this one
 	for rows.Next() {
 		var c CertExpiry
-		var src string
+		var src, server string
 		var test int
-		if err := rows.Scan(&c.Domain, &c.Service, &src, &test); err != nil {
+		if err := rows.Scan(&c.Domain, &c.Service, &src, &test, &server); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1216,7 +1246,7 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		}
 		c.Upload = src == domainstore.SourceUpload
 		if !c.Upload {
-			auto = append(auto, c.Domain)
+			auto[server] = append(auto[server], c.Domain)
 		}
 		out = append(out, c)
 	}
@@ -1233,9 +1263,21 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		}
 	}
 	st := map[string]agentops.HostCertStatus{}
-	if len(auto) > 0 && r != nil && r.dom != nil && r.dom.cfg.Status != nil {
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if sts, err := r.dom.cfg.Status(cctx, auto); err == nil {
+	for server, names := range auto {
+		ask := remote
+		if server == "" {
+			ask = nil
+			if r != nil && r.dom != nil && r.dom.cfg.Status != nil {
+				ask = func(ctx context.Context, _ string, hosts []string) ([]agentops.HostCertStatus, error) {
+					return r.dom.cfg.Status(ctx, hosts)
+				}
+			}
+		}
+		if ask == nil {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, certAskTimeout)
+		if sts, err := ask(cctx, server, names); err == nil {
 			for _, s := range sts {
 				st[s.Host] = s
 			}
@@ -1258,4 +1300,154 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		}
 	}
 	return out, nil
+}
+
+// ServerCertStatus asks one server for the certificates of names: (*ServerSync).CertStatus.
+type ServerCertStatus func(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error)
+
+const (
+	certAskTimeout = 10 * time.Second
+	// certUncheckedAfter is how long a server may stay unasked before it is listed.
+	certUncheckedAfter = 7 * 24 * time.Hour
+	metaCertsAsked     = "certs_checked:" // + the server's name: when it last answered
+)
+
+// SiteCertsTask is the daily certificate state of each connected server (plan 0041): the
+// left-over records of DNS checks are removed, and a server with certificates that has not
+// answered for seven days is listed in Needs attention. Skipped while no other server has a
+// certificate to ask about.
+func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
+	h.DNS.SweepChallenges(ctx)
+	if h.DB == nil {
+		return "", housekeeping.ErrSkipped
+	}
+	names, err := h.serverCertNames(ctx)
+	if err != nil {
+		return "", err
+	}
+	late := map[string]bool{} // alert keys that stay open
+	var silent []string
+	for server, hosts := range names {
+		askErr, asked := h.takeAsked(server)
+		switch {
+		case asked:
+		case h.SiteCerts == nil:
+			askErr = ErrAgentTooOld
+		default:
+			cctx, cancel := context.WithTimeout(ctx, certAskTimeout)
+			_, askErr = h.SiteCerts(cctx, server, hosts)
+			cancel()
+		}
+		key := metaCertsAsked + strings.ToLower(server)
+		now := h.now()
+		var since time.Time
+		if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			var v string
+			err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			since, err = time.Parse(time.RFC3339, v)
+			// A server never asked before counts from its first silence.
+			if askErr != nil && err == nil {
+				return nil
+			}
+			since = now
+			return h.metaSet(ctx, tx, key, now.UTC().Format(time.RFC3339))
+		}); err != nil {
+			return "", err
+		}
+		if askErr == nil {
+			continue
+		}
+		silent = append(silent, server)
+		if away := now.Sub(since); away >= certUncheckedAfter {
+			a := alerts.ServerCertsUnchecked(server, int(away/(24*time.Hour)))
+			late[a.Key] = true
+			if h.Notice != nil {
+				h.Notice(a.Kind, a.Key, a.Title, a.Detail)
+			}
+		}
+	}
+	if err := h.forgetServerCerts(ctx, names, late); err != nil {
+		return "", err
+	}
+	if len(names) == 0 {
+		return "", housekeeping.ErrSkipped
+	}
+	summary := fmt.Sprintf("Asked %d other servers about their certificates.", len(names))
+	if len(silent) > 0 {
+		sort.Strings(silent)
+		summary += " No answer from " + agent.CleanText(strings.Join(silent, ", "), 200) + "."
+	}
+	return summary, nil
+}
+
+// serverCertNames are the automatic names with real certificates on each other server.
+func (h *Housekeeping) serverCertNames(ctx context.Context) (map[string][]string, error) {
+	rows, err := h.DB.R.QueryContext(ctx, `SELECT p.server_name, d.name FROM domains d
+		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
+		WHERE COALESCE(p.server_name, '') <> '' AND d.cert_source = ? AND d.test_certs = 0 AND d.via <> 'tunnel' ORDER BY d.name`, domainstore.SourceACME)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var server, name string
+		if err := rows.Scan(&server, &name); err != nil {
+			return nil, err
+		}
+		out[server] = append(out[server], name)
+	}
+	return out, rows.Err()
+}
+
+// forgetServerCerts drops the times of servers that have nothing to ask about any more, and
+// closes the lines that are not in late.
+func (h *Housekeeping) forgetServerCerts(ctx context.Context, names map[string][]string, late map[string]bool) error {
+	keepKeys := map[string]bool{}
+	for server := range names {
+		keepKeys[metaCertsAsked+strings.ToLower(server)] = true
+	}
+	list := func(q string, args ...any) ([]string, error) {
+		rows, err := h.DB.R.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+	keys, err := list(`SELECT key FROM meta WHERE key LIKE 'certs!_checked:%' ESCAPE '!'`)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if !keepKeys[k] {
+			if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, k)
+				return err
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	open, err := list(`SELECT key FROM alerts WHERE kind = ? AND resolved_at IS NULL`, alerts.KindServerCertsUnknown)
+	if err != nil {
+		return err
+	}
+	for _, k := range open {
+		if !late[k] && h.Resolve != nil {
+			h.Resolve(k)
+		}
+	}
+	return nil
 }

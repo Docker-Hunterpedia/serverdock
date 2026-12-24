@@ -3,7 +3,7 @@
 	// would run and approves or rejects it. The client's own words are shown as a quote and never in a title, button or dialog.
 	import { plain } from '../../../lib/labels';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../lib/api';
+	import { Cancelled, runAction, setStepUpHandler, withStepUp, actionCall, type ActionInput } from '../../../lib/api';
 	import type { components } from '../../../lib/api-types';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
@@ -87,14 +87,14 @@
 	const named = (r: Request) => `Request ${r.id}: ${r.plan?.title}`;
 	const line = (l: NonNullable<Request['plan']>['lines'][number]) => l.quoted ? `${l.label}: changed too, to the text quoted on the page` : `${l.label}: ${l.now && l.then ? `${l.now} → ${l.then}` : (l.then ?? l.now)}`;
 
-	async function decide(name: 'changes.approve' | 'changes.reject', input: Record<string, unknown>, said: (d: Decision) => string) {
+	async function decide<N extends 'changes.approve' | 'changes.reject'>(name: N, input: ActionInput<N>, said: (d: Decision) => string) {
 		busy = true;
 		error = null;
 		status = 'Sending your decision…';
 		let failed: string | null = null;
 		let done = '';
 		try {
-			const d = await withStepUp(() => runAction<Decision>(name, input));
+			const d = await withStepUp(() => runAction<Decision>(...actionCall(name, input)));
 			if (d.state === 'failed') failed = `Approved, but it did not work: ${d.result}`;
 			else done = said(d);
 		} catch (e) {
@@ -127,7 +127,7 @@
 					danger: true
 				}))?.ok
 			: await confirm?.ask({ title: `${named(r)}?`, lines, confirm: 'Approve and run' });
-		if (ok) await decide('changes.approve', { id: r.id, digest: r.digest, ...(r.confirm ? { confirm: r.confirm } : {}) }, (d) => `${title}: ${d.result}.`);
+		if (ok) await decide('changes.approve', { id: r.id, digest: r.digest ?? '', ...(r.confirm ? { confirm: r.confirm } : {}) }, (d) => `${title}: ${d.result}.`);
 	}
 	async function reject(r: Request) {
 		if (!busy) await decide('changes.reject', { id: r.id }, () => `${r.plan?.title}: rejected. Nothing was changed.`);

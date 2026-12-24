@@ -142,7 +142,7 @@ func TestRegisterPanicsOnUntaggedFreeFormFields(t *testing.T) {
 	Register(reg(t), Def[tagged, string]{Name: "t.tagged", Summary: "x", Risk: RiskRead, Scope: ScopeRead, Execute: exec0[tagged]})
 }
 
-// ---- docs/security.md "Unattended destructive actions" ----
+// ---- docs/security-unattended.md "Unattended destructive actions" ----
 
 const unattendedHeading = "## Unattended destructive actions"
 
@@ -153,19 +153,19 @@ func unlistedUnattendedDestructive(list []Info, doc string) []string {
 }
 
 func TestEveryUnattendedDestructiveActionIsListedInTheThreatModel(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(doc), unattendedHeading) {
-		t.Fatalf("docs/security.md has no %q section", unattendedHeading)
+		t.Fatalf("docs/security-unattended.md has no %q section", unattendedHeading)
 	}
 	// Every built-in action (and, when a milestone adds more, they register here
 	// too: add them to this registry).
 	r := New(newEnv(t).log, quiet) // a registry with only the built-ins
 	RegisterBuiltins(r, Deps{})
 	if m := unlistedUnattendedDestructive(r.List(), string(doc)); len(m) != 0 {
-		t.Errorf("destructive actions with a System reason are not listed under %q in docs/security.md: %v", unattendedHeading, m)
+		t.Errorf("destructive actions with a System reason are not listed under %q in docs/security-unattended.md: %v", unattendedHeading, m)
 	}
 	for _, a := range r.List() {
 		if a.Risk == RiskDestructive && a.System != "" {

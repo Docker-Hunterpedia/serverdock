@@ -26,7 +26,7 @@ import (
 // now, so it cannot loop.
 
 // AutoUpdateReason is the written reason autoupdate.run may run unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const AutoUpdateReason = "auto-update: back up and queue the update a human-approved policy allows for one service (never a major version)"
 
 // MaxProjectBackups is how many databases of an app's project are backed up before its

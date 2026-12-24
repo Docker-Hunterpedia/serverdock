@@ -14,6 +14,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 const newPart = "aaaaaaaa"
@@ -370,7 +372,7 @@ func TestAStateRestoreNeverLosesTheSwitchedVolume(t *testing.T) {
 					}
 				}
 				if marked {
-					if err := MarkStateRestored(context.Background(), g.st, time.Now()); err != nil {
+					if err := markStateRestored(g.st); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -388,11 +390,18 @@ func TestAStateRestoreNeverLosesTheSwitchedVolume(t *testing.T) {
 	}
 }
 
+// markStateRestored is what `serverdock state restore` does to the archive's copy.
+func markStateRestored(db *store.Store) error {
+	return db.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		return statebackup.KeepVolumesTx(context.Background(), tx, time.Now())
+	})
+}
+
 // A failed volume a listed container mounts stays, and after a state restore nothing is removed.
 func TestCleanSparesKeepsRatherThanDeletes(t *testing.T) {
 	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) { c.Instance = instance })
 	mustExec(t, g.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since)
-		VALUES (?, 'data', 'eeeeeeee', 'failed', 'restore', '/data', 'x', 'x')`, g.svc)
+		VALUES (?, 'data', 'eeeeeeee', 'failed', 'restore', '/data', '2026-01-02T00:00:00.000Z', 'x')`, g.svc)
 	x := volumeName(instance, g.svc, "data", "eeeeeeee")
 	clean := func(mounted map[string]bool) {
 		if err := CleanSpares(context.Background(), g.st, g.ops, instance, []int64{g.svc}, mounted, g.rec.cfg.Log); err != nil {
@@ -400,15 +409,20 @@ func TestCleanSparesKeepsRatherThanDeletes(t *testing.T) {
 		}
 	}
 	clean(map[string]bool{x: true})
-	if err := MarkStateRestored(context.Background(), g.st, time.Now()); err != nil {
+	if err := markStateRestored(g.st); err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, g.st, `UPDATE spare_volumes SET state = 'failed'`) // one that failed later
+	if _, err := g.st.W.Exec(`UPDATE spare_volumes SET state = 'failed'`); err == nil {
+		t.Fatal("a found volume became a failed one")
+	}
+	// The clean-up does not rely on that alone: here is a failed row from before.
+	mustExec(t, g.st, `DROP TRIGGER spare_volumes_no_silent_removal`)
+	mustExec(t, g.st, `UPDATE spare_volumes SET state = 'failed'`) // from before the archive was put back
 	clean(nil)
 	if len(g.ops.volRemoveSeq) != 0 {
 		t.Fatal(g.ops.volRemoveSeq)
 	}
-	mustExec(t, g.st, `DELETE FROM meta WHERE key = 'restored_at'`)
+	mustExec(t, g.st, `UPDATE spare_volumes SET created_at = ?`, jobs.FormatTime(time.Now().Add(time.Minute))) // made since
 	clean(nil)
 	if !slices.Equal(g.ops.volRemoveSeq, []string{x}) {
 		t.Fatal(g.ops.volRemoveSeq)

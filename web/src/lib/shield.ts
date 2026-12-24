@@ -77,6 +77,9 @@ export function stateLines(s: ShieldStatus): (Omit<Mark, 'word'> & { text: strin
 	];
 	if (!s.alerts_delivered) out.push({ icon: 'warn', text: 'Alerts show here only: no notification channel is set up.' });
 	if (s.app_protection === 'not_available') out.push({ symbol: '○', text: 'App protection: not available yet; ShieldDock does not filter app traffic.' });
+	else if (s.app_protection === 'off') out.push({ symbol: '○', text: 'App protection: no app is protected.' });
+	else if (s.app_protection === 'on') out.push({ symbol: '●', text: 'App protection: on, confirmed by the servers.' });
+	else out.push({ icon: 'warn', text: 'App protection: some protection is not enforced. See App protection.' });
 	for (const x of s.alerts) out.push({ icon: x.needs_action ? 'warn' : 'ok', text: `${SOURCES[x.source] ?? x.source}: ${x.title}${x.needs_action ? '' : ' (handled)'}` });
 	return out;
 }
