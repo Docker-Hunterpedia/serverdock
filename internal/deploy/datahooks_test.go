@@ -484,3 +484,37 @@ func TestAFailedFoundWriteLeavesOnlyThatServiceAlone(t *testing.T) {
 		t.Fatal("the container that tells where the data is was removed")
 	}
 }
+
+// A switch back to the first volume (part "") never creates it: an undo whose old volume is
+// gone must fail, not start on an empty one.
+func TestASwitchToAMissingFirstVolumeCreatesNothing(t *testing.T) {
+	s := newDataRig(t)
+	if state := s.wait(s.queueSwitch(SwitchRestore).JobID); state != jobs.StateSucceeded {
+		t.Fatal(state)
+	}
+	s.ops.mu.Lock()
+	if s.ops.gone == nil {
+		s.ops.gone = map[string]bool{}
+	}
+	s.ops.gone[s.dockerName("")] = true
+	s.ops.mu.Unlock()
+	before := len(s.ops.names())
+	snap := switchSnap(SwitchUndo)
+	withData("")(&snap)
+	snap.Switch = &DataSwitch{Reason: SwitchUndo, Volume: "data", FromPart: newPart}
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.sched.EnqueueDataDeploy(context.Background(), jobs.NewDataDeploy{ServiceID: s.svc, Snapshot: raw,
+		Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state := s.wait(out.JobID); state != jobs.StateFailed || s.part() != newPart {
+		t.Fatal(state, s.part(), s.row(out.DeployID))
+	}
+	if calls := s.ops.names()[before:]; indexOf(calls, "volume_ensure:"+s.dockerName("")) >= 0 {
+		t.Fatal(calls)
+	}
+}

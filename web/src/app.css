@@ -928,7 +928,7 @@ h2[tabindex='-1']:focus {
 }
 .settings > section,
 .setmain > section {
-	padding: 1rem 1.125rem 1.125rem;
+	padding: 1rem min(1.125rem, 6vw) 1.125rem;
 	margin: 0 0 1.125rem;
 }
 .stack {
@@ -1165,7 +1165,8 @@ fieldset {
 	border: 1px solid var(--line);
 	border-radius: 0.75rem;
 	margin: 0 0 1rem;
-	padding: 0.625rem 1rem 0.75rem;
+	/* The side padding does not grow with the text: at 200% on a 320 px screen there is no room to give away. */
+	padding: 0.625rem min(1rem, 5vw) 0.75rem;
 	min-width: 0;
 	background: var(--surface);
 }
@@ -1184,6 +1185,7 @@ legend {
 	align-items: center;
 	padding: 0.5rem 0;
 	min-height: var(--target);
+	overflow-wrap: anywhere;
 }
 .choice input {
 	width: 1.25rem;

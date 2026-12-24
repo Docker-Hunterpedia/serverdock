@@ -306,7 +306,7 @@
 						<td data-label="Path in the container"><code>{r.target}</code></td>
 						<td data-label="Access">{r.read_only ? 'Read-only' : 'Read-write'}</td>
 						<td data-label="State">
-							<span class="nowrap"><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span>
+							<span><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span>
 							{#if r.state === 'detached'}<span class="hint block-hint">Removed from the service. The data is kept; add the same name to reattach it.</span>{/if}
 						</td>
 						<td class="nolabel">
@@ -395,9 +395,6 @@
 	}
 	.kind {
 		font-weight: 700;
-	}
-	.nowrap {
-		white-space: nowrap;
 	}
 	.block-hint {
 		display: block;

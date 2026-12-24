@@ -172,13 +172,18 @@ export const JS_TRACKS = {
 	// rounded up to 8,200 B; the plan estimated 5 KB. All in lazy route chunks. The maintainer approved higher ceilings for Phase 2
 	// in writing (2026-12-23).
 	backupTargets: 8_200,
+	// Plan 0042 C5 (MongoDB and ClickHouse in the form for a new database, their problems and ports): measured +1,563 B
+	// (438,716 -> 440,279 B), rounded up to 1,600 B. Lazy route chunks.
+	databaseEngines: 1_600,
+	// Plan 0042 E (the connection pooler card on a Postgres database's page): measured +2,625 B (440,279 -> 442,904 B),
+	// rounded up to 2,700 B. A lazy route chunk.
+	databasePooler: 2_700,
+	// Plan 0042 B6 (volume backups under a service's Settings): measured +6,056 B (442,904 -> 448,960 B), rounded up to
+	// 6,100 B. Lazy route chunks.
+	volumeBackups: 6_100,
 	// Large text on a small screen (cards, usage rows and tables wrap instead of overflowing): under 50 B over the allowance, rounded
 	// up to 100 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	largeText: 100,
-	// Plan 0042 C5 (MongoDB and ClickHouse in the form for a new database, their problems and ports): measured +1,442 B
-	// (438,716 -> 440,158 B), rounded up to 1,500 B. Lazy route chunks. Merged with the main line's focus and retry fixes the
-	// total is 440,315 B, so the track is +1,599 B, rounded up to 1,600 B.
-	databaseEngines: 1_600
+	largeText: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

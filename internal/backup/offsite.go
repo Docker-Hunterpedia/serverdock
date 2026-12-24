@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
 
@@ -69,4 +72,37 @@ func (d *Deps) OpenOffsite(ctx context.Context) (*Offsite, bool, error) {
 	}
 	rd := redact.New(t.secret(), r.Set.AccessKey)
 	return &Offsite{Target: s, Info: r.info(), Scrub: rd.Err}, true, nil
+}
+
+// OpenTarget opens a target by its id, or the default one for id 0, for a copy that does not
+// belong to a database (volume copies, plan 0042). estimate is the size the next upload is
+// expected to have, 0 when nothing is written: a local folder without room for it is refused,
+// and an S3 target takes its part size from it. The refusal is written for the caller.
+func (d *Deps) OpenTarget(ctx context.Context, id, estimate int64) (*Offsite, int64, error) {
+	var t target
+	var err error
+	if id > 0 {
+		t, err = d.targetByID(ctx, id)
+	} else {
+		t, err = d.targetWhere(ctx, noTarget, `removed_at IS NULL AND is_default = 1`)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := d.ensurePlaced(ctx, &t); err != nil {
+		return nil, 0, errors.New(d.clean(err, t.secret()))
+	}
+	if estimate > 0 && t.Args.Local != nil {
+		free, ferr := targets.FreeBytes(ctx, t.Args.Local.Dir)
+		if ferr == nil && free < uint64(estimate)+policy.MinFreeBytes {
+			return nil, 0, actions.Conflict("the disk of %q has too little free space for one more copy", t.Name)
+		}
+	}
+	s, err := d.openTarget(t)
+	if err != nil {
+		return nil, 0, errors.New(d.clean(err, t.secret()))
+	}
+	stream.Expect(s, estimate)
+	rd := redact.New(t.secret())
+	return &Offsite{Target: s, Info: TargetInfo{Prefix: t.Prefix}, Scrub: rd.Err}, t.ID, nil
 }

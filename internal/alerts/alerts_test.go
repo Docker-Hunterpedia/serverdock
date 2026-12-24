@@ -556,3 +556,28 @@ func TestFailedTaskAlertsOnceAndSuccessClears(t *testing.T) {
 		t.Fatalf("sent %+v", f.sent)
 	}
 }
+
+// Plan 0042: a volume copy's problem alerts once per volume, and a good copy clears only its
+// own volume's alert and sends nothing.
+func TestVolumeCopyProblemsAlertPerVolume(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	open := func() (n int) {
+		if err := st.R.QueryRow(`SELECT count(*) FROM alerts WHERE resolved_at IS NULL AND kind = ?`, KindBackupFailed).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	e.VolumeCopyFinished(1, "data", "") // a good copy: nothing to send
+	e.VolumeCopyFinished(1, "data", "the upload made no progress")
+	e.VolumeCopyFinished(1, "media", "the copy did not finish within its time limit")
+	e.Wait()
+	if f.count() != 2 || open() != 2 || f.sent[0].Kind != KindBackupFailed || !strings.Contains(f.sent[0].Text, "the upload made no progress") {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+	e.VolumeCopyFinished(1, "data", "")
+	e.Wait()
+	if open() != 1 || f.count() != 2 {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+}

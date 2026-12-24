@@ -6,9 +6,11 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,7 +75,24 @@ func (l *itLoad) anomaly(msg string) {
 	l.mu.Unlock()
 }
 
-func startLoad(targets []itTarget) *itLoad {
+// startLoad begins once the loads of the set-up are over: Caddy returns from a load before the
+// old server gives up its socket, and a connection that still lands there is closed (ADR 0004).
+func startLoad(t *testing.T, targets []itTarget) *itLoad {
+	t.Helper()
+	for _, tg := range targets {
+		u, err := url.Parse(tg.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, tg.name+": one proxy on its port", func() bool {
+			n := 0
+			for _, host := range []string{"", "127.0.0.1", "0.0.0.0", "::"} { // however the port is listened on
+				n += caddy.ListenerUsage("tcp", net.JoinHostPort(host, u.Port()))
+			}
+			return n == 1
+		})
+	}
+	time.Sleep(20 * time.Millisecond) // the count drops just before the socket closes
 	l := &itLoad{stop: make(chan struct{})}
 	for _, tg := range targets {
 		for _, class := range []string{"keep-alive", "new-connection"} {
@@ -115,6 +134,7 @@ func (l *itLoad) hit(cli *http.Client, tg itTarget, c *itCounter) {
 		}
 		if attempt == 0 {
 			c.drops.Add(1)
+			l.anomaly(fmt.Sprintf("%s (%s), request %d: %v", tg.name, c.class, c.total.Load(), err))
 			l.firstBad.CompareAndSwap(nil, fmt.Sprintf("%s (%s): %v", tg.name, c.class, err))
 		}
 	}
@@ -273,7 +293,7 @@ func blueGreenUnderLoad(t *testing.T, projects bool) {
 		}
 		return ""
 	}
-	load := startLoad([]itTarget{
+	load := startLoad(t, []itTarget{
 		{"deploying app", "http://127.0.0.1:" + strconv.Itoa(portA) + "/cgi-bin/id", deploying, nil},
 		{"second app", "http://127.0.0.1:" + strconv.Itoa(portB) + "/cgi-bin/id", only("app-B"), nil},
 		{"panel", "https://127.0.0.1:" + strconv.Itoa(g.panelPort) + "/", only("panel"), nil},
