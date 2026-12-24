@@ -601,6 +601,17 @@ func (d *svcDeps) tunnelCreate(ctx context.Context, in TunnelCreateIn) (TunnelCr
 	case <-time.After(ensureWait):
 		out.Problem = "cloudflared is still being started"
 	}
+	// Records of an earlier tunnel of this server name the new one now.
+	left, err := d.repointTunnel(clean, s, server)
+	if err != nil {
+		return out, err
+	}
+	if len(left) > 0 {
+		if out.Problem != "" {
+			out.Problem += ". "
+		}
+		out.Problem += "these names still point at an old tunnel, which another machine may run: " + listSome(left) + ". Move them again with domains.set_via"
+	}
 	out.Tunnel, err = d.tunnelShow(clean, server)
 	return out, err
 }
@@ -856,6 +867,10 @@ func (d *svcDeps) stopTunnel(ctx context.Context, s *DNS, store *domainstore.Sto
 	names, err := domainstore.TunnelDomains(ctx, s.DB.R, server)
 	if err != nil {
 		return nil, err
+	}
+	// On a revoked server they can neither be moved nor served: they do not keep its tunnel.
+	if server != "" && serverRevoked(ctx, s.DB, server) {
+		names = nil
 	}
 	if len(names) > 0 {
 		return nil, actions.Conflict("these domains go through the tunnel: %s. Move or remove them first", listSome(names))

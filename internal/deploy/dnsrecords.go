@@ -442,8 +442,8 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 			foreign = foreignError{q.Name, rec.Content}
 		}
 	}
-	// A CNAME cannot stand beside address records: one batch replaces the one with the other,
-	// so that the name is never without a record (the tunnel, plan 0041).
+	// A CNAME cannot stand beside address records: one batch replaces the one with the other, as
+	// one transaction (plan 0041). Resolvers can still see it at different moments.
 	alias := slices.ContainsFunc(q.Want, func(w wantRecord) bool { return w.Type == "CNAME" })
 	var replaced []domainstore.DNSRecord
 	for _, r := range rows {
@@ -525,10 +525,13 @@ func (s *DNS) swapLocked(ctx context.Context, c *cloudflare.Client, q ensureReq,
 	var made []domainstore.DNSRecord
 	var specs []cloudflare.RecordSpec
 	for _, w := range q.Want {
-		row := domainstore.DNSRecord{ZoneID: q.Zone.ID, Kind: recordKind(w.Type), Type: w.Type, Name: q.Name}
+		// A swapped record has a new row: when it was made is when the record changed.
 		if i := slices.IndexFunc(rows, func(r domainstore.DNSRecord) bool { return r.Type == w.Type }); i >= 0 {
-			row = rows[i]
+			if err := s.forget(ctx, rows[i].ID); err != nil {
+				return false, err
+			}
 		}
+		row := domainstore.DNSRecord{ZoneID: q.Zone.ID, Kind: recordKind(w.Type), Type: w.Type, Name: q.Name}
 		row.DomainID, row.Server, row.CFID, row.Content, row.Proxied, row.State, row.Detail = q.DomainID, q.Server, "", w.Content, q.Proxied, domainstore.RecordCreating, ""
 		if err := s.save(ctx, &row); err != nil {
 			return false, err

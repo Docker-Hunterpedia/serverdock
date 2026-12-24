@@ -37,9 +37,10 @@ type DNSRecord struct {
 	State    string
 	Detail   string
 	Updated  string
+	Created  string // when the row was first written: a swapped record has a new row
 }
 
-const recordCols = `SELECT id, zone_id, coalesce(domain_id, 0), kind, coalesce(server_name, ''), coalesce(cf_record_id, ''), type, name, content, proxied, state, detail, updated_at FROM dns_records`
+const recordCols = `SELECT id, zone_id, coalesce(domain_id, 0), kind, coalesce(server_name, ''), coalesce(cf_record_id, ''), type, name, content, proxied, state, detail, updated_at, created_at FROM dns_records`
 
 // DNSRecords lists the record rows; where is a trusted SQL condition ("" all). The challenge
 // records of DNS-01 are never among them: track 41-C owns those.
@@ -56,7 +57,7 @@ func DNSRecords(ctx context.Context, q querier, where string, args ...any) ([]DN
 	var out []DNSRecord
 	for rows.Next() {
 		var r DNSRecord
-		if err := rows.Scan(&r.ID, &r.ZoneID, &r.DomainID, &r.Kind, &r.Server, &r.CFID, &r.Type, &r.Name, &r.Content, &r.Proxied, &r.State, &r.Detail, &r.Updated); err != nil {
+		if err := rows.Scan(&r.ID, &r.ZoneID, &r.DomainID, &r.Kind, &r.Server, &r.CFID, &r.Type, &r.Name, &r.Content, &r.Proxied, &r.State, &r.Detail, &r.Updated, &r.Created); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -83,6 +84,7 @@ func SaveDNSRecordTx(ctx context.Context, tx *sql.Tx, r *DNSRecord, now time.Tim
 	ts := fmtT(now)
 	r.Updated = ts
 	if r.ID == 0 {
+		r.Created = ts
 		return tx.QueryRowContext(ctx, `INSERT INTO dns_records(zone_id, domain_id, kind, server_name, cf_record_id, type, name, content, proxied, state, detail, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 			r.ZoneID, nullID(r.DomainID), r.Kind, nullStr(r.Server), nullStr(r.CFID), r.Type, r.Name, r.Content, r.Proxied, r.State, r.Detail, ts, ts).Scan(&r.ID)

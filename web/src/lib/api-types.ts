@@ -1526,7 +1526,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call and never missing. Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["domains.set_via"];
         delete?: never;
         options?: never;
@@ -6441,6 +6441,8 @@ export interface components {
                 heading: string;
                 todo: string;
             };
+            /** @description the name is moving between the tunnel and a direct record: why it still waits */
+            move_problem?: string;
             name: string;
             provider?: {
                 /** @description the provider's help page for adding a DNS record (a fixed address) */
@@ -6491,6 +6493,8 @@ export interface components {
                     heading: string;
                     todo: string;
                 };
+                /** @description the name is moving between the tunnel and a direct record: why it still waits */
+                move_problem?: string;
                 name: string;
                 provider?: {
                     /** @description the provider's help page for adding a DNS record (a fixed address) */
@@ -9011,6 +9015,8 @@ export interface components {
                     heading: string;
                     todo: string;
                 };
+                /** @description the name is moving between the tunnel and a direct record: why it still waits */
+                move_problem?: string;
                 name: string;
                 provider?: {
                     /** @description the provider's help page for adding a DNS record (a fixed address) */

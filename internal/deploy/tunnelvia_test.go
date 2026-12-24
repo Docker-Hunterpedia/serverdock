@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -33,6 +34,14 @@ func newViaRig(t *testing.T) *viaRig {
 	t.Helper()
 	x, box := newTunnelRig(t)
 	x.inv = x.reg.SystemInvoker()
+	x.dns.Moves = func(ctx context.Context, name string) error {
+		raw, err := json.Marshal(MovesIn{Name: name})
+		if err != nil {
+			return err
+		}
+		_, err = x.inv.Invoke(ctx, "domains.finish_moves", raw, actions.Options{})
+		return err
+	}
 	x.address("", addr4, "")
 	out := x.must(x.user(true), "tunnel.create", TunnelCreateIn{Accept: true, AccountToken: accountToken}).(TunnelCreateOut)
 	v := &viaRig{dnsRig: x, box: box, cn: out.Tunnel.TunnelID + ".cfargotunnel.com"}
@@ -435,4 +444,168 @@ func TestSetViaDirectFromALostTunnel(t *testing.T) {
 	v.mustSet(viaName1, "direct", finish)
 	v.is(viaName1, "direct", atDirect)
 	v.must(v.user(true), "tunnel.remove", TunnelRemoveIn{})
+}
+
+// loseTunnel is what enrolling the server again does, and a second create.
+func (v *viaRig) newTunnel() TunnelCreateOut {
+	v.t.Helper()
+	mustExec(v.t, v.st, `UPDATE tunnels SET secret = NULL, state = 'lost' WHERE state = 'on'`)
+	out := v.must(v.user(true), "tunnel.create", TunnelCreateIn{Accept: true, AccountToken: accountToken}).(TunnelCreateOut)
+	v.cn = out.Tunnel.TunnelID + ".cfargotunnel.com"
+	return out
+}
+
+// A move never finishes onto a lost tunnel, and a new tunnel takes the records over.
+func TestSetViaNeverFinishesOntoALostTunnel(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	old := v.cn
+	mustExec(t, v.st, `UPDATE tunnels SET secret = NULL, state = 'lost'`)
+	v.later()
+	if out := v.mustSet(viaName1, "tunnel", finish); out.RecordResult.Done {
+		t.Errorf("finished onto a lost tunnel: %+v", out.RecordResult)
+	}
+	if o := v.finishMoves(); len(o.Finished) != 0 {
+		t.Errorf("%+v", o)
+	}
+	v.newTunnel()
+	if old == v.cn {
+		t.Fatal("same tunnel")
+	}
+	v.is(viaName1, "moving>tunnel", atTunnel)
+	v.mustSet(viaName1, "tunnel", finish)
+	v.is(viaName1, "tunnel", atTunnel)
+}
+
+func TestNewTunnelRepointsItsNames(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	v.mustSet(viaName1, "tunnel", finish)
+	v.direct("back.tunnel-zone.com")
+	v.mustSet("back.tunnel-zone.com", "tunnel")
+	v.mustSet("back.tunnel-zone.com", "tunnel", finish)
+	v.mustSet("back.tunnel-zone.com", "direct") // waits for its certificate
+	out := v.newTunnel()
+	v.is(viaName1, "tunnel", atTunnel)
+	if !strings.Contains(out.Problem, "back.tunnel-zone.com") || strings.Contains(out.Problem, viaName1) {
+		t.Errorf("problem: %q", out.Problem)
+	}
+	// A repoint that failed is done by set_via with the same way.
+	v.cf.Fail(cftest.Failure{Method: "PUT", Status: 502})
+	out = v.newTunnel()
+	if !strings.Contains(out.Problem, viaName1) {
+		t.Errorf("problem: %q", out.Problem)
+	}
+	v.cf.Heal()
+	if res := v.mustSet(viaName1, "tunnel").RecordResult; res == nil || !res.Done {
+		t.Errorf("%+v", res)
+	}
+	v.is(viaName1, "tunnel", atTunnel)
+}
+
+func TestSetViaDirectAfterAnAddressChange(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	v.mustSet(viaName1, "tunnel", finish)
+	v.mustSet(viaName1, "direct", switchNow)
+	v.address("", "93.184.216.99", "")
+	v.cf.Fail(cftest.Failure{Method: "PUT", Status: 502})
+	if out := v.mustSet(viaName1, "direct", finish); out.RecordResult.Done {
+		t.Errorf("finished on the old address: %+v", out.RecordResult)
+	}
+	v.cf.Heal()
+	v.mustSet(viaName1, "direct", finish)
+	v.is(viaName1, "direct", "A 93.184.216.99")
+}
+
+// A token's check reads; a user's check asks for the audited system action, which the write gate
+// refuses during an update; a check does not restart the wait.
+func TestCheckOfAMovingName(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.certFor(viaName1)
+	v.cf.Fail(cftest.Failure{Method: "POST", Path: "/dns_records/batch", Status: 429, RetryAfter: "1"})
+	out := v.mustSet(viaName1, "tunnel")
+	if strings.Contains(out.RecordResult.Message, "Fix it") || out.RecordResult.Done {
+		t.Errorf("%+v", out.RecordResult)
+	}
+	v.cf.Heal()
+	time.Sleep(1100 * time.Millisecond) // the limit is over: the client keeps real time
+	check := func(a actions.Actor) DomainCheckOut {
+		v.t.Helper()
+		return v.must(a, "domains.check", DomainCheckIn{Name: viaName1}).(DomainCheckOut)
+	}
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	if got := check(token).MoveProblem; got == "" || strings.Contains(got, "Fix it") {
+		t.Errorf("why: %q", got)
+	}
+	v.is(viaName1, "moving>tunnel", atDirect)
+	closed := true
+	v.reg.SetWriteGate(func() bool { return closed })
+	check(v.user(true))
+	v.is(viaName1, "moving>tunnel", atDirect)
+	closed = false
+	n := v.count(`SELECT count(*) FROM audit_log WHERE action = 'domains.finish_moves'`)
+	check(v.user(true))
+	v.is(viaName1, "moving>tunnel", atTunnel)
+	if v.count(`SELECT count(*) FROM audit_log WHERE action = 'domains.finish_moves'`) <= n {
+		t.Error("not audited")
+	}
+	v.later()
+	check(v.user(true))
+	if got := v.wayIs(viaName1); got != "tunnel" {
+		t.Errorf("a check did not finish: %s", got)
+	}
+}
+
+// The direct way stays open while the tunnel is down; only Finish with switch_now closes it.
+func TestSetViaKeepsDirectWhileTheTunnelIsDown(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	v.box.set(func() { v.box.state = agentops.TunnelNotConnected })
+	v.later()
+	v.finishMoves()
+	if out := v.mustSet(viaName1, "tunnel", finish); out.RecordResult.Done || !strings.Contains(out.RecordResult.Message, "switch_now") {
+		t.Errorf("%+v", out.RecordResult)
+	}
+	v.is(viaName1, "moving>tunnel", atTunnel)
+	v.mustSet(viaName1, "tunnel", finish, switchNow)
+	v.is(viaName1, "tunnel", atTunnel)
+}
+
+func TestRevokedServersNamesDoNotKeepItsTunnel(t *testing.T) {
+	v := newViaRig(t)
+	mustExec(t, v.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web1', 'revoked', 'x', 'x')`)
+	mustExec(t, v.st, `INSERT INTO tunnels(server_name, cf_account_id, cf_tunnel_id, name, secret, state, created_at, updated_at) VALUES ('web1', ?, 't-web1', 'n', x'00', 'on', 'x', 'x')`, cfAccount)
+	v.direct(viaName1)
+	mustExec(t, v.st, `INSERT INTO projects(name, server_name, created_at) VALUES ('far', 'web1', 'x')`)
+	var pid int64
+	if err := v.st.R.QueryRow(`SELECT id FROM projects WHERE name = 'far'`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, v.st, `UPDATE domains SET via = 'tunnel', service_id = ?`, addServiceTo(t, v.st, pid, "web"))
+	rm := v.must(v.user(true), "tunnel.remove", TunnelRemoveIn{Server: "web1", AccountToken: accountToken}).(TunnelRemoveOut)
+	if v.count(`SELECT count(*) FROM tunnels WHERE server_name = 'web1'`) != 0 {
+		t.Errorf("%+v", rm)
+	}
+}
+
+// A backup from before a move knows the address record; Cloudflare holds our CNAME.
+func TestSetViaAfterARestoreFromBeforeTheMove(t *testing.T) {
+	v := newViaRig(t)
+	v.direct(viaName1)
+	v.mustSet(viaName1, "tunnel")
+	mustExec(t, v.st, `UPDATE domains SET via = 'direct', via_to = NULL`)
+	mustExec(t, v.st, `UPDATE dns_records SET kind = 'address', type = 'A', content = ?, cf_record_id = 'gone', proxied = 0, state = 'ok'`, addr4)
+	v.mustSet(viaName1, "tunnel")
+	v.is(viaName1, "moving>tunnel", atTunnel)
+	v.mustSet(viaName1, "tunnel", finish)
+	v.is(viaName1, "tunnel", atTunnel)
+	if n := v.count(`SELECT count(*) FROM dns_records`); n != 1 {
+		t.Errorf("%d rows", n)
+	}
 }

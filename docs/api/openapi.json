@@ -7334,6 +7334,10 @@
             ],
             "type": "object"
           },
+          "move_problem": {
+            "description": "the name is moving between the tunnel and a direct record: why it still waits",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -7529,6 +7533,10 @@
                   "todo"
                 ],
                 "type": "object"
+              },
+              "move_problem": {
+                "description": "the name is moving between the tunnel and a direct record: why it still waits",
+                "type": "string"
               },
               "name": {
                 "type": "string"
@@ -15474,6 +15482,10 @@
                   "todo"
                 ],
                 "type": "object"
+              },
+              "move_problem": {
+                "description": "the name is moving between the tunnel and a direct record: why it still waits",
+                "type": "string"
               },
               "name": {
                 "type": "string"
@@ -49586,7 +49598,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call and never missing. Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "domains"
         ],

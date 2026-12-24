@@ -3,7 +3,8 @@ package deploy
 // How an app's name reaches its server, and the move between the two ways (plan 0041, step
 // 41-E4). A move goes through the stored state "moving", in which the proxy serves the name
 // both ways and keeps its certificate. The order is always: the route first, then one batch
-// call that replaces the record, and only once DNS answers the new way is the old way closed.
+// call that replaces the record (a short gap is possible: a batch does not reach every resolver
+// at once), and only once DNS answers the new way is the old way closed.
 // Every step is read from the database and can be run again, so a crash stops nothing.
 
 import (
@@ -157,7 +158,9 @@ func reasonSuffix(reason string) string {
 
 // foreignFree refuses when somebody else's address record is at the name: a CNAME cannot
 // stand beside it.
-func (s *DNS) foreignFree(ctx context.Context, z domainstore.Zone, name string) error {
+// own is the content of a CNAME of this install that may be there without a row: the tunnel's,
+// after a restore from a backup made before the move.
+func (s *DNS) foreignFree(ctx context.Context, z domainstore.Zone, name, own string) error {
 	c, err := s.Client(z)
 	if err != nil {
 		return err
@@ -171,6 +174,9 @@ func (s *DNS) foreignFree(ctx context.Context, z domainstore.Zone, name string) 
 		return err
 	}
 	for _, rec := range list {
+		if own != "" && s.matches(rec, "CNAME", name, own) {
+			continue
+		}
 		if !isAddressType(rec.Type) || slices.ContainsFunc(rows, func(row domainstore.DNSRecord) bool { return s.owns(rec, row) }) {
 			continue
 		}
@@ -194,12 +200,12 @@ func (d *svcDeps) checkTunnelAdd(ctx context.Context, c actions.Call, in DomainA
 		return err
 	}
 	server := domainServerOf(ctx)
-	_, z, err := d.tunnelFor(ctx, s, name, server, in.dns().AcceptDeepName)
+	t, z, err := d.tunnelFor(ctx, s, name, server, in.dns().AcceptDeepName)
 	if err != nil {
 		return err
 	}
-	if err := s.foreignFree(ctx, z, name); err != nil {
-		return actions.Conflict("%s", recordFailure(err))
+	if err := s.foreignFree(ctx, z, name, tunnelTarget(t)); err != nil {
+		return actions.Conflict("%s", err)
 	}
 	return nil
 }
@@ -300,6 +306,20 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 		return out, err
 	}
 	if way.Via == in.Via {
+		// A name in the tunnel whose record still names an older one is put right.
+		if way.Via == proxyspec.ViaTunnel {
+			stale, err := s.staleTunnelNames(ctx, server)
+			if err != nil {
+				return out, err
+			}
+			if slices.Contains(stale, name) {
+				res := &DNSResultOut{Done: true, Message: "The record now names this server's tunnel."}
+				if err := d.repoint(ctx, s, name, server); err != nil {
+					res.Done, res.Message = false, "The record still names an old tunnel: "+agent.CleanText(err.Error(), 300)
+				}
+				out.RecordResult = res
+			}
+		}
 		out.Domain, err = d.oneDomainOut(ctx, name)
 		out.Applied = true
 		return out, err
@@ -317,12 +337,12 @@ func (d *svcDeps) setVia(ctx context.Context, c actions.Call, in DomainViaIn) (D
 			challenge = true
 		}
 		if in.Via == proxyspec.ViaTunnel {
-			_, z, err := d.tunnelFor(ctx, s, name, server, in.AcceptDeepName)
+			t, z, err := d.tunnelFor(ctx, s, name, server, in.AcceptDeepName)
 			if err != nil {
 				return out, err
 			}
-			if err := s.foreignFree(ctx, z, name); err != nil {
-				return out, actions.Conflict("%s", recordFailure(err))
+			if err := s.foreignFree(ctx, z, name, tunnelTarget(t)); err != nil {
+				return out, actions.Conflict("%s", err)
 			}
 			if err := d.tunnelConnected(ctx, s, server); err != nil {
 				return out, err
@@ -383,6 +403,14 @@ func (d *svcDeps) stepMove(ctx context.Context, s *DNS, name, server string, wri
 	res := &DNSResultOut{}
 	out.RecordResult = res
 	done := func() (DomainChangeOut, error) {
+		// Why a move waits is kept: domains.check says it later.
+		why := res.Message
+		if res.Done {
+			why = ""
+		}
+		if err := s.keepMoveProblem(context.WithoutCancel(ctx), name, why); err != nil && d.Log != nil {
+			d.Log.Warn("why a move waits could not be kept", "err", agent.CleanText(err.Error(), 300))
+		}
 		if rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ?`, name); err == nil {
 			res.Records = domainRecordOuts(rows)
 		}
@@ -405,7 +433,7 @@ func (d *svcDeps) stepMove(ctx context.Context, s *DNS, name, server string, wri
 	// From here the change is saved, and a caller who goes away must not cut it in half.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	defer cancel()
-	changed, err := s.pointed(ctx, name, way.ViaTo)
+	changed, err := s.pointed(ctx, name, server)
 	if err != nil {
 		return out, err
 	}
@@ -415,10 +443,14 @@ func (d *svcDeps) stepMove(ctx context.Context, s *DNS, name, server string, wri
 			return done()
 		}
 		if err := s.point(ctx, name, server); err != nil {
-			res.Message = recordFailure(err)
+			msg := agent.CleanText(err.Error(), 300)
+			if d.Log != nil {
+				d.Log.Warn("the record of a moving domain was not changed", "domain", name, "err", msg)
+			}
+			res.Message = "The record is not changed: " + msg + ". ServerDock tries again daily; domains.set_via tries now."
 			return done()
 		}
-		if changed, err = s.pointed(ctx, name, way.ViaTo); err != nil {
+		if changed, err = s.pointed(ctx, name, server); err != nil {
 			return out, err
 		} else if !changed {
 			res.Message = "The record could not be confirmed. Try again."
@@ -428,6 +460,13 @@ func (d *svcDeps) stepMove(ctx context.Context, s *DNS, name, server string, wri
 	if !o.finish && !d.moveSeen(ctx, s, name, server, way) {
 		res.Message = "The record is changed. The old way stays open until DNS answers the new one; Finish closes it now."
 		return done()
+	}
+	// The direct way is not closed while the tunnel is down, unless a person says so twice.
+	if way.ViaTo == proxyspec.ViaTunnel && (!o.finish || !o.now) {
+		if err := d.tunnelConnected(ctx, s, server); err != nil {
+			res.Message = "The direct way stays open: " + agent.CleanText(err.Error(), 300) + ". Closing it now would take the name down; finish with switch_now closes it anyway."
+			return done()
+		}
 	}
 	applied, notice, err := d.applyDomainChange(ctx, func() error {
 		return d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -443,19 +482,110 @@ func (d *svcDeps) stepMove(ctx context.Context, s *DNS, name, server string, wri
 	return done()
 }
 
-// pointed reports that the records of name are those of the way to.
-func (s *DNS) pointed(ctx context.Context, name, to string) (bool, error) {
+// pointed reports that the records of name hold what wantFor says they should, confirmed: an
+// older tunnel or address is not the new way.
+func (s *DNS) pointed(ctx context.Context, name, server string) (bool, error) {
 	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ? AND state <> 'delete_pending'`, name)
 	if err != nil {
 		return false, err
 	}
-	want := domainstore.RecordAddress
-	if to == proxyspec.ViaTunnel {
-		want = domainstore.RecordTunnel
+	want, proxied, err := s.wantFor(ctx, name, server)
+	var refused *actions.UserError
+	if errors.As(err, &refused) {
+		return false, nil // no tunnel or address to point at: point says which
 	}
-	return len(rows) > 0 && !slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool {
-		return r.Kind != want || r.State != domainstore.RecordOK
+	if err != nil {
+		return false, err
+	}
+	return len(rows) == len(want) && !slices.ContainsFunc(want, func(w wantRecord) bool {
+		return !slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool {
+			return r.Type == w.Type && r.State == domainstore.RecordOK && r.Proxied == proxied && sameContent(r.Type, r.Content, w.Content)
+		})
 	}), nil
+}
+
+// staleTunnelNames are the names of a server with a CNAME of ours that does not name its tunnel.
+func (s *DNS) staleTunnelNames(ctx context.Context, server string) ([]string, error) {
+	rows, err := domainstore.DNSRecords(ctx, s.DB.R, `kind = 'tunnel' AND state <> 'delete_pending' AND ifnull(server_name, '') = ? COLLATE NOCASE`, server)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	t, ok, err := s.tunnelOn(ctx, server)
+	if err != nil || !ok {
+		return nil, err
+	}
+	var out []string
+	for _, r := range rows {
+		if !sameContent(r.Type, r.Content, tunnelTarget(t)) {
+			out = append(out, r.Name)
+		}
+	}
+	return out, nil
+}
+
+// repoint makes the record of a name in the tunnel name the server's tunnel.
+func (d *svcDeps) repoint(ctx context.Context, s *DNS, name, server string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+	defer cancel()
+	if err := s.point(ctx, name, server); err != nil {
+		return err
+	}
+	ok, err := s.pointed(ctx, name, server)
+	if err == nil && !ok {
+		err = errors.New("the record could not be confirmed")
+	}
+	return err
+}
+
+// repointTunnel is what a new tunnel does about the CNAMEs that still name an old one, whose
+// secret a machine may still hold. It returns what it could not change: a name moving to direct
+// keeps its record until it changes to the address.
+func (d *svcDeps) repointTunnel(ctx context.Context, s *DNS, server string) (left []string, err error) {
+	names, err := s.staleTunnelNames(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		way, _, err := domainstore.Way(ctx, s.DB.R, name)
+		if err == nil && way.ViaTo == viaDirect {
+			left = append(left, name)
+			continue
+		}
+		if err == nil {
+			err = d.repoint(ctx, s, name, server)
+		}
+		if err != nil {
+			if d.Log != nil {
+				d.Log.Warn("a record still names an old tunnel", "domain", name, "err", agent.CleanText(err.Error(), 300))
+			}
+			left = append(left, name)
+		}
+	}
+	return left, nil
+}
+
+const moveProblemKey = "dns.move_problem."
+
+// keepMoveProblem stores why a name's move waits; "" forgets it.
+func (s *DNS) keepMoveProblem(ctx context.Context, name, why string) error {
+	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if why == "" {
+			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, moveProblemKey+name)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)`, moveProblemKey+name, why)
+		return err
+	})
+}
+
+// moveProblem is why the move of name waits, "" when it is not moving.
+func (s *DNS) moveProblem(ctx context.Context, name string) string {
+	var why string
+	err := s.DB.R.QueryRowContext(ctx, `SELECT m.value FROM meta m JOIN domains d ON d.name = ? AND d.via = 'moving' WHERE m.key = ?`, name, moveProblemKey+name).Scan(&why)
+	if err != nil {
+		return ""
+	}
+	return why
 }
 
 // holdsRecord says why the record must not change yet, or "".
@@ -467,6 +597,10 @@ func (d *svcDeps) holdsRecord(ctx context.Context, s *DNS, name, server, to stri
 		return ""
 	}
 	if now {
+		return ""
+	}
+	// The gap is in leaving the tunnel: a record that is an address already only gets a new one.
+	if rows, err := domainstore.DNSRecords(ctx, s.DB.R, `name = ? AND kind = 'tunnel' AND state <> 'delete_pending'`, name); err == nil && len(rows) == 0 {
 		return ""
 	}
 	row, err := d.DomainStore.Get(ctx, name)
@@ -532,7 +666,7 @@ func (d *svcDeps) moveSeen(ctx context.Context, s *DNS, name, server string, way
 		return false
 	}
 	for _, r := range rows {
-		at, err := time.Parse(time.RFC3339Nano, r.Updated)
+		at, err := time.Parse(time.RFC3339Nano, r.Created)
 		if err != nil || s.now().Sub(at) < moveSettle {
 			return false
 		}
@@ -608,35 +742,58 @@ func (d *svcDeps) finishMoves(ctx context.Context, name string) (MovesOut, error
 	return out, nil
 }
 
-// lookAtMove is what a page that is opened, or a certificate that arrived, does about a move.
+// MovesIn is the input of domains.finish_moves.
+type MovesIn struct {
+	Name string `json:"name,omitempty" doc:"only this domain's move"`
+}
+
+// Validate implements actions.Validator.
+func (in MovesIn) Validate() error {
+	if in.Name == "" {
+		return nil
+	}
+	if _, err := domains.ParseDomainName(in.Name); err != nil {
+		return errors.New("the domain name isn't valid")
+	}
+	return nil
+}
+
+// lookAtMove is what a user's domain check, or a certificate that arrived, does about a move: it
+// asks for domains.finish_moves as the system, so that it is audited as the change it is and is
+// refused while writes are closed.
 func (d *svcDeps) lookAtMove(ctx context.Context, name string) {
-	if d.DNS == nil || d.DNS.DB == nil {
+	if d.DNS == nil || d.DNS.DB == nil || d.DNS.Moves == nil {
 		return
 	}
 	if way, _, err := domainstore.Way(ctx, d.DNS.DB.R, name); err != nil || way.Via != proxyspec.ViaMoving {
 		return
 	}
-	if _, err := d.finishMoves(ctx, name); err != nil && d.Log != nil {
+	if err := d.DNS.Moves(ctx, name); err != nil && d.Log != nil {
 		d.Log.Warn("a move of a domain could not be looked at", "err", agent.CleanText(err.Error(), 300))
 	}
 }
 
 func registerViaActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[DomainViaIn, DomainChangeOut]{
-		Name: "domains.set_via", Summary: "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call and never missing. Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "domains.set_via", Summary: "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in DomainViaIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in DomainViaIn) (DomainChangeOut, error) {
 			return d.setVia(ctx, c, in)
 		},
 	})
-	actions.Register(r, actions.Def[actions.None, MovesOut]{
-		Name: "domains.finish_moves", Summary: "Take the domains that are moving into or out of a tunnel as far as they can go now. Run only by the daily run.",
+	actions.Register(r, actions.Def[MovesIn, MovesOut]{
+		Name: "domains.finish_moves", Summary: "Take the domains that are moving into or out of a tunnel as far as they can go now. Run only by the system: daily, after a user's domain check and after a certificate event.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
 		System: "finish the moves of domains between the tunnel and a direct record that were started by a signed-in user (plan 0041)",
-		Target: func(actions.None) string { return "domains" },
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (MovesOut, error) {
-			return d.finishMoves(ctx, "")
+		Target: func(in MovesIn) string {
+			if in.Name == "" {
+				return "domains"
+			}
+			return in.Name
+		},
+		Execute: func(ctx context.Context, _ actions.Call, in MovesIn) (MovesOut, error) {
+			return d.finishMoves(ctx, in.Name)
 		},
 	})
 }
