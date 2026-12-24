@@ -194,7 +194,7 @@ const appAnswersBound = 3 * time.Second
 // left. The error names the ones that did not come back.
 func (r *Runner) awaitHealthy(ctx context.Context, service, deploy int64, held []liveContainer, snap Snapshot) error {
 	ctx = context.WithoutCancel(ctx)
-	o := &oldVersion{port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
+	o := &oldVersion{port: snap.ContainerPort, health: snap.gated(), addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
 	for _, c := range held {
 		o.ids = append(o.ids, c.ID)
 		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""

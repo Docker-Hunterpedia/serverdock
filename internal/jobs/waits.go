@@ -48,9 +48,10 @@ func addWaits(ctx context.Context, tx *sql.Tx, job int64, after []int64) error {
 			if err != nil {
 				return err
 			}
-			if state == StateCancelled && reason.String == ReasonSuperseded {
+			// Replaced, or being replaced while it still runs.
+			if (state == StateCancelled || state == StateRunning) && reason.String == ReasonSuperseded {
 				var newest int64
-				if err := tx.QueryRowContext(ctx, `SELECT MAX(id) FROM jobs WHERE lock_key = ? AND kind = 'deploy'`, lock).Scan(&newest); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM jobs WHERE lock_key = ? AND kind = 'deploy' AND id <> ?`, lock, job).Scan(&newest); err != nil {
 					return err
 				}
 				if newest > p {
@@ -73,8 +74,17 @@ func addWaits(ctx context.Context, tx *sql.Tx, job int64, after []int64) error {
 	return nil
 }
 
-// moveFollowers gives the followers of a superseded job to the job that replaces it.
+// moveFollowers gives the followers of a superseded job to the job that replaces it. A
+// follower that the new job itself waits for, directly or through others, is not moved: the
+// two would wait for each other for good. The newer file wins and that follower's wait is
+// dropped. The new job's own waits are recorded before this runs (addWaits).
 func moveFollowers(ctx context.Context, tx *sql.Tx, from, to int64) error {
+	if _, err := tx.ExecContext(ctx, `WITH RECURSIVE ahead(id) AS (
+			SELECT after_job_id FROM job_waits WHERE job_id = ?1
+			UNION SELECT w.after_job_id FROM job_waits w JOIN ahead a ON w.job_id = a.id)
+		DELETE FROM job_waits WHERE after_job_id = ?2 AND job_id IN (SELECT id FROM ahead)`, to, from); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE job_waits SET after_job_id = ? WHERE after_job_id = ? AND job_id <> ?`, to, from, to); err != nil {
 		return err
 	}

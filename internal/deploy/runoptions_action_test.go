@@ -84,3 +84,43 @@ func TestSetRunOptionsBesideABindMount(t *testing.T) {
 		t.Errorf("a refused call changed it: %+v", got.Run)
 	}
 }
+
+// A health check that no gate could pass is refused when it is saved, from both sides.
+func TestAHealthCheckNoGateCouldPassIsRefused(t *testing.T) {
+	c := newCfgRig(t)
+	run := func(interval int) error {
+		_, err := c.invoke(adminTok, "services.set_run_options", m{"service": "p/web", "run": m{"healthcheck": m{"shell": "true", "interval_s": interval}}})
+		return err
+	}
+	kind := func(k string) error {
+		_, err := c.invoke(adminTok, "services.update", m{"service": "p/web", "health": m{"kind": k}})
+		return err
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, actions.ErrInvalidInput) || !strings.Contains(err.Error(), "600") {
+			t.Error(what, err)
+		}
+	}
+	// Under another kind nothing waits for the check, so any interval may be saved.
+	if err := run(3600); err != nil {
+		t.Fatal(err)
+	}
+	refused("changing the kind", kind(HealthContainer))
+	if err := run(60); err != nil {
+		t.Fatal(err)
+	}
+	if err := kind(HealthContainer); err != nil {
+		t.Fatal(err)
+	}
+	refused("saving the check", run(600))
+	if got := c.getService().Run; got == nil || got.Healthcheck.IntervalS != 60 {
+		t.Errorf("a refusal saved something: %+v", got)
+	}
+	// 60 + 30 + 5 seconds for a gate that was 60.
+	job := c.deployVia(rigWrite)
+	snap, _, _ := c.snapOf(c.deployID(job.Job))
+	if got := snap.Settings().HealthTimeoutS; got != 95 {
+		t.Error(got)
+	}
+}

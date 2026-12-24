@@ -156,7 +156,7 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 	)
 	err := s.st.R.QueryRowContext(ctx, `SELECT t.id, t.user_id, t.scope, t.expires_at, t.last_used_at, t.revoked_at,
 		(SELECT scope FROM users WHERE id = t.user_id) FROM api_tokens t
-		WHERE t.hash = ? AND t.user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, h).
+		WHERE t.hash = ? AND t.upload_only = 0 AND t.user_id IN (SELECT id FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, h).
 		Scan(&c.ID, &c.UserID, &c.Scope, &expires, &lastUsed, &revoked, &userScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TokenCheck{}, ErrBadAPIToken

@@ -1726,7 +1726,10 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, container_port = ?, health_kind = ?, health_path = ?,
 			health_timeout_s = ?, health_passes = ?, strategy = ?, drain_s = ?, stop_grace_s = ?, keep_versions = ?, updated_at = ? WHERE id = ?`,
 			image, cport, h.Kind, path, h.TimeoutS, h.Passes, strategy, drain, grace, keep, d.stamp(), cur.id)
-		return err
+		if err != nil {
+			return err
+		}
+		return checkSavedGate(ctx, tx, cur.id)
 	})
 	if err != nil {
 		return ServiceChangeOut{}, err
