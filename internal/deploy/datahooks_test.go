@@ -588,3 +588,46 @@ func TestCheckRunSeesTheImageBeforeTheStop(t *testing.T) {
 		t.Fatal(state, seen, s.ops.names())
 	}
 }
+
+// Once the new version of an upgrade is started an app may write to it: its volume is then one
+// that nothing removes by itself, and the failure says where what was written is.
+func TestUpgradeKeepsTheVolumeTheNewVersionRanOn(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		s := newDataRig(t)
+		s.ops.unmade = true
+		s.runner.cfg.Hooks.Convert = func(_ context.Context, dd DataDeploy) error {
+			sw := dd.Snapshot.Switch
+			name, err := DockerVolumeName(dd.Input.Instance, dd.Service, sw.Volume, sw.ToPart)
+			if err != nil {
+				return err
+			}
+			s.ops.mu.Lock()
+			s.ops.made = name
+			s.ops.mu.Unlock()
+			if _, err := s.st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, job_id, created_at, since)
+				VALUES (?, ?, ?, 'filling', 'upgrade', '/data', ?, 'x', 'x')
+				ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'filling', reason = 'upgrade', job_id = excluded.job_id`, dd.Service, sw.Volume, sw.ToPart, dd.Job); err != nil {
+				return err
+			}
+			if !started {
+				return errors.New("it did not load")
+			}
+			s.ops.startErrFn = func(string) error {
+				s.ops.startErrFn = nil // the new version only
+				return opErr(agent.CodeDocker, "it does not start")
+			}
+			return nil
+		}
+		s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { return nil }
+		s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return nil }
+		out := s.queueSwitch(SwitchUpgrade)
+		s.wait(out.JobID)
+		var state, reason string
+		if err := s.st.R.QueryRow(`SELECT COALESCE((SELECT state FROM spare_volumes WHERE job_id = ?), ''), reason FROM deploys WHERE id = ?`, out.JobID, out.DeployID).Scan(&state, &reason); err != nil {
+			t.Fatal(err)
+		}
+		if started != (state == "ready") || started != strings.Contains(reason, "in its kept volume") {
+			t.Errorf("started %v: %q %q", started, state, reason)
+		}
+	}
+}

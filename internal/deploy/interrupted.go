@@ -111,7 +111,8 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 							return err
 						}
 					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = 'interrupted',
-						reason = 'interrupted by restart', app_safe = COALESCE(app_safe, 'unknown') WHERE id = ? AND status IN ('queued', 'running')`, ts, dep); err != nil {
+						reason = CASE WHEN EXISTS (SELECT 1 FROM spare_volumes v WHERE v.job_id = deploys.job_id AND v.state = 'ready' AND v.reason = 'upgrade') THEN ? || '; ' ELSE '' END || 'interrupted by restart',
+						app_safe = COALESCE(app_safe, 'unknown') WHERE id = ? AND status IN ('queued', 'running')`, ts, newDataNote, dep); err != nil {
 						return err
 					}
 					// Its unfinished stages: for an uncommitted deploy a running one failed with it;

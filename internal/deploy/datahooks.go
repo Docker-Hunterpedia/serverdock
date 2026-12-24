@@ -447,6 +447,23 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 	return nil
 }
 
+// newDataNote is put before the reason of a failed upgrade whose new version was started.
+const newDataNote = "the new version ran: what was written to it then is in its kept volume, not in the database that runs now"
+
+// keepNewData makes the volume of an upgrade one that nothing removes by itself, before the new
+// version starts on it: an app may write to it before the deploy commits (plan 0042, D).
+func (rn *run) keepNewData(ctx context.Context) *failure {
+	sw := rn.snap.Switch
+	if sw == nil || sw.Reason != SwitchUpgrade {
+		return nil
+	}
+	err := rn.r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'ready' WHERE service_id = ? AND volume = ? AND part = ? AND state = 'filling'`, rn.svc.id, sw.Volume, sw.ToPart)
+		return err
+	})
+	return rn.dbFailure(ctx, err)
+}
+
 // PausePoint marks a step inside a data hook for the kill tests, as pausePoint does a stage
 // of a deploy: nothing in a shipped build.
 func PausePoint(name string) { pausePoint(name) }

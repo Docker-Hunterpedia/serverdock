@@ -1301,6 +1301,9 @@ func (rn *run) start(ctx context.Context) *failure {
 			return f
 		}
 	}
+	if f := rn.keepNewData(ctx); f != nil {
+		return f
+	}
 	if err := rn.r.cfg.Ops.ContainerStart(ctx, rn.cid); err != nil {
 		rn.op(ctx, err)
 		if ctx.Err() != nil {
@@ -1843,6 +1846,15 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		}
 		// Only a row that is still live: an end state the queue wrote (a cancel, a
 		// supersede of a queued deploy) is not rewritten.
+		if sw := rn.snap.Switch; sw != nil && sw.Reason == SwitchUpgrade {
+			var ran bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID).Scan(&ran); err != nil {
+				return err
+			}
+			if ran {
+				msg = newDataNote + "; " + msg
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),
 			finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, status, f.code, agent.CleanText(msg, agent.MaxReasonText), safe, by, rn.now(), rn.deploy)
 		if err != nil {
