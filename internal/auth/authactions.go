@@ -89,11 +89,18 @@ type TokenCreateIn struct {
 	Scope         string `json:"scope" doc:"read, write or admin" sd:"audit"`
 	ExpiresInDays int    `json:"expires_in_days,omitempty" doc:"1 to 365; default 90"`
 	CanPropose    bool   `json:"can_propose,omitempty" sd:"audit" doc:"read scope only: an AI client with this token may ask for changes over MCP. Nothing is done before an admin approves it in the panel"`
+	UploadService string `json:"upload_service,omitempty" sd:"audit" doc:"<project>/<service>, with write scope: the token may only upload to this app (serverdock up) and read its builds and deploys"`
 }
 
 // Validate implements actions.Validator.
 func (i TokenCreateIn) Validate() error {
 	_, err := ValidateTokenRequest(i.Name, i.Scope, i.ExpiresInDays, i.CanPropose)
+	if err == nil && i.UploadService != "" {
+		project, service, ok := strings.Cut(i.UploadService, "/")
+		if i.Scope != "write" || !ok || project == "" || service == "" || strings.Contains(service, "/") || len(i.UploadService) > 200 {
+			return errors.Join(ErrInvalidToken, errors.New("upload_service is <project>/<service>, with write scope"))
+		}
+	}
 	return err
 }
 
@@ -117,6 +124,9 @@ type TokenInfo struct {
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	Revoked    bool       `json:"revoked"`
 	CanPropose bool       `json:"can_propose,omitempty" doc:"it may ask for changes over MCP, which an admin approves or rejects"`
+	UploadOnly bool       `json:"upload_only,omitempty" doc:"it may only upload to one app"`
+	// UploadService is empty when that app was deleted.
+	UploadService string `json:"upload_service,omitempty" doc:"the app it may upload to"`
 }
 
 // TokenListOut is the output of tokens.list.
@@ -481,7 +491,10 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if in.Scope == "admin" && !c.Actor.Admin() {
 				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: a member's token has read or write scope"}
 			}
-			secret, t, err := s.createToken(ctx, uid, c.Actor.SessionID(), in.Name, in.Scope, in.ExpiresInDays, in.CanPropose)
+			if in.UploadService != "" && !c.Actor.Admin() {
+				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: only an administrator may upload"}
+			}
+			secret, t, err := s.createToken(ctx, uid, c.Actor.SessionID(), in.Name, in.Scope, in.ExpiresInDays, in.CanPropose, in.UploadService)
 			return TokenCreateOut{ID: t.ID, Token: secret, Prefix: t.Prefix, Scope: t.Scope, ExpiresAt: t.ExpiresAt}, err
 		},
 	})
@@ -497,7 +510,8 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			list, err := s.ListTokens(ctx, uid)
 			out := TokenListOut{Tokens: []TokenInfo{}}
 			for _, t := range list {
-				ti := TokenInfo{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, Revoked: t.Revoked, CanPropose: t.CanPropose}
+				ti := TokenInfo{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, Revoked: t.Revoked, CanPropose: t.CanPropose,
+					UploadOnly: t.UploadOnly, UploadService: t.UploadService}
 				if !t.LastUsedAt.IsZero() {
 					lu := t.LastUsedAt
 					ti.LastUsedAt = &lu

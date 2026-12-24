@@ -167,3 +167,40 @@ func TestAStalledUploadIsCutOff(t *testing.T) {
 		})
 	}
 }
+
+// The route of the actions gives a one-app token its limit, and the API description is not
+// for it.
+func TestTheRESTLayerCarriesTheOneAppLimit(t *testing.T) {
+	f, _, _, srv := uploadServer(t, time.Minute, time.Minute)
+	c, err := f.as.VerifyToken(context.Background(), f.tokens["token write"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.W.Exec(`UPDATE api_tokens SET upload_only = 1 WHERE id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) int {
+		req, _ := http.NewRequest("GET", srv.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+f.tokens["token write"])
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if code := get("/api/v1/openapi.json"); code != 403 {
+		t.Errorf("openapi: %d", code)
+	}
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/actions/services.list", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+f.tokens["token write"])
+	req.Header.Set("Content-Type", "application/json")
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 403 {
+		t.Errorf("services.list: %d", res.StatusCode)
+	}
+}

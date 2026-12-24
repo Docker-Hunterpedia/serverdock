@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -175,12 +177,64 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 	return BuildStartOut{Service: r.project + "/" + r.name, Build: q.Number, Job: q.JobID, Status: jobs.StateQueued, Superseded: len(q.Superseded) + len(q.CancelRunning)}, nil
 }
 
+// uploadLimit is what a one-app upload token is held to (actions.UploadLimit).
+type uploadLimit struct{ db *store.Store }
+
+// Service is the service an input is about: a job's from its build or deploy, else the one
+// named in "service".
+func (l uploadLimit) Service(ctx context.Context, in any) (int64, error) {
+	var id int64
+	var err error
+	switch v := in.(type) {
+	case RunBuildIn:
+		err = l.db.R.QueryRowContext(ctx, `SELECT service_id FROM builds WHERE job_id = ?`, v.Job).Scan(&id)
+	case RunDeployIn:
+		err = l.db.R.QueryRowContext(ctx, `SELECT service_id FROM deploys WHERE job_id = ?`, v.Job).Scan(&id)
+	default:
+		var ref struct {
+			Service string `json:"service"`
+		}
+		raw, merr := json.Marshal(in)
+		if merr != nil || json.Unmarshal(raw, &ref) != nil {
+			return 0, merr
+		}
+		project, name, ok := strings.Cut(ref.Service, "/")
+		if !ok {
+			return 0, nil
+		}
+		err = l.db.R.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+// Others names every other service.
+func (l uploadLimit) Others(ctx context.Context, own int64) ([]string, error) {
+	rows, err := l.db.R.QueryContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id <> ?`, own)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // RegisterUploads adds builds.upload_begin and builds.start_upload. Call it after
 // RegisterServiceActions, which gives the build engine its services.
 func (e *BuildEngine) RegisterUploads(r *actions.Registry, store *uploads.Store) {
 	if e.svc == nil {
 		panic("deploy: RegisterUploads comes after RegisterServiceActions")
 	}
+	r.SetUploadLimit(uploadLimit{e.DB})
 	actions.Register(r, actions.Def[UploadBeginIn, UploadBeginOut]{
 		Name: "builds.upload_begin", Summary: "Ask to send a folder to a service (serverdock up). Gives an id for ten minutes. An administrator, an admin token, or a token that may only upload to that app.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in UploadBeginIn) string { return in.Service },

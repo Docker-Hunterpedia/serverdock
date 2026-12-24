@@ -10,10 +10,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 )
 
@@ -229,5 +231,114 @@ func TestWhoAndWhatAnUploadIsRefused(t *testing.T) {
 	}
 	if err := begin(sess, "p/web"); err != nil {
 		t.Errorf("a fresh session beside a bind mount: %v", err)
+	}
+}
+
+// uploadToken makes a token in the database that may only upload to the service, and the
+// actor its requests have. The job runner reads the token again, with the real store.
+func (u *uploadRig) uploadToken(service string) actions.Actor {
+	u.t.Helper()
+	mustExec(u.t, u.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at, password_hash, totp_confirmed_at) VALUES (1, 'admin', 'admin', 1, 'x', 1)`)
+	mustExec(u.t, u.st, `UPDATE users SET password_hash = 'x', totp_confirmed_at = 1 WHERE id = 1`)
+	var app int64
+	if err := u.st.R.QueryRow(`SELECT id FROM services WHERE name = ?`, service).Scan(&app); err != nil {
+		u.t.Fatal(err)
+	}
+	mustExec(u.t, u.st, `INSERT INTO api_tokens(id, user_id, name, prefix, hash, scope, created_at, expires_at, upload_only, upload_service_id)
+		VALUES (77, 1, 'ci', 'abcdefgh', x'00', 'write', 1, 99999999999, 1, ?)`, app)
+	u.e.Refresh = auth.NewStore(u.st, u.box, nil, auth.Options{})
+	return actions.TokenActor("77", actions.RoleAdmin, actions.ScopeWrite).WithUploadOnly(app)
+}
+
+func TestAOneAppTokensBuildRunsForItsAppOnly(t *testing.T) {
+	u := newUploadRig(t)
+	token := u.uploadToken("web")
+	u.createGit("other", nil)
+	// Another app is refused by name, at every step.
+	for name, in := range map[string]m{
+		"builds.upload_begin": {"service": "p/other", "bytes": 1, "unpacked_bytes": 1},
+		"builds.list":         {"service": "p/other"},
+	} {
+		if _, err := callAs[any](u.svcRig, token, name, in); !errors.Is(err, actions.ErrDenied) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	id, sum := u.send(token, "p/web")
+	q, err := callAs[BuildStartOut](u.svcRig, token, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.runJob(q.Job); err != nil {
+		t.Fatalf("the token's own build: %v", err)
+	}
+	// The deploy that the build queued is this app's, so the limit lets its job run.
+	var job, app int64
+	if err := u.st.R.QueryRow(`SELECT job_id, service_id FROM deploys WHERE job_id IS NOT NULL ORDER BY id DESC LIMIT 1`).Scan(&job, &app); err != nil {
+		t.Fatal(err)
+	}
+	limit := uploadLimit{u.st}
+	for _, in := range []any{RunDeployIn{Job: job}, RunBuildIn{Job: q.Job, Service: "p/other"}} {
+		if got, err := limit.Service(context.Background(), in); err != nil || got != app {
+			t.Errorf("%+v: %d %v, want %d", in, got, err, app)
+		}
+	}
+	// A queued build keeps the limit: the token is now for another app, so the job is refused.
+	mustExec(t, u.st, `UPDATE builds SET status = 'queued'`)
+	id, sum = u.send(token, "p/web")
+	q, err = callAs[BuildStartOut](u.svcRig, token, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, u.st, `UPDATE api_tokens SET upload_service_id = (SELECT id FROM services WHERE name = 'other') WHERE id = 77`)
+	builds := len(u.fb.reqs)
+	if err := u.runJob(q.Job); !errors.Is(err, actions.ErrDenied) || len(u.fb.reqs) != builds {
+		t.Fatalf("the job ran outside the token's app: %v", err)
+	}
+}
+
+// What a one-app token is shown names no other app, in an answer or in a refusal.
+func TestAOneAppTokenIsNotToldOtherAppsNames(t *testing.T) {
+	u := newUploadRig(t)
+	token := u.uploadToken("web")
+	u.createGit("other", nil)
+	id, sum := u.send(token, "p/web")
+	q, err := callAs[BuildStartOut](u.svcRig, token, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, u.st, `UPDATE builds SET status = 'failed', reason = 'not started: p/other did not succeed' WHERE job_id = ?`, q.Job)
+	out, err := callAs[BuildGetOut](u.svcRig, token, "builds.get", m{"service": "p/web", "number": q.Build})
+	if err != nil || out.Build.Reason != "not started: another app did not succeed" {
+		t.Fatalf("%q %v", out.Build.Reason, err)
+	}
+	list, err := callAs[BuildsListOut](u.svcRig, token, "builds.list", m{"service": "p/web"})
+	if err != nil || strings.Contains(list.Builds[0].Reason, "p/other") {
+		t.Fatalf("%+v %v", list, err)
+	}
+	// Somebody else still reads the name.
+	if out := must[BuildGetOut](u.svcRig, "builds.get", m{"service": "p/web", "number": q.Build}); !strings.Contains(out.Build.Reason, "p/other") {
+		t.Fatalf("%q", out.Build.Reason)
+	}
+}
+
+// An adoption's service takes no upload, also with an archive that arrived before.
+func TestAHeldServiceTakesNoUpload(t *testing.T) {
+	u := newUploadRig(t)
+	id, sum := u.send(adminTok, "p/web")
+	var app int64
+	if err := u.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	holdService(t, u.st, app, "starting")
+	for name, in := range map[string]m{
+		"builds.upload_begin": {"service": "p/web", "bytes": 1, "unpacked_bytes": 1},
+		"builds.start_upload": {"service": "p/web", "upload": id, "sha256": sum},
+	} {
+		if _, err := callAs[any](u.svcRig, adminTok, name, in); !errors.Is(err, actions.ErrConflict) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if u.builds() != 0 {
+		t.Fatal("a build of a held service was queued")
 	}
 }

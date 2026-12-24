@@ -186,8 +186,10 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	if err != nil {
 		panic(err)
 	}
+	builds := &deploy.BuildEngine{DB: st, Box: box, Now: now}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
-		Exposure: stubPorts{}, Now: now, Box: box, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
+		Exposure: stubPorts{}, Now: now, Box: box, Builds: builds})
+	builds.RegisterUploads(reg, nil)
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
@@ -328,6 +330,10 @@ func validInput(name string) string {
 		return in
 	}
 	switch name {
+	case "builds.upload_begin":
+		return `{"service":"p/x","bytes":1,"unpacked_bytes":1}`
+	case "builds.start_upload":
+		return `{"service":"p/x","upload":"` + strings.Repeat("0", 32) + `","sha256":"` + strings.Repeat("0", 64) + `"}`
 	case "volumes.list":
 		return `{"service":"p/x"}`
 	case "volumes.backups":

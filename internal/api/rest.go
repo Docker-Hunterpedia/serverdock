@@ -40,7 +40,11 @@ func (s *Server) restRoutes() []Route {
 	}
 }
 
-func (s *Server) openapi(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
+	if PrincipalFrom(r.Context()).Token.UploadOnly {
+		WriteError(w, http.StatusForbidden, "denied", "this token may only upload to one app")
+		return
+	}
 	doc, err := BuildOpenAPI(s.cfg.Actions.List())
 	if err != nil {
 		s.log.Error("openapi generation failed", "err", err.Error())
@@ -87,7 +91,11 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 		if !ok {
 			return actions.Actor{}, false
 		}
-		return actions.TokenActor(strconv.FormatInt(p.Token.ID, 10), p.Token.Role, sc), true
+		a := actions.TokenActor(strconv.FormatInt(p.Token.ID, 10), p.Token.Role, sc)
+		if p.Token.UploadOnly {
+			a = a.WithUploadOnly(p.Token.UploadService)
+		}
+		return a, true
 	}
 	return actions.Actor{}, false
 }

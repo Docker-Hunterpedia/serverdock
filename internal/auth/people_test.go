@@ -218,7 +218,7 @@ func TestAPersonWhoLostTheirAccessCanNoLongerWrite(t *testing.T) {
 	}
 	_, _, _, inviteErr := a.s.Invite(ctx, p.id, p.public, "x")
 	_, roleErr := a.s.SetRole(ctx, p.id, p.public, m.id, actions.RoleAdmin, nil)
-	_, _, tokenErr := a.s.createToken(ctx, p.id, p.public, "late", "admin", 30, false)
+	_, _, tokenErr := a.s.createToken(ctx, p.id, p.public, "late", "admin", 30, false, "")
 	for what, err := range map[string]error{
 		"invite": inviteErr, "set_role": roleErr, "token": tokenErr,
 		"remove":   a.s.Remove(ctx, p.id, p.public, a.uid, "admin", nil),
