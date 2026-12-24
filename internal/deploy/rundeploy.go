@@ -1384,8 +1384,8 @@ func (rn *run) start(ctx context.Context) *failure {
 			return rn.about(c, &failure{code: CodeStartFailed, msg: "the new version could not be started: " + rn.opText(err, "Docker did not answer")})
 		}
 		rn.op(ctx, nil)
-	}
-	for _, c := range rn.cands {
+		// Right away: the restart count the health gate starts from must not already hold the
+		// crashes of the time the other containers took to start.
 		if f := rn.confirm(ctx, c); f != nil {
 			return rn.about(c, f)
 		}

@@ -497,3 +497,26 @@ func TestStopFirstRestoresSideBySideWithinTheOldVersionsBound(t *testing.T) {
 		t.Errorf("%d started at once, %s left for them", most, least)
 	}
 }
+
+// A copy that crashes while the other containers are still starting fails the deploy: the
+// restart count its health gate starts from is taken right after its own start.
+func TestACrashWhileTheOthersStartIsSeen(t *testing.T) {
+	g := newRRig(t)
+	g.liveFour(g.svc)
+	var first *fcont
+	g.ops.startFn = func(c *fcont) {
+		g.ops.mu.Lock()
+		defer g.ops.mu.Unlock()
+		switch {
+		case first == nil:
+			first = c
+		case strings.HasSuffix(c.name, "-i3"):
+			first.restarts = 3
+		}
+	}
+	g.start(false)
+	d, job := g.deploy(g.svc, web3)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s, g.row(d))
+	}
+}
