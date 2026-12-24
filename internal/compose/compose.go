@@ -78,6 +78,7 @@ func (e *Error) Error() string {
 const (
 	MaxServices = 20
 	maxNodes    = 20000 // nodes visited, aliases included (an alias bomb stops here)
+	maxProblems = 200
 )
 
 // Load reads, interpolates, resolves and checks a stack. project is the stack's
@@ -119,7 +120,7 @@ type loader struct {
 }
 
 func (l *loader) bad(path, format string, a ...any) {
-	if len(l.problems) < 200 {
+	if len(l.problems) < maxProblems {
 		l.problems = append(l.problems, Problem{Path: path, Reason: fmt.Sprintf(format, a...)})
 	}
 }
@@ -384,6 +385,9 @@ func (l *loader) topNetworks(n *yaml.Node) {
 func (l *loader) fileRefs(path string, n *yaml.Node, what string) {
 	refs := l.refsIn(path, n)
 	for _, r := range refs {
+		if len(l.problems) >= maxProblems {
+			return
+		}
 		switch {
 		case IsRemote(r):
 			l.bad(path, "%s %s is a remote reference: ServerDock never fetches Compose files from the network", what, clip(r, 80))
@@ -406,6 +410,11 @@ func (l *loader) fileRefs(path string, n *yaml.Node, what string) {
 func (l *loader) refsIn(path string, n *yaml.Node) []string {
 	n = l.deref(n)
 	var out []string
+	// A list or mapping that holds itself through an alias ("&a [*a]") has no end.
+	if l.nodes > maxNodes {
+		l.bad(path, "the file is too large or nests aliases too deeply")
+		return nil
+	}
 	switch n.Kind {
 	case yaml.ScalarNode:
 		if s, ok := l.plain(path, n); ok {

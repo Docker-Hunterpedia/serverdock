@@ -206,6 +206,9 @@ func (l *loader) command(path string, n *yaml.Node) []string {
 // usesSecret reports whether interpolating any scalar under n uses a secret variable.
 func (l *loader) usesSecret(n *yaml.Node) bool {
 	n = l.deref(n)
+	if l.nodes > maxNodes { // a list that holds itself has no end
+		return false
+	}
 	switch n.Kind {
 	case yaml.ScalarNode:
 		_, sec, err := l.ip.expand(n.Value)
