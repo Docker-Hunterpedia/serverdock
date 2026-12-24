@@ -42,16 +42,31 @@ func (r *dbRig) scan(q string, dst any, args ...any) {
 }
 
 // call runs an action with a recent two-factor confirmation; confirm is what a destructive
-// action asks to be typed.
+// action asks to be typed. A long test can outlive the confirmation however young it thinks it
+// is (the server judges by the wall clock), so an answer that asks for it steps up once more.
 func (r *dbRig) call(name, confirm string, in any) (int, map[string]any) {
 	r.t.Helper()
-	if time.Since(r.authed) > 3*time.Minute {
-		r.admin.reauth()
-		r.authed = time.Now()
+	if time.Since(r.authed.Round(0)) > 3*time.Minute {
+		r.stepUp()
 	}
-	r.admin.confirm = confirm
-	defer func() { r.admin.confirm = "" }()
-	return r.admin.action(name, in)
+	act := func() (int, map[string]any) {
+		r.admin.confirm = confirm
+		defer func() { r.admin.confirm = "" }()
+		return r.admin.action(name, in)
+	}
+	code, out := act()
+	if code == 403 && out["error_code"] == "mfa_required" {
+		r.t.Logf("%s: confirming the second factor again (%s after the last time)", name, time.Since(r.authed.Round(0)).Round(time.Second))
+		r.stepUp()
+		code, out = act()
+	}
+	return code, out
+}
+
+func (r *dbRig) stepUp() {
+	r.t.Helper()
+	r.admin.reauth()
+	r.authed = time.Now()
 }
 
 func (r *dbRig) must(name, confirm string, in any) map[string]any {
