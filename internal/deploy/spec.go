@@ -17,6 +17,8 @@ type CreateInput struct {
 	ProjectID, ServiceID     int64
 	DeployID                 int64
 	Attempt                  int
+	// K is which container of the deploy this is (plan 0043); 0 and 1 are the first.
+	K int
 
 	ImageID       string // the resolved sha256:<64 hex> image id (never a tag)
 	IP            string // the address allocated at this stage
@@ -59,7 +61,17 @@ func ContainerName(project, service string, deploy int64, attempt int) string {
 	return "sd-" + project + "-" + service + "-d" + strconv.FormatInt(deploy, 10) + "-a" + strconv.Itoa(attempt)
 }
 
-// BuildCreate builds the one container the plan allows (Image = the image id,
+// instanceContainerName is ContainerName for container k of a deploy: the first keeps the
+// name, the others end in -i<k>. An agent without instances/1 refuses that ending.
+func instanceContainerName(project, service string, deploy int64, attempt, k int) string {
+	name := ContainerName(project, service, deploy, attempt)
+	if k > 1 {
+		name += "-i" + strconv.Itoa(k)
+	}
+	return name
+}
+
+// BuildCreate builds one container the plan allows (Image = the image id,
 // restart unless-stopped, the local log driver with its two options, the PID
 // cap, our network and static address, five labels, the container port) and
 // runs it through policy.CheckCreateControlPlane before anything is sent. The
@@ -120,7 +132,7 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 		return agentops.CreateArgs{}, fmt.Errorf("the create request was refused by policy: %w", err)
 	}
 	return agentops.CreateArgs{
-		Name: ContainerName(in.ProjectName, in.ServiceName, in.DeployID, in.Attempt),
+		Name: instanceContainerName(in.ProjectName, in.ServiceName, in.DeployID, in.Attempt, in.K),
 		Spec: spec, IP: in.IP, ImageID: in.ImageID,
 	}, nil
 }

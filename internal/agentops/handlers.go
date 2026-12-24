@@ -134,15 +134,16 @@ var instanceRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompil
 func NetworkName(instance string) string { return "serverdock-" + instance[:8] }
 
 // containerName is the name every container ServerDock creates carries:
-// sd-<project>-<service>-d<deploy id>-a<attempt>.
+// sd-<project>-<service>-d<deploy id>-a<attempt>, and -i<k> (2 to 20) for the further
+// containers of a deploy with several (plan 0043).
 // Project and service segments start with a letter, never end in "-" and never
 // contain "--". The deploy and attempt must equal the labels (checked in create).
 var containerName = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^sd-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-d([0-9]{1,18})-a([0-9]{1,9})$`)
+	return regexp.MustCompile(`^sd-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-d([0-9]{1,18})-a([0-9]{1,9})(?:-i(?:[2-9]|1[0-9]|20))?$`)
 })
 
-// maxContainerName is 3 + 30 + 1 + 30 + 1 + 19 + 1 + 10 plus the "sd-" prefix slack.
-const maxContainerName = 96
+// maxContainerName is 3 + 30 + 1 + 30 + 1 + 19 + 1 + 10 + 4 plus some slack.
+const maxContainerName = 100
 
 var imageIDRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`) })
 
@@ -622,7 +623,7 @@ func (h *handlers) create(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	}
 	nm := containerName().FindStringSubmatch(a.Name)
 	if nm == nil || len(a.Name) > maxContainerName {
-		return nil, opErr(agent.CodeInvalid, "name must be sd-<project>-<service>-d<deploy>-a<attempt>")
+		return nil, opErr(agent.CodeInvalid, "name must be sd-<project>-<service>-d<deploy>-a<attempt>[-i<2..20>]")
 	}
 	if nm[3] != a.Spec.Labels[LabelDeploy] || nm[4] != a.Spec.Labels[LabelAttempt] {
 		return nil, opErr(agent.CodePolicy, "the name's deploy and attempt must equal the labels")

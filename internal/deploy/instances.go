@@ -1,11 +1,46 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 )
+
+// slot is one container of a deploy (plan 0043, A). k counts from 1 over all of them:
+// the main process's copies first, then each extra process's. replica counts from 1 within
+// its process; process "" is the main one.
+type slot struct {
+	k       int
+	process string
+	replica int
+}
+
+// slotsOf is the containers a deploy with these copies and processes has, in order.
+// replicas 0 means 1.
+func slotsOf(replicas int, processes []Process) []slot {
+	out := []slot{}
+	add := func(process string, n int) {
+		for i := 1; i <= n; i++ {
+			out = append(out, slot{k: len(out) + 1, process: process, replica: i})
+		}
+	}
+	add("", max(replicas, 1))
+	for _, p := range processes {
+		add(p.Name, p.Replicas)
+	}
+	return out
+}
+
+// label is how a container is named to a person: "web.2", "worker.1".
+func (i slot) label() string {
+	return cmp.Or(i.process, mainProcess) + "." + strconv.Itoa(i.replica)
+}
+
+// mainProcess is the name of the service's own process.
+const mainProcess = "web"
 
 // unservedShape refuses what a service may hold in the database but nothing here serves
 // yet: a deploy of it would start one container, remove the old version and report
