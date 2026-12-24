@@ -310,26 +310,31 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 		_, err = fail("the old version did not start: " + r.clean(p, err))
 		return err
 	}
+	deploy.PausePoint("convert_dump:before")
 	old, err := ops.ConvertDump(ctx, agentops.ConvertDumpArgs{Deploy: dd.Deploy, Service: dd.Service, Target: p.target.Args, Key: key,
 		DataKey: agentops.Hide(dataKey), Wrapped: wrapped, Dump: agentops.Hide(oldSpec)})
 	if err != nil {
 		_, err = fail("the copy before the upgrade failed: " + r.clean(p, err))
 		return err
 	}
+	deploy.PausePoint("convert_dump:after")
 	if err := d.verifiedBackup(ctx, backup, old.Backup); err != nil {
 		return err
 	}
+	deploy.PausePoint("convert_backup:after")
 	if err := end(); err != nil {
 		return err
 	}
 	if err := start(newName, dd.ImageID, to.Version, newEnv, true); err != nil {
 		return fmt.Errorf("the new version did not start: %s", r.clean(newP, err))
 	}
+	deploy.PausePoint("convert_load:before")
 	loaded, err := ops.ConvertLoad(ctx, agentops.ConvertLoadArgs{Deploy: dd.Deploy, Service: dd.Service, Target: p.target.Args, Key: key,
 		DataKey: agentops.Hide(dataKey), DumpBytes: old.Backup.DumpBytes, DumpSHA256: old.Backup.DumpSHA256, RawBytes: old.Backup.RawBytes, Dump: agentops.Hide(newSpec)})
 	if err != nil {
 		return fmt.Errorf("the data did not load into version %s: %s", to.Version, r.clean(newP, err))
 	}
+	deploy.PausePoint("convert_load:after")
 	if loaded.Compare != old.Compare {
 		if info.Engine == databases.Redis {
 			return errors.New("the file in the new volume is not the one the old version wrote")
@@ -337,6 +342,7 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 		return fmt.Errorf("version %s does not hold what version %s holds: %d tables with %d rows before, %d with %d after",
 			to.Version, from.Version, old.Compare.Items, old.Compare.Rows, loaded.Compare.Items, loaded.Compare.Rows)
 	}
+	deploy.PausePoint("convert_compare:after")
 	return end()
 }
 

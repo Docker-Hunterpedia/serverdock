@@ -446,3 +446,7 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 	}
 	return nil
 }
+
+// PausePoint marks a step inside a data hook for the kill tests, as pausePoint does a stage
+// of a deploy: nothing in a shipped build.
+func PausePoint(name string) { pausePoint(name) }
