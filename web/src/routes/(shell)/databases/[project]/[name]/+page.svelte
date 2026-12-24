@@ -14,7 +14,7 @@
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
 	import TargetSelect from '../../../../../lib/TargetSelect.svelte';
-	import type { Target, Targets } from '../../../../../lib/targets';
+	import { leftWords, type Target, type Targets, type TargetUse } from '../../../../../lib/targets';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
@@ -135,10 +135,10 @@
 		stepVerb = 'Save';
 		status = 'Saving the target…';
 		try {
-			await withStepUp(() => runAction('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000)));
+			const out = await withStepUp(() => runAction<TargetUse>('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000)));
 			busy = false;
 			await load();
-			status = `Saved. New backups go to ${list?.target_name ?? 'the chosen target'}.`;
+			status = `Saved. New backups go to ${list?.target_name ?? 'the chosen target'}.${leftWords(out.left)}`;
 			await focusStatus();
 		} catch (err) {
 			busy = false;

@@ -252,6 +252,13 @@ test('a database chooses its target, and says where its backups go', async ({ pa
 	await expect(status(page)).toContainText('New backups go to Disk.');
 	await expect(status(page)).toBeFocused();
 	await expect(page.locator('main')).toContainText('lost');
+	// what did not move with the choice is said with the result
+	await mockAction(page, 'backups.target_use', { service: 'shop/db', id: 0, left: [{ id: 2, name: 'Disk', place: 'the folder /srv/b on this server', copies: 3 }] });
+	await page.getByLabel('Target for new backups').selectOption('0');
+	await page.getByRole('button', { name: 'Save target' }).click();
+	await expect(status(page)).toContainText('3 copies stay at Disk (the folder /srv/b on this server): still restorable, and not cleaned up automatically.');
+	await expect(status(page)).toBeFocused();
+	await page.unroute('**/api/v1/actions/backups.target_use');
 	await page.reload();
 	await expect(page.getByLabel('Target for new backups')).toHaveValue(/[1-9]/);
 	await sound(page, 'a database with a chosen target');

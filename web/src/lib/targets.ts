@@ -22,6 +22,11 @@ export function placeWords(t: Target): string {
 export const copiesWords = (n = 0) => (n === 0 ? 'No copies' : n === 1 ? '1 copy' : `${n} copies`);
 export const nameOf = (t: Target) => t.name ?? kindWord(t.kind);
 
+export type TargetUse = components['schemas']['BackupsTargetUseOutput'];
+/** The copies that did not move with the choice, and where they are. */
+export const leftWords = (left: TargetUse['left']) =>
+	left.map((l) => ` ${copiesWords(l.copies)} ${l.copies === 1 ? 'stays' : 'stay'} at ${l.name} (${l.place}): still restorable, and not cleaned up automatically.`).join('');
+
 export type Draft = {
 	kind: Kind;
 	name: string;

@@ -163,10 +163,10 @@ export const JS_TRACKS = {
 	// screens' own modules have a chunk of their own (vite.config.ts), which only their pages load. The maintainer approved higher
 	// ceilings for Phase 2 in writing (2026-12-23).
 	appProtection: 36_900,
-	// Plan 0042 A5 (backup targets under Settings > Backups > Storage, a database's target): measured +7,555 B (430,565 -> 438,120 B),
-	// rounded up to 7,600 B; the plan estimated 5 KB. All in lazy route chunks. The maintainer approved higher ceilings for Phase 2
+	// Plan 0042 A5 (backup targets under Settings > Backups > Storage, a database's target): measured +7,783 B (430,565 -> 438,348 B),
+	// rounded up to 7,900 B; the plan estimated 5 KB. All in lazy route chunks. The maintainer approved higher ceilings for Phase 2
 	// (2026-12-23, relayed by the coordinator).
-	backupTargets: 7_600
+	backupTargets: 7_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
