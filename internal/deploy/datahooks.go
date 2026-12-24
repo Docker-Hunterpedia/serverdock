@@ -387,6 +387,14 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 		return err
 	}
 	for _, service := range services {
+		// A filling row whose job has ended is a restore or an upgrade that did not finish.
+		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET state = 'failed', error = 'it did not finish', since = ? WHERE service_id = ? AND state = 'filling'
+				AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = spare_volumes.job_id AND j.state IN ('queued', 'running'))`, time.Now().UTC().Format(timeLayout), service)
+			return err
+		}); err != nil {
+			return err
+		}
 		type spare struct {
 			id          int64
 			short, part string
