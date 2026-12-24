@@ -25,6 +25,7 @@ type ConvertOps interface {
 	ConvertDump(ctx context.Context, a agentops.ConvertDumpArgs) (agentops.ConvertDumpResult, error)
 	ConvertLoad(ctx context.Context, a agentops.ConvertLoadArgs) (agentops.ConvertLoadResult, error)
 	ConvertEnd(ctx context.Context, a agentops.ConvertEndArgs) (agentops.ConvertEndResult, error)
+	DBSetPassword(ctx context.Context, a agentops.DBSetPasswordArgs) error
 }
 
 func (d *Deps) convertOps() (ConvertOps, error) {
@@ -45,6 +46,112 @@ func UpgradeHooks(d *Deps, h *deploy.DataHooks) {
 		d.Log = slog.Default()
 	}
 	h.Convert, h.HelpersGone = (&Runner{d: d}).Convert, d.HelpersGone
+	h.BeforeStart, h.CommitUpgrade = d.BeforeStart, d.CommitUpgrade
+	h.CheckQueue = func(ctx context.Context, tx *sql.Tx, service int64, snap deploy.Snapshot) error {
+		return databases.CheckVersion(ctx, tx, service, snap)
+	}
+	h.CheckRun = func(ctx context.Context, service int64, snap deploy.Snapshot) error {
+		return databases.CheckVersion(ctx, d.DB.R, service, snap)
+	}
+}
+
+// BeforeStart sets the passwords inside an old volume of a database to today's variables before
+// a switch starts it (deploy.DataHooks). Redis and ClickHouse take theirs at every start.
+func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error) {
+	defer func() { err = opError(err) }()
+	sw := dd.Snapshot.Switch
+	if sw == nil {
+		return errors.New("this is not a switch")
+	}
+	info, err := databases.Lookup(ctx, d.DB.R, dd.Service)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // an app's volume
+	}
+	if err != nil {
+		return errors.New("the database's record cannot be read")
+	}
+	switch info.Engine {
+	case databases.Postgres, databases.MySQL, databases.MongoDB:
+	default:
+		return nil
+	}
+	ops, err := d.convertOps()
+	if err != nil {
+		return err
+	}
+	// The version of the data in the volume that is started.
+	version := sw.ToVersion
+	if version == "" {
+		if version, err = d.engineVersion(ctx, dd.Service); err != nil {
+			return err
+		}
+	}
+	name, err := deploy.DockerVolumeName(dd.Input.Instance, dd.Service, sw.Volume, sw.ToPart)
+	if err != nil {
+		return err
+	}
+	env := map[string]string{}
+	for _, v := range dd.Input.Env {
+		env[v.Name] = v.Value
+	}
+	if err := d.HelpersGone(ctx, dd.Service); err != nil {
+		return err
+	}
+	err = ops.DBSetPassword(ctx, agentops.DBSetPasswordArgs{Deploy: dd.Deploy, Service: dd.Service, Volume: name, Image: dd.ImageID,
+		Version: version, Engine: info.Engine, MemoryMB: dd.Input.MemoryMB, Env: agentops.Hide(checkEnv(info, env))})
+	if err != nil {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+		defer cancel()
+		if herr := d.HelpersGone(cctx, dd.Service); herr != nil {
+			d.Log.Warn("a password helper is not confirmed gone", "service", dd.Service, "err", agent.CleanText(herr.Error(), 160))
+		}
+	}
+	return err
+}
+
+// opError gives a hook's error the shape whose text the deploy side shows.
+func opError(err error) error {
+	var oe *agent.OpError
+	if err == nil || errors.As(err, &oe) {
+		return err
+	}
+	return &agent.OpError{Code: agent.CodeDocker, Msg: agent.CleanText(err.Error(), 240)}
+}
+
+// CommitUpgrade records, in the deploy's commit transaction and after the volumes' switch,
+// what an upgrade or its undo changes of the database: version, image, mount path.
+func (d *Deps) CommitUpgrade(ctx context.Context, tx *sql.Tx, dd deploy.DataDeploy) error {
+	sw := dd.Snapshot.Switch
+	if sw == nil || sw.ToVersion == "" {
+		return errors.New("backup: not an upgrade's switch")
+	}
+	target := ""
+	for _, m := range dd.Snapshot.Mounts {
+		if m.Source == sw.Volume {
+			target = m.Target
+		}
+	}
+	var oldImage string
+	if err := tx.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, dd.Service).Scan(&oldImage); err != nil {
+		return err
+	}
+	for _, q := range []struct {
+		query string
+		args  []any
+	}{
+		{`UPDATE databases SET engine_version = ? WHERE service_id = ?`, []any{sw.ToVersion, dd.Service}},
+		{`UPDATE services SET image_ref = ? WHERE id = ?`, []any{dd.Snapshot.ImageRef, dd.Service}},
+		{`UPDATE service_volumes SET target = ? WHERE service_id = ? AND kind = 'volume' AND name = ?`, []any{target, dd.Service, sw.Volume}},
+		{`UPDATE spare_volumes SET engine_version = ? WHERE service_id = ? AND volume = ? AND part = ?`, []any{sw.FromVersion, dd.Service, sw.Volume, sw.FromPart}},
+		{`UPDATE volume_switches SET from_image = ?, to_target = ?, from_version = ?, to_version = ?,
+			backup_id = (SELECT id FROM backups WHERE job_id = ? AND kind = 'pre_upgrade' AND state = 'verified') WHERE deploy_id = ?`,
+			[]any{oldImage, target, sw.FromVersion, sw.ToVersion, dd.Job, dd.Deploy}},
+	} {
+		if _, err := tx.ExecContext(ctx, q.query, q.args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // HelpersGone removes every database helper of the service and returns nil only when none is
@@ -62,13 +169,7 @@ func (d *Deps) HelpersGone(ctx context.Context, service int64) error {
 // so that it is cleaned up, and no helper is left or, when that cannot be confirmed, nothing
 // of the service is started until it is.
 func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) {
-	defer func() {
-		// The deploy side shows the text of an op's error only.
-		var oe *agent.OpError
-		if err != nil && !errors.As(err, &oe) {
-			err = &agent.OpError{Code: agent.CodeDocker, Msg: agent.CleanText(err.Error(), 240)}
-		}
-	}()
+	defer func() { err = opError(err) }()
 	d := r.d
 	sw := dd.Snapshot.Switch
 	if sw == nil || sw.Reason != deploy.SwitchUpgrade {

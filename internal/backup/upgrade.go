@@ -300,4 +300,5 @@ func registerUpgradeChecks(r *actions.Registry, d *Deps) {
 			return d.queueTry(ctx, c, in)
 		},
 	})
+	registerUpgrade(r, d)
 }

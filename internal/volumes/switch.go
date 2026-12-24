@@ -55,9 +55,6 @@ type SwitchOut struct {
 	Note    string `json:"note,omitempty" doc:"for a database: what happens to the passwords in the volume"`
 }
 
-// PasswordNote is what a person is told before an old volume of a database is put in use.
-const PasswordNote = "The password of the app's user (and MySQL's root) in that volume is set to the stored one before it starts. Other users in it keep the passwords they had then."
-
 // OKOut is the output of volumes.remove_kept.
 type OKOut struct {
 	Removed bool `json:"removed"`
@@ -120,7 +117,7 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	}
 	out := SwitchOut{Service: in.Service, Deploy: q.Number, Job: q.JobID, Status: "queued"}
 	if v.engine != "" {
-		out.Note = PasswordNote
+		out.Note = deploy.PasswordNote
 	}
 	return out, nil
 }

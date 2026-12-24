@@ -22,6 +22,8 @@ type convertOps struct {
 	compare agentops.Comparison // of the new side
 	starts  []agentops.ConvertStartArgs
 	loads   []agentops.ConvertLoadArgs
+
+	passwords []agentops.DBSetPasswordArgs
 }
 
 func (f *convertOps) do(name string) error {
@@ -62,6 +64,14 @@ func (f *convertOps) ConvertLoad(_ context.Context, a agentops.ConvertLoadArgs) 
 	}
 	f.loads = append(f.loads, a)
 	return agentops.ConvertLoadResult{Compare: f.compare}, f.do("load")
+}
+
+func (f *convertOps) DBSetPassword(_ context.Context, a agentops.DBSetPasswordArgs) error {
+	if err := a.Check(); err != nil {
+		return err
+	}
+	f.passwords = append(f.passwords, a)
+	return f.do("password")
 }
 
 func (f *convertOps) ConvertEnd(_ context.Context, a agentops.ConvertEndArgs) (agentops.ConvertEndResult, error) {
