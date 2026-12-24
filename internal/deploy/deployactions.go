@@ -165,6 +165,9 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 		return DeployOut{}, err
 	}
 	snap := d.snapshotOf(r, image, f)
+	if err := d.pinFrom(ctx, r.id, r.project+"/"+r.name, r.imageRef, &snap); err != nil {
+		return DeployOut{}, err
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
