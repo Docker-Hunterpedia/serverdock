@@ -165,7 +165,24 @@ test('the volume of a database switches, but not to the other version an upgrade
 	await mockAction(page, 'volumes.switch', { service: 'shop/web', deploy: 13, job: 10, status: 'queued', note: 'The password of app is set to today’s.' });
 	await ask.getByRole('textbox').fill('shop/web');
 	await ask.getByRole('button', { name: 'Switch' }).click();
-	await expect(status(page)).toContainText('queued as deploy #13. It has not happened yet: follow that deploy. The password of app is set to today’s.');
+	await expect(status(page)).toContainText('queued as deploy #13. It has not happened yet: follow that deploy. Read the note below.');
+	await expect(page.getByRole('list', { name: 'Notes on the switch' })).toContainText('The password of app is set to today’s.');
+});
+
+test('a stopped app and the last restore are read without opening a list', async ({ page, server, admin }) => {
+	const at = '2026-12-01T03:00:00Z';
+	const restore = { state: 'failed', backup: 4, queued_at: at, finished_at: at, reason: 'not enough free disk space: the restore needs 900 MB and 100 MB are free' };
+	const down = 'connection refused on port 80';
+	await open(page, server, admin, listed([{ name: 'data', mount_path: '/data', app_down: down, last_backup: { ...copy, app_down: down }, last_restore: restore }]));
+	await expect(section(page).getByText('Urgent: the app did not answer')).toHaveCount(1);
+	await expect(section(page)).toContainText(down);
+	const last = page.getByTestId('last-restore');
+	await expect(last).toContainText(/Restore of copy 4: failed .*2026.*\. The volume in use was not changed\./);
+	await expect(last).toContainText('needs 900 MB');
+	await sound(page, 'a failed restore with the app down');
+	await mockAction(page, 'volumes.list', listed([{ name: 'data', mount_path: '/data', last_restore: { state: 'done', backup: 4, queued_at: at, finished_at: at, spare: 30 }, spares: [{ id: 30, state: 'ready', reason: 'restore', backup: 4, since: at }] }]));
+	await page.reload();
+	await expect(last).toContainText(/Restore of copy 4: done [^]*not in use until you switch to it/);
 });
 
 test('newer data that was found is a choice; long names fit 320 px with 200 % text; an unread list is unknown', async ({ page, server, admin, allow5xx }) => {

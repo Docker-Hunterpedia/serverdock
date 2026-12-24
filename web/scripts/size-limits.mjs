@@ -186,7 +186,10 @@ export const JS_TRACKS = {
 	largeText: 100,
 	// Plan 0042 D4 (upgrading a database and the way back, the convert stage of its deploy, switching a database's volume):
 	// measured +3,204 B (470,835 -> 474,039 B), rounded up to 3,200 B plus the unused rest of the tracks above. Lazy route chunks.
-	databaseUpgrade: 3_300
+	databaseUpgrade: 3_300,
+	// Plan 0042 B and D (the app being down and the last restore on a volume's card, the server's notes as lists): measured
+	// +618 B (474,039 -> 474,657 B), rounded up to 700 B. Lazy route chunks.
+	volumeRestoreNotes: 700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

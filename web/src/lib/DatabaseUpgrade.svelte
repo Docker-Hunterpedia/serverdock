@@ -10,7 +10,7 @@
 	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { absolute } from './time';
-	import { passwordWords } from './upgrades';
+	import { OLD_PASSWORDS, noteLines } from './upgrades';
 
 	type Check = components['schemas']['DatabasesUpgradeCheckOutput'];
 	type Queued = components['schemas']['DatabasesUpgradeOutput'];
@@ -30,6 +30,9 @@
 	let skipTry = $state(false);
 	let errors: { losses?: string; skip?: string } = $state({});
 	let queued: number | undefined = $state();
+	/** What the last answer said beside its result: lines of the server, any number of them. */
+	let notes: string[] = $state([]);
+	const read = () => (notes.length ? ' Read the notes below.' : '');
 	let busy = $state(false);
 	let dialog: FormDialog | undefined = $state();
 
@@ -42,6 +45,7 @@
 	async function act(label: string, run: () => Promise<string>, unknown: string) {
 		if (busy) return onstatus('Another upgrade action is running. Try again when it ends.');
 		busy = true;
+		notes = [];
 		onstatus(label);
 		try {
 			onstatus(await run());
@@ -76,7 +80,8 @@
 			'Queuing the try…',
 			async () => {
 				const out = await runAction<components['schemas']['DatabasesUpgradeTryOutput']>('databases.upgrade_try', { service: ref }, giveUpAfter(30_000));
-				return `Try queued (job ${out.job}). The live database is not touched. Choose Refresh to follow the restore test, then check again to see whether the try passed.${out.note ? ` ${out.note}` : ''}`;
+				notes = noteLines(out.note);
+				return `Try queued (job ${out.job}). The live database is not touched. Choose Refresh to follow the restore test, then check again to see whether the try passed.${read()}`;
 			},
 			'choose Refresh and look at the restore test before trying again'
 		);
@@ -118,7 +123,8 @@
 				const out = await withStepUp(() => runAction<Queued>('databases.upgrade', { service: ref, skip_try: !c.tried_at && skipTry, accept: c.losses }, giveUpAfter(30_000), ref));
 				queued = out.deploy;
 				check = undefined;
-				return `The upgrade is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy. The database is down while it runs. ${out.note}`;
+				notes = noteLines(out.note);
+				return `The upgrade is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy. The database is down while it runs.${read()}`;
 			},
 			'look at the deploys on the service page before trying again'
 		);
@@ -130,7 +136,7 @@
 			title: `Go to version ${db.undo_to} of ${ref}?`,
 			lines: [
 				undoSays,
-				`No backup is made first. ${passwordWords(db.engine)}`,
+				`No backup is made first. ${OLD_PASSWORDS}`,
 				'The database is down while it changes over. Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${ref} to confirm`,
@@ -148,7 +154,8 @@
 				const out = await withStepUp(() => runAction<components['schemas']['DatabasesUpgradeUndoOutput']>('databases.upgrade_undo', { service: ref }, giveUpAfter(30_000), ref));
 				queued = out.deploy;
 				check = undefined;
-				return `The change to version ${out.to} is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy. ${out.note}`;
+				notes = noteLines(out.note);
+				return `The change to version ${out.to} is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.${read()}`;
 			},
 			'look at the deploys on the service page before trying again'
 		);
@@ -202,12 +209,13 @@
 			{#if db.undo_to}
 				<h3>The way back</h3>
 				<p>The volume of version {db.undo_to} is kept. {undoSays}</p>
-				<p class="hint">No backup is made first. {passwordWords(db.engine)}</p>
+				<p class="hint">No backup is made first. {OLD_PASSWORDS}</p>
 				<div class="actions"><button type="button" onclick={undo} aria-disabled={busy ? 'true' : undefined}>Go to version {db.undo_to}</button></div>
 			{/if}
 		{/if}
 
 		{#if queued}<p><a href="/services/{ref}/deploys/{queued}">Follow deploy #{queued}</a></p>{/if}
+		{#if notes.length}<ul role="list" aria-label="Notes">{#each notes as n, i (i)}<li><bdi>{n}</bdi></li>{/each}</ul>{/if}
 	</div>
 </Card>
 

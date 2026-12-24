@@ -9,10 +9,10 @@
 	import FormDialog from './FormDialog.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Targets } from './targets';
-	import { passwordWords } from './upgrades';
+	import { OLD_PASSWORDS, noteLines } from './upgrades';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
-	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
+	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, restoreWords, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
 
 	type Props = {
 		service: string;
@@ -31,6 +31,7 @@
 	let panel: 'schedule' | 'copies' | undefined = $state();
 	let copies: Copy[] | undefined = $state();
 	let queued: number | undefined = $state();
+	let notes: string[] = $state([]);
 	let confirm: ConfirmDialog | undefined = $state();
 	let typed: FormDialog | undefined = $state();
 
@@ -130,7 +131,7 @@
 			lines: [
 				`${service} is stopped and started again on the volume of ${absolute(s.since)}. It is down in between.`,
 				'The volume in use now is kept. What was written to it since stays there and is not in the other one.',
-				...(v.database ? [passwordWords(v.database)] : []),
+				...(v.database ? [OLD_PASSWORDS] : []),
 				'Only a signed-in administrator can cancel or repeat a switch. Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${service} to confirm`,
@@ -144,7 +145,8 @@
 		await act(`to switch ${v.name}`, 'Queuing the switch…', async () => {
 			const out = await withStepUp(() => runAction<components['schemas']['VolumesSwitchOutput']>('volumes.switch', { service, volume: v.name, to: s.id }, giveUpAfter(30_000), service));
 			queued = out.deploy;
-			return `The switch is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.${out.note ? ` ${out.note}` : ''}`;
+			notes = noteLines(out.note);
+			return `The switch is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.${notes.length ? ' Read the note below.' : ''}`;
 		});
 	}
 
@@ -177,8 +179,8 @@
 </script>
 
 <!-- That the app is down is its own fact, whatever became of the copy. -->
-{#snippet facts(b: Copy)}
-	{#if b.app_down}<p class="urgent"><StatusIcon name="error" /> <strong>Urgent: the app did not answer after a copy stopped it, and has not been seen to answer since.</strong> {b.app_down}</p>{/if}
+{#snippet facts(b: Copy, down = true)}
+	{#if down && b.app_down}<p class="urgent"><StatusIcon name="error" /> <strong>Urgent: the app did not answer after a copy stopped it, and has not been seen to answer since.</strong> {b.app_down}</p>{/if}
 	{#if b.error}<p><StatusIcon name="error" /> {b.error}</p>{/if}
 	{#if b.changed_files}<p>{changedWords(b)}</p>{/if}
 {/snippet}
@@ -186,6 +188,10 @@
 <div class="volume" data-testid="volume">
 	<h3>{v.name}</h3>
 	<p class="small">At {v.mount_path}{v.database ? ' · the data of a database: copied with stop only; its own backups are usually better' : ''}</p>
+
+	{#if v.app_down}
+		<p class="urgent"><StatusIcon name="error" /> <strong>Urgent: the app did not answer after a copy stopped it, and has not been seen to answer since.</strong> {v.app_down}</p>
+	{/if}
 
 	{#if found}
 		<div role="group" aria-labelledby="{uid}-found">
@@ -197,13 +203,21 @@
 
 	{#if v.last_backup}
 		<p>Last: {copyWords(v.last_backup)}</p>
-		{@render facts(v.last_backup)}
+		{@render facts(v.last_backup, !v.app_down)}
 		{#if v.last_backup.warning}
 			<p><StatusIcon name="warn" /> {v.last_backup.warning}</p>
 			<div class="actions"><button type="button" onclick={() => accept(v.last_backup!)} aria-disabled={busy ? 'true' : undefined}>Accept the new size<span class="sr"> of {v.name}</span></button></div>
 		{/if}
 	{:else}
 		<p>No copy yet.</p>
+	{/if}
+	{#if v.last_restore}
+		{@const r = v.last_restore}
+		<div data-testid="last-restore">
+			<p>{#if r.state === 'failed'}<StatusIcon name="error" /> {/if}{restoreWords(r)}</p>
+			{#if r.reason}<p><bdi>{r.reason}</bdi></p>{/if}
+			{#if r.state === 'done' && v.spares?.some((s) => s.id === r.spare && s.state === 'ready')}<p>The restored volume is listed below; it is not in use until you switch to it.</p>{/if}
+		</div>
 	{/if}
 	{#if v.size_warning}<p><StatusIcon name="warn" /> {v.size_warning}</p>{/if}
 	{#if v.paused}<p><StatusIcon name="error" /> The schedule is paused: {v.paused} Saving the schedule again ends the pause.</p>{/if}
@@ -284,6 +298,7 @@
 		</ul>
 	{/if}
 	{#if queued}<p><a href="/services/{service}/deploys/{queued}">Follow deploy #{queued}</a></p>{/if}
+	{#if notes.length}<ul role="list" aria-label="Notes on the switch">{#each notes as n, i (i)}<li><bdi>{n}</bdi></li>{/each}</ul>{/if}
 </div>
 
 <ConfirmDialog bind:this={confirm} />

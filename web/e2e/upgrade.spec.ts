@@ -102,12 +102,14 @@ test('nothing is ticked, the try comes first, and the confirmation says what hap
 	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
 	await page.setViewportSize(size);
 
-	await mockAction(page, 'databases.upgrade', { service: 'shop/db', from: '17', to: '18', deploy: 6, job: 8, status: 'queued', note: 'The old volume is kept.' });
+	await mockAction(page, 'databases.upgrade', { service: 'shop/db', from: '17', to: '18', deploy: 6, job: 8, status: 'queued', note: 'The old volume is kept.\nOn a small server this takes long.' });
 	await go.click();
 	await ask.getByRole('textbox').fill('shop/db');
 	await ask.getByRole('button', { name: 'Upgrade to version 18' }).click();
 	await expect(status(page)).toContainText('queued as deploy #6. It has not happened yet');
 	await expect(status(page)).toBeFocused();
+	const notes = card(page).getByRole('list', { name: 'Notes' }).getByRole('listitem');
+	await expect(notes).toHaveText(['The old volume is kept.', 'On a small server this takes long.']);
 	await expect(page.getByRole('link', { name: 'Follow deploy #6' })).toHaveAttribute('href', '/services/shop/db/deploys/6');
 	expect(sent[0].body).toEqual({ service: 'shop/db', skip_try: true, accept: LOSSES });
 });
@@ -125,7 +127,8 @@ test('the way back says what stays behind before it asks', async ({ page, server
 	await expect(ask).toContainText('No backup is made first.');
 	await ask.getByRole('textbox').fill('shop/db');
 	await ask.getByRole('button', { name: 'Go to version 17' }).click();
-	await expect(status(page)).toContainText('queued as deploy #7. It has not happened yet: follow that deploy. Data written since is in the other volume.');
+	await expect(status(page)).toContainText('queued as deploy #7. It has not happened yet: follow that deploy. Read the notes below.');
+	await expect(card(page).getByRole('list', { name: 'Notes' })).toContainText('Data written since is in the other volume.');
 	expect(sent).toHaveLength(1);
 	await sound(page, 'the way back');
 });

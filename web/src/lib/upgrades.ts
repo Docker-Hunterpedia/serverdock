@@ -1,7 +1,7 @@
 // Words about a change of a database's version (plan 0042, D), used by the database's page and by its volumes.
 
-/** What happens to the passwords in a kept volume that is put in use again. */
-export function passwordWords(engine: string): string {
-	if (engine === 'redis') return 'Redis takes today’s password.';
-	return `The app’s user${engine === 'mysql' ? ' and MySQL’s root' : ''} get today’s password; other users in that volume keep their old ones.`;
-}
+/** Said before a kept volume is put in use again; what was done is the server's note afterwards. */
+export const OLD_PASSWORDS = 'The app’s own password is set to today’s; other users in that volume keep their old ones.';
+
+/** A note from the server as plain lines, however many it has. */
+export const noteLines = (note: string | undefined): string[] => (note ?? '').split('\n').filter((l) => l.trim() !== '');

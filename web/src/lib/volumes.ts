@@ -6,6 +6,7 @@ import { absolute } from './time';
 export type Volumes = components['schemas']['VolumesListOutput'];
 export type Volume = Volumes['volumes'][number];
 export type Spare = NonNullable<Volume['spares']>[number];
+export type Restore = NonNullable<Volume['last_restore']>;
 export type Copy = components['schemas']['VolumesBackupsOutput']['backups'][number];
 
 export const MODE_WORDS: Record<string, string> = { stop: 'stopping the app', live: 'keeping it running' };
@@ -23,6 +24,17 @@ export function copyWords(b: Copy): string {
 	const state = b.state === 'verified' ? (b.label ?? 'Verified') : b.state === 'running' ? 'Running' : b.state === 'failed' ? 'Failed' : b.state === 'deleted' ? 'Deleted (retention)' : 'Unknown';
 	const facts = [b.raw_bytes ? size(b.raw_bytes) : '', b.hold_ms ? `the app was down ${howLong(b.hold_ms)}` : ''].filter(Boolean).join(', ');
 	return `Copy ${b.id} of ${absolute(b.started_at)}: ${state}${facts ? ` (${facts})` : ''}`;
+}
+
+/** The newest restore of a volume, in words that stay true after a reload. */
+export function restoreWords(r: Restore): string {
+	const what = r.backup ? `of copy ${r.backup}` : 'of a copy';
+	if (r.state === 'waiting') return `Restore ${what}: waiting to start, queued ${absolute(r.queued_at)}. Choose Refresh to follow it.`;
+	if (r.state === 'running') return `Restore ${what}: running${r.started_at ? ` since ${absolute(r.started_at)}` : ''}. Choose Refresh to follow it.`;
+	const when = absolute(r.finished_at ?? r.queued_at);
+	if (r.state === 'done') return `Restore ${what}: done ${when}.`;
+	if (r.state === 'failed') return `Restore ${what}: failed ${when}. The volume in use was not changed.`;
+	return `Restore ${what}: unknown.`;
 }
 
 /** Files a live copy could not read whole. The names are only sent to an administrator, at most five of them. */
