@@ -105,6 +105,8 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - name: every Docker integration test is run by a job
+        run: .github/scripts/integration-covered.sh
       - name: workflows, actionlint (pinned release, checked by SHA-256) and the SHA-pin check
         # actionlint runs here only and is never part of the module. The ignores are two shellcheck notes about
         # older scripts in this file (an unused loop variable, separate redirects); new scripts must be clean.
