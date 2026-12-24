@@ -164,7 +164,7 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 
 	// The live version's container(s): a fresh list, each inspected and trusted only
 	// when it is ours and carries this service and its live deploy.
-	ids, lerr := rn.oldContainers(ctx, active)
+	ids, _, lerr := rn.oldContainers(ctx, active)
 	if lerr != nil {
 		return out, errors.New("Docker could not look for the container: " + rn.opText(lerr, "no answer"))
 	}

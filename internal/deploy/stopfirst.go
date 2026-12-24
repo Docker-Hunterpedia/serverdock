@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -60,6 +61,10 @@ type oldVersion struct {
 	port   int
 	health SnapHealth
 	ids    []string
+	// The address of each container, by id, and whether it is an extra process's (those
+	// need only run; the others are asked like the app).
+	addr  map[string]string
+	extra map[string]bool
 }
 
 // skipStage marks a stage that does not apply to this deploy.
@@ -112,14 +117,18 @@ func (rn *run) maintenance(ctx context.Context) *failure {
 // one inspected and trusted only when it is ours and carries this service and
 // deploy). A Docker failure here changes nothing yet, so it simply fails the deploy.
 func (rn *run) findOld(ctx context.Context) (*oldVersion, *failure) {
-	ids, err := rn.oldContainers(ctx, rn.svc.activeDeploy)
+	ids, _, err := rn.oldContainers(ctx, rn.svc.activeDeploy)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, rn.ctxFailure(ctx)
 		}
 		return nil, &failure{code: CodeDocker, msg: "Docker could not look for the running version: " + rn.opText(err, "no answer")}
 	}
-	o := &oldVersion{port: rn.snap.ContainerPort, health: rn.snap.Health}
+	o := &oldVersion{port: rn.snap.ContainerPort, health: rn.snap.Health, addr: map[string]string{}, extra: map[string]bool{}}
+	extraAt, perr := rn.extraAddresses(ctx, rn.svc.activeDeploy)
+	if perr != nil {
+		return nil, rn.dbFailure(ctx, perr)
+	}
 	var raw string
 	var ip sql.NullString
 	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT ip, snapshot_json FROM deploys WHERE id = ?`, rn.svc.activeDeploy).Scan(&ip, &raw); err == nil {
@@ -144,11 +153,30 @@ func (rn *run) findOld(ctx context.Context) (*oldVersion, *failure) {
 			continue
 		}
 		o.ids = append(o.ids, id)
+		o.addr[id], o.extra[id] = st.ConfiguredIP, extraAt[st.ConfiguredIP]
 		if o.ip == "" {
 			o.ip = st.ConfiguredIP
 		}
 	}
 	return o, nil
+}
+
+// extraAddresses are the addresses of the deploy's extra processes.
+func (rn *run) extraAddresses(ctx context.Context, deploy int64) (map[string]bool, error) {
+	rows, err := rn.r.cfg.DB.R.QueryContext(ctx, `SELECT ip FROM deploy_instances WHERE deploy_id = ? AND process <> ''`, deploy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var ip string
+		if err := rows.Scan(&ip); err != nil {
+			return nil, err
+		}
+		out[ip] = true
+	}
+	return out, rows.Err()
 }
 
 // oldOurs is the trust rule for the previous version's container: owned, and its
@@ -159,7 +187,7 @@ func (rn *run) oldOurs(st agentops.ContainerState, id string) bool {
 		st.Labels[agentops.LabelDeploy] == strconv.FormatInt(rn.svc.activeDeploy, 10)
 }
 
-// stopOldFirst is stage 4: stop (not remove) the previous container. It is
+// stopOldFirst is stage 4: stop (not remove) the previous containers, up to five at a time. It is
 // cancellable: a cancel at any point leaves finish to start it again.
 func (rn *run) stopOldFirst(ctx context.Context) *failure {
 	if rn.old == nil {
@@ -172,28 +200,37 @@ func (rn *run) stopOldFirst(ctx context.Context) *failure {
 		return &failure{code: CodeStopFailed, msg: "the previous version was not stopped: a public port could not be moved away from it"}
 	}
 	grace := rn.snap.StopGraceS
-	for _, id := range rn.old.ids {
-		rn.stopSent = true // from here finish starts it again on any failure
-		// The stop is NOT cancellable: a cancel in the middle of the grace would leave
-		// the app SIGTERMed and dying while ServerDock believes it still runs. It runs
-		// to its own bound (the grace + 15 s; 5 s at shutdown) and the cancel is read
-		// right after. Known limit: a SIGTERM to ServerDock during a long stop can outrun
-		// the 10 s process grace; the job is then left running, the boot pass settles it
-		// and the boot resync (step 10, rule 3) starts the stopped previous container.
-		bound := time.Duration(grace)*time.Second + StopExtra
-		if rn.shuttingDown() {
-			bound = rn.r.cfg.ShutdownCleanupBound
-		}
+	// The stop is NOT cancellable: a cancel in the middle of the grace would leave
+	// the app SIGTERMed and dying while ServerDock believes it still runs. It runs
+	// to its own bound (the grace + 15 s; 5 s at shutdown) and the cancel is read
+	// right after. Known limit: a SIGTERM to ServerDock during a long stop can outrun
+	// the 10 s process grace; the job is then left running, the boot pass settles it
+	// and the boot resync (step 10, rule 3) starts the stopped previous container.
+	bound := time.Duration(grace)*time.Second + StopExtra
+	if rn.shuttingDown() {
+		bound = rn.r.cfg.ShutdownCleanupBound
+	}
+	rn.stopSent = true // from here finish starts them again on any failure
+	errs := make([]error, len(rn.old.ids))
+	ctxs := make([]context.Context, len(rn.old.ids))
+	inParallel(len(rn.old.ids), func(i int) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
-		err := rn.r.cfg.Ops.ContainerStop(sctx, id, grace)
-		rn.op(sctx, err)
-		cancel()
-		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			if ctx.Err() != nil {
-				return rn.ctxFailure(ctx)
-			}
-			return &failure{code: CodeStopFailed, msg: "the previous version could not be stopped: " + rn.opText(err, "Docker did not answer")}
+		defer cancel()
+		errs[i] = rn.r.cfg.Ops.ContainerStop(sctx, rn.old.ids[i], grace)
+		ctxs[i] = context.WithoutCancel(ctx)
+	})
+	var failed error
+	for i, err := range errs {
+		rn.op(ctxs[i], err)
+		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) && failed == nil {
+			failed = err
 		}
+	}
+	if failed != nil {
+		if ctx.Err() != nil {
+			return rn.ctxFailure(ctx)
+		}
+		return &failure{code: CodeStopFailed, msg: "the previous version could not be stopped: " + rn.opText(failed, "Docker did not answer")}
 	}
 	rn.trackOld(context.WithoutCancel(ctx))
 	if ctx.Err() != nil { // a cancel that arrived during the stop: the stop finished, the previous version comes back
@@ -294,7 +331,11 @@ func (rn *run) leaveKept(f *failure) *failure {
 	defer cancel()
 	_ = rn.routesBack(ctx) // best effort: the override is deleted first, whatever the apply does
 	f.appSafe = AppSafeUnknown
-	if rn.stopSent {
+	switch {
+	case rn.stopSent && f.left:
+		f.msg += "; the previous version is stopped and was not started again: the new version could not be removed, and two versions must never run"
+		rn.setAttention(AttentionVersionsKept)
+	case rn.stopSent:
 		f.msg += "; the previous version is stopped and was not started again: the new version is kept because ServerDock could not confirm the routes or the commit, and two versions must never run"
 		rn.setAttention(AttentionVersionsKept)
 	}
@@ -336,7 +377,6 @@ func (rn *run) setAttention(code string) {
 // stopping, with the container running: neither proven nor failed.
 func (rn *run) startOld(ctx context.Context) (reason string, unverified bool) {
 	o := rn.old
-	ops := rn.r.cfg.Ops
 	defer func() {
 		// Whatever happened, the state map shows what Docker says now.
 		rn.trackOld(ctx)
@@ -345,27 +385,40 @@ func (rn *run) startOld(ctx context.Context) (reason string, unverified bool) {
 		rn.setAttention(AttentionVersionsKept)
 		return "an upgrade's helper could not be stopped: " + rn.opText(err, "no answer"), false
 	}
+	// One container that does not come back does not stop the others from being started.
 	for _, id := range o.ids {
-		st, err := ops.ContainerInspect(ctx, id)
-		rn.op(ctx, err)
-		switch {
-		case agentops.IsCode(err, agent.CodeNotFound):
-			return "its container no longer exists", false
-		case err != nil:
-			return "Docker did not answer: " + rn.opText(err, "no answer"), false
-		case !rn.oldOurs(st, id):
-			return "its container is not the one that was stopped", false
-		}
-		if st.Running || st.Restarting {
-			continue
-		}
-		err = ops.ContainerStart(ctx, id)
-		rn.op(ctx, err)
-		if err != nil {
-			return "it could not be started: " + rn.opText(err, "Docker did not answer"), false
+		if why := rn.startOldOne(ctx, id); why != "" && reason == "" {
+			reason = why
 		}
 	}
+	if reason != "" {
+		return reason, false
+	}
 	return rn.gateOld(ctx)
+}
+
+// startOldOne starts one previous container if it is down and says why it cannot.
+func (rn *run) startOldOne(ctx context.Context, id string) string {
+	ops := rn.r.cfg.Ops
+	st, err := ops.ContainerInspect(ctx, id)
+	rn.op(ctx, err)
+	switch {
+	case agentops.IsCode(err, agent.CodeNotFound):
+		return "its container no longer exists"
+	case err != nil:
+		return "Docker did not answer: " + rn.opText(err, "no answer")
+	case !rn.oldOurs(st, id):
+		return "its container is not the one that was stopped"
+	}
+	if st.Running || st.Restarting {
+		return ""
+	}
+	err = ops.ContainerStart(ctx, id)
+	rn.op(ctx, err)
+	if err != nil {
+		return "it could not be started: " + rn.opText(err, "Docker did not answer")
+	}
+	return ""
 }
 
 // gateOld is the health gate of the previous version's containers (rn.old): every
@@ -378,7 +431,6 @@ func (rn *run) gateOld(ctx context.Context) (reason string, unverified bool) {
 	h := o.health
 	hctx, hcancel := context.WithTimeout(ctx, time.Duration(h.TimeoutS)*time.Second)
 	defer hcancel()
-	target := net.JoinHostPort(o.ip, strconv.Itoa(o.port))
 	passes, lastErr := 0, ""
 	for {
 		running := true
@@ -403,13 +455,19 @@ func (rn *run) gateOld(ctx context.Context) (reason string, unverified bool) {
 		}
 		ok := false
 		if running {
-			if h.Kind == "running" {
-				ok = true
-			} else {
-				var pf *failure
-				if ok, pf = rn.probe(hctx, ctx, target, h, &lastErr); pf != nil {
+			ok = true
+			for _, id := range o.ids { // every container of the app, not one address
+				if h.Kind == "running" {
+					break
+				}
+				if o.extra[id] {
+					continue // an extra process only has to run
+				}
+				good, pf := rn.probe(hctx, ctx, net.JoinHostPort(cmp.Or(o.addr[id], o.ip), strconv.Itoa(o.port)), h, &lastErr)
+				if pf != nil {
 					return pf.msg, false
 				}
+				ok = ok && good
 			}
 		}
 		if ok {

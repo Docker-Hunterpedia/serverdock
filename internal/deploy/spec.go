@@ -48,6 +48,9 @@ type CreateInput struct {
 	// ProjectNetwork joins the project network (policy.ProjectNetworkName) with
 	// the service name as its one alias.
 	ProjectNetwork bool
+	// NoAlias joins the project network without the service's name: an extra process
+	// reaches the project but is not reached by name (plan 0043).
+	NoAlias bool
 	// Command is the service's stored argv (plan 0008): its $(NAME) references are
 	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
 	Command []string
@@ -207,8 +210,12 @@ func (in CreateInput) applyM3b(spec *dockerapi.CreateSpec) (*policy.ExactCreate,
 			return nil, errors.New("the install id is needed to name the project network")
 		}
 		name := policy.ProjectNetworkName(in.Instance, in.ProjectID)
-		spec.NetworkingConfig.EndpointsConfig[name] = dockerapi.EndpointConfig{Aliases: []string{in.ServiceName}}
+		ep := dockerapi.EndpointConfig{Aliases: []string{in.ServiceName}}
 		ex.ProjectNetwork, ex.Alias = name, in.ServiceName
+		if in.NoAlias {
+			ep, ex.Alias = dockerapi.EndpointConfig{}, ""
+		}
+		spec.NetworkingConfig.EndpointsConfig[name] = ep
 	}
 	return ex, nil
 }
