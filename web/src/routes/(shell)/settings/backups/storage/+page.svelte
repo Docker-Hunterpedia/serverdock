@@ -119,6 +119,7 @@
 		if (await blocked()) return;
 		busy = true;
 		view.say(`Testing ${nameOf(t)}…`);
+		delete tested[testKey(t)]; // an earlier result is not the result of this test
 		try {
 			const out = await runAction<{ ok: boolean; message: string }>('backups.target_test', { id: t.id }, giveUpAfter(60_000));
 			tested[testKey(t)] = out.ok ? 'The last test on this visit passed.' : 'The last test on this visit failed.';

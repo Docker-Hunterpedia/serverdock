@@ -292,6 +292,12 @@ test('one action at a time is said, long names wrap at 200 % text, and a target 
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	done();
 	await expect(card(page, name)).toContainText('The last test on this visit passed.');
+	// a test that ends without an answer leaves no earlier result standing
+	await page.unroute('**/api/v1/actions/backups.target_test');
+	await page.route('**/api/v1/actions/backups.target_test', (r) => r.abort());
+	await page.getByRole('button', { name: `Test ${name}` }).click();
+	await expect(alert(page)).toContainText('the result of the test is not known');
+	await expect(card(page, name)).toContainText('Not tested on this visit.');
 
 	const wide = () => page.evaluate(() => document.documentElement.scrollWidth);
 	const size = page.viewportSize()!;
