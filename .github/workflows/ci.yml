@@ -892,6 +892,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -917,6 +920,13 @@ jobs:
           mysql:9.7 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
           redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
           IMAGES
+      - name: the test app in a local registry on 127.0.0.1:5000
+        run: |
+          set -euo pipefail
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:5000/v2/ >/dev/null
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
       - name: go test -race -tags integration, with the real images
         run: |
           set -euo pipefail
@@ -924,6 +934,14 @@ jobs:
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationDumpScripts$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
           mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go | awk '{print $2}')
           .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
+      - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end
+        if: ${{ !cancelled() }}
+        env:
+          SD_TEST_DATABASES: "1"
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
+          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler
 
   # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
   # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are

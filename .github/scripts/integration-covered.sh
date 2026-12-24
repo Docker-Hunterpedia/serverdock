@@ -27,7 +27,7 @@ done
 
 # cmd/serverdock: the -run patterns of its jobs, and the upgrade job's list by name prefix.
 patterns=$(grep './cmd/serverdock' <<<"$runs" | grep -oE -- "-run '[^']+'" | sed -E "s/^-run '//; s/'\$//")
-prefix=$(grep -vE '^[[:space:]]*#' "$wf" | grep -oE "\^func Test[A-Za-z]+" | sed 's/^^func /^/' || true)
+prefix=$(grep -vE '^[[:space:]]*#' "$wf" | grep 'cmd/serverdock/\*' | grep -oE "\^func Test[A-Za-z]+" | sed 's/^^func /^/' || true)
 for name in $(grep '^cmd/serverdock/' <<<"$files" | xargs sed -nE 's/^func (Test[A-Za-z0-9_]+)\(.*/\1/p' | sort -u); do
 	[ "$name" != TestMain ] || continue
 	if ! grep -qE -f <(printf '%s\n' "$patterns" "$prefix" | sed '/^$/d') <<<"$name"; then
