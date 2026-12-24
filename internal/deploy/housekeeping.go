@@ -51,7 +51,7 @@ const (
 )
 
 // CleanupReason is the written reason the daily run may remove images unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or kept rollback version (each service's Versions kept setting) uses (never forced)"
 
 // UpdateCheckReason is the reason the daily run may ask registries for digests.

@@ -379,7 +379,7 @@ func TestLogSearchRedactsBeforeMatchingAndIsBounded(t *testing.T) {
 
 func TestCleanupRunIsListedAsUnattended(t *testing.T) {
 	g := newHKRig(t)
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
