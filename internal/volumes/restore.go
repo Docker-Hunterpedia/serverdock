@@ -318,6 +318,12 @@ func (d *Deps) fill(parent context.Context, c storedCopy, name string) error {
 	if err != nil {
 		var oe *agent.OpError
 		if errors.As(err, &oe) {
+			// Docker's own words may name a file of the copy, and the reason is shown to anyone
+			// who may read: they stay in the log.
+			if oe.Code == agent.CodeDocker {
+				d.Log.Warn("Docker failed during a restore", "err", agent.CleanText(oe.Msg, 300))
+				return failf("Docker failed while the restored data was written; see ServerDock's log")
+			}
 			return failf("%s", agent.CleanText(oe.Msg, 300))
 		}
 		if source != nil {

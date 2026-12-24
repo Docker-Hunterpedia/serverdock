@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -363,5 +364,74 @@ func TestATokensStopCopyIsOneAttemptInSixHours(t *testing.T) {
 	}
 	if _, err := g.call(token, "volumes.backup", in); err == nil || !strings.Contains(err.Error(), "once in 6 hours") {
 		t.Fatal(err)
+	}
+}
+
+// Why a restore did not happen is in volumes.list, without what Docker says about files.
+func TestVolumesListSaysWhyTheLastRestoreFailed(t *testing.T) {
+	g := newRig(t).restored()
+	reader := actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead)
+	last := func() *RestoreOut {
+		return g.must(reader, "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0].LastRestore
+	}
+	if r := last(); r != nil {
+		t.Fatal("a restore that never was: ", r)
+	}
+	job := g.restoreJob()
+	if r := last(); r.State != "waiting" || r.Backup != g.copies()[0].ID || r.QueuedAt == "" {
+		t.Fatalf("%+v", r)
+	}
+	fail := func(job int64, code, msg string) *RestoreOut {
+		g.agent.inErr = &agent.OpError{Code: code, Msg: msg}
+		err := g.run(job)
+		if err == nil {
+			t.Fatal("the restore did not fail")
+		}
+		// What the scheduler records.
+		if _, e := g.d.DB.W.Exec(`UPDATE jobs SET state = 'failed', error = ? WHERE id = ?`, err.Error(), job); e != nil {
+			t.Fatal(e)
+		}
+		return last()
+	}
+	const full = "not enough free disk space: the restore needs 9 MB and 1 MB are free"
+	if r := fail(job, agent.CodeDiskFull, full); r.State != "failed" || r.Reason != full || r.Spare != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r := fail(g.restoreJob(), agent.CodeDocker, "cannot write /data/customers.csv"); strings.Contains(r.Reason, "customers") || !strings.Contains(r.Reason, "Docker") {
+		t.Fatalf("%+v", r)
+	}
+	g.agent.inErr = nil
+	if err := g.run(g.restoreJob()); err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.State != "done" || r.Spare == 0 || r.Reason != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A live copy after a Stop copy that left the app down does not take the warning away.
+func TestAVolumeKeepsAppDownAfterALaterCopy(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE volume_backups SET error = ?`, errorColumn("", "the app did not answer")); err != nil {
+		t.Fatal(err)
+	}
+	up := false
+	g.d.Answers = func(context.Context, int64) bool { return up }
+	if err := g.copyNow("live"); err != nil {
+		t.Fatal(err)
+	}
+	volume := func() VolumeOut {
+		return g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes[0]
+	}
+	if v := volume(); v.AppDown != "the app did not answer" || v.LastBackup.AppDown != "" {
+		t.Fatalf("%q %+v", v.AppDown, v.LastBackup)
+	}
+	up = true
+	if v := volume(); v.AppDown != "" {
+		t.Fatal(v.AppDown)
 	}
 }

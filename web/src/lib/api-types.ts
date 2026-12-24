@@ -15644,6 +15644,8 @@ export interface components {
             volume: string;
         };
         VolumesKeepCurrentOutput: {
+            /** @description set when a copy of this volume left the app down, until it is seen to answer again */
+            app_down?: string;
             /** @description set for the data volume of a database: it is copied with stop only */
             database?: string;
             keep?: number;
@@ -15678,6 +15680,19 @@ export interface components {
                 target_id?: number;
                 /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
                 warning?: string;
+            } | null;
+            last_restore?: {
+                /** @description the copy it restores */
+                backup?: number;
+                finished_at?: string;
+                queued_at: string;
+                /** @description why it failed; ServerDock's own words, with no name of a file */
+                reason?: string;
+                /** @description the volume it made and kept: what volumes.switch takes */
+                spare?: number;
+                started_at?: string;
+                /** @description waiting, running, done or failed */
+                state: string;
             } | null;
             max_minutes?: number;
             /** @description empty: never set */
@@ -15717,6 +15732,8 @@ export interface components {
             /** @description whether a backup target is saved */
             target: boolean;
             volumes: {
+                /** @description set when a copy of this volume left the app down, until it is seen to answer again */
+                app_down?: string;
                 /** @description set for the data volume of a database: it is copied with stop only */
                 database?: string;
                 keep?: number;
@@ -15751,6 +15768,19 @@ export interface components {
                     target_id?: number;
                     /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
                     warning?: string;
+                } | null;
+                last_restore?: {
+                    /** @description the copy it restores */
+                    backup?: number;
+                    finished_at?: string;
+                    queued_at: string;
+                    /** @description why it failed; ServerDock's own words, with no name of a file */
+                    reason?: string;
+                    /** @description the volume it made and kept: what volumes.switch takes */
+                    spare?: number;
+                    started_at?: string;
+                    /** @description waiting, running, done or failed */
+                    state: string;
                 } | null;
                 max_minutes?: number;
                 /** @description empty: never set */
@@ -15821,6 +15851,8 @@ export interface components {
             volume: string;
         };
         VolumesScheduleSetOutput: {
+            /** @description set when a copy of this volume left the app down, until it is seen to answer again */
+            app_down?: string;
             /** @description set for the data volume of a database: it is copied with stop only */
             database?: string;
             keep?: number;
@@ -15855,6 +15887,19 @@ export interface components {
                 target_id?: number;
                 /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
                 warning?: string;
+            } | null;
+            last_restore?: {
+                /** @description the copy it restores */
+                backup?: number;
+                finished_at?: string;
+                queued_at: string;
+                /** @description why it failed; ServerDock's own words, with no name of a file */
+                reason?: string;
+                /** @description the volume it made and kept: what volumes.switch takes */
+                spare?: number;
+                started_at?: string;
+                /** @description waiting, running, done or failed */
+                state: string;
             } | null;
             max_minutes?: number;
             /** @description empty: never set */
