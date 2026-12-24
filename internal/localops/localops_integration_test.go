@@ -118,7 +118,8 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 		"CREATE FUNCTION adminonly() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'", "REVOKE EXECUTE ON FUNCTION adminonly() FROM PUBLIC",
 		"CREATE FUNCTION lowf() RETURNS int LANGUAGE sql AS 'SELECT 1'", "ALTER FUNCTION lowf() OWNER TO reader",
 		"GRANT UPDATE (a) ON t TO PUBLIC", "REVOKE CONNECT ON DATABASE app FROM PUBLIC", "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO reader",
-		"CREATE SCHEMA s2", "GRANT USAGE ON SCHEMA s2 TO reader"} {
+		"CREATE SCHEMA s2", "GRANT USAGE ON SCHEMA s2 TO reader",
+		"ALTER ROLE app SET statement_timeout = '1ms'"} {
 		docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-c", sql)
 	}
 	res, err = r.check(t, "postgres", env("right-pw")...)
@@ -167,7 +168,7 @@ func TestIntegrationMySQLCheck(t *testing.T) {
 	res, err = r.check(t, "mysql", env("wrong-pw")...)
 	wantRefused(t, res, err)
 	docker(t, "exec", r.container, "mysql", "-uroot", "-proot-pw", "app", "-e",
-		"CREATE DATABASE other; CREATE USER reader@'%' IDENTIFIED BY 'x-reader-x'; GRANT SELECT ON other.* TO reader@'%'; SET PERSIST max_connections = 99; CREATE TABLE t(a int); CREATE DEFINER = reader@'%' VIEW v AS SELECT 1; CREATE DEFINER = reader@'%' TRIGGER tg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1")
+		"CREATE DATABASE other; CREATE USER reader@'%' IDENTIFIED BY 'x-reader-x'; GRANT SELECT ON other.* TO reader@'%'; SET PERSIST max_connections = 99; CREATE TABLE t(a int); CREATE DEFINER = reader@'%' VIEW v AS SELECT 1; CREATE DEFINER = reader@'%' TRIGGER tg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1; SET PERSIST max_execution_time = 1")
 	res, err = r.check(t, "mysql", env("right-pw")...)
 	if err != nil || !res.OK {
 		t.Fatalf("%+v %v", res, err)

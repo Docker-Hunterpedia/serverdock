@@ -131,7 +131,8 @@ var pgGrants = sync.OnceValue(func() string {
 // bounded, so it is not one query.
 var pgQueries = sync.OnceValue(func() []string {
 	grants := `SELECT json_build_object('grants', ` + pgList(pgGrants()) + `)`
-	return []string{grants, `SELECT json_build_object(` +
+	// A time limit a person set for the role or the server must not end the check.
+	return []string{"SET statement_timeout = 0", grants, `SELECT json_build_object(` +
 		`'databases', ` + pgList(`SELECT datname AS n FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`) + `,` +
 		`'roles', ` + pgList(`SELECT rolname AS n FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user`) + `,` +
 		`'settings', ` + pgList(`SELECT concat_ws(' ', 'database ' || d.datname, 'role ' || r.rolname) || ': ' || split_part(c, '=', 1) AS n FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles r ON r.oid = s.setrole, unnest(s.setconfig) c`+
@@ -200,7 +201,8 @@ func (h *handlers) checkMySQL(ctx context.Context, container, ip string, vars ma
 	if r, err := client(user, pw, "SELECT JSON_OBJECT()"); err != nil || !r.OK {
 		return r, err
 	}
-	return client("root", root, myQuery(user, db))
+	// A persisted max_execution_time must not end the check.
+	return client("root", root, "SET SESSION max_execution_time = 0; "+myQuery(user, db))
 }
 
 // checkRedis: redis-cli exits 0 when it is refused, so only PONG counts.

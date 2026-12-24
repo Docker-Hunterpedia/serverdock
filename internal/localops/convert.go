@@ -255,7 +255,7 @@ func (h *handlers) helper(ctx context.Context, service, deploy int64) (string, e
 // A line that starts with # is compared and not counted. The session's settings are its own:
 // one a person set for the role must not end or change the count.
 const (
-	postgresSession = `SET search_path = pg_catalog; SET statement_timeout = 0; SET lock_timeout = 0; SET row_security = off;`
+	postgresSession = `SET statement_timeout = 0; SET lock_timeout = 0; SET search_path = pg_catalog; SET row_security = off;`
 	postgresSchemas = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
 	postgresOwn     = ` AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = `
 	postgresCompare = `exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${POSTGRES_DB:-$POSTGRES_USER}" <<'SDEOF'
