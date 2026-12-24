@@ -44,7 +44,7 @@
 			const q = await runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number });
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
-			ctx.say(queuedMessage(`Rollback to #${d.number}`, q));
+			ctx.say([queuedMessage(`Rollback to #${d.number}`, q), q.warning].filter(Boolean).join(' '));
 		} catch (e) {
 			if (ctx.ref === ref) await ctx.fail(e);
 		} finally {

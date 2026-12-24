@@ -278,7 +278,7 @@
 {#if may}
 <Card id="around" title="Before and after a deploy">
 	<form novalidate onsubmit={saveDeploy}>
-		<CommandField id="dc-before" label="Before the new version goes live" bind:line={before} error={dErrs.before} hint="For example a database migration. If it fails, the deploy stops and the old version keeps running. It may run twice after an interruption, so it must be safe to repeat." />
+		<CommandField id="dc-before" label="Before the new version starts (migrations)" bind:line={before} error={dErrs.before} hint="Runs once per deploy, in the new image with the new variables. If it fails, the old version keeps serving, but the database may already be changed; after an interruption the next deploy runs it again, so it must be safe to run twice. {ctx.service?.strategy === 'stop_first' ? 'The old version serves until it is stopped, so the change must work with it until then.' : 'The old version serves while it runs, and for a moment beside the new one, so the change must work with both: add first, remove in a later release.'}" />
 		{#if before.text.trim()}<Field id="dc-beforeS" label="Stop it after (seconds)" bind:value={beforeS} inputmode="numeric" error={dErrs.beforeS} />{/if}
 		<CommandField id="dc-after" label="After the new version is live" bind:line={after} error={dErrs.after} hint="For example warming a cache. If it fails, the new version stays and you get an alert." />
 		{#if after.text.trim()}<Field id="dc-afterS" label="Stop it after (seconds)" bind:value={afterS} inputmode="numeric" error={dErrs.afterS} />{/if}

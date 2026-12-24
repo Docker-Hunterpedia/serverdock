@@ -204,7 +204,10 @@ export const JS_TRACKS = {
 	// +6,996 B (481,451 -> 488,447 B), rounded up to 7,000 B. Lazy route chunks but for the labels.
 	portScreens: 7_000,
 	// Plan 0043 E (IPv6 for apps on the server's page): measured +237 B (488,475 -> 488,712 B), rounded up to 300 B.
-	ipv6State: 300
+	ipv6State: 300,
+	// Plan 0043 B (the release step's wording, and the schema warning before a rollback): measured +315 B (488,712 -> 489,027 B),
+	// rounded up to 400 B.
+	releaseStepWords: 400
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

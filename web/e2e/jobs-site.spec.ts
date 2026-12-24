@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
-import { seedService } from './seed';
+import { deployFixture, mockAction, mockServiceDetail, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
 // Plan 0037: Service > Jobs, the .env import, logins, redirects and the maintenance page, against the real server. It has no Docker,
@@ -92,11 +92,11 @@ test('Jobs: commands around a deploy are saved and read back; recent runs show t
 	await sound(page, 'the output of a run');
 	await out.getByRole('button', { name: 'Close' }).click();
 
-	await page.getByRole('textbox', { name: 'Before the new version goes live' }).fill('npm run migrate');
+	await page.getByRole('textbox', { name: 'Before the new version starts (migrations)' }).fill('npm run migrate');
 	await page.getByRole('button', { name: 'Save commands' }).click();
 	await expect(status(page)).toHaveText('Saved. The next deploy uses these commands.');
 	await page.reload();
-	await expect(page.getByRole('textbox', { name: 'Before the new version goes live' })).toHaveValue('npm run migrate');
+	await expect(page.getByRole('textbox', { name: 'Before the new version starts (migrations)' })).toHaveValue('npm run migrate');
 	await expect(page.getByRole('textbox', { name: 'After the new version is live' })).toHaveValue('');
 });
 
@@ -257,4 +257,19 @@ test('Domains tab: logins, redirects and the maintenance page', async ({ page, s
 		{ name: 'services.set_maintenance', input: { service: REF, on: false, message: 'Back at noon' } },
 		{ name: 'services.remove_login', input: { service: REF, username: 'sara', open_site: true } }
 	]);
+});
+
+test('a rollback past a release step warns that the database keeps its newer schema', async ({ page, server, admin }) => {
+	const old = deployFixture({ number: 1, was_live: true, rollback: 'ready', schema_ahead: 2 });
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 3 }), [deployFixture({ number: 3, active: true, was_live: true }), old]);
+	await mockAction(page, 'deploys.get', { service: 'shop/api', deploy: { ...old, strategy: 'blue_green' }, stages: [] });
+	await mockAction(page, 'services.rollback', { service: 'shop/api', deploy: 4, status: 'queued', warning: '2 releases after #1 ran a command that may have changed the database.' });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
+	await page.locator('[data-row="1"]:visible').getByRole('button', { name: 'Roll back to #1' }).click();
+	const ask = page.getByRole('dialog', { name: 'Roll back shop/api to #1?' });
+	await expect(ask).toHaveAccessibleDescription(/2 releases after #1 ran a command that may have changed the database\. A rollback doesn't undo that\./);
+	await sound(page, 'the roll back dialog with a schema warning');
+	await ask.getByRole('button', { name: 'Roll back to #1' }).click();
+	await expect(status(page)).toContainText('2 releases after #1 ran a command');
 });
