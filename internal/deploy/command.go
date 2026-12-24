@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -52,7 +53,7 @@ func (d *svcDeps) setCommand(ctx context.Context, c actions.Call, in SetCommandI
 			// Plan 0042: the command of a database holds how it asks for its password.
 			if engine, err := databaseEngine(ctx, tx, cur.id); err != nil {
 				return err
-			} else if engine != "" {
+			} else if engine != "" && (engine != "redis" || !slices.Equal(in.Command, RedisCommand)) {
 				return actions.Conflict("the command of a managed database cannot be changed")
 			}
 			if err := d.bindGate(ctx, tx, c, cur.id); err != nil { // a command can read the host's files too

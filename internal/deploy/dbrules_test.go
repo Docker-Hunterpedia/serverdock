@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -237,6 +238,11 @@ func TestDatabaseCommand(t *testing.T) {
 	c := dbCfgRig(t)
 	_, err := c.invoke(adminTok, "services.set_command", m{"service": "p/web", "command": []string{"mongod"}})
 	refused(t, "set_command", err, "cannot be changed")
+	// Nor its config files: they can add a user without a password.
+	_, err = c.invoke(adminTok, "services.files_set", m{"service": "p/web", "base_version": 0, "files": []any{m{"path": "/etc/clickhouse-server/users.d/x.xml", "secret": false, "content": "<no_password/>"}}})
+	refused(t, "files_set", err, "managed database")
+	_, err = c.invoke(adminTok, "services.files_set", m{"service": "p/web", "base_version": 0, "files": []any{}})
+	refused(t, "files_set with none", err, "managed database")
 	c.service("app")
 	if _, err := c.invoke(adminTok, "services.set_command", m{"service": "p/app", "command": []string{"run"}}); err != nil {
 		t.Error("an app:", err)
@@ -244,6 +250,12 @@ func TestDatabaseCommand(t *testing.T) {
 
 	// A Redis whose command lost the password before this rule is not deployed again.
 	mustExec(t, c.st, `UPDATE databases SET engine = 'redis' WHERE service_id = ?`, c.svc)
+	// A command that lost the password can be put right, with the template's command only.
+	_, err = c.invoke(adminTok, "services.set_command", m{"service": "p/web", "command": append(slices.Clone(RedisCommand), "--protected-mode", "no")})
+	refused(t, "another redis command", err, "cannot be changed")
+	if _, err := c.invoke(adminTok, "services.set_command", m{"service": "p/web", "command": RedisCommand}); err != nil {
+		t.Error("the template's command:", err)
+	}
 	env := c.envVersion(2, envDocVar{Name: "REDIS_PASSWORD", Value: "a-password-of-some-length", Secret: true})
 	for command, ok := range map[string]bool{
 		"redis-server --requirepass $(REDIS_PASSWORD) --appendonly no": true,

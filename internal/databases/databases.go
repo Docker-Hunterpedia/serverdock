@@ -58,7 +58,7 @@ var templates = map[string]Template{
 	MySQL: {Engine: MySQL, Image: "mysql:8.4.6", Port: 3306, DataDir: "/var/lib/mysql",
 		UserVar: "MYSQL_USER", PassVar: "MYSQL_PASSWORD", DBVar: "MYSQL_DATABASE", RootVar: "MYSQL_ROOT_PASSWORD", Scheme: "mysql", FixedUsr: "app"},
 	Redis: {Engine: Redis, Image: "redis:7.4.5-alpine", Port: 6379, DataDir: "/data", PassVar: "REDIS_PASSWORD", Scheme: "redis",
-		Command: []string{"redis-server", "--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "no"}},
+		Command: deploy.RedisCommand},
 	// --auth is in the command because the image adds it only when both variables are set.
 	// The user is made in the admin database.
 	MongoDB: {Engine: MongoDB, Image: "mongo:8.0.40", Port: 27017, DataDir: "/data/db",

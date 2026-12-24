@@ -374,6 +374,12 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 		if err := d.bindGate(ctx, tx, c, st.id); err != nil { // a file can change what the program does with the host's files
 			return err
 		}
+		// Plan 0042: a database's settings files hold who may sign in and what it sends out.
+		if engine, err := databaseEngine(ctx, tx, st.id); err != nil {
+			return err
+		} else if engine != "" {
+			return actions.Conflict("the config files of a managed database cannot be changed")
+		}
 		if in.BaseVersion != st.curNumber {
 			return actions.Conflict("the config files were changed since you opened them; reload")
 		}

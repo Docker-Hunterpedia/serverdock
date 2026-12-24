@@ -13,7 +13,7 @@ A database keeps its password. Of the variables each image reads, only these may
 | MongoDB | `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_INITDB_DATABASE` |
 | ClickHouse | `CLICKHOUSE_USER` (`app`), `CLICKHOUSE_PASSWORD` |
 
-Every other variable that starts with `POSTGRES_`, `MYSQL_`, `MONGO_` or `CLICKHOUSE_` is refused: it can open the database, replace the password (`*_FILE`), or put it on a command line. The Redis image reads none. The command of a database cannot be changed either.
+Every other variable that starts with `POSTGRES_`, `MYSQL_`, `MONGO_` or `CLICKHOUSE_` is refused: it can open the database, replace the password (`*_FILE`), or put it on a command line. The Redis image reads none. The command and the config files of a database cannot be changed either (a Redis command that lost its password can be set back to the original one).
 
 **A database that already has such a variable keeps running.** Its next deploy, redeploy, rollback or clone is refused and names the variable: remove it, then deploy. Removing `POSTGRES_HOST_AUTH_METHOD=trust` does not close a Postgres that was first started with it, because the rule was written into its data then: change `trust` to `scram-sha-256` in `pg_hba.conf` in the data directory and restart it.
 
@@ -34,4 +34,4 @@ Passwords are secret variables of the service. Someone with root on the server c
 - Its query log is kept for 3 days. The part, query metric, metric, text, trace, error, processors profile, query thread, query views, background pool and asynchronous metric logs are off.
 - MongoDB's shell does not ask its maker for updates.
 
-These are ordinary config files of the service and can be changed. A restore of a ClickHouse needs free disk space of twice the backup's size.
+These files cannot be changed. A restore of a ClickHouse needs free disk space of twice the backup's size.

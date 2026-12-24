@@ -64,6 +64,10 @@ func CheckDatabaseEnv(engine string, env map[string]string) error {
 	return nil
 }
 
+// RedisCommand is the command of a managed Redis (the template of package databases): the one
+// command that may be set on it, to repair one that lost its password.
+var RedisCommand = []string{"redis-server", "--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "no"}
+
 // redisAsksForPassword is whether a Redis command still has the password part: without it the
 // server is open, whatever the variables say.
 func redisAsksForPassword(command []string) bool {
