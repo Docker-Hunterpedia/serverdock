@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/localops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
@@ -71,7 +73,13 @@ func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegi
 		d.Tunnel = tunnel.New(docker, instance, data, log)
 		d.Guard = guard
 	}
-	return agentops.Handlers(d)
+	ops, err := agentops.Handlers(d)
+	if err != nil {
+		return nil, err
+	}
+	// The ops only this server's agent has (plan 0042).
+	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, Instance: instance}))
+	return ops, nil
 }
 
 // recordAppSubnet picks (first start) or reads (later starts) the app subnet and
