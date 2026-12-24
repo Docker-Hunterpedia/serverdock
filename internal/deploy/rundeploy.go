@@ -1475,9 +1475,13 @@ func (rn *run) createWithFiles(ctx context.Context) *failure {
 		var res agentops.CreateResult
 		var err error
 		for try := 0; ; try++ {
+			before := c.sent
 			rn.createSent, c.sent = true, true
 			res, err = ops.ContainerCreate(ctx, c.create.Name, c.create.Spec, c.create.IP, c.create.ImageID)
 			rn.op(ctx, err)
+			if errors.Is(err, ErrNotSent) {
+				c.sent = before // the server was gone already: this call made no container
+			}
 			if err == nil {
 				break
 			}
