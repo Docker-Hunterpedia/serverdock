@@ -88,6 +88,7 @@ type upRig struct {
 	args     []string
 	env      []string
 	instance string
+	root     *testing.T // the server lives as long as this test, not as the subtest that restarts it
 	hooks    string // SERVERDOCK_TESTHOOK_DIR
 }
 
@@ -112,7 +113,7 @@ func newUpRig(t *testing.T, subnet int) *upRig {
 	t.Cleanup(func() { s3.disarm(); srv.Close() })
 
 	base := testbin.ShortDir(t)
-	g := &upRig{dbRig: &dbRig{t: t, data: filepath.Join(base, "data")}, s3: s3, hooks: testbin.ShortDir(t)}
+	g := &upRig{dbRig: &dbRig{t: t, data: filepath.Join(base, "data")}, s3: s3, hooks: testbin.ShortDir(t), root: t}
 	if err := os.MkdirAll(g.data, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func newUpRig(t *testing.T, subnet int) *upRig {
 
 func (g *upRig) boot() {
 	g.t.Helper()
-	g.proc = testbin.Start(g.t, testbin.Options{Args: g.args, Env: g.env})
+	g.proc = testbin.Start(g.root, testbin.Options{Args: g.args, Env: g.env})
 	if err := g.proc.WaitLog("control plane listening", time.Minute); err != nil {
 		g.t.Fatal(err)
 	}

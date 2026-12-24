@@ -254,11 +254,10 @@ func TestIntegrationUpgradeKillNine(t *testing.T) {
 			d.is(before)
 			// What the client wrote is in a volume that is kept, and the failure says so.
 			d.failed("kept volume")
-			var state string
-			part := volume[strings.LastIndex(volume, "-")+1:]
-			g.scan(`SELECT state || ' ' || reason FROM spare_volumes WHERE service_id = ? AND part = ?`, &state, d.id, part)
-			if state != "ready upgrade" {
-				t.Errorf("the new volume is %q", state)
+			var part string
+			g.scan(`SELECT part FROM spare_volumes WHERE service_id = ? AND reason = 'upgrade' AND state = 'ready' ORDER BY id DESC LIMIT 1`, &part, d.id)
+			if name, err := deploy.DockerVolumeName(g.instance, d.id, "data", part); err != nil || name != volume {
+				t.Errorf("the kept volume is %s, the new version ran on %s (%v)", name, volume, err)
 			}
 			if got := volumeSQL(t, "postgres:18.7-alpine", volume, "SELECT x FROM early"); !strings.Contains(got, "4242") {
 				t.Errorf("what was written is gone: %q", got)
