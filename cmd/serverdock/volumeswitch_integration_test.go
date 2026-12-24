@@ -178,7 +178,7 @@ func TestKillNineVolumeRestoreAndSwitch(t *testing.T) {
 		marker := filepath.Join(dir, "paused-"+strings.ReplaceAll(st.pause, ":", "-"))
 		g.waitFor("the pause at "+st.pause, 2*time.Minute, func() bool { _, err := os.Stat(marker); return err == nil })
 		if !st.committed {
-			g.refuse("volumes.remove_kept", map[string]any{"service": g.name(), "spare": spare}, "being switched")
+			g.refuse("volumes.remove_kept", map[string]any{"service": g.name(), "spare": spare}, "is running")
 		}
 		g.kill(p)
 		twoVersions := g.watchTwoVersions()

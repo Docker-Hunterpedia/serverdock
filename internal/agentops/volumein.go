@@ -71,9 +71,7 @@ func (h *handlers) volumeIn(ctx context.Context, raw json.RawMessage, out *agent
 	defer func() {
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), copyCleanupBound)
 		defer ccancel()
-		if err := h.Docker.ContainerRemove(cctx, helper); err != nil {
-			h.Log.Warn("a volume copy's helper could not be removed", "id", helper[:12], "err", opLogText(cctx, err))
-		}
+		h.removeHelper(cctx, helper)
 	}()
 
 	// The volume is proven empty here: a name that looked new can have been taken meanwhile.

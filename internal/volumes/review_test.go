@@ -285,14 +285,11 @@ func TestNoSwitchGoesToAVolumeThatIsBeingRemoved(t *testing.T) {
 	}
 }
 
-// The running switch holds the service's lock: the refusal must not wait for it.
-func TestRemoveKeptIsRefusedAtOnceWhileASwitchRuns(t *testing.T) {
+// A copy, a restore or the running switch holds the service's lock: the deletion is refused at
+// once, never done hours after it was confirmed.
+func TestRemoveKeptNeverWaitsForTheLock(t *testing.T) {
 	g := newRig(t)
-	g.live()
-	id := g.spare("ready", "restore", "0a1b2c3d")
-	if _, err := g.confirm("volumes.switch", map[string]any{"service": svc, "volume": "data", "to": id}); err != nil {
-		t.Fatal(err)
-	}
+	id := g.spare("kept", "restore", "0a1b2c3d")
 	unlock, err := g.d.Lock(context.Background(), 1)
 	if err != nil {
 		t.Fatal(err)
@@ -306,8 +303,8 @@ func TestRemoveKeptIsRefusedAtOnceWhileASwitchRuns(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "being switched") {
-			t.Fatal(err)
+		if err == nil || !strings.Contains(err.Error(), "is running") || len(g.agent.removed) != 0 {
+			t.Fatal(err, g.agent.removed)
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("remove_kept waited for the lock")

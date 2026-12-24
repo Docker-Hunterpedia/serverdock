@@ -155,6 +155,9 @@ type handlers struct {
 	// recovered: the helpers a cut-off volume copy left were dealt with (recoverCopies).
 	recoverMu sync.Mutex
 	recovered bool
+	// leftHelpers are the ids of volume copy helpers whose removal failed; the next container
+	// list tries them again.
+	leftHelpers sync.Map
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in

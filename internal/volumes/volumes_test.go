@@ -184,6 +184,7 @@ func newRig(t *testing.T) *rig {
 		},
 		Running: func(context.Context, int64) (string, error) { return g.running, nil },
 		Lock:    locks.Lock,
+		TryLock: locks.TryLock,
 		Alert:   func(_ int64, _, problem string) { g.problems = append(g.problems, problem) },
 	}
 	Register(g.reg, g.d)

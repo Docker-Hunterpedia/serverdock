@@ -79,6 +79,8 @@ type Deps struct {
 	// Answers reports whether the app runs and passes its health check now
 	// (deploy.Runner.AppAnswers).
 	Answers func(ctx context.Context, service int64) bool
+	// TryLock takes the service's lock if it is free, for an action that must not wait.
+	TryLock func(service int64) (func(), bool)
 	Lock    func(ctx context.Context, service int64) (unlock func(), err error)
 	Refresh deploy.ActorRefresher
 	// Alert hears how a volume's copy went: problem is "" when it went well, else ServerDock's
