@@ -576,3 +576,17 @@ func TestBuildArgumentsAndSecretsOfTheFile(t *testing.T) {
 		t.Fatalf("%+v", req.BuildArgs)
 	}
 }
+
+func TestASwitchChangedWhileQueuingIsNoticed(t *testing.T) {
+	on, moved := "", "ops/app.toml"
+	was := frozen{git: true, configPath: &on}
+	for name, now := range map[string]frozen{"switched off": {git: true}, "another path": {git: true, configPath: &moved}} {
+		if was.equal(now, false) {
+			t.Error(name)
+		}
+	}
+	// A source that went is left to the rules of a change of program.
+	if !was.equal(frozen{}, false) {
+		t.Error("a source that went")
+	}
+}
