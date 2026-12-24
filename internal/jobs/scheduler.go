@@ -258,6 +258,20 @@ func (s *Scheduler) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, er
 	return out, nil
 }
 
+// CancelServiceWork cancels the work of a service another delete job takes along (see
+// Store.CancelServiceWork), and closes the running jobs' contexts and drain-cut signals.
+func (s *Scheduler) CancelServiceWork(ctx context.Context, service int64) error {
+	running, err := s.cfg.Store.CancelServiceWork(ctx, service)
+	if err != nil {
+		return err
+	}
+	for _, id := range running {
+		s.cancelRunning(id, ReasonDeleted)
+	}
+	s.Notify()
+	return nil
+}
+
 // DeleteSignal returns a channel that is closed when a service delete asks the
 // running job to stop waiting (a deploy in its drain skips the rest of it). A
 // running job's context carries only its FIRST cancel cause, so the drain cannot

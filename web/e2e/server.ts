@@ -28,24 +28,30 @@ export function totp(secret: string, at = Date.now()): string {
 	return (n % 1_000_000).toString().padStart(6, '0');
 }
 
-const given = new Set<number>();
 const LANES = 16;
 const LANE = Number(process.env.TEST_PARALLEL_INDEX ?? LANES - 1) % LANES;
-/** A free port, never the same twice: the system may hand out again the one it just got back. */
+/** The ports given last, oldest first. Not all of them ever: a lane has about 440, two per test, so a worker would run out. */
+const given = new Set<number>();
+const REMEMBER = 100;
+/** A free port, never one of the last hundred: the system may hand out again the one it just got back. */
 export async function freePort(): Promise<number> {
-	const port = await new Promise<number>((res, rej) => {
-		const s = createServer();
-		s.once('error', rej);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address() as { port: number };
-			s.close(() => res(port));
+	for (let i = 0; i < 20_000; i++) {
+		const port = await new Promise<number>((res, rej) => {
+			const s = createServer();
+			s.once('error', rej);
+			s.listen(0, '127.0.0.1', () => {
+				const { port } = s.address() as { port: number };
+				s.close(() => res(port));
+			});
 		});
-	});
-	// Two servers of ServerDock can listen on one port at once (Caddy sets SO_REUSEPORT), and each then gets some of the
-	// requests. So a worker takes only the ports of its own lane. Halved, since Linux hands out odd ports here.
-	if (given.has(port) || (port >> 1) % LANES !== LANE) return freePort();
-	given.add(port);
-	return port;
+		// Two servers of ServerDock can listen on one port at once (Caddy sets SO_REUSEPORT), and each then gets some of the
+		// requests. So a worker takes only the ports of its own lane. Halved, since Linux hands out odd ports here.
+		if (given.has(port) || (port >> 1) % LANES !== LANE) continue;
+		given.add(port);
+		if (given.size > REMEMBER) given.delete(given.values().next().value!);
+		return port;
+	}
+	throw new Error(`no free port for lane ${LANE} of ${LANES}`);
 }
 
 export type Admin = { secret: string; recoveryCodes: string[]; cookies: string; username: string };

@@ -55,6 +55,9 @@ func (e *Engine) RestartChecked(rc RestartCheck) {
 		if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM alerts WHERE key = ?`, key).Scan(&n); err == nil && n > 0 {
 			return
 		}
+		if note := e.mongoKernelNote(ctx); note != "" {
+			detail, quiet = detail+" "+note, false
+		}
 		e.raise(ctx, Alert{Key: key, Kind: KindHostRestart, Title: title, Detail: detail, Quiet: quiet})
 	})
 }

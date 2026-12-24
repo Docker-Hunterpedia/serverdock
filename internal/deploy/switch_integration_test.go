@@ -145,6 +145,7 @@ func newSwitchRigWith(t *testing.T, mod func(*agentops.Deps)) (*switchRig, strin
 
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	deps := agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
+		DatabaseAccess:        func(context.Context) (bool, error) { return false, nil }, // as wired on this server
 		AllowLoopbackRegistry: true, Proxy: g.applier, Log: quiet,
 		AppSubnet: func(context.Context) (string, error) { return g.subnet, nil }}
 	if mod != nil {

@@ -1,0 +1,37 @@
+# Managed databases
+
+What ServerDock holds fixed on a database it created, and what it sets on the new engines.
+
+## Variables of the image
+
+A database keeps its password. Of the variables each image reads, only these may be set:
+
+| Engine | Allowed |
+|---|---|
+| Postgres | `POSTGRES_PASSWORD`, `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_HOST_AUTH_METHOD` (`scram-sha-256` or `md5`) |
+| MySQL | `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `MYSQL_USER`, `MYSQL_DATABASE` |
+| MongoDB | `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD`, `MONGO_INITDB_DATABASE` |
+| ClickHouse | `CLICKHOUSE_USER` (`app`), `CLICKHOUSE_PASSWORD` |
+
+Every other variable that starts with `POSTGRES_`, `MYSQL_`, `MONGO_` or `CLICKHOUSE_` is refused: it can open the database, replace the password (`*_FILE`), or put it on a command line. The Redis image reads none. The command and the config files of a database cannot be changed either (a Redis command that lost its password can be set back to the original one).
+
+**A database that already has such a variable keeps running.** Its next deploy, redeploy, rollback or clone is refused and names the variable: remove it, then deploy. Removing `POSTGRES_HOST_AUTH_METHOD=trust` does not close a Postgres that was first started with it, because the rule was written into its data then: change `trust` to `scram-sha-256` in `pg_hba.conf` in the data directory and restart it.
+
+## Changing a MongoDB password
+
+MongoDB keeps the password of its first start. Change it in the database first (`db.changeUserPassword`), then in the variable, then deploy. Backups fail between the two steps. A deploy whose password the database does not accept fails at once, and the version that ran is started again. ClickHouse reads the variable at every start.
+
+If the first start of a MongoDB was cut short, its user was never made and it cannot become healthy: delete the database and create it again.
+
+## Who can see a password
+
+Passwords are secret variables of the service. Someone with root on the server can read them from the container. The MongoDB image also passes the password to `jq` as an argument during the first start, so it is in the server's process list for that moment.
+
+## What a new ClickHouse and MongoDB are set to
+
+- ClickHouse sends no crash reports and no logical errors to its maker.
+- Its server log is kept at warnings, 3 files of 10 MB.
+- Its query log is kept for 3 days. The part, query metric, metric, text, trace, error, processors profile, query thread, query views, background pool and asynchronous metric logs are off.
+- MongoDB's shell does not ask its maker for updates.
+
+These files cannot be changed. After a lost master key, save the service's config files with an empty list (`services.files_set`) and ServerDock writes them again. The variables were lost too: Postgres, MySQL and MongoDB keep their password in the data, so set the password variable to the one the database was made with. A restore of a ClickHouse needs free disk space of twice the backup's size.

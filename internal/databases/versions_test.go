@@ -1,6 +1,11 @@
 package databases
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+)
 
 func TestVersionsStartWithTheTemplate(t *testing.T) {
 	for engine, tmpl := range templates {
@@ -18,7 +23,7 @@ func TestVersionsStartWithTheTemplate(t *testing.T) {
 			t.Error("the list can be changed by a caller")
 		}
 	}
-	if len(Versions("mongodb")) != 0 {
+	if len(Versions("sqlite")) != 0 {
 		t.Error("an engine without a template has versions")
 	}
 }
@@ -36,5 +41,20 @@ func TestImageVersionUnknown(t *testing.T) {
 	}
 	if v, ok := ImageVersion(MySQL, "mysql:8"); ok {
 		t.Error("mysql:8 names no minor version:", v)
+	}
+}
+
+// Every list by engine knows every engine that has a template.
+func TestEverySwitchKnowsEveryEngine(t *testing.T) {
+	for engine, tm := range templates {
+		if pw := deploy.DatabasePasswords(engine); len(pw) == 0 || pw[0] != tm.PassVar {
+			t.Errorf("%s: a clone does not get a new password: %v", engine, pw)
+		}
+		if len(Versions(engine)) == 0 {
+			t.Error(engine, "has no version")
+		}
+		if _, ok := agentops.DataDir(engine, Versions(engine)[0].Version); !ok {
+			t.Error(engine, "has no data directory")
+		}
 	}
 }

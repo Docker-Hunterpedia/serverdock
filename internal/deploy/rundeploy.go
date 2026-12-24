@@ -128,6 +128,7 @@ type RunnerOps interface {
 	ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error)
 	ContainerList(ctx context.Context) (agentops.ListResult, error)
 	ContainerRestart(ctx context.Context, id string, grace int) error
+	DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error)
 	HealthCheck(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
 	// VolumeEnsure and VolumeRemove are the named volumes of a service (plan 0005
 	// step 8): ensured at the check stage under the service lock, removed by a delete
@@ -219,6 +220,8 @@ type run struct {
 
 	// unlockProject releases the shared project lock (nil: not held, or already released).
 	unlockProject func()
+
+	gate dbGate // plan 0042
 }
 
 // releaseProject lets go of the shared project lock; calling it again does nothing.
@@ -1625,6 +1628,16 @@ func (rn *run) health(ctx context.Context) *failure {
 					return rn.about(c, f)
 				}
 				ok[c] = good
+			}
+		}
+		// A database (always one container) has to answer on its network address too.
+		for _, c := range rn.cands {
+			if c.passed || !ok[c] {
+				continue
+			}
+			ok[c] = rn.databaseAnswers(hctx, c.cid, &c.lastErr)
+			if rn.gate.refused { // plan 0042: waiting does not change a password
+				return &failure{code: CodeHealthTimeout, msg: agent.CleanText(c.lastErr, 400)}
 			}
 		}
 		var waiting *member

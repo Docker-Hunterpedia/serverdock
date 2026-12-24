@@ -32,7 +32,14 @@ func TestPortsMayStartFailsClosed(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
-	if err := (&handlers{}).portsMayStart(t.Context(), info()); err != nil {
+	// Only an enrolled agent has no server beside it; a local one without the hook refuses.
+	if err := (&handlers{Deps: Deps{Remote: true}}).portsMayStart(t.Context(), info()); err != nil {
 		t.Errorf("no server beside the agent: %v", err)
+	}
+	if err := (&handlers{}).portsMayStart(t.Context(), info()); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Errorf("a local agent without the hook: %v", err)
+	}
+	if err := (&handlers{}).portsMayStart(t.Context(), info("NET_RAW")); err != nil {
+		t.Errorf("made with the drop: %v", err)
 	}
 }

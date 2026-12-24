@@ -51,6 +51,9 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
+	dbAsked    []agentops.DBReadyArgs // plan 0042
+	dbRefused  bool
+	dbNotReady int // how many times db_ready says no first
 	fakeTasks
 	mu          sync.Mutex
 	calls       []string
@@ -679,6 +682,7 @@ func newRRig(t *testing.T, opts ...rigOpt) *rrig {
 			}
 			return g.sched.Stopping()
 		},
+		CancelWork: func(ctx context.Context, service int64) error { return g.sched.CancelServiceWork(ctx, service) },
 		DeleteSignal: func(job int64) <-chan struct{} {
 			if g.sched == nil {
 				return nil
@@ -1875,3 +1879,18 @@ func TestPausePointsAtEveryStageBoundary(t *testing.T) {
 }
 
 var _ = json.Marshal
+
+// DBReady answers as the test says (dbReady: by default at once).
+func (f *fakeOps) DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbAsked = append(f.dbAsked, a)
+	if f.dbRefused {
+		return agentops.DBReadyResult{Refused: true, Detail: "the database does not accept the password of its variables"}, nil
+	}
+	if f.dbNotReady > 0 {
+		f.dbNotReady--
+		return agentops.DBReadyResult{Detail: "the database does not answer on the network yet"}, nil
+	}
+	return agentops.DBReadyResult{Ready: true}, nil
+}
