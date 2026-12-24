@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -28,37 +29,61 @@ const (
 	markerName = ".serverdock-target"
 	// spaceEvery is how often a running upload looks at the free space again.
 	spaceEvery = 64 << 20
-	// maxStuck is how many reads that were given up on may still hang: a hung disk must
+	// maxStuck is how many calls that were given up on may still hang: a hung disk must
 	// not collect goroutines without end.
 	maxStuck = 4
 )
 
-// stuck counts them.
-var stuck atomic.Int32
+// Every call on a local target's disk goes through onDisk: a call on a hung disk cannot be
+// interrupted, and it would hold the job and the database's lock for ever.
+
+var (
+	stuckMu sync.Mutex
+	stuckAt = map[string]int{} // folder: calls given up on that have not returned
+	stuck   int
+	// lookLimit bounds a look at a folder outside a job's own steps.
+	lookLimit = stall
+	// diskCall is told each kind of call before it is made; tests block one.
+	diskCall = func(kind string) {}
+)
 
 var errHung = errors.New("the disk of the backup folder does not answer")
 
-// bounded waits for fn up to limit or until ctx ends. A read of a hung disk cannot be
-// interrupted: it is left behind, and drop releases what it returns after all.
-func bounded[T any](ctx context.Context, limit time.Duration, fn func() (T, error), drop func(T)) (T, error) {
+func countStuck(dir string, by int) {
+	stuckMu.Lock()
+	defer stuckMu.Unlock()
+	stuck += by
+	if stuckAt[dir] += by; stuckAt[dir] == 0 {
+		delete(stuckAt, dir)
+	}
+}
+
+// onDisk runs fn, which works in dir, and waits for it up to limit or until ctx ends. A call
+// that is given up on is left behind: fn can see that through gaveUp, and late gets what it
+// returns after all. While one hangs, nothing more is started in that folder.
+func onDisk[T any](ctx context.Context, dir string, limit time.Duration, fn func(gaveUp *atomic.Bool) (T, error), late func(T, error)) (T, error) {
 	var zero T
-	if stuck.Load() >= maxStuck {
+	stuckMu.Lock()
+	hung := stuckAt[dir] > 0 || stuck >= maxStuck
+	stuckMu.Unlock()
+	if hung {
 		return zero, errHung
 	}
 	type result struct {
 		v   T
 		err error
 	}
-	done, gaveUp := make(chan result), make(chan struct{})
+	done, left := make(chan result), make(chan struct{})
+	gaveUp := new(atomic.Bool)
 	go func() {
-		v, err := fn()
+		v, err := fn(gaveUp)
 		select {
 		case done <- result{v, err}:
-		case <-gaveUp:
-			stuck.Add(-1)
-			if err == nil && drop != nil {
-				drop(v)
+		case <-left:
+			if late != nil {
+				late(v, err)
 			}
+			countStuck(dir, -1)
 		}
 	}()
 	t := time.NewTimer(limit)
@@ -71,8 +96,9 @@ func bounded[T any](ctx context.Context, limit time.Duration, fn func() (T, erro
 		err = ctx.Err()
 	case <-t.C:
 	}
-	stuck.Add(1)
-	close(gaveUp)
+	gaveUp.Store(true)
+	countStuck(dir, 1)
+	close(left)
 	return zero, err
 }
 
@@ -98,8 +124,9 @@ func (r *localReader) Read(p []byte) (int, error) {
 		n   int
 		err error
 	}
-	g, err := bounded(r.ctx, r.l.stall, func() (got, error) {
-		n, err := r.l.read(r.f, buf)
+	g, err := onDisk(r.ctx, r.l.dir, r.l.stall, func(*atomic.Bool) (got, error) {
+		diskCall("read")
+		n, err := r.f.Read(buf)
 		return got{n, err}, nil
 	}, nil)
 	if err != nil {
@@ -109,12 +136,17 @@ func (r *localReader) Read(p []byte) (int, error) {
 	return copy(p, buf[:g.n]), g.err
 }
 
+// Close releases the file without waiting: a close can hang with the disk too.
 func (r *localReader) Close() error {
-	if r.dead != nil {
-		go r.f.Close() //nolint:errcheck // it may hang with the disk
+	_, err := onDisk(context.WithoutCancel(r.ctx), r.l.dir, r.l.stall, func(*atomic.Bool) (struct{}, error) {
+		diskCall("close")
+		return struct{}{}, r.f.Close()
+	}, nil)
+	if errors.Is(err, errHung) {
+		go r.f.Close() //nolint:errcheck // refused or given up: still release the file
 		return nil
 	}
-	return r.f.Close()
+	return err
 }
 
 // ErrNoMarker is a folder that is not the one the target was made in.
@@ -127,13 +159,13 @@ type Local struct {
 	dir, marker string
 	check       func(string) error
 	free        func(*os.File) (uint64, error) // tests replace it
-	read        func(*os.File, []byte) (int, error)
-	stall       time.Duration
+	stall       time.Duration                  // no progress for this long: given up
+	finish      time.Duration                  // for the fsync and rename of a whole copy
 }
 
 // NewLocal returns the target in dir. check judges the folder before each use.
 func NewLocal(dir, marker string, check func(string) error) *Local {
-	return &Local{dir: dir, marker: marker, check: check, free: freeBytes, read: (*os.File).Read, stall: stall}
+	return &Local{dir: dir, marker: marker, check: check, free: freeBytes, stall: stall, finish: finishLimit}
 }
 
 func freeBytes(f *os.File) (uint64, error) {
@@ -145,19 +177,38 @@ func freeBytes(f *os.File) (uint64, error) {
 }
 
 // FreeBytes is the space free for ServerDock in dir.
-func FreeBytes(dir string) (uint64, error) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	return freeBytes(f)
+func FreeBytes(ctx context.Context, dir string) (uint64, error) {
+	return onDisk(ctx, dir, lookLimit, func(*atomic.Bool) (uint64, error) {
+		diskCall("statfs")
+		f, err := os.Open(dir)
+		if err != nil {
+			return 0, err
+		}
+		defer f.Close() //nolint:errcheck // read only
+		return freeBytes(f)
+	}, nil)
+}
+
+// Look says of a saved target's folder whether it is on another disk than data, and what
+// check finds wrong with it. A page waits for it, so its bound is short.
+func Look(ctx context.Context, dir, data string, check func(string) error) (otherDisk bool, err error) {
+	return onDisk(ctx, dir, min(lookLimit, 5*time.Second), func(*atomic.Bool) (bool, error) {
+		diskCall("look")
+		var x, y syscall.Stat_t
+		other := syscall.Stat(dir, &x) == nil && syscall.Stat(data, &y) == nil && x.Dev != y.Dev
+		return other, check(dir)
+	}, nil)
 }
 
 // Mark makes dir a target's folder and returns the marker in it: the one already there (a
 // removed target's folder used again), else a new one. It is called when a target is saved,
 // never by a backup.
-func Mark(dir string) (string, error) {
+func Mark(ctx context.Context, dir string) (string, error) {
+	return onDisk(ctx, dir, lookLimit, func(*atomic.Bool) (string, error) { return mark(dir) }, nil)
+}
+
+func mark(dir string) (string, error) {
+	diskCall("mark")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", errors.New("the folder cannot be made (under systemd it also needs ReadWritePaths=)")
 	}
@@ -282,19 +333,36 @@ type localUpload struct {
 	ctx   context.Context
 	root  *os.Root
 	f     *os.File
+	info  fs.FileInfo // of the file this upload made
 	key   string
-	since int64 // bytes since the free space was looked at
+	buf   []byte // its own: a write that is left behind must not read the caller's
+	since int64  // bytes since the free space was looked at
 	err   error
-	done  bool
+	done  bool // over: the files are released, or are a left-behind call's to release
 }
 
 // NewUpload writes key to "<key>.partial"; Close renames it.
 func (l *Local) NewUpload(ctx context.Context, key string) (stream.ObjectWriter, error) {
+	u, err := onDisk(ctx, l.dir, l.stall, func(gaveUp *atomic.Bool) (*localUpload, error) {
+		return l.create(ctx, key, gaveUp)
+	}, func(u *localUpload, err error) {
+		if err == nil {
+			u.discard()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (l *Local) create(ctx context.Context, key string, gaveUp *atomic.Bool) (*localUpload, error) {
+	diskCall("create")
 	root, err := l.at(key)
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (stream.ObjectWriter, error) {
+	fail := func(err error) (*localUpload, error) {
 		_ = root.Close()
 		return nil, err
 	}
@@ -307,56 +375,119 @@ func (l *Local) NewUpload(ctx context.Context, key string) (stream.ObjectWriter,
 	if _, err := root.Lstat(key); !errors.Is(err, fs.ErrNotExist) {
 		return fail(errors.New("a copy of that name is already there"))
 	}
+	if gaveUp.Load() {
+		return fail(errHung) // nothing is removed or made for an upload nobody waits for
+	}
 	_ = root.Remove(key + ".partial") // an earlier attempt at this very copy
 	f, err := root.OpenFile(key+".partial", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fail(errors.New("the copy cannot be written (under systemd the folder also needs ReadWritePaths=)"))
 	}
-	return &localUpload{l: l, ctx: ctx, root: root, f: f, key: key}, nil
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fail(errors.New("the copy cannot be written"))
+	}
+	return &localUpload{l: l, ctx: ctx, root: root, f: f, info: info, key: key}, nil
+}
+
+// remove drops a name only while it is this upload's own file: one another attempt has put
+// there since is left alone.
+func (u *localUpload) remove(name string) {
+	if st, err := u.root.Lstat(name); err == nil && os.SameFile(st, u.info) {
+		_ = u.root.Remove(name)
+	}
+}
+
+// discard removes what an upload that failed made, under either name.
+func (u *localUpload) discard() {
+	u.remove(u.key + ".partial")
+	u.remove(u.key)
+	_ = u.f.Close()
+	_ = u.root.Close()
+}
+
+// step runs one call of the upload. When it is given up on, the upload is over, and what it
+// made is removed once the call returns.
+func (u *localUpload) step(limit time.Duration, fn func(gaveUp *atomic.Bool) error) error {
+	_, err := onDisk(u.ctx, u.l.dir, limit, func(gaveUp *atomic.Bool) (struct{}, error) {
+		return struct{}{}, fn(gaveUp)
+	}, func(struct{}, error) { u.discard() })
+	if errors.Is(err, errHung) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		// Either the call is left behind and discard is its own, or it was never made
+		// because another one hangs: the partial file then stays for the next clean-up.
+		u.done = true
+	}
+	return err
 }
 
 func (u *localUpload) Write(p []byte) (int, error) {
+	total := len(p)
+	for u.err == nil && len(p) > 0 {
+		if u.err = u.ctx.Err(); u.err != nil {
+			break
+		}
+		if u.buf == nil {
+			u.buf = make([]byte, 128<<10)
+		}
+		n := copy(u.buf, p)
+		p = p[n:]
+		look := false
+		if u.since += int64(n); u.since >= spaceEvery {
+			u.since, look = 0, true
+		}
+		chunk := u.buf[:n]
+		u.err = u.step(u.l.stall, func(*atomic.Bool) error {
+			if look {
+				diskCall("space")
+				if err := u.l.room(u.root); err != nil {
+					return err
+				}
+			}
+			diskCall("write")
+			if _, err := u.f.Write(chunk); err != nil {
+				return errors.New("the copy could not be written: is the disk full?")
+			}
+			return nil
+		})
+	}
 	if u.err != nil {
 		return 0, u.err
 	}
-	if u.err = u.ctx.Err(); u.err != nil {
-		return 0, u.err
-	}
-	if u.since += int64(len(p)); u.since >= spaceEvery {
-		u.since = 0
-		if u.err = u.l.room(u.root); u.err != nil {
-			return 0, u.err
-		}
-	}
-	n, err := u.f.Write(p)
-	if err != nil {
-		u.err = errors.New("the copy could not be written: is the disk full?")
-		return n, u.err
-	}
-	return n, nil
+	return total, nil
 }
 
 func (u *localUpload) Close() error {
-	if u.done {
-		return errors.New("the upload is over")
-	}
 	if u.err != nil {
 		return u.err
 	}
-	// The disk may have gone while the copy was written.
-	if m, err := readMarker(u.root); err != nil || m != u.l.marker {
-		u.err = ErrNoMarker
-		return u.err
+	if u.done {
+		return errors.New("the upload is over")
 	}
-	err := errors.Join(u.f.Sync(), u.f.Close())
-	if err == nil {
-		err = u.root.Rename(u.key+".partial", u.key)
-	}
-	if err == nil {
-		err = syncDir(u.root, path.Dir(u.key))
-	}
-	if err != nil {
-		u.err = errors.New("the copy could not be saved")
+	u.err = u.step(u.l.finish, func(gaveUp *atomic.Bool) error {
+		// The disk may have gone while the copy was written.
+		if m, err := readMarker(u.root); err != nil || m != u.l.marker {
+			return ErrNoMarker
+		}
+		saved := errors.New("the copy could not be saved")
+		diskCall("sync")
+		if err := errors.Join(u.f.Sync(), u.f.Close()); err != nil {
+			return saved
+		}
+		if gaveUp.Load() {
+			return errHung // the copy was reported as failed: it must not appear
+		}
+		diskCall("rename")
+		if err := u.root.Rename(u.key+".partial", u.key); err != nil {
+			return saved
+		}
+		diskCall("dirsync")
+		if err := syncDir(u.root, path.Dir(u.key)); err != nil {
+			return saved
+		}
+		return nil
+	})
+	if u.err != nil {
 		return u.err
 	}
 	u.done = true
@@ -368,9 +499,12 @@ func (u *localUpload) Abort() {
 		return
 	}
 	u.done = true
-	_ = u.f.Close()
-	_ = u.root.Remove(u.key + ".partial")
-	_ = u.root.Close()
+	_, _ = onDisk(context.WithoutCancel(u.ctx), u.l.dir, u.l.stall, func(*atomic.Bool) (struct{}, error) {
+		diskCall("abort")
+		u.remove(u.key + ".partial")
+		_ = u.f.Close()
+		return struct{}{}, u.root.Close()
+	}, nil)
 }
 
 // regular returns what is at key when it is a file ServerDock can have written.
@@ -391,10 +525,15 @@ func (l *Local) GetObject(ctx context.Context, key string) (io.ReadCloser, int64
 		f    *os.File
 		size int64
 	}
-	o, err := bounded(ctx, l.stall, func() (opened, error) {
+	o, err := onDisk(ctx, l.dir, l.stall, func(*atomic.Bool) (opened, error) {
+		diskCall("open")
 		f, size, err := l.openCopy(key)
 		return opened{f, size}, err
-	}, func(o opened) { _ = o.f.Close() })
+	}, func(o opened, err error) {
+		if err == nil {
+			_ = o.f.Close()
+		}
+	})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -420,7 +559,10 @@ func (l *Local) openCopy(key string) (*os.File, int64, error) {
 
 // HeadObject says whether a copy is there.
 func (l *Local) HeadObject(ctx context.Context, key string) (bool, error) {
-	return bounded(ctx, l.stall, func() (bool, error) { return l.head(key) }, nil)
+	return onDisk(ctx, l.dir, l.stall, func(*atomic.Bool) (bool, error) {
+		diskCall("stat")
+		return l.head(key)
+	}, nil)
 }
 
 func (l *Local) head(key string) (bool, error) {
@@ -460,18 +602,25 @@ func (l *Local) remove(key, name string) (bool, error) {
 }
 
 // DeleteObject removes a copy.
-func (l *Local) DeleteObject(_ context.Context, key string) error {
-	_, err := l.remove(key, key)
+func (l *Local) DeleteObject(ctx context.Context, key string) error {
+	_, err := l.removing(ctx, key, key)
 	return err
 }
 
 // AbortIncomplete removes what an upload of key left.
-func (l *Local) AbortIncomplete(_ context.Context, key string) (int, error) {
-	removed, err := l.remove(key, key+".partial")
+func (l *Local) AbortIncomplete(ctx context.Context, key string) (int, error) {
+	removed, err := l.removing(ctx, key, key+".partial")
 	if removed {
 		return 1, err
 	}
 	return 0, err
+}
+
+func (l *Local) removing(ctx context.Context, key, name string) (bool, error) {
+	return onDisk(ctx, l.dir, l.stall, func(*atomic.Bool) (bool, error) {
+		diskCall("remove")
+		return l.remove(key, name)
+	}, nil)
 }
 
 // Close does nothing: each operation closes what it opens.

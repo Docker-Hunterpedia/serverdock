@@ -4935,9 +4935,14 @@ export interface components {
             service: string;
         };
         BackupsTargetUseOutput: {
-            /** @description the target its new backups go to; 0: follow the default */
             id: number;
-            /** @description <project>/<service> of a database */
+            /** @description copies that stay at other targets: they can be restored, and nothing removes them by itself */
+            left: {
+                copies: number;
+                id: number;
+                name: string;
+                place: string;
+            }[];
             service: string;
         };
         BackupsTargetsInput: Record<string, never>;

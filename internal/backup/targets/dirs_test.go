@@ -1,6 +1,7 @@
 package targets
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -40,12 +41,12 @@ func TestWhichFoldersATargetMayBe(t *testing.T) {
 	}
 	d := Dirs{Data: data, Rules: rules}
 	for _, ok := range []string{d.Default(), filepath.Join(root, "a/b")} {
-		if err := d.Prepare(ok); err != nil {
+		if err := d.Prepare(context.Background(), ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
 	for _, bad := range []string{root, outside, filepath.Join(tmp, "new"), data, filepath.Join(data, "keys"), root + "x", root + "/../outside", "relative"} {
-		if err := d.Prepare(bad); err == nil {
+		if err := d.Prepare(context.Background(), bad); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}
 	}
@@ -63,7 +64,7 @@ func TestWhichFoldersATargetMayBe(t *testing.T) {
 	if err := d.Check(filepath.Join(root, "a")); err == nil {
 		t.Error("a link was accepted")
 	}
-	if err := d.Prepare(filepath.Join(root, "a/c")); err == nil {
+	if err := d.Prepare(context.Background(), filepath.Join(root, "a/c")); err == nil {
 		t.Error("a folder was made through a link")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "c")); err == nil {
@@ -81,7 +82,7 @@ func TestWhichFoldersATargetMayBe(t *testing.T) {
 	if err := d.Check(d.Default()); err == nil {
 		t.Error("the default folder as a link was accepted")
 	}
-	if (Dirs{Data: data}).Prepare(root) == nil {
+	if (Dirs{Data: data}).Prepare(context.Background(), root) == nil {
 		t.Error("without --backup-root another folder was accepted")
 	}
 }

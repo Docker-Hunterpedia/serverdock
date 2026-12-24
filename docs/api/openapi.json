@@ -2088,17 +2088,44 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "description": "the target its new backups go to; 0: follow the default",
             "type": "integer"
           },
+          "left": {
+            "description": "copies that stay at other targets: they can be restored, and nothing removes them by itself",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "copies": {
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "place": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "place",
+                "copies"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "service": {
-            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
             "type": "string"
           }
         },
         "required": [
           "service",
-          "id"
+          "id",
+          "left"
         ],
         "type": "object"
       },

@@ -327,7 +327,7 @@ func (s *SFTP) clean(ctx context.Context, what string, err error) error {
 	case dead:
 		return fmt.Errorf("sftp: %s: the connection stalled and was ended", what)
 	case errors.Is(err, ErrNoMarker):
-		return fmt.Errorf("sftp: %s: %w", what, ErrNoMarker)
+		return fmt.Errorf("sftp: %s: %w If the target was first set up while its disk was away, remove it and add it again", what, ErrNoMarker)
 	case errors.Is(err, fs.ErrNotExist):
 		return fmt.Errorf("sftp: %s: %w", what, fs.ErrNotExist)
 	case errors.Is(err, fs.ErrPermission):
