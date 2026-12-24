@@ -19,6 +19,26 @@ import (
 type Dirs struct {
 	Data  string
 	Rules *policy.BindRules // of the backup roots; nil: none
+	// Unusable are the backup roots that were refused when ServerDock started, for example
+	// on a disk that was not mounted. They stay out until the next start judges them again.
+	Unusable []UnusableRoot
+}
+
+// UnusableRoot is a --backup-root nothing may be written to, and why.
+type UnusableRoot struct{ Root, Reason string }
+
+// Error says what to do about it.
+func (u UnusableRoot) Error() string {
+	return "the backup root " + u.Root + " could not be used when ServerDock started: " + u.Reason + ". Mount its disk or correct the folder, then restart ServerDock"
+}
+
+func (d Dirs) unusable(dir string) error {
+	for _, u := range d.Unusable {
+		if under(dir, u.Root) {
+			return u
+		}
+	}
+	return nil
 }
 
 // Default is the folder that works without any setup.
@@ -41,6 +61,9 @@ var errNotAllowed = errors.New("a local folder is the default one, or is below a
 // Check judges the folder before each use. A link on the way is refused: what was judged
 // when the target was made must be what is used now.
 func (d Dirs) Check(dir string) error {
+	if err := d.unusable(dir); err != nil {
+		return err
+	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return errors.New("the folder is not there. Is the disk mounted?")
@@ -77,6 +100,9 @@ func (d Dirs) prepare(dir string) error {
 	if dir != d.Default() {
 		if path.Clean(dir) != dir || !path.IsAbs(dir) {
 			return errNotAllowed
+		}
+		if err := d.unusable(dir); err != nil {
+			return err
 		}
 		var root string
 		for _, r := range d.Roots() {

@@ -11,36 +11,70 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // backupDirs builds the folders a local backup target may be (plan 0042): the default one
-// and those below a --backup-root, judged by the rules of bind roots. A bad root refuses
-// the start, and so does one that contains a bind root or lies in one: a container could
-// then reach the copies.
+// and those below a --backup-root, judged by the rules of bind roots. A root that fails them
+// is left out until the next start and shown: a disk that is not mounted at boot must not
+// take every site offline. Roots that contradict each other refuse the start: a nested pair,
+// and one that contains a bind root or lies in one (a container could then reach the copies).
 func backupDirs(cfg serverConfig, docker *dockerapi.Client, binds *policy.BindRules) (targets.Dirs, error) {
 	d := targets.Dirs{Data: cfg.Data}
 	if len(cfg.BackupRoots) == 0 {
 		return d, nil
 	}
-	rules, err := policy.NewBindRules(bindConfigFor(cfg.BackupRoots, cfg.Data, cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket, docker))
-	if err != nil {
-		return d, fmt.Errorf("--backup-root: %w", err)
+	judge := func(roots ...string) (*policy.BindRules, error) {
+		return policy.NewBindRules(bindConfigFor(roots, cfg.Data, cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket, docker))
 	}
-	for _, a := range rules.Roots() {
+	var good, all []string
+	for _, root := range cfg.BackupRoots {
+		if _, err := judge(root); err != nil {
+			root = filepath.Clean(root)
+			reason := err.Error()
+			if inner := errors.Unwrap(err); inner != nil {
+				reason = inner.Error() // without the "bind root" in front
+			}
+			d.Unusable = append(d.Unusable, targets.UnusableRoot{Root: root, Reason: reason})
+			all = append(all, root)
+			continue
+		}
+		good = append(good, root)
+	}
+	if len(good) > 0 {
+		rules, err := judge(good...)
+		if err != nil {
+			return d, fmt.Errorf("--backup-root: %w", err)
+		}
+		d.Rules = rules
+		all = append(all, rules.Roots()...)
+	}
+	for _, a := range all {
 		for _, b := range binds.Roots() {
 			if inside(a, b) || inside(b, a) {
 				return d, fmt.Errorf("--backup-root %s and --bind-root %s must not contain each other", a, b)
 			}
 		}
 	}
-	d.Rules = rules
 	return d, nil
+}
+
+// backupRootAttention is the Overview's line for each backup root that is left out.
+func backupRootAttention(roots []targets.UnusableRoot) []housekeeping.AttentionOut {
+	var out []housekeeping.AttentionOut
+	for _, u := range roots {
+		text := agent.CleanText(u.Error(), 400)
+		out = append(out, housekeeping.AttentionOut{Code: "backup_root", Severity: "warning", Link: "/settings/backups/storage",
+			Text: "Backups to one folder do not work: " + text + ". Your apps are not affected."})
+	}
+	return out
 }
 
 func inside(p, dir string) bool {
