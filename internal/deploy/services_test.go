@@ -924,8 +924,9 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
 		"services.set_resources": {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0008: the command is admin, mutate, not Sensitive (it holds $(NAME) references, never a value).
-		"services.set_command":   {actions.RiskMutate, actions.ScopeAdmin},
-		"services.set_processes": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_command":     {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_run_options": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_processes":   {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0021: turning auto-update on and resuming it are sensitive; turning it off is write scope.
 		"services.auto_update_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.auto_update_resume": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.auto_update_off": {actions.RiskMutate, actions.ScopeWrite},
