@@ -1,0 +1,199 @@
+package deploy
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uparchive"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
+)
+
+// "serverdock up" (plan 0044, C): builds.upload_begin gives an id, the archive is sent to
+// PUT /api/v1/uploads/{id}, and builds.start_upload queues a build of it.
+
+// UploadBeginIn is the input of builds.upload_begin.
+type UploadBeginIn struct {
+	Service       string `json:"service" doc:"<project>/<service>"`
+	Bytes         int64  `json:"bytes" doc:"the size of the gzip tar that will be sent, at most 100 MB"`
+	UnpackedBytes int64  `json:"unpacked_bytes" doc:"the size of the files in it, at most 512 MB"`
+}
+
+// Validate implements actions.Validator.
+func (in UploadBeginIn) Validate() error {
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	if in.Bytes <= 0 || in.Bytes > uparchive.MaxPacked || in.UnpackedBytes < 0 || in.UnpackedBytes > uparchive.MaxUnpacked {
+		return errors.New("an upload is at most 100 MB packed and 512 MB unpacked")
+	}
+	return nil
+}
+
+// UploadBeginOut is the output of builds.upload_begin.
+type UploadBeginOut struct {
+	Upload    string `json:"upload" doc:"send the gzip tar to PUT /api/v1/uploads/{id} with the same credential"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// StartUploadIn is the input of builds.start_upload.
+type StartUploadIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	Upload  string `json:"upload" doc:"the id of builds.upload_begin, after its archive arrived"`
+	SHA256  string `json:"sha256" doc:"the SHA-256 of the gzip tar that was sent, in lowercase hex"`
+}
+
+// Validate implements actions.Validator.
+func (in StartUploadIn) Validate() error {
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	if !lowerHex(in.Upload, 16) || !lowerHex(in.SHA256, 32) {
+		return errors.New("upload and sha256 are lowercase hex, 32 and 64 characters")
+	}
+	return nil
+}
+
+func lowerHex(s string, n int) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == n && strings.ToLower(s) == s
+}
+
+// UploadDeps is what the upload actions need.
+type UploadDeps struct {
+	Store *uploads.Store
+	// CanBuild says that the build job can build an upload. Without it nothing is queued,
+	// so that no upload is ever answered with a build of the git source.
+	CanBuild bool
+}
+
+// UploadsInUse are the uploads that a queued or running build names: the sweep keeps them.
+func UploadsInUse(db *store.Store) func(context.Context) (map[string]bool, error) {
+	return func(ctx context.Context) (map[string]bool, error) {
+		rows, err := db.R.QueryContext(ctx, `SELECT upload_id FROM builds WHERE source = 'upload' AND upload_id IS NOT NULL AND status IN ('queued', 'running')`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		used := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			used[id] = true
+		}
+		return used, rows.Err()
+	}
+}
+
+// uploadTarget is the service an upload may go to: on this server, not a database, and
+// with a bind mount only for a person with a fresh code (bindGate).
+func (e *BuildEngine) uploadTarget(ctx context.Context, c actions.Call, ref string) (svcRow, error) {
+	d := e.svc
+	r, err := d.load(ctx, d.DB.R, ref)
+	if err != nil {
+		return r, err
+	}
+	if r.server.Valid {
+		return r, actions.Conflict("uploads and builds work on this server only, and this service runs on another one")
+	}
+	var db bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1) OR EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, r.id).Scan(&db); err != nil {
+		return r, err
+	}
+	if db {
+		return r, actions.Conflict("this service is a database: it takes no upload")
+	}
+	return r, d.bindGate(ctx, d.DB.R, c, r.id)
+}
+
+// uploadError turns a failure of the uploads into the action's.
+func uploadError(err error) error {
+	switch {
+	case errors.Is(err, uploads.ErrNotFound):
+		return actions.NotFound("%s (ids end after ten minutes, and belong to who asked for them)", err.Error())
+	case errors.Is(err, uploads.ErrBusy), errors.Is(err, uploads.ErrNotDone), errors.Is(err, uploads.ErrState):
+		return actions.Conflict("%s", err.Error())
+	case errors.Is(err, uploads.ErrNoSpace), errors.Is(err, uploads.ErrDir):
+		return actions.Unavailable("%s", err.Error())
+	}
+	return err
+}
+
+func (e *BuildEngine) uploadBegin(ctx context.Context, c actions.Call, u UploadDeps, in UploadBeginIn) (UploadBeginOut, error) {
+	if e.Jobs == nil || e.Builder == nil || u.Store == nil {
+		return UploadBeginOut{}, actions.Unavailable("builds are not available on this server")
+	}
+	r, err := e.uploadTarget(ctx, c, in.Service)
+	if err != nil {
+		return UploadBeginOut{}, err
+	}
+	id, until, err := u.Store.Begin(ctx, uploads.OwnerOf(c.Actor), r.id, in.Bytes, in.UnpackedBytes)
+	if err != nil {
+		return UploadBeginOut{}, uploadError(err)
+	}
+	return UploadBeginOut{Upload: id, ExpiresAt: jobs.FormatTime(until)}, nil
+}
+
+func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, u UploadDeps, in StartUploadIn) (BuildStartOut, error) {
+	if e.Jobs == nil || e.Builder == nil || u.Store == nil || !u.CanBuild {
+		return BuildStartOut{}, actions.Unavailable("this server cannot build an upload")
+	}
+	// Judged again: a bind mount may have been added since the upload began.
+	r, err := e.uploadTarget(ctx, c, in.Service)
+	if err != nil {
+		return BuildStartOut{}, err
+	}
+	set, err := build.LoadSettings(ctx, e.DB.R)
+	if err != nil {
+		return BuildStartOut{}, err
+	}
+	size, done, err := u.Store.Claim(uploads.OwnerOf(c.Actor), in.Upload, r.id, in.SHA256)
+	if err != nil {
+		return BuildStartOut{}, uploadError(err)
+	}
+	q, err := e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: r.id, Ref: "upload", Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
+		TimeoutS: set.TimeoutS + int(build.LoadMargin/time.Second) + 120,
+		Upload:   &jobs.BuildUpload{ID: in.Upload, SHA256: in.SHA256, Bytes: size}})
+	done(err == nil)
+	switch {
+	case errors.Is(err, jobs.ErrDataSwitching):
+		return BuildStartOut{}, actions.Conflict("%s", dataSwitchingMessage)
+	case errors.Is(err, jobs.ErrServiceDeleting):
+		return BuildStartOut{}, actions.Conflict("the service is being deleted")
+	case errors.Is(err, jobs.ErrActorSessionGone):
+		return BuildStartOut{}, &actions.DeniedError{Reason: SessionGoneMessage}
+	case err != nil:
+		return BuildStartOut{}, err
+	}
+	return BuildStartOut{Service: r.project + "/" + r.name, Build: q.Number, Job: q.JobID, Status: jobs.StateQueued, Superseded: len(q.Superseded) + len(q.CancelRunning)}, nil
+}
+
+// RegisterUploads adds builds.upload_begin and builds.start_upload. Call it after
+// RegisterServiceActions, which gives the build engine its services.
+func (e *BuildEngine) RegisterUploads(r *actions.Registry, u UploadDeps) {
+	if e.svc == nil {
+		panic("deploy: RegisterUploads comes after RegisterServiceActions")
+	}
+	actions.Register(r, actions.Def[UploadBeginIn, UploadBeginOut]{
+		Name: "builds.upload_begin", Summary: "Ask to send a folder to a service (serverdock up). Gives an id for ten minutes. An administrator, an admin token, or a token that may only upload to that app.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in UploadBeginIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in UploadBeginIn) (UploadBeginOut, error) {
+			return e.uploadBegin(ctx, c, u, in)
+		},
+	})
+	actions.Register(r, actions.Def[StartUploadIn, BuildStartOut]{
+		Name: "builds.start_upload", Summary: "Build what was uploaded and, when the build succeeds, deploy it. An administrator, an admin token, or a token that may only upload to that app.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in StartUploadIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in StartUploadIn) (BuildStartOut, error) {
+			return e.startUpload(ctx, c, u, in)
+		},
+	})
+}

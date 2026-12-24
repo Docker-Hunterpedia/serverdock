@@ -316,3 +316,28 @@ func TestLongJobWatchdog(t *testing.T) {
 		}
 	}
 }
+
+// A build of an upload (plan 0044) names a whole archive, has no commit and is a person's
+// or a token's, never a webhook's.
+func TestNewBuildUploadIsChecked(t *testing.T) {
+	good := newBuild(1)
+	good.Upload = &BuildUpload{ID: strings.Repeat("a", 32), SHA256: strings.Repeat("b", 64), Bytes: 1}
+	if err := good.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, spoil := range map[string]func(*NewBuild){
+		"id":       func(n *NewBuild) { n.Upload.ID = "a" },
+		"checksum": func(n *NewBuild) { n.Upload.SHA256 = "" },
+		"size":     func(n *NewBuild) { n.Upload.Bytes = 0 },
+		"commit":   func(n *NewBuild) { n.Commit = strings.Repeat("c", 40) },
+		"webhook":  func(n *NewBuild) { n.Trigger = TriggerWebhook },
+	} {
+		n := good
+		u := *good.Upload
+		n.Upload = &u
+		spoil(&n)
+		if err := n.validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

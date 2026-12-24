@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
@@ -68,6 +69,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
 
@@ -984,6 +986,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
+	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
+	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: agentupgrade.FreeBytes, InUse: deploy.UploadsInUse(st), Log: log})
+	builds.engine.RegisterUploads(reg, deploy.UploadDeps{Store: ups})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
 	// Templates and adoption (plan 0044): their actions.
@@ -1260,7 +1265,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),
-		LiveLogs: liveLogs,
+		LiveLogs: liveLogs, Uploads: ups,
 	})
 	started = true
 	cpErr := make(chan error, 3)
@@ -1314,6 +1319,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		cfg.hooks.trial("scheduler-start")
 		cfg.hooks.trial("buildkit-sweep")
 		builds.sweep(schedCtx, &bg)
+		bg.Go(func() {
+			if err := ups.Sweep(schedCtx); err != nil && schedCtx.Err() == nil {
+				log.Warn("the old uploads could not be swept", "err", err.Error())
+			}
+		})
 		// The backups the boot pass ended: alerts, and their incomplete uploads aborted
 		// (bounded, best effort; S3, so not during a trial).
 		bg.Go(func() {

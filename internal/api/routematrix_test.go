@@ -30,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 )
 
 // The route matrix: every route of the table x every credential case, with the
@@ -73,6 +74,14 @@ type fixture struct {
 // matrixHasher is the password hasher of the matrix: a password is right when it
 // equals testPassword (argon2 would make 336 requests slow).
 type matrixHasher struct{}
+
+// anyUpload takes every upload: the matrix is about who gets past the middleware.
+type anyUpload struct{}
+
+func (anyUpload) Check(uploads.Owner, string) error { return nil }
+func (anyUpload) Receive(context.Context, uploads.Owner, string, io.Reader) (string, error) {
+	return "", nil
+}
 
 func (matrixHasher) Verify(_ context.Context, _, pw string) (bool, error) {
 	return pw == testPassword, nil
@@ -171,6 +180,7 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 				Strangers: limits.NewKeyed(1000000, 1000000, 1, nil)}}),
 		Tokens: NewTokenVerifier(f.as), BadTokens: limits.NewKeyed(100000, 100000, 0, nil),
 		PanelHosts: []string{"panel.example.com"},
+		Uploads:    anyUpload{},
 		ExtraRoutes: []Route{
 			{Method: "GET", Pattern: "/test/session-or-token", Auth: SessionOrToken, Handler: okh},
 			{Method: "POST", Pattern: "/test/session-or-token", Auth: SessionOrToken, Handler: okh},
@@ -280,7 +290,7 @@ func (f *fixture) cases() []mcase {
 
 // expect is the status the plan prescribes, with the error code ("" = success).
 func expect(rt Route, c string) (status int, code string) {
-	unsafe := rt.Method == "POST"
+	unsafe := rt.Method == "POST" || rt.Method == "PUT"
 	has := func(names ...string) bool {
 		for _, n := range names {
 			if c == n {
@@ -299,7 +309,8 @@ func expect(rt Route, c string) (status int, code string) {
 	if unsafe && has("cross-site origin", "origin null", "app origin") {
 		return 403, "origin"
 	}
-	if unsafe && strings.HasPrefix(rt.Pattern, "/api/") && c == "wrong content type" {
+	// Only a POST is JSON: the PUT of an archive is not.
+	if rt.Method == "POST" && strings.HasPrefix(rt.Pattern, "/api/") && c == "wrong content type" {
 		return 400, "invalid_input"
 	}
 	stale := func() (int, string) {
@@ -445,6 +456,7 @@ func known() map[string]AuthKind {
 		"POST /api/v1/hooks/github":               Signature,
 		"POST /api/v1/hooks/{id}":                 Signature,
 		"POST /api/v1/actions/{name}":             SessionOrToken,
+		"PUT /api/v1/uploads/{id}":                SessionOrToken,
 		"GET /api/v1/openapi.json":                SessionOrToken,
 		"POST /mcp":                               SessionOrToken,
 		"GET /mcp":                                Public,

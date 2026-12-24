@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime/pprof"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -101,6 +102,11 @@ type Config struct {
 	// LiveLogs opens a service's live output for the WebSocket route (plan 0011); nil
 	// means the route does not exist.
 	LiveLogs LiveLogOpener
+	// Uploads receives the archives of "serverdock up" (plan 0044); nil means the route
+	// does not exist.
+	Uploads UploadReceiver
+	// UploadStall and UploadTotal bound a transfer; 0 is uploads.Stall and uploads.Total.
+	UploadStall, UploadTotal time.Duration
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
@@ -211,6 +217,7 @@ func (s *Server) table() []Route {
 	}
 	rs = append(rs, s.restRoutes()...)
 	rs = append(rs, s.liveRoutes()...)
+	rs = append(rs, s.uploadRoutes()...)
 	return append(rs, s.cfg.ExtraRoutes...)
 }
 

@@ -147,6 +147,9 @@ func (a Actor) ID() string      { return a.id }
 // SessionID is the public id of the session a user actor runs in ("" otherwise).
 func (a Actor) SessionID() string { return a.session }
 
+// uploadActions bring new code to an app from somebody's computer.
+var uploadActions = map[string]bool{"builds.upload_begin": true, "builds.start_upload": true}
+
 // authorize applies the risk policy:
 //
 //	actor    | read     | sensitive          | mutate                            | destructive
@@ -176,6 +179,11 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 	}
 	if act.sessionOnly && a.kind != KindUser {
 		return denied("%s is only available to a signed-in user session", act.name)
+	}
+	// Sending a folder to be built (plan 0044, C): an administrator's session or admin token.
+	// A write token deploys what is already configured; it brings no code of its own.
+	if uploadActions[act.name] && (a.role != RoleAdmin || (a.kind == KindToken && a.scope < ScopeAdmin)) {
+		return denied("needs an administrator: a signed-in session or an admin token")
 	}
 	scope := a.scope
 	ownAccount := false

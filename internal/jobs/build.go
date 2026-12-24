@@ -42,12 +42,21 @@ type NewBuild struct {
 	StatusHost     string
 	Actor          Actor
 	TimeoutS       int
+	// Upload, if set, makes it a build of an archive that "serverdock up" sent (plan 0044)
+	// instead of the git source.
+	Upload *BuildUpload
 	// SkipSeenCommit: when Commit is set and the service already has a build of it that
 	// is queued, running or succeeded, nothing is queued and Duplicate is set (a GitHub
 	// delivery replayed after its delivery id was forgotten can only re-run nothing).
 	SkipSeenCommit bool
 	// InTx, if set, runs inside the write transaction before anything is inserted.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+}
+
+// BuildUpload names the archive of a build.
+type BuildUpload struct {
+	ID, SHA256 string
+	Bytes      int64 // as it was sent
 }
 
 // BuildEnqueued is the result of EnqueueBuild.
@@ -88,6 +97,9 @@ func (n NewBuild) validate() error {
 		}
 	default:
 		return invalid("unknown status provider")
+	}
+	if u := n.Upload; u != nil && (len(u.ID) != 32 || len(u.SHA256) != 64 || u.Bytes <= 0 || n.Commit != "" || n.Trigger != TriggerUser) {
+		return invalid("upload")
 	}
 	return n.Actor.validate()
 }
@@ -185,6 +197,11 @@ func (s *Store) EnqueueBuild(ctx context.Context, n NewBuild) (BuildEnqueued, er
 		}
 		if out.BuildID, err = res.LastInsertId(); err != nil {
 			return err
+		}
+		if u := n.Upload; u != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE builds SET source = 'upload', upload_id = ?, upload_sha256 = ?, upload_bytes = ? WHERE id = ?`, u.ID, u.SHA256, u.Bytes, out.BuildID); err != nil {
+				return err
+			}
 		}
 		payload, _ := json.Marshal(struct {
 			Build int64 `json:"build"`
