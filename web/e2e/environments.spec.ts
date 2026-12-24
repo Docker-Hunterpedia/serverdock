@@ -151,7 +151,7 @@ test('Use an existing project as an environment', async ({ page, server, admin }
 	await submit.click();
 	const ask = page.getByRole('dialog', { name: 'Make shop-copy the staging environment of shop?' });
 	await expect(ask).toContainText('Running containers keep the old value until then');
-	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await expectDialogStart(ask);
 	await sound(page, 'the adopt dialog');
 	await page.keyboard.press('Escape');
 	await expect(submit).toBeFocused();
@@ -219,7 +219,7 @@ test('Promote from the table: the missing variable is named first, and the same 
 	const ask = page.getByRole('dialog', { name: 'Promote to shop/web?' });
 	await expect(ask).toContainText('production has no variable MAIL_KEY.');
 	await expect(ask).toContainText('nginx:1.28 (deploy #5)');
-	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await expectDialogStart(ask);
 	await sound(page, 'the promote dialog with a missing variable');
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(button).toBeFocused();
