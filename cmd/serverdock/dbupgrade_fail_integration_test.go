@@ -343,7 +343,8 @@ func TestIntegrationUpgradeStepFailures(t *testing.T) {
 
 	step("the old version does not start", func(t *testing.T) {
 		d.holdAt("upgrade", "stop_old_first:after")
-		other := strings.TrimSpace(dockerIn(t, "", "run", "-d", "--network", "none", "-v", before.volume+":/x", "--entrypoint", "sleep", "postgres:17.6-alpine", "600"))
+		// A container of ServerDock's kind (another install's label), which the agent looks for.
+		other := strings.TrimSpace(dockerIn(t, "", "run", "-d", "--network", "none", "--label", "serverdock.managed=1", "-v", before.volume+":/x", "--entrypoint", "sleep", "postgres:17.6-alpine", "600"))
 		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", other).Run() })
 		g.release("stop_old_first:after")
 		d.failed("the old version did not start")
@@ -379,28 +380,18 @@ func TestIntegrationUpgradeStepFailures(t *testing.T) {
 		d.ready()
 		d.run(`DROP TABLE big;`)
 	})
+	// The stored password is judged before anything is queued. A helper reaches its database
+	// without one, so a change after that cannot end an upgrade half way.
 	step("the stored password is wrong", func(t *testing.T) {
 		password := d.password()
-		d.setVariable("Not-the-password-of-this-database-1")
+		d.run(`ALTER ROLE app PASSWORD 'changed-behind-the-back';`)
 		if p := strs(d.check()["problems"]); len(p) != 1 || !strings.Contains(p[0], "stored password does not work") {
 			t.Errorf("the problems: %v", p)
 		}
 		if code, out := g.call("databases.upgrade", d.ref, map[string]any{"service": d.ref, "skip_try": true}); code != 409 {
 			t.Errorf("queued with a wrong password: %d %v", code, out)
 		}
-		d.setVariable(password)
-	})
-	step("the password changes after the upgrade is queued", func(t *testing.T) {
-		password := d.password()
-		d.holdAt("upgrade", "check:after")
-		d.run(`ALTER ROLE app PASSWORD 'changed-behind-the-back';`)
-		g.release("check:after")
-		g.settled()
-		if st := d.lastDeploy(); !strings.HasPrefix(st, "failed") {
-			t.Fatalf("the upgrade went on: %s", st)
-		}
-		t.Log(d.lastDeploy())
-		d.g.wait("the old version", 4*time.Minute, func() bool { return len(d.server()) == 1 })
+		// The client of the helper's shell signs in over the socket, which asks for none.
 		d.run(`ALTER ROLE app PASSWORD '` + password + `';`)
 	})
 	step("cancelled during the load", func(t *testing.T) {

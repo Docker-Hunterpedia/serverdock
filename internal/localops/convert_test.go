@@ -177,3 +177,23 @@ func TestConvertLoadSaysWhenTheNewDatabaseRanOutOfMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// removing is a Docker in which another request is removing the helper already.
+type removing struct{ *helperFake }
+
+func (f removing) ContainerRemove(_ context.Context, id string) error {
+	delete(f.info, id)
+	return dockerapi.ErrConflict
+}
+
+// A cancelled step removes its helper while the delete of the service asks for the same.
+func TestConvertEndWaitsForARemovalUnderWay(t *testing.T) {
+	f := &helperFake{list: []dockerapi.ContainerSummary{{ID: "a", State: "running", Labels: map[string]string{
+		agentops.LabelManaged: "1", agentops.LabelInstance: convInst, agentops.LabelConvert: "2", agentops.LabelConvertService: "7"}}},
+		info: map[string]dockerapi.ContainerInfo{"a": {}}}
+	d := removing{f}
+	raw, _ := json.Marshal(map[string]any{"service": 7})
+	if _, err := Handlers(Deps{Docker: d, Instance: convInst, Helpers: &Helpers{Docker: d}})[agent.OpConvertEnd](context.Background(), raw, nil); err != nil {
+		t.Fatal(err)
+	}
+}

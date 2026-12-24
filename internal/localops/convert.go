@@ -491,10 +491,38 @@ func (h *handlers) finish(ctx context.Context, id string) (removed, unclean bool
 		return false, false, dockerErr(ctx, err)
 	}
 	if err := d.ContainerRemove(ctx, id); err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
-		return false, false, dockerErr(ctx, err)
+		if !errors.Is(err, dockerapi.ErrConflict) {
+			return false, false, dockerErr(ctx, err)
+		}
+		// Another removal is under way: that of a step that was cancelled.
+		if err := h.removed(ctx, id); err != nil {
+			return false, false, err
+		}
 	}
 	return true, info.State.ExitCode != 0, nil
 }
+
+// removed waits until the container is gone.
+func (h *handlers) removed(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		_, err := h.Docker.ContainerInspect(ctx, id)
+		if errors.Is(err, dockerapi.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return dockerErr(ctx, err)
+		}
+		select {
+		case <-ctx.Done():
+			return opErr(agent.CodeDocker, "a database helper is still being removed")
+		case <-time.After(removedPoll):
+		}
+	}
+}
+
+const removedPoll = 500 * time.Millisecond
 
 func (h *handlers) convertEnd(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
 	var a agentops.ConvertEndArgs
