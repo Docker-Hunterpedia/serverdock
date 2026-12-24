@@ -149,6 +149,7 @@ func Register(r *actions.Registry, d Deps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ProjectIn) string { return in.Project },
 		Execute: d.claimed,
 	})
+	d.registerUpdate(r)
 }
 
 func (d Deps) find(id string) (*Template, error) {

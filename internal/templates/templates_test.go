@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -41,11 +43,16 @@ func (hostFacts) Facts(context.Context) (dockerapi.HostFacts, error) {
 	return dockerapi.HostFacts{Version: "29.9.3", MemTotal: 4 << 30, NCPU: 4}, nil
 }
 
+// swapFS is the catalog of a rig: a test puts an older one in first.
+type swapFS struct{ fs.FS }
+
 type rig struct {
-	t   *testing.T
-	st  *store.Store
-	reg *actions.Registry
-	log *bytes.Buffer
+	files *swapFS
+	t     *testing.T
+	st    *store.Store
+	reg   *actions.Registry
+	box   *secretbox.Box
+	log   *bytes.Buffer
 }
 
 func newRig(t *testing.T) *rig {
@@ -55,7 +62,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	g := &rig{t: t, st: st, log: &bytes.Buffer{}}
+	g := &rig{files: &swapFS{catalogfiles.FS}, t: t, st: st, log: &bytes.Buffer{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -76,10 +83,11 @@ func newRig(t *testing.T) *rig {
 	}
 	deploy.RegisterServiceActions(g.reg, deploy.ServiceDeps{DB: st, Routes: routes, DomainStore: domainstore.New(st, box), Box: box, Jobs: sched, Host: hostFacts{}, ReservedPorts: []int{8443}, Log: log})
 	deploy.RegisterEnvActions(g.reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
+	g.box = box
 	d := compose.Deps{Registry: g.reg, DB: st, Box: box}
 	compose.Register(g.reg, d)
 	databases.RegisterRegistration(g.reg, databases.Deps{DB: st, Registry: g.reg})
-	Register(g.reg, Deps{Deps: d, Files: catalogfiles.FS})
+	Register(g.reg, Deps{Deps: d, Files: g.files})
 	return g
 }
 
@@ -280,5 +288,122 @@ func TestClaimedWaitsForTheDeploy(t *testing.T) {
 	g.refused("templates.claimed", m{"project": "vw"}, "is being deployed")
 	if got := g.account("vw"); got != "unclaimed" {
 		t.Fatal(got)
+	}
+}
+
+// edited is the catalog with some of its files changed.
+func edited(t *testing.T, changes ...[3]string) fstest.MapFS {
+	t.Helper()
+	out := fstest.MapFS{}
+	if err := fs.WalkDir(catalogfiles.FS, ".", func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(catalogfiles.FS, path)
+		out[path] = &fstest.MapFile{Data: data}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range changes {
+		text := string(out[c[0]].Data)
+		if !strings.Contains(text, c[1]) {
+			t.Fatalf("%s: %q is not there", c[0], c[1])
+		}
+		out[c[0]] = &fstest.MapFile{Data: []byte(strings.Replace(text, c[1], c[2], 1))}
+	}
+	return out
+}
+
+func (g *rig) secrets(service string) map[string]string {
+	g.t.Helper()
+	var id int64
+	project, name, _ := strings.Cut(service, "/")
+	if err := g.st.R.QueryRow(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id); err != nil {
+		g.t.Fatal(err)
+	}
+	env, _, err := deploy.Current(context.Background(), g.st, g.box, id)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return env
+}
+
+// An update takes the new version's images, keeps the passwords and asks for the digest.
+func TestUpdateKeepsThePasswordsAndTakesTheTestedImage(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "umami:3.5.1", "umami:3.4.1"}, [3]string{"umami/template.toml", `version  = "1"`, `version  = "0"`},
+		[3]string{"umami/template.toml", `umami = "3.4.1"`, `umami = "3.5.1"`})
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	before := g.secrets("stats/umami")
+	g.files.FS = catalogfiles.FS
+	g.refused("templates.update_check", m{"project": "stats"}, "claim it")
+	g.must("templates.claimed", m{"project": "stats"})
+
+	status := g.must("templates.status", m{"project": "stats"}).(StatusOut)
+	if status.Installed != "0" || status.Available != "1" || strings.Join(status.Databases, " ") != "stats/db" {
+		t.Fatalf("%+v", status)
+	}
+	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+	if !check.OK || check.Refused != "" {
+		t.Fatalf("%+v", check)
+	}
+	var changed []string
+	for _, s := range check.Services {
+		for _, c := range s.Changes {
+			changed = append(changed, s.Service+" "+c.Setting+" "+c.Kind)
+		}
+	}
+	if strings.Join(changed, ",") != "stats/umami image change" {
+		t.Errorf("changes: %v", changed)
+	}
+	g.refused("templates.update", m{"project": "stats"}, "check the update first")
+	g.refused("templates.update", m{"project": "stats", "digest": "stale"}, "check again")
+	out := g.must("templates.update", m{"project": "stats", "digest": check.Digest, "deploy": true}).(UpdateOut)
+	var raw string
+	var job int64
+	for _, s := range out.Services {
+		if s.Service == "stats/umami" {
+			job = s.Job
+		}
+	}
+	if err := g.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE job_id = ?`, job).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := deploy.ParseSnapshot(raw)
+	if err != nil || snap.ImageRef != "ghcr.io/umami-software/umami:3.5.1" || snap.PinDigest == "" || !snap.MajorOK {
+		t.Fatalf("%v %+v", err, snap)
+	}
+	after := g.secrets("stats/umami")
+	for _, name := range []string{"APP_SECRET", "TWO_FACTOR_ENCRYPTION_KEY", "DATABASE_URL"} {
+		if before[name] == "" || after[name] != before[name] {
+			t.Errorf("%s changed", name)
+		}
+	}
+	if got := g.account("stats"); got != "claimed" {
+		t.Errorf("account: %s", got)
+	}
+	if got := g.must("templates.status", m{"project": "stats"}).(StatusOut); got.Installed != "1" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A database never moves to another major version through a template.
+func TestUpdateRefusesANewDatabaseMajorVersion(t *testing.T) {
+	g := newRig(t)
+	g.session()
+	g.must("templates.install", m{"template": "umami", "project": "stats"})
+	g.must("templates.claimed", m{"project": "stats"})
+	g.files.FS = edited(t, [3]string{"umami/compose.yaml", "postgres:17.6-alpine", "postgres:18.7-alpine"},
+		[3]string{"images.lock", "[images]", "[images]\n\"postgres:18.7-alpine\" = \"sha256:" + strings.Repeat("0", 64) + "\""})
+	check := g.must("templates.update_check", m{"project": "stats"}).(UpdateCheckOut)
+	if !strings.Contains(check.Refused, "databases.upgrade") {
+		t.Fatalf("%+v", check)
+	}
+	g.refused("templates.update", m{"project": "stats", "digest": check.Digest}, "databases.upgrade")
+	var image string
+	if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'db'`).Scan(&image); err != nil || image != "postgres:17.6-alpine" {
+		t.Fatal(image, err)
 	}
 }

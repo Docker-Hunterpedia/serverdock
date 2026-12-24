@@ -30,6 +30,7 @@ var heldRules = map[string]heldRef{
 	"services.create":     heldProject,
 	"templates.claimed":   heldProject,
 	"templates.install":   heldProject,
+	"templates.update":    heldProject,
 	"environments.create": heldProject, // and the environment it copies
 	"environments.delete": heldProject,
 	"environments.set":    heldProject,

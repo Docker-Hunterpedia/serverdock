@@ -253,6 +253,16 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 			return nil, fmt.Errorf("compose.yaml does not use the variable %s", v.Name)
 		}
 	}
+	// An update reads a value back from where the file puts it.
+	uses, err := t.uses()
+	if err != nil {
+		return nil, fmt.Errorf("compose.yaml: %w", err)
+	}
+	for _, v := range t.Variables {
+		if len(uses[v.Name]) == 0 {
+			return nil, fmt.Errorf("compose.yaml: no variable of a service is just ${%s}", v.Name)
+		}
+	}
 	services := map[string]compose.Service{}
 	for _, s := range st.Services {
 		if len(s.Unset) != 0 {

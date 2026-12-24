@@ -1,0 +1,370 @@
+package templates
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+)
+
+// templates.update applies the template of this ServerDock to a project that was installed
+// from an older one (plan 0044, E): the same comparison as for any Compose file, so a setting
+// that was changed stays. The values the app has are passed back to the file, so nothing is
+// made again.
+
+// StatusOut says where a project stands against the catalog.
+type StatusOut struct {
+	Project   string `json:"project"`
+	Template  string `json:"template"`
+	Name      string `json:"name,omitempty" doc:"left out when the template left the catalog: no more updates come"`
+	Installed string `json:"installed" doc:"the version of the template that was applied last"`
+	Available string `json:"available,omitempty" doc:"the version in this ServerDock"`
+	Account   string `json:"account" doc:"unclaimed, claimed, or empty for a generated password"`
+	Note      string `json:"note,omitempty" doc:"about the first account"`
+	// Databases are what can be backed up before an update.
+	Databases []string `json:"databases"`
+}
+
+// UpdateIn is the input of templates.update_check and templates.update.
+type UpdateIn struct {
+	Project string           `json:"project"`
+	Digest  string           `json:"digest,omitempty" doc:"what templates.update_check returned; templates.update needs it"`
+	Choices []compose.Choice `json:"choices,omitempty" doc:"one for each conflict the check listed"`
+	Deploy  bool             `json:"deploy,omitempty" doc:"queue the deploys of what changed"`
+}
+
+// Validate implements actions.Validator.
+func (in UpdateIn) Validate() error {
+	if len(in.Digest) > 128 || len(in.Choices) > 512 {
+		return errors.New("digest or choices: too long")
+	}
+	return (ProjectIn{Project: in.Project}).Validate()
+}
+
+// UpdateCheckOut is what an update would do.
+type UpdateCheckOut struct {
+	StatusOut
+	compose.CheckOut
+	// Refused is why the update cannot be made as things are.
+	Refused string `json:"refused,omitempty"`
+}
+
+// UpdateOut is the output of templates.update.
+type UpdateOut struct {
+	Project  string                    `json:"project"`
+	Services []compose.DeployedService `json:"services"`
+	Notice   string                    `json:"notice"`
+}
+
+func (d Deps) registerUpdate(r *actions.Registry) {
+	actions.Register(r, actions.Def[ProjectIn, StatusOut]{
+		Name: "templates.status", Summary: "Which template a project was installed from, in which version, and which one this ServerDock has.",
+		Risk: actions.RiskRead, Scope: actions.ScopeRead, Target: func(in ProjectIn) string { return in.Project },
+		Execute: func(ctx context.Context, _ actions.Call, in ProjectIn) (StatusOut, error) {
+			s, _, err := d.status(ctx, in.Project)
+			return s, err
+		},
+	})
+	actions.Register(r, actions.Def[UpdateIn, UpdateCheckOut]{
+		Name: "templates.update_check", Summary: "Compare a project that came from a template with the template of this ServerDock: what an update would change, keep and ask. Nothing is changed.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, AuditRead: true, Target: func(in UpdateIn) string { return in.Project },
+		Execute: func(ctx context.Context, c actions.Call, in UpdateIn) (UpdateCheckOut, error) {
+			p, err := d.plan(ctx, c, in)
+			if err != nil {
+				return UpdateCheckOut{}, err
+			}
+			return p.out, nil
+		},
+	})
+	actions.Register(r, actions.Def[UpdateIn, UpdateOut]{
+		Name: "templates.update", Summary: "Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and fresh two-factor confirmation; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in UpdateIn) string { return in.Project },
+		Execute: d.update,
+	})
+}
+
+// status is the project's row beside the catalog; the template is nil when it left the catalog.
+func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template, error) {
+	out := StatusOut{Project: project, Databases: []string{}}
+	if d.DB == nil {
+		return out, nil, actions.Unavailable("templates cannot be read right now")
+	}
+	var account, version sql.NullString
+	err := d.DB.R.QueryRowContext(ctx, `SELECT c.template, c.template_version, c.account FROM compose_stacks c JOIN projects p ON p.id = c.project_id
+		WHERE p.name = ? AND c.source = 'template'`, project).Scan(&out.Template, &version, &account)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil, actions.NotFound("%s was not installed from a template", project)
+	}
+	if err != nil {
+		return out, nil, err
+	}
+	out.Installed, out.Account = version.String, account.String
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ? ORDER BY s.name`, project)
+	if err != nil {
+		return out, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return out, nil, err
+		}
+		out.Databases = append(out.Databases, project+"/"+name)
+	}
+	if err := rows.Err(); err != nil {
+		return out, nil, err
+	}
+	all, err := Catalog(d.Files)
+	if err != nil {
+		return out, nil, err
+	}
+	i := slices.IndexFunc(all, func(t *Template) bool { return t.ID == out.Template })
+	if i < 0 {
+		return out, nil, nil
+	}
+	out.Name, out.Available, out.Note = all[i].Name, all[i].Version, all[i].FirstAccount.Note
+	return out, all[i], nil
+}
+
+type updatePlan struct {
+	t    *Template
+	file compose.StackIn
+	out  UpdateCheckOut
+}
+
+// plan is the check of an update: the file, the values it is given and what it would do.
+func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan, error) {
+	var p updatePlan
+	if d.DB == nil || d.Box == nil {
+		return p, actions.Unavailable("templates cannot be updated right now: the master key or the database is not available")
+	}
+	status, t, err := d.status(ctx, in.Project)
+	if err != nil {
+		return p, err
+	}
+	if t == nil {
+		return p, actions.Conflict("the template %s left the catalog: no more updates come", status.Template)
+	}
+	if status.Account == "unclaimed" {
+		return p, actions.Conflict("%s: claim it before updating", unclaimedMessage)
+	}
+	vars, err := d.current(ctx, t, in.Project)
+	if err != nil {
+		return p, err
+	}
+	p.t = t
+	p.file = compose.StackIn{Project: in.Project, File: t.file, Variables: vars, Choices: in.Choices}
+	check, err := compose.Check(ctx, d.Deps, c, p.file)
+	if err != nil {
+		return p, err
+	}
+	p.out = UpdateCheckOut{StatusOut: status, CheckOut: check}
+	if check.OK {
+		p.out.Refused, err = d.databaseRefusal(ctx, t, in, check)
+	}
+	return p, err
+}
+
+// databaseRefusal is why the update would move a database to another major version, else "".
+func (d Deps) databaseRefusal(ctx context.Context, t *Template, in UpdateIn, check compose.CheckOut) (string, error) {
+	for _, img := range t.Images {
+		ref := in.Project + "/" + img.Service
+		var image string
+		var engine, version sql.NullString
+		err := d.DB.R.QueryRowContext(ctx, `SELECT s.image_ref, x.engine, x.engine_version FROM services s JOIN projects p ON p.id = s.project_id
+			LEFT JOIN databases x ON x.service_id = s.id WHERE p.name = ? AND s.name = ?`, in.Project, img.Service).Scan(&image, &engine, &version)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // a service the file adds has no data yet
+		}
+		if err != nil {
+			return "", err
+		}
+		if !engine.Valid {
+			i := slices.IndexFunc(t.Databases, func(x Database) bool { return x.Service == img.Service })
+			if i < 0 {
+				continue
+			}
+			engine.String = t.Databases[i].Engine
+		}
+		if !takesFileImage(check, in.Choices, ref, img.Service) {
+			continue
+		}
+		have, ok := version.String, version.Valid
+		if !ok {
+			have, ok = databases.ImageVersion(engine.String, image)
+		}
+		want, known := databases.ImageVersion(engine.String, img.Image)
+		if !ok || !known || have != want {
+			return ref + " would get another major version of its database, which an update never does: use databases.upgrade first, then update", nil
+		}
+	}
+	return "", nil
+}
+
+// takesFileImage is whether applying would give the service the file's image.
+func takesFileImage(check compose.CheckOut, choices []compose.Choice, ref, name string) bool {
+	for _, s := range check.Services {
+		if s.Service != ref {
+			continue
+		}
+		for _, ch := range s.Changes {
+			if ch.Setting != "image" {
+				continue
+			}
+			i := slices.IndexFunc(choices, func(c compose.Choice) bool { return c.Service == name && c.Setting == "image" })
+			if i >= 0 {
+				return choices[i].Use == compose.UseFile
+			}
+			return ch.Kind != compose.KindKeep // a conflict without a choice is refused either way
+		}
+	}
+	return false
+}
+
+// newSecretKey makes the value of a variable a new version of a template adds the same in the
+// check and in the update that follows it, and nobody's to guess.
+var newSecretKey = sync.OnceValue(func() []byte {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic(err)
+	}
+	return k
+})
+
+func derive(project, name string, n int) string {
+	var out []byte
+	for i := 0; len(out) < n; i++ {
+		m := hmac.New(sha256.New, newSecretKey())
+		m.Write([]byte(project + "\x00" + name + "\x00" + string(rune('a'+i))))
+		out = m.Sum(out)
+	}
+	return hex.EncodeToString(out[:n])
+}
+
+// current are the variables of an update: what the app holds where the file puts each one,
+// else what a new install would get. Nothing of them is returned to a caller.
+func (d Deps) current(ctx context.Context, t *Template, project string) ([]compose.VarIn, error) {
+	uses, err := t.uses()
+	if err != nil {
+		return nil, err
+	}
+	envs := map[string]map[string]string{}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT s.name, s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var id int64
+		if err := rows.Scan(&name, &id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids[name] = id
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	for name, id := range ids {
+		env, _, err := deploy.Current(ctx, d.DB, d.Box, id)
+		if err != nil {
+			return nil, actions.Unavailable("the variables of %s/%s cannot be read right now", project, name)
+		}
+		envs[name] = env
+	}
+	var domain string
+	err = d.DB.R.QueryRowContext(ctx, `SELECT x.name FROM domains x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id
+		WHERE p.name = ? AND s.name = ? ORDER BY x.id LIMIT 1`, project, t.Web.Service).Scan(&domain)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	vars, err := t.values(domain, func(int) (string, error) { return "", nil })
+	if err != nil {
+		return nil, err
+	}
+	for i, v := range t.Variables {
+		found := false
+		for _, u := range uses[v.Name] {
+			if value, ok := envs[u.service][u.env]; ok {
+				vars[i].Value, found = value, true
+				break
+			}
+		}
+		if !found && v.Generate > 0 {
+			vars[i].Value = derive(project, v.Name, v.Generate)
+		}
+		if !found && v.From == "domain" && domain == "" {
+			return nil, actions.Conflict("%s has no domain, and the template needs the app's address: add one first", project)
+		}
+	}
+	return vars, nil
+}
+
+type use struct{ service, env string }
+
+// uses is where the file puts each variable as a whole value.
+func (t *Template) uses() (map[string][]use, error) {
+	marked := make([]compose.VarIn, len(t.Variables))
+	for i, v := range t.Variables {
+		marked[i] = compose.VarIn{Name: v.Name, Value: "sd-marker-" + v.Name, Secret: v.Generate > 0}
+	}
+	st, err := t.load("template", marked)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]use{}
+	for _, s := range st.Services {
+		for _, e := range s.Env {
+			if name, ok := strings.CutPrefix(e.Value, "sd-marker-"); ok {
+				out[name] = append(out[name], use{s.Name, e.Name})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (d Deps) update(ctx context.Context, c actions.Call, in UpdateIn) (UpdateOut, error) {
+	if in.Digest == "" {
+		return UpdateOut{}, actions.Conflict("check the update first, so that every change is shown before it is made")
+	}
+	p, err := d.plan(ctx, c, in)
+	if err != nil {
+		return UpdateOut{}, err
+	}
+	switch {
+	case !p.out.OK:
+		return UpdateOut{}, actions.Conflict("the template cannot be applied: %s", p.out.Problems[0].Reason)
+	case p.out.Refused != "":
+		return UpdateOut{}, actions.Conflict("%s", p.out.Refused)
+	}
+	p.file.Digest, p.file.Deploy = in.Digest, in.Deploy
+	res, err := compose.Apply(deploy.WithPins(ctx, p.t.pins(in.Project)...), d.Deps, c, p.file,
+		compose.Origin{Source: compose.SourceTemplate, Template: p.t.ID, Version: p.t.Version})
+	if err != nil {
+		return UpdateOut{}, err
+	}
+	out := UpdateOut{Project: in.Project, Services: res.Services, Notice: res.Notice}
+	// A database a new version adds.
+	for _, db := range p.t.Databases {
+		ref := in.Project + "/" + db.Service
+		if slices.Contains(p.out.Databases, ref) {
+			continue
+		}
+		if _, err := d.call(ctx, c, "databases.register", map[string]any{"service": ref}); err != nil {
+			out.Notice += " " + ref + " is not recorded as a database: " + userText(err)
+		}
+	}
+	return out, nil
+}
