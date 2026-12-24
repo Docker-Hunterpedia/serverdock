@@ -144,12 +144,12 @@ func TestPruneIsNeverUnattended(t *testing.T) {
 		t.Fatalf("%d agent calls", n)
 	}
 	// The security model names it, as deliberately not unattended.
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(doc), "`docker.prune` (plan 0022, ADR 0025) is **deliberately not here**") {
-		t.Fatal("docs/security.md does not say that docker.prune is deliberately not in the unattended list")
+		t.Fatal("docs/security-unattended.md does not say that docker.prune is deliberately not in the unattended list")
 	}
 	if missing := actions.UnlistedUnattendedDestructive(p.reg.List(), string(doc)); len(missing) != 0 {
 		t.Fatalf("unlisted unattended destructive actions: %v", missing)

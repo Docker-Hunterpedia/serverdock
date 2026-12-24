@@ -182,6 +182,8 @@ const OLD_SECURITY_ANCHORS = [
 const MOVED_TO_EVIDENCE = OLD_SECURITY_ANCHORS.filter((id) => /^m\d[ab]?-(surface|close-out)/.test(id));
 // The four sections that moved to docs/security-risks.md (same stub rule).
 const MOVED_TO_RISKS = ['gaps', 'accepted-risks-phase-1', 'open-items-from-the-phase-0-review', 'lessons-from-competitors-see-research'];
+// The list that moved to docs/security-unattended.md (same stub rule).
+const MOVED_TO_UNATTENDED = ['unattended-destructive-actions'];
 
 test('every old /docs/security/ anchor resolves: on the model page, or as a stub that links to a real id on the evidence page', () => {
 	const model = read(pageOf('docs/security.md'));
@@ -196,6 +198,11 @@ test('every old /docs/security/ anchor resolves: on the model page, or as a stub
 			const risks = read(pageOf('docs/security-risks.md'));
 			assert.ok(ids(risks).has(id), `#${id} moved, but the risks page has no such id`);
 			assert.ok(model.includes(`href="/docs/security-risks/#${id}"`), `the stub for #${id} does not link to the risks page`);
+			continue;
+		}
+		if (MOVED_TO_UNATTENDED.includes(id)) {
+			assert.ok(ids(read(pageOf('docs/security-unattended.md'))).has(id), `#${id} moved, but the unattended page has no such id`);
+			assert.ok(model.includes(`href="/docs/security-unattended/#${id}"`), `the stub for #${id} does not link to the unattended page`);
 			continue;
 		}
 		if (!MOVED_TO_EVIDENCE.includes(id)) {
