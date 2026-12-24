@@ -103,6 +103,9 @@ func TestEnvironmentsInRealDocker(t *testing.T) {
 	db := addServiceTo(t, x.st, 1, "db")
 	mustExec(t, x.st, `UPDATE services SET container_port = 8080, image_ref = ?`, ref)
 	mustExec(t, x.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'redis', '', '', 'x')`, db)
+	// The image is the test app, so the command stands in for a Redis (plan 0042): its redis-cli
+	// answers the health gate, and it carries the argument without which a Redis is not deployed.
+	mustExec(t, x.st, `UPDATE services SET command_json = ? WHERE id = ?`, `["sh","-c","printf '#!/bin/sh\\necho PONG\\n' >/bin/redis-cli; chmod 755 /bin/redis-cli; exec httpd -f -p 8080 -h /www","sh","--requirepass","$(REDIS_PASSWORD)"]`, db)
 	act(adminActor(), "services.env_set", m{"service": "p/db", "base_version": 0, "vars": []m{{"name": "REDIS_PASSWORD", "value": "production-password-1", "secret": true}}}, "")
 	act(adminActor(), "environments.create", m{"project": "p", "name": "staging", "secrets": "copy"}, "")
 	for _, svc := range []string{"p/db", "p/web", "p-staging/db", "p-staging/web"} {
