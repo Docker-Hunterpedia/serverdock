@@ -173,4 +173,35 @@ test.describe('Compose stack', () => {
 		await expectNoAxeViolations(page, 'compose, ready');
 		await noHorizontalScroll(page);
 	});
+
+	test('a second apply shows every change and asks about conflicts before it does anything; axe', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		const file = 'services:\n  web:\n    image: nginx:1.27\n    command: [nginx]\n    ports: ["8091:80", "9443:443", "53:53/udp"]\n    environment: {MODE: a}\n    labels: {a: b}\n';
+		await callAction(page, server, 'compose.deploy', { project: 'shop', file });
+		await callAction(page, server, 'services.set_command', { service: 'shop/web', command: ['panel'] });
+		await page.goto(`${server.baseURL}/compose`);
+		await page.getByLabel('Stack name (project)').fill('shop');
+		await page.getByLabel('Compose file').fill(file.replace('[nginx]', '[nginx, -g]').replace('MODE: a', 'MODE: b'));
+		await page.getByRole('button', { name: 'Check the file' }).click();
+		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
+		await expect(page.getByRole('status')).toContainText('1 choice to make');
+		await expect(page.getByText(/variable MODE/)).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Ports that are not opened' })).toBeVisible();
+		await expect(page.getByText('services.web.labels')).toBeVisible();
+		await expect(page.getByLabel('Web port of shop/web')).toHaveValue('80');
+		await expectNoAxeViolations(page, 'compose, changes and a conflict');
+		await noHorizontalScroll(page);
+
+		// Without an answer nothing is sent.
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'Choose what to keep for web' })).toBeVisible();
+		await expect(page.getByRole('radio', { name: "Keep the app's" })).toBeFocused();
+
+		await page.getByRole('radio', { name: "Use the file's" }).check();
+		await page.getByRole('checkbox', { name: /Queue a deploy/ }).uncheck();
+		await page.getByRole('button', { name: 'Deploy the stack' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		const got = await callAction<{ command: string[] }>(page, server, 'services.get', { service: 'shop/web' });
+		expect(got.command).toEqual(['nginx', '-g']);
+	});
 });

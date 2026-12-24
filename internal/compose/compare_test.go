@@ -450,3 +450,16 @@ func TestRecordIsTheBaseOfTheNextApply(t *testing.T) {
 	}
 	equal(t, changes(g.check(stack(strings.ReplaceAll(twoServices, "nginx:1.26", "nginx:1.25")))), "api image keep", "web image keep")
 }
+
+func TestWithoutAKeyNothingIsAppliedOrCompared(t *testing.T) {
+	g := newRig(t)
+	for name, d := range map[string]Deps{"no key": {Registry: g.reg, DB: g.st}, "no database": {Registry: g.reg, Box: g.deps.Box}} {
+		in := StackIn{Project: "shop", File: "services:\n  a:\n    image: nginx:1\n"}
+		if _, err := Check(context.Background(), d, actions.Call{Actor: admin()}, in); !errors.Is(err, actions.ErrUnavailable) {
+			t.Error(name, "check", err)
+		}
+		if _, err := Apply(context.Background(), d, actions.Call{Actor: admin()}, in, Origin{Source: SourceFile}); !errors.Is(err, actions.ErrUnavailable) {
+			t.Error(name, "apply", err)
+		}
+	}
+}

@@ -4303,9 +4303,40 @@
       "ComposeCheckInput": {
         "additionalProperties": false,
         "properties": {
+          "choices": {
+            "description": "compose.deploy: one for each conflict compose.check listed",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "service": {
+                  "description": "the service's name in the file",
+                  "type": "string"
+                },
+                "setting": {
+                  "description": "the setting compose.check named",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "keep or file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "setting",
+                "use"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "deploy": {
             "description": "compose.deploy: queue a deploy of every service once its settings are saved",
             "type": "boolean"
+          },
+          "digest": {
+            "description": "compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since",
+            "type": "string"
           },
           "file": {
             "description": "the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file",
@@ -4343,6 +4374,26 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "web_ports": {
+            "description": "of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "container_port": {
+                  "type": "integer"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "container_port"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -4354,6 +4405,10 @@
       "ComposeCheckOutput": {
         "additionalProperties": false,
         "properties": {
+          "digest": {
+            "description": "of what was seen: give it to compose.deploy",
+            "type": "string"
+          },
           "kept": {
             "description": "services of the project that the file does not list: compose.deploy leaves them as they are",
             "items": {
@@ -4361,8 +4416,69 @@
             },
             "type": "array"
           },
+          "notes": {
+            "description": "keys that are accepted and have no effect, or not quite the one they say",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "ok": {
             "type": "boolean"
+          },
+          "ports": {
+            "description": "published ports that are not opened by themselves",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "container_port": {
+                  "type": "integer"
+                },
+                "free": {
+                  "description": "a port to use instead, when the file's cannot be had",
+                  "type": "integer"
+                },
+                "host_ip": {
+                  "description": "the single address the file binds it to",
+                  "type": "string"
+                },
+                "protocol": {
+                  "description": "tcp or udp",
+                  "type": "string"
+                },
+                "published": {
+                  "description": "the port the file asks for on the server",
+                  "type": "integer"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "container_port",
+                "protocol",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "problems": {
             "description": "every refused key with its reason (empty when ok)",
@@ -4389,6 +4505,52 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "changes": {
+                  "description": "every setting where the app and the file differ, and what becomes of it",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "app": {
+                        "description": "the value the app has now; empty: not set",
+                        "type": "string"
+                      },
+                      "file": {
+                        "description": "the file's value; empty: not set",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "change: the file's value is taken; keep: the app's stays; conflict: choose",
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "options": {
+                        "description": "of a conflict: keep, file (of \"service\": keep leaves it out, file creates it again, empty)",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "secret": {
+                        "description": "the values differ and are not shown",
+                        "type": "boolean"
+                      },
+                      "setting": {
+                        "description": "image, command, env.NAME, volume:/path, ...; \"service\" for a service that was deleted",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "setting",
+                      "kind",
+                      "app",
+                      "file"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "command": {
                   "items": {
                     "type": "string"
@@ -4407,6 +4569,12 @@
                   },
                   "type": "array"
                 },
+                "entrypoint": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "env": {
                   "description": "variable names; secret ones end in \" (secret)\"",
                   "items": {
@@ -4418,8 +4586,15 @@
                   "description": "a service of this name already exists and will be updated",
                   "type": "boolean"
                 },
+                "healthcheck": {
+                  "description": "Docker's own check, which the deploy waits for",
+                  "type": "string"
+                },
                 "image": {
                   "type": "string"
+                },
+                "init": {
+                  "type": "boolean"
                 },
                 "memory_mb": {
                   "type": "integer"
@@ -4427,8 +4602,24 @@
                 "public_port": {
                   "type": "integer"
                 },
+                "published": {
+                  "description": "the container ports of the published TCP ports, any of which can be the web port",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "replicas": {
+                  "type": "integer"
+                },
                 "service": {
                   "description": "\u003cproject\u003e/\u003cservice\u003e",
+                  "type": "string"
+                },
+                "shm_mb": {
+                  "type": "integer"
+                },
+                "user": {
                   "type": "string"
                 },
                 "volumes": {
@@ -4437,12 +4628,16 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "working_dir": {
+                  "type": "string"
                 }
               },
               "required": [
                 "service",
                 "image",
-                "exists"
+                "exists",
+                "changes"
               ],
               "type": "object"
             },
@@ -4452,16 +4647,49 @@
         "required": [
           "ok",
           "problems",
-          "services"
+          "services",
+          "notes",
+          "ports"
         ],
         "type": "object"
       },
       "ComposeDeployInput": {
         "additionalProperties": false,
         "properties": {
+          "choices": {
+            "description": "compose.deploy: one for each conflict compose.check listed",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "service": {
+                  "description": "the service's name in the file",
+                  "type": "string"
+                },
+                "setting": {
+                  "description": "the setting compose.check named",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "keep or file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "setting",
+                "use"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "deploy": {
             "description": "compose.deploy: queue a deploy of every service once its settings are saved",
             "type": "boolean"
+          },
+          "digest": {
+            "description": "compose.deploy: the digest compose.check returned; needed when an existing stack changes, and refused when the app or the file changed since",
+            "type": "string"
           },
           "file": {
             "description": "the Compose file (YAML, at most 64 KiB). Put secret values in variables marked secret, never in the file",
@@ -4495,6 +4723,26 @@
               "required": [
                 "name",
                 "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "web_ports": {
+            "description": "of a service with several published TCP ports, the one the web address serves (default: the first, or the one chosen last time)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "container_port": {
+                  "type": "integer"
+                },
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service",
+                "container_port"
               ],
               "type": "object"
             },
@@ -4536,6 +4784,10 @@
                 "job": {
                   "description": "the queued deploy's job (with deploy: true)",
                   "type": "integer"
+                },
+                "note": {
+                  "description": "why it was left alone, or not deployed",
+                  "type": "string"
                 },
                 "service": {
                   "type": "string"
@@ -6609,7 +6861,7 @@
             "type": "object"
           },
           "differs_from_live": {
-            "description": "the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, deploy_commands",
+            "description": "the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands",
             "items": {
               "type": "string"
             },
@@ -20291,7 +20543,7 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "description": "http, tcp or running (default: tcp with a container port, running without)",
+                "description": "http, tcp, running or container (Docker's own health check); default: tcp with a container port, running without",
                 "type": "string"
               },
               "passes": {
@@ -21207,7 +21459,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -21322,6 +21574,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -22742,7 +23063,7 @@
             ]
           },
           "pending_changes": {
-            "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+            "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
             "items": {
               "type": "string"
             },
@@ -22857,6 +23178,75 @@
           "routes_stale": {
             "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
             "type": "boolean"
+          },
+          "run": {
+            "additionalProperties": false,
+            "properties": {
+              "entrypoint": {
+                "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "healthcheck": {
+                "additionalProperties": false,
+                "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                "properties": {
+                  "command": {
+                    "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "interval_s": {
+                    "description": "10 to 3600, default 30",
+                    "type": "integer"
+                  },
+                  "retries": {
+                    "description": "1 to 20, default 3",
+                    "type": "integer"
+                  },
+                  "shell": {
+                    "description": "the check as one line for the container's shell; nothing is filled in here",
+                    "type": "string"
+                  },
+                  "start_period_s": {
+                    "description": "0 to 600",
+                    "type": "integer"
+                  },
+                  "timeout_s": {
+                    "description": "1 to 600, default 30",
+                    "type": "integer"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "init": {
+                "description": "run an init process as PID 1",
+                "type": "boolean"
+              },
+              "shm_mb": {
+                "description": "size of /dev/shm in MB",
+                "type": "integer"
+              },
+              "user": {
+                "description": "name or number, optionally :group",
+                "type": "string"
+              },
+              "working_dir": {
+                "description": "absolute path inside the container",
+                "type": "string"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "server": {
             "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -23737,7 +24127,7 @@
                   ]
                 },
                 "pending_changes": {
-                  "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                  "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                   "items": {
                     "type": "string"
                   },
@@ -23852,6 +24242,75 @@
                 "routes_stale": {
                   "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                   "type": "boolean"
+                },
+                "run": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "entrypoint": {
+                      "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "healthcheck": {
+                      "additionalProperties": false,
+                      "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                      "properties": {
+                        "command": {
+                          "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "interval_s": {
+                          "description": "10 to 3600, default 30",
+                          "type": "integer"
+                        },
+                        "retries": {
+                          "description": "1 to 20, default 3",
+                          "type": "integer"
+                        },
+                        "shell": {
+                          "description": "the check as one line for the container's shell; nothing is filled in here",
+                          "type": "string"
+                        },
+                        "start_period_s": {
+                          "description": "0 to 600",
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "description": "1 to 600, default 30",
+                          "type": "integer"
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "init": {
+                      "description": "run an init process as PID 1",
+                      "type": "boolean"
+                    },
+                    "shm_mb": {
+                      "description": "size of /dev/shm in MB",
+                      "type": "integer"
+                    },
+                    "user": {
+                      "description": "name or number, optionally :group",
+                      "type": "string"
+                    },
+                    "working_dir": {
+                      "description": "absolute path inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "server": {
                   "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -25151,7 +25610,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -25266,6 +25725,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -26504,7 +27032,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -26619,6 +27147,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -27636,7 +28233,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -27751,6 +28348,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -28773,7 +29439,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -28888,6 +29554,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -30150,7 +30885,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -30265,6 +31000,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -31245,7 +32049,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -31360,6 +32164,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -32480,7 +33353,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -32595,6 +33468,1296 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "server": {
+                "description": "the server the service runs on: local, or the name of an enrolled server",
+                "type": "string"
+              },
+              "server_status": {
+                "description": "for a service on an enrolled server: connected, offline, revoked, syncing or another reason a deploy would be refused now",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e: the name every service action takes",
+                "type": "string"
+              },
+              "state": {
+                "description": "not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)",
+                "type": "string"
+              },
+              "state_age_s": {
+                "description": "how many seconds ago that last state was read (the server's last check)",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "stop_grace_s": {
+                "type": "integer"
+              },
+              "strategy": {
+                "description": "blue_green or stop_first",
+                "type": "string"
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "volumes": {
+                "description": "the mounts the next deploy uses (volumes and bind mounts)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "volume or bind",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "volume: the short name; Docker's name is sd-\u003cinstall\u003e-s\u003cservice\u003e-\u003cname\u003e",
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "bind: the host path as saved",
+                      "type": "string"
+                    },
+                    "read_only": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "description": "where it appears inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "warnings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "service",
+              "project",
+              "name",
+              "environment",
+              "environment_of",
+              "image_ref",
+              "health",
+              "strategy",
+              "drain_s",
+              "stop_grace_s",
+              "keep_versions",
+              "state",
+              "routes_stale",
+              "routes_ready",
+              "warnings",
+              "server",
+              "created_at",
+              "updated_at"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "service",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "ServicesSetRunOptionsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "additionalProperties": false,
+            "description": "all the run options, replacing what was there; an empty object goes back to the image's own",
+            "properties": {
+              "entrypoint": {
+                "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "healthcheck": {
+                "additionalProperties": false,
+                "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                "properties": {
+                  "command": {
+                    "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "interval_s": {
+                    "description": "10 to 3600, default 30",
+                    "type": "integer"
+                  },
+                  "retries": {
+                    "description": "1 to 20, default 3",
+                    "type": "integer"
+                  },
+                  "shell": {
+                    "description": "the check as one line for the container's shell; nothing is filled in here",
+                    "type": "string"
+                  },
+                  "start_period_s": {
+                    "description": "0 to 600",
+                    "type": "integer"
+                  },
+                  "timeout_s": {
+                    "description": "1 to 600, default 30",
+                    "type": "integer"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "init": {
+                "description": "run an init process as PID 1",
+                "type": "boolean"
+              },
+              "shm_mb": {
+                "description": "size of /dev/shm in MB",
+                "type": "integer"
+              },
+              "user": {
+                "description": "name or number, optionally :group",
+                "type": "string"
+              },
+              "working_dir": {
+                "description": "absolute path inside the container",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "run"
+        ],
+        "type": "object"
+      },
+      "ServicesSetRunOptionsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy's routes reflect this change (nothing route-related is waiting)",
+            "type": "boolean"
+          },
+          "build": {
+            "additionalProperties": false,
+            "properties": {
+              "build": {
+                "description": "the build's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "type": "string"
+              },
+              "status": {
+                "description": "queued; or duplicate when that commit was already built or queued",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "service",
+              "build",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "deploy": {
+            "additionalProperties": false,
+            "properties": {
+              "deploy": {
+                "description": "the deploy's number within the service",
+                "type": "integer"
+              },
+              "job": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              },
+              "status": {
+                "description": "queued: the deploy runs when the scheduler picks it; poll deploys.get",
+                "type": "string"
+              },
+              "superseded": {
+                "type": "integer"
+              },
+              "warning": {
+                "description": "of a rollback: later deploys ran a command that may have changed the database",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "deploy",
+              "job",
+              "status"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "service": {
+            "additionalProperties": false,
+            "properties": {
+              "active_deploy": {
+                "description": "the number of the live deploy, if any",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "after_deploy": {
+                "additionalProperties": false,
+                "description": "the command that runs once the new version is live; when it fails the version stays and you get an alert",
+                "properties": {
+                  "command": {
+                    "description": "the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout_s": {
+                    "description": "how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "auto_update": {
+                "additionalProperties": false,
+                "description": "the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result",
+                "properties": {
+                  "approved_repo": {
+                    "description": "the image repository the policy was turned on for",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "false when the service cannot have a policy; why_not says why",
+                    "type": "boolean"
+                  },
+                  "candidate": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "detail": {
+                        "type": "string"
+                      },
+                      "digest": {
+                        "description": "its image digest",
+                        "type": "string"
+                      },
+                      "due_at": {
+                        "description": "the earliest time it may start; absent while it cannot (paused, off, or waiting for a check)",
+                        "type": "string"
+                      },
+                      "ref": {
+                        "description": "the tag that would be deployed",
+                        "type": "string"
+                      },
+                      "seen_at": {
+                        "description": "when it was first seen (the 24-hour settle period starts here)",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ref",
+                      "digest",
+                      "seen_at"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "last": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "deploy": {
+                        "description": "the deploy's number",
+                        "type": "integer"
+                      },
+                      "detail": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "description": "running, succeeded, rolled_back, failed, held, skipped, superseded or cancelled",
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "outcome"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "level": {
+                    "description": "patch or minor",
+                    "type": "string"
+                  },
+                  "level_hint": {
+                    "type": "string"
+                  },
+                  "levels": {
+                    "description": "the levels that fit the service's tag",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "notify": {
+                    "description": "quiet or loud: whether a success is sent as a loud alert (failures always are)",
+                    "type": "string"
+                  },
+                  "off_reason": {
+                    "description": "why ServerDock turned the policy off, when it did",
+                    "type": "string"
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "paused_reason": {
+                    "type": "string"
+                  },
+                  "set_by": {
+                    "description": "the admin who approved the policy",
+                    "type": "string"
+                  },
+                  "waiting": {
+                    "description": "why nothing happens now (the daily update check is off)",
+                    "type": "string"
+                  },
+                  "why_not": {
+                    "type": "string"
+                  },
+                  "window": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "minutes after midnight; before start means the window crosses midnight",
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "minutes after midnight (0 to 1439) in tz",
+                        "type": "integer"
+                      },
+                      "tz": {
+                        "description": "an IANA time zone name",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end",
+                      "tz"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "available",
+                  "paused"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "before_deploy": {
+                "additionalProperties": false,
+                "description": "the command that runs in the new version before it takes traffic; when it fails the deploy stops",
+                "properties": {
+                  "command": {
+                    "description": "the program and its arguments, one string each. There is no shell: for one, use /bin/sh, -c and your line",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "timeout_s": {
+                    "description": "how long it may run, 10 to 3600 seconds (default 600); it is stopped then, and that is a failure",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "command": {
+                "description": "the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "container_port": {
+                "description": "the port the app listens on; null for a worker",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_running": {
+                "description": "how many of them run now: 2 of 3 running",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "containers_wanted": {
+                "description": "how many containers the live version has, when it has several and their state is known",
+                "type": "integer"
+              },
+              "cpus_milli": {
+                "description": "the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none",
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "database": {
+                "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
+              "detached_volumes": {
+                "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "the volume's short name",
+                      "type": "string"
+                    },
+                    "target": {
+                      "description": "where it appeared inside the container",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "target"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "dns_name": {
+                "description": "the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops",
+                "type": "string"
+              },
+              "domains": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "certificate_id": {
+                      "description": "upload: the stored certificate the domain uses",
+                      "type": "integer"
+                    },
+                    "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
+                    "cloudflare_origin": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "description": "the row of the diagnostics table that explains the state",
+                      "type": "string"
+                    },
+                    "days_left": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "description": "the CA's cleaned problem text for the last failure",
+                      "type": "string"
+                    },
+                    "dns": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "checked_at": {
+                          "description": "when the check ran (UTC)",
+                          "type": "string"
+                        },
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "code": {
+                              "type": "string"
+                            },
+                            "happened": {
+                              "type": "string"
+                            },
+                            "heading": {
+                              "description": "the state symbol and word",
+                              "type": "string"
+                            },
+                            "todo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "heading",
+                            "happened",
+                            "todo"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "checked_at",
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "issuer": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "happened": {
+                          "type": "string"
+                        },
+                        "heading": {
+                          "description": "the state symbol and word",
+                          "type": "string"
+                        },
+                        "todo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "heading",
+                        "happened",
+                        "todo"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "description": "the ASCII name",
+                      "type": "string"
+                    },
+                    "not_after": {
+                      "type": "string"
+                    },
+                    "not_before": {
+                      "type": "string"
+                    },
+                    "obtained_at": {
+                      "type": "string"
+                    },
+                    "paused_until": {
+                      "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
+                      "type": "boolean"
+                    },
+                    "proxied": {
+                      "description": "marked as behind Cloudflare's proxy",
+                      "type": "boolean"
+                    },
+                    "records": {
+                      "description": "ServerDock's DNS records of this name, as last seen",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "checked_at": {
+                            "description": "when the state was last read or written",
+                            "type": "string"
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "proxied": {
+                            "type": "boolean"
+                          },
+                          "state": {
+                            "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name",
+                          "content",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "redirect_permanent": {
+                      "type": "boolean"
+                    },
+                    "redirect_to": {
+                      "description": "the domain of the same service this one sends its visitors to; absent: it serves the app",
+                      "type": "string"
+                    },
+                    "retry_available_at": {
+                      "description": "when Try again now becomes available, if it is not available now",
+                      "type": "string"
+                    },
+                    "route_error": {
+                      "description": "why the proxy leaves this name out",
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "automatic or upload",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                      "type": "string"
+                    },
+                    "test_certs": {
+                      "description": "uses Let's Encrypt's test service",
+                      "type": "boolean"
+                    },
+                    "unicode": {
+                      "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
+                    "zone": {
+                      "description": "the stored Cloudflare zone this name is in",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "service",
+                    "source",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "drain_s": {
+                "type": "integer"
+              },
+              "effective_strategy": {
+                "description": "blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)",
+                "type": "string"
+              },
+              "env_lost": {
+                "description": "the service's environment variables were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "environment": {
+                "description": "production, or the name of the environment its project is",
+                "type": "string"
+              },
+              "environment_of": {
+                "description": "the production project its project is an environment of; empty for production",
+                "type": "string"
+              },
+              "files_lost": {
+                "description": "the service's config files were lost with the master key; save them again before deploying",
+                "type": "boolean"
+              },
+              "git": {
+                "additionalProperties": false,
+                "description": "set when the service builds from a git repository (services.get only)",
+                "properties": {
+                  "auto_deploy": {
+                    "type": "boolean"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "context_dir": {
+                    "type": "string"
+                  },
+                  "credential": {
+                    "description": "the name of the git token used, if any",
+                    "type": "string"
+                  },
+                  "dockerfile": {
+                    "type": "string"
+                  },
+                  "github_repo": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "git (any https repository) or github (through the GitHub App)",
+                    "type": "string"
+                  },
+                  "repo_url": {
+                    "type": "string"
+                  },
+                  "status_credential": {
+                    "description": "the name of the git token that sends them",
+                    "type": "string"
+                  },
+                  "status_provider": {
+                    "description": "where commit statuses are sent: gitlab, gitea or bitbucket",
+                    "type": "string"
+                  },
+                  "status_token_lost": {
+                    "type": "boolean"
+                  },
+                  "token_lost": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repo_url",
+                  "branch",
+                  "dockerfile",
+                  "auto_deploy"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "health": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "passes": {
+                    "type": "integer"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "timeout_s": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "timeout_s",
+                  "passes"
+                ],
+                "type": "object"
+              },
+              "image_ref": {
+                "description": "the image the next deploy uses",
+                "type": "string"
+              },
+              "instances": {
+                "description": "each container of the live version, when it has several",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "description": "web.2, worker.1",
+                      "type": "string"
+                    },
+                    "number": {
+                      "description": "the copy of that process, from 1",
+                      "type": "integer"
+                    },
+                    "process": {
+                      "description": "web, or the extra process's name",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, restarting, exited (it is there and does not run) or missing (the container is gone)",
+                      "type": "string"
+                    },
+                    "visitors": {
+                      "description": "a web copy: yes, resting (taken out of the pool while it is restarted) or no (it does not run)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "process",
+                    "number",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "keep_versions": {
+                "description": "how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)",
+                "type": "integer"
+              },
+              "last_deploy": {
+                "additionalProperties": false,
+                "description": "the newest deploy of any kind and result; null when the service was never deployed",
+                "properties": {
+                  "app_safe": {
+                    "description": "yes, no or unknown: did the previous version keep serving?",
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "image_ref": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "deploy, redeploy, rollback or auto_update",
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "reason_code": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "queued, running, succeeded, failed, cancelled or superseded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number",
+                  "kind",
+                  "status",
+                  "created_at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "last_known_state": {
+                "description": "for a service on another server whose state is unknown: the last state ServerDock saw there",
+                "type": "string"
+              },
+              "last_oom_at": {
+                "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
+                "type": "string"
+              },
+              "maintenance": {
+                "description": "maintenance mode is on: visitors see the maintenance page",
+                "type": "boolean"
+              },
+              "memory_mb": {
+                "description": "the memory limit the next deploy uses, in MB; absent when there is none",
+                "type": "integer"
+              },
+              "metrics": {
+                "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "needs_attention": {
+                "type": "string"
+              },
+              "no_new_privileges": {
+                "description": "the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with",
+                "type": "boolean"
+              },
+              "oom": {
+                "additionalProperties": false,
+                "description": "set while the out-of-memory entry shows: until the next successful deploy, or for 24 hours",
+                "properties": {
+                  "at": {
+                    "description": "when the process ran out of memory (UTC)",
+                    "type": "string"
+                  },
+                  "deploy": {
+                    "description": "the number of the deploy whose container was killed; absent when the event named none, in which case nothing is known about its limit",
+                    "type": "integer"
+                  },
+                  "live": {
+                    "description": "that deploy is the service's live version (false: a candidate or an older version)",
+                    "type": "boolean"
+                  },
+                  "memory_mb": {
+                    "description": "the memory limit that deploy ran with; absent when it had none. Only meaningful when deploy is set",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "pending_changes": {
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "processes": {
+                "description": "the saved extra processes; left out when there are none",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "cpus_milli": {
+                      "type": "integer"
+                    },
+                    "health": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "passes": {
+                          "type": "integer"
+                        },
+                        "timeout_s": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "timeout_s",
+                        "passes"
+                      ],
+                      "type": "object"
+                    },
+                    "memory_mb": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "replicas": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command",
+                    "replicas",
+                    "health"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "project": {
+                "type": "string"
+              },
+              "protected": {
+                "description": "visitors must sign in to open the app",
+                "type": "boolean"
+              },
+              "public_port": {
+                "description": "the host port the proxy serves; null when not exposed",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "replicas": {
+                "description": "the saved copies of the web process; left out when it is 1",
+                "type": "integer"
+              },
+              "restart": {
+                "additionalProperties": false,
+                "description": "set while a restart of several containers runs",
+                "properties": {
+                  "container": {
+                    "description": "the container being restarted, from 1",
+                    "type": "integer"
+                  },
+                  "of": {
+                    "description": "how many the restart goes through",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "container",
+                  "of"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "restart_estimate_s": {
+                "description": "about how many seconds a restart of several containers takes, one at a time",
+                "type": "integer"
+              },
+              "route_error": {
+                "description": "set when the proxy could not open the public port",
+                "type": "string"
+              },
+              "routes_ready": {
+                "description": "false until the first container list has finished: no app route is served before that",
+                "type": "boolean"
+              },
+              "routes_stale": {
+                "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
+                "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -33569,7 +35732,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -33684,6 +35847,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -34687,7 +36919,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -34802,6 +37034,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -35023,7 +37324,7 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "description": "http, tcp or running (default: tcp with a container port, running without)",
+                "description": "http, tcp, running or container (Docker's own health check); default: tcp with a container port, running without",
                 "type": "string"
               },
               "passes": {
@@ -35929,7 +38230,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
                 "items": {
                   "type": "string"
                 },
@@ -36044,6 +38345,75 @@
               "routes_stale": {
                 "description": "true while the proxy may not match the desired routes (the last apply failed); Try again",
                 "type": "boolean"
+              },
+              "run": {
+                "additionalProperties": false,
+                "properties": {
+                  "entrypoint": {
+                    "description": "the argv that replaces the image's entrypoint (and with it the image's command); $(NAME) is filled in as in the command",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "healthcheck": {
+                    "additionalProperties": false,
+                    "description": "Docker's own health check; health.kind container waits for it, at least interval_s + timeout_s + 5 seconds (at most 600), so a stop-first deploy shows the maintenance page at least that long",
+                    "properties": {
+                      "command": {
+                        "description": "the check as an argv, run without a shell; $(NAME) is filled in as in the command",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "interval_s": {
+                        "description": "10 to 3600, default 30",
+                        "type": "integer"
+                      },
+                      "retries": {
+                        "description": "1 to 20, default 3",
+                        "type": "integer"
+                      },
+                      "shell": {
+                        "description": "the check as one line for the container's shell; nothing is filled in here",
+                        "type": "string"
+                      },
+                      "start_period_s": {
+                        "description": "0 to 600",
+                        "type": "integer"
+                      },
+                      "timeout_s": {
+                        "description": "1 to 600, default 30",
+                        "type": "integer"
+                      }
+                    },
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "init": {
+                    "description": "run an init process as PID 1",
+                    "type": "boolean"
+                  },
+                  "shm_mb": {
+                    "description": "size of /dev/shm in MB",
+                    "type": "integer"
+                  },
+                  "user": {
+                    "description": "name or number, optionally :group",
+                    "type": "string"
+                  },
+                  "working_dir": {
+                    "description": "absolute path inside the container",
+                    "type": "string"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "server": {
                 "description": "the server the service runs on: local, or the name of an enrolled server",
@@ -50330,7 +52700,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Read a Compose file and report every key ServerDock refuses, with the reason, and what each service would become. Nothing is changed. The file can interpolate only the variables sent with it.",
+        "summary": "Read a Compose file and report every key ServerDock refuses, with the reason, what each service would become, and every setting where an existing app differs. Nothing is changed. The file can interpolate only the variables sent with it.",
         "tags": [
           "compose"
         ],
@@ -50509,7 +52879,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+        "summary": "Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. On an existing stack every setting is compared with what the file said last time and with the app now: a change made on the service page stays unless the file changed it too, and then you choose. Give the digest and the choices from compose.check. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
         "tags": [
           "compose"
         ],
@@ -78627,6 +80997,188 @@
           }
         ],
         "summary": "Set a service's memory limit, CPU limit and no-new-privileges switch (the complete set: a limit that is left out is removed). Takes effect at the next deploy. A limit above the host's memory or CPUs is refused.",
+        "tags": [
+          "services"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/services.set_run_options": {
+      "post": {
+        "operationId": "services.set_run_options",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServicesSetRunOptionsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServicesSetRunOptionsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Set what a service's containers are started with besides the command: entrypoint, user, working directory, init, shared memory and Docker's health check. Takes effect at the next deploy.",
         "tags": [
           "services"
         ],

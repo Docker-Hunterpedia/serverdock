@@ -135,7 +135,7 @@ func Record(ctx context.Context, tx *sql.Tx, box *secretbox.Box, project int64, 
 }
 
 func errUnavailable() error {
-	return actions.Unavailable("stacks cannot be compared right now: the master key is not available")
+	return actions.Unavailable("stacks cannot be compared or applied right now: the master key or the database is not available")
 }
 
 // servicePlan is one service of the file beside the app.
@@ -214,7 +214,7 @@ func (sp *stackPlan) sum(project string) (string, error) {
 
 // comparePlan reads the app beside the stack. Nothing is changed.
 func comparePlan(ctx context.Context, d Deps, c actions.Call, project string, st *Stack, web []WebPort) (*stackPlan, error) {
-	if d.Box == nil {
+	if d.Box == nil || d.DB == nil {
 		return nil, errUnavailable()
 	}
 	sp := &stackPlan{stack: st, doc: appliedDoc{V: appliedVersion, Services: map[string]*applied{}}}

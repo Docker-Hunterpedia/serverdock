@@ -23,7 +23,7 @@ export type StackDeploy = Schemas['ComposeDeployOutput'];
 
 export const DATABASES_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/plans/0008-m6-compose-databases-backups.md';
 export const COMPOSE_APPLIED_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#how-compose-files-are-applied';
-export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/decisions/0014-compose.md';
+export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/compose-support.md';
 
 export type DatabaseList = Schemas['DatabasesListOutput'];
 /** MongoDB or ClickHouse as this server can have it (plan 0042, C): what it needs, and why not where it cannot. */
@@ -87,3 +87,21 @@ export function size(n: number | undefined | null): string {
 }
 
 export { PRESETS, presetOf, scheduleWords } from './schedule';
+
+export type StackChange = StackCheck['services'][number]['changes'][number];
+
+/** A setting of the second apply in words. */
+export function settingWords(setting: string): string {
+	if (setting.startsWith('env.')) return `variable ${setting.slice(4)}`;
+	if (setting.startsWith('volume:')) return `volume at ${setting.slice(7)}`;
+	const words: Record<string, string> = {
+		service: 'the deleted service', source: 'the source', container_port: 'container port', public_port: 'published port', stop_grace_s: 'stop grace period (seconds)',
+		memory_mb: 'memory limit (MB)', cpus_milli: 'CPU limit (thousandths of a CPU)', no_new_privileges: 'no-new-privileges', working_dir: 'working directory',
+		shm_mb: 'shared memory (MB)', healthcheck: 'health check', replicas: 'copies', health: 'what a deploy waits for'
+	};
+	return words[setting] ?? setting;
+}
+
+/** The words of the two answers to a conflict. */
+export const choiceWords = (setting: string, use: string) =>
+	setting === 'service' ? (use === 'keep' ? 'Leave it out' : 'Create it again, empty') : use === 'keep' ? "Keep the app's" : "Use the file's";

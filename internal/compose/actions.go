@@ -181,16 +181,16 @@ type DeployOut struct {
 // compose.deploy calls the service actions through it.
 type Deps struct {
 	Registry *actions.Registry
-	DB       *store.Store
-	// Box seals what a file said, and opens the variables it is compared with. Nil (a key
-	// that could not be loaded) makes a comparison answer 503.
+	// DB and Box hold what a file said and open the variables it is compared with. Without
+	// either (a key that could not be loaded) a comparison answers 503.
+	DB  *store.Store
 	Box *secretbox.Box
 }
 
 // Register registers compose.check and compose.deploy.
 func Register(r *actions.Registry, d Deps) {
-	if d.Registry == nil || d.DB == nil {
-		panic("compose: Register needs the registry and the database")
+	if d.Registry == nil {
+		panic("compose: Register needs the registry")
 	}
 	audit := func(in StackIn) map[string]any {
 		h := sha256.Sum256([]byte(in.File))
@@ -253,6 +253,9 @@ func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, e
 // unclaimed refuses a file for a template whose first account is nobody's yet: an ordinary
 // stack has no such mark, so applying one would open what the mark holds shut (plan 0044, E).
 func unclaimed(ctx context.Context, d Deps, project string) error {
+	if d.DB == nil {
+		return errUnavailable()
+	}
 	var account sql.NullString
 	err := d.DB.R.QueryRowContext(ctx, `SELECT c.account FROM compose_stacks c JOIN projects p ON p.id = c.project_id WHERE p.name = ?`, project).Scan(&account)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

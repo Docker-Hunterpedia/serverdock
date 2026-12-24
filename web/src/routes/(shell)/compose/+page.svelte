@@ -11,7 +11,7 @@
 	import NewKinds from '../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
-	import { COMPOSE_DOCS_URL, type StackCheck, type StackDeploy } from '../../../lib/databases';
+	import { choiceWords, COMPOSE_DOCS_URL, settingWords, type StackCheck, type StackDeploy } from '../../../lib/databases';
 	import { listNotice } from '../../../lib/flow.svelte';
 
 	type Var = { key: number; name: string; value: string; secret: boolean };
@@ -28,11 +28,14 @@
 	let stepUp: StepUpDialog | undefined = $state();
 	let busy = $state(false);
 	let projectError = $state('');
+	// The answers to the conflicts of the last check, and the web ports chosen for services that publish several.
+	let choices: Record<string, string> = $state({});
+	let webPorts: Record<string, number> = $state({});
 
 	onMount(() => setStepUpHandler(() => stepUp!.ask(`to deploy the stack ${project.trim()}`, 'Deploy')));
 	onDestroy(() => setStepUpHandler(undefined));
 
-	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })) });
+	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })), web_ports: Object.entries(webPorts).map(([service, container_port]) => ({ service, container_port })) });
 	const fingerprint = () => JSON.stringify({ ...input(), variables: input().variables.map((v) => [v.name, v.secret]) });
 
 	async function addVar() {
@@ -77,7 +80,9 @@
 		try {
 			check = await runAction<StackCheck>('compose.check', input());
 			checkedFor = fingerprint();
-			status = check.ok ? `The file can be deployed: ${check.services.length} ${check.services.length === 1 ? 'service' : 'services'}.` : `${check.problems.length} ${check.problems.length === 1 ? 'problem' : 'problems'} found. Nothing was changed.`;
+			choices = {};
+			const asked = conflicts.length;
+			status = check.ok ? `The file can be deployed: ${check.services.length} ${check.services.length === 1 ? 'service' : 'services'}${asked ? `, ${asked} ${asked === 1 ? 'choice' : 'choices'} to make` : ''}.` : `${check.problems.length} ${check.problems.length === 1 ? 'problem' : 'problems'} found. Nothing was changed.`;
 			await tick();
 			document.getElementById('result-title')?.focus();
 		} catch (err) {
@@ -92,12 +97,20 @@
 
 	async function deploy() {
 		if (busy || !check?.ok || checkedFor !== fingerprint()) return;
+		const open = conflicts.find((c) => !choices[c.key]);
+		if (open) {
+			alert = `Choose what to keep for ${open.service}, ${settingWords(open.setting)}. Nothing was changed.`;
+			await tick();
+			document.getElementById(`ch-${open.key}-${open.options[0]}`)?.focus();
+			return;
+		}
 		busy = true;
 		alert = null;
 		status = 'Deploying…';
 		try {
-			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow }));
-			listNotice.message = `Stack ${project.trim()}: ${out.notice}`;
+			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: conflicts.map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) }));
+			const notes = out.services.filter((s) => s.note).map((s) => `${s.service}: ${s.note}.`);
+			listNotice.message = [`Stack ${project.trim()}: ${out.notice}`, ...notes].join(' ');
 			await goto('/services');
 		} catch (err) {
 			status = '';
@@ -111,6 +124,14 @@
 		} finally {
 			busy = false;
 		}
+	}
+	const short = (service: string) => service.slice(service.indexOf('/') + 1);
+	const conflicts = $derived(
+		(check?.services ?? []).flatMap((s) => s.changes.filter((c) => c.kind === 'conflict').map((c) => ({ key: `${short(s.service)}-${c.setting}`, service: short(s.service), setting: c.setting, options: c.options ?? [] })))
+	);
+	function chooseWebPort(service: string, port: number) {
+		webPorts = { ...webPorts, [service]: port };
+		void runCheck();
 	}
 	const stale = $derived(check !== undefined && checkedFor !== fingerprint());
 </script>
@@ -177,12 +198,59 @@
 				{:else}
 					<ul class="rows" role="list">
 						{#each check.services as s (s.service)}
+							{@const name = short(s.service)}
 							<li>
-								<strong>{s.service}</strong> ({s.exists ? 'updated' : 'created'}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}
+								<strong>{s.service}</strong> ({s.exists ? (s.changes.length ? 'exists, compared below' : 'unchanged') : 'created'}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}{#if s.command?.length}, command <code>{s.command.join(' ')}</code>{/if}{#if s.entrypoint?.length}, entrypoint <code>{s.entrypoint.join(' ')}</code>{/if}{#if s.user}, user {s.user}{/if}{#if s.working_dir}, in {s.working_dir}{/if}{#if s.init}, with an init process{/if}{#if s.shm_mb}, shared memory {s.shm_mb} MB{/if}{#if s.replicas}, {s.replicas} copies{/if}{#if s.healthcheck}, waits for the health check <code>{s.healthcheck}</code>{/if}
+								{#if s.published && s.published.length > 1}
+									<div class="field">
+										<label for="web-{name}">Web port of {s.service}</label>
+										<select id="web-{name}" value={s.container_port} onchange={(e) => chooseWebPort(name, Number(e.currentTarget.value))}>
+											{#each s.published as port (port)}<option value={port}>{port}</option>{/each}
+										</select>
+									</div>
+								{/if}
+								{#if s.changes.length}
+									<ul>
+										{#each s.changes as c (c.setting)}
+											{@const key = `${name}-${c.setting}`}
+											<li>
+												{#snippet values()}
+													{#if c.secret}the value differs (not shown){:else if c.setting !== 'service' && c.setting !== 'source'}on the app: <code>{c.app || 'not set'}</code>, in the file: <code>{c.file || 'not set'}</code>{/if}
+												{/snippet}
+												{#if c.kind === 'conflict'}
+													<fieldset>
+														<legend>{s.service}, {settingWords(c.setting)}: choose</legend>
+														<p>{@render values()} {c.note && !c.secret ? c.note : ''}</p>
+														{#each c.options ?? [] as use (use)}
+															<label class="chk"><input type="radio" id="ch-{key}-{use}" name="ch-{key}" value={use} bind:group={choices[key]} /> {choiceWords(c.setting, use)}</label>
+														{/each}
+													</fieldset>
+												{:else}
+													<strong>{settingWords(c.setting)}</strong>: {c.kind === 'change' ? "the file's value is used" : 'stays as it is'}. {@render values()} {c.note && !c.secret ? c.note : ''}
+												{/if}
+											</li>
+										{/each}
+									</ul>
+								{/if}
 							</li>
 						{/each}
 					</ul>
 					{#if check.kept?.length}<p>Left as they are (not in the file): {check.kept.join(', ')}.</p>{/if}
+					{#if check.ports.length}
+						<h3>Ports that are not opened</h3>
+						<p class="hint">After the deploy, open the ones you want on the Ports card of the service.</p>
+						<ul class="rows" role="list">
+							{#each check.ports as p, i (i)}
+								<li>{p.service}: {p.protocol.toUpperCase()} {p.host_ip ? `${p.host_ip}:` : ''}{p.published || 'no port'} to container port {p.container_port}. {p.why}.{p.free ? ` Port ${p.free} is free.` : ''}</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if check.notes.length}
+						<h3>Keys without effect, or changed</h3>
+						<ul class="rows" role="list">
+							{#each check.notes as n, i (i)}<li><code>{n.path}</code>: {n.text}</li>{/each}
+						</ul>
+					{/if}
 					<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Queue a deploy of every service</label>
 					<p class="hint">Your next step is a fresh authenticator code, because the stack sets storage.</p>
 					<div class="actions">
@@ -249,6 +317,14 @@
 		width: 1.25rem;
 		height: 1.25rem;
 		margin: 0;
+	}
+	fieldset {
+		margin: 0.25rem 0;
+		min-width: 0;
+	}
+	h3 {
+		font-size: 1rem;
+		margin: 1rem 0 0.25rem;
 	}
 	.panel-pad {
 		padding: 1rem 1.125rem 1.125rem;
