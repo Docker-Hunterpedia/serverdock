@@ -256,6 +256,7 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 			pinned(job, block, env)
 		}
 	}
+	// 50 for the M10b suite (plan 0036), and 15 for the volume, worker and backup tests added since.
 	if m := regexp.MustCompile(`(?m)^    timeout-minutes: (\d+)`).FindStringSubmatch(ciJob(t, ci, "integration")); m == nil || m[1] != "65" {
 		t.Errorf("the integration job's timeout is not 65 minutes: %v", m)
 	}
