@@ -85,7 +85,8 @@ type Access struct {
 	cur       atomic.Pointer[compiled] // nil: off
 	mu        sync.Mutex               // serialises writes
 	lastReset atomic.Int64             // unix nanoseconds of the last reset-file look
-	state     AccessState              // the stored state, guarded by mu
+	onRefused atomic.Pointer[func(context.Context)]
+	state     AccessState // the stored state, guarded by mu
 }
 
 // AccessDeps are what NewAccess needs.
@@ -456,6 +457,9 @@ func (a *Access) checkResetFile(ctx context.Context) bool {
 	if now-last < int64(time.Second) || !a.lastReset.CompareAndSwap(last, now) {
 		return false
 	}
+	if f := a.onRefused.Load(); f != nil {
+		(*f)(ctx)
+	}
 	p := filepath.Join(a.runDir, ResetFileName)
 	st, err := os.Lstat(p)
 	if err != nil || !st.Mode().IsRegular() {
@@ -474,6 +478,10 @@ func (a *Access) checkResetFile(ctx context.Context) bool {
 	}
 	return true
 }
+
+// OnRefused also calls f at a refused request, at most once a second: the other console
+// requests are looked for then (plan 0040). f must not block.
+func (a *Access) OnRefused(f func(context.Context)) { a.onRefused.Store(&f) }
 
 // Reset clears the list (active and pending), with an audit row and an alert. It is the
 // console's way back in, so its alert is always loud (E5).

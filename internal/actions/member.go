@@ -40,10 +40,15 @@ var memberApps = map[string]bool{
 	"system.info":          true,
 	"system.host":          true,
 	// Read logs and output.
-	"builds.log":              true,
-	"deploys.log":             true,
-	"logs.live":               true,
-	"logs.search":             true,
+	"builds.log":  true,
+	"deploys.log": true,
+	"logs.live":   true,
+	"logs.search": true,
+	// Protection and request log of an app, to look at (plan 0040): no visitor address
+	// unless an administrator switched that on.
+	"guard.get":               true,
+	"requests.search":         true,
+	"requests.trace":          true,
 	"services.command_output": true,
 	// Run the apps.
 	"services.deploy":          true,

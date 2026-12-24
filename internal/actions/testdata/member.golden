@@ -16,6 +16,7 @@ app deploys.log
 app domains.list
 app environments.diff
 app environments.get
+app guard.get
 app investigate.changes
 app investigate.deploy
 app investigate.overview
@@ -27,6 +28,8 @@ app logs.search
 app metrics.service
 app metrics.top
 app projects.list
+app requests.search
+app requests.trace
 app services.command_output
 app services.deploy
 app services.env_get

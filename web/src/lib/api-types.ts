@@ -786,6 +786,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/cf_analytics.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The Cloudflare zones set up for looking up requests, without their tokens. */
+        post: operations["cf_analytics.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/cf_analytics.lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask Cloudflare what its security products did with a request: by Ray ID, by address, or what it blocked for a domain. The read is audited. */
+        post: operations["cf_analytics.lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/cf_analytics.zone_remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Forget a Cloudflare zone and its token. */
+        post: operations["cf_analytics.zone_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/cf_analytics.zone_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a fresh second factor. */
+        post: operations["cf_analytics.zone_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/changes.approve": {
         parameters: {
             query?: never;
@@ -1687,6 +1755,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/guard.attack_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a fresh second factor. */
+        post: operations["guard.attack_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.bans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The active bans and slowed addresses of one server, in pages. */
+        post: operations["guard.bans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The protection of one app (or the rules for all apps): settings, rules, state as its server confirmed it, and counters. No visitor address. */
+        post: operations["guard.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The protection of all apps and of the rules for all apps. */
+        post: operations["guard.overview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.rules_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save the rules of one app or of all apps. A change that makes protection weaker needs a fresh second factor. */
+        post: operations["guard.rules_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save the protection and request log settings of one app. A change that makes protection weaker needs a fresh second factor. */
+        post: operations["guard.set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.settings_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The size of the request logs per server, and whether members and API tokens see visitor addresses. */
+        post: operations["guard.settings_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/guard.unban": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove one ban. Needs a fresh second factor. */
+        post: operations["guard.unban"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/host.reboot": {
         parameters: {
             query?: never;
@@ -2412,6 +2616,40 @@ export interface paths {
         put?: never;
         /** Choose the enrolled servers a registry's credentials may be sent to. With none listed they go to this server only. The audit record names the servers, never the credential. */
         post: operations["registries.set_servers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/requests.search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search the request log of an app on the server that serves it, newest first: by time, status, method, address, request ID, path, the guard's decision, Ray ID or a pattern. The app's secret values are removed before anything is matched; visitor addresses are shown to a signed-in administrator only, unless switched on for everybody. The read is audited. Not for AI clients. */
+        post: operations["requests.search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/requests.trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Follow one request ID: its line in the request log, then the lines of the project's containers that hold the ID (the last 5000 of each, at most 20 services). The read is audited. Not for AI clients. */
+        post: operations["requests.trace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4820,6 +5058,106 @@ export interface components {
             /** @description replace: how many domains use the new certificate */
             switched?: number;
             warnings?: string[];
+        };
+        CfAnalyticsListInput: Record<string, never>;
+        CfAnalyticsListOutput: {
+            max: number;
+            /** @description goes beside the token field */
+            token_note: string;
+            zones: {
+                has_token: boolean;
+                id: number;
+                label: string;
+                last_error?: string;
+                /** Format: date-time */
+                last_used_at: string;
+                limits?: {
+                    availableFields: string[];
+                    enabled: boolean;
+                    maxDuration: number;
+                    maxNumberOfFields: number;
+                    maxPageSize: number;
+                    notOlderThan: number;
+                } | null;
+                /** Format: date-time */
+                limits_at: string;
+                zone_id: string;
+            }[];
+        };
+        CfAnalyticsLookupInput: {
+            /** @description RFC 3339; default 24 hours before to */
+            from?: string;
+            /** @description ray, address or blocked */
+            kind: string;
+            /** @description RFC 3339; default now */
+            to?: string;
+            /** @description a Ray ID, an IP address, or for blocked a domain */
+            value: string;
+            /** @description the id of cf_analytics.list */
+            zone: number;
+        };
+        CfAnalyticsLookupOutput: {
+            cut: boolean;
+            /** @description what no event means, when there is none */
+            empty?: string;
+            events: {
+                action: string;
+                address: string;
+                asn: string;
+                country: string;
+                host: string;
+                method?: string;
+                path: string;
+                ray?: string;
+                rule_id?: string;
+                source: string;
+                /** Format: date-time */
+                time: string;
+                user_agent: string;
+            }[];
+            /** Format: date-time */
+            from: string;
+            more: boolean;
+            sampled: string;
+            scope: string;
+            /** Format: date-time */
+            to: string;
+        };
+        CfAnalyticsZoneRemoveInput: {
+            id: number;
+        };
+        CfAnalyticsZoneRemoveOutput: {
+            removed: boolean;
+        };
+        CfAnalyticsZoneSetInput: {
+            /** @description 1 to 64 characters */
+            label: string;
+            /**
+             * Format: password
+             * @description a read-only token of its own: Zone, Analytics, Read
+             */
+            token: string;
+            /** @description 32 characters, 0-9 and a-f */
+            zone_id: string;
+        };
+        CfAnalyticsZoneSetOutput: {
+            has_token: boolean;
+            id: number;
+            label: string;
+            last_error?: string;
+            /** Format: date-time */
+            last_used_at: string;
+            limits?: {
+                availableFields: string[];
+                enabled: boolean;
+                maxDuration: number;
+                maxNumberOfFields: number;
+                maxPageSize: number;
+                notOlderThan: number;
+            } | null;
+            /** Format: date-time */
+            limits_at: string;
+            zone_id: string;
         };
         ChangesApproveInput: {
             /** @description the exact target, for a destructive action */
@@ -7455,6 +7793,377 @@ export interface components {
             install_url?: string;
             slug?: string;
         };
+        GuardAttackSetInput: {
+            /** @description 1 to 24: Under attack for that long from now; 0: end it */
+            hours: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        GuardAttackSetOutput: {
+            notice?: string;
+            status: {
+                /** @description the app is closed without its protection */
+                closed?: boolean;
+                /** @description RFC 3339 */
+                confirmed_at?: string;
+                confirmed_version?: number;
+                reason?: string;
+                /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                state: string;
+                /** @description the server's agent cannot protect apps */
+                unsupported?: boolean;
+            };
+            version: number;
+        };
+        GuardBansInput: {
+            /** @description next of the page before */
+            cursor?: string;
+            /** @description empty: this server */
+            server?: string;
+        };
+        GuardBansOutput: {
+            bans: {
+                address: string;
+                /** @description empty: the whole app; ":port": its public port */
+                domain?: string;
+                /** @description requests since the ban: still trying */
+                hits: number;
+                /** @description 0: refused; else slowed to this rate */
+                per_min?: number;
+                /** @description probes, missing_pages or slow_scan */
+                reason: string;
+                service: string;
+                since: string;
+                strikes: number;
+                until: string;
+            }[];
+            /** @description the ban table is full */
+            full?: boolean;
+            next?: string;
+            ranges: {
+                bans: number;
+                range: string;
+                search_engine?: boolean;
+                service: string;
+            }[];
+        };
+        GuardGetInput: {
+            /** @description <project>/<service>; empty: the rules for all apps */
+            service?: string;
+        };
+        GuardGetOutput: {
+            /** @description the addresses of the rules are not shown to you */
+            addresses_hidden?: boolean;
+            /** @description RFC 3339, while Under attack is on */
+            attack_until?: string;
+            bans_watch_until?: string;
+            /** @description a name behind Cloudflare or a tunnel: no rule by address can let people in */
+            claimed_domain?: string;
+            /** @description since the server's proxy started; absent when the server did not answer */
+            counters?: {
+                bans_full?: boolean;
+                missing?: string[];
+                partly?: boolean;
+                refused?: {
+                    [key: string]: number;
+                };
+                service: number;
+                signin_until?: number;
+                watched?: {
+                    [key: string]: number;
+                };
+            } | null;
+            /** @description 0: the app has only a public port, so it cannot have the browser check */
+            domains: number;
+            probes_watch_until?: string;
+            rules: {
+                /** @description allow, only, block, limit or check */
+                action: string;
+                id?: number;
+                match: {
+                    cidrs?: string[];
+                    countries?: string[];
+                    countries_not?: boolean;
+                    methods?: string[];
+                    networks?: string[];
+                    paths?: string[];
+                    user_agent?: string[];
+                };
+                /** @description 1 to 64 characters, unique in its list */
+                name: string;
+                /** @description the rate of a limit */
+                per_min?: number;
+                /** @description on (default), watch (only counts) or off */
+                state?: string;
+                /** @description RFC 3339; empty: no end */
+                until?: string;
+            }[];
+            /** @description empty: this server */
+            server?: string;
+            service?: string;
+            settings?: {
+                /** @description 0: no limit */
+                app_per_min?: number;
+                /** @description off, watch or on */
+                bans?: string;
+                /** @description stops only simple scripts; a browser-driven bot passes */
+                browser_check?: boolean;
+                cloudflare_only?: boolean;
+                /** @description prefixes that never see the check and never give a strike */
+                excluded: string[];
+                headers: {
+                    frame?: string;
+                    hsts_days?: number;
+                    nosniff?: boolean;
+                    permissions?: string;
+                    referrer?: string;
+                };
+                log: {
+                    /** @description full (default), short or none */
+                    address?: string;
+                    country?: boolean;
+                    /** @description 1 to 30 (default 7) */
+                    days?: number;
+                    /** @description path prefixes hidden on top of the built-in ones, at most 16 */
+                    hide?: string[];
+                    /** @description off, errors or all */
+                    mode: string;
+                    /** @description keep 1 in N successful requests, 1 to 1000 (default 1) */
+                    sample?: number;
+                    show_uuids?: boolean;
+                };
+                /** @description off, watch or on */
+                probes?: string;
+                probes_skip?: string[];
+                /** @description a proxy of your own in front of the server */
+                proxy?: {
+                    cidrs: string[];
+                    header: string;
+                } | null;
+                /** @description off, separate or replace */
+                request_id?: string;
+                sensitive: {
+                    hosting?: boolean;
+                    paths?: string[];
+                    tools?: boolean;
+                    tor?: boolean;
+                };
+                signin_detect?: boolean;
+                visitor_burst?: number;
+                /** @description 0: no limit */
+                visitor_per_min?: number;
+            } | null;
+            status: {
+                /** @description the app is closed without its protection */
+                closed?: boolean;
+                /** @description RFC 3339 */
+                confirmed_at?: string;
+                confirmed_version?: number;
+                reason?: string;
+                /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                state: string;
+                /** @description the server's agent cannot protect apps */
+                unsupported?: boolean;
+            };
+            /** @description give it back with guard.set and guard.rules_set */
+            version: number;
+        };
+        GuardOverviewInput: Record<string, never>;
+        GuardOverviewOutput: {
+            /** @description apps that ask for protection */
+            apps: {
+                attack_until?: string;
+                server?: string;
+                service: string;
+                status: {
+                    /** @description the app is closed without its protection */
+                    closed?: boolean;
+                    /** @description RFC 3339 */
+                    confirmed_at?: string;
+                    confirmed_version?: number;
+                    reason?: string;
+                    /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                    state: string;
+                    /** @description the server's agent cannot protect apps */
+                    unsupported?: boolean;
+                };
+            }[];
+            log_mb: number;
+            member_addresses: boolean;
+            /** @description the rules for all apps on this server */
+            rules_status: {
+                /** @description the app is closed without its protection */
+                closed?: boolean;
+                /** @description RFC 3339 */
+                confirmed_at?: string;
+                confirmed_version?: number;
+                reason?: string;
+                /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                state: string;
+                /** @description the server's agent cannot protect apps */
+                unsupported?: boolean;
+            };
+            rules_version: number;
+            /** @description enrolled servers that have not confirmed the rules for all apps */
+            servers_behind: string[];
+        };
+        GuardRulesSetInput: {
+            /** @description save although these rules would refuse the address you are using */
+            ack_lockout?: boolean;
+            /** @description the whole list; a rule left out is removed */
+            rules: {
+                /** @description allow, only, block, limit or check */
+                action: string;
+                id?: number;
+                match: {
+                    cidrs?: string[];
+                    countries?: string[];
+                    countries_not?: boolean;
+                    methods?: string[];
+                    networks?: string[];
+                    paths?: string[];
+                    user_agent?: string[];
+                };
+                /** @description 1 to 64 characters, unique in its list */
+                name: string;
+                /** @description the rate of a limit */
+                per_min?: number;
+                /** @description on (default), watch (only counts) or off */
+                state?: string;
+                /** @description RFC 3339; empty: no end */
+                until?: string;
+            }[];
+            /** @description <project>/<service>; empty: the rules for all apps */
+            service?: string;
+            /** @description the version guard.get gave */
+            version: number;
+        };
+        GuardRulesSetOutput: {
+            notice?: string;
+            status: {
+                /** @description the app is closed without its protection */
+                closed?: boolean;
+                /** @description RFC 3339 */
+                confirmed_at?: string;
+                confirmed_version?: number;
+                reason?: string;
+                /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                state: string;
+                /** @description the server's agent cannot protect apps */
+                unsupported?: boolean;
+            };
+            version: number;
+        };
+        GuardSetInput: {
+            /** @description <project>/<service> */
+            service: string;
+            settings: {
+                /** @description 0: no limit */
+                app_per_min?: number;
+                /** @description off, watch or on */
+                bans?: string;
+                /** @description stops only simple scripts; a browser-driven bot passes */
+                browser_check?: boolean;
+                cloudflare_only?: boolean;
+                /** @description prefixes that never see the check and never give a strike */
+                excluded: string[];
+                headers: {
+                    frame?: string;
+                    hsts_days?: number;
+                    nosniff?: boolean;
+                    permissions?: string;
+                    referrer?: string;
+                };
+                log: {
+                    /** @description full (default), short or none */
+                    address?: string;
+                    country?: boolean;
+                    /** @description 1 to 30 (default 7) */
+                    days?: number;
+                    /** @description path prefixes hidden on top of the built-in ones, at most 16 */
+                    hide?: string[];
+                    /** @description off, errors or all */
+                    mode: string;
+                    /** @description keep 1 in N successful requests, 1 to 1000 (default 1) */
+                    sample?: number;
+                    show_uuids?: boolean;
+                };
+                /** @description off, watch or on */
+                probes?: string;
+                probes_skip?: string[];
+                /** @description a proxy of your own in front of the server */
+                proxy?: {
+                    cidrs: string[];
+                    header: string;
+                } | null;
+                /** @description off, separate or replace */
+                request_id?: string;
+                sensitive: {
+                    hosting?: boolean;
+                    paths?: string[];
+                    tools?: boolean;
+                    tor?: boolean;
+                };
+                signin_detect?: boolean;
+                visitor_burst?: number;
+                /** @description 0: no limit */
+                visitor_per_min?: number;
+            };
+            /** @description bans and the probe pack enforce at once, not after 24 hours of watch */
+            skip_watch?: boolean;
+            /** @description the version guard.get gave; 0 for an app without settings */
+            version: number;
+        };
+        GuardSetOutput: {
+            notice?: string;
+            status: {
+                /** @description the app is closed without its protection */
+                closed?: boolean;
+                /** @description RFC 3339 */
+                confirmed_at?: string;
+                confirmed_version?: number;
+                reason?: string;
+                /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                state: string;
+                /** @description the server's agent cannot protect apps */
+                unsupported?: boolean;
+            };
+            version: number;
+        };
+        GuardSettingsSetInput: {
+            /** @description request logs per server in MB, 50 to 2000 */
+            log_mb: number;
+            /** @description members and API tokens see visitor addresses */
+            member_addresses: boolean;
+            /** @description rules_version of guard.overview */
+            version: number;
+        };
+        GuardSettingsSetOutput: {
+            notice?: string;
+            status: {
+                /** @description the app is closed without its protection */
+                closed?: boolean;
+                /** @description RFC 3339 */
+                confirmed_at?: string;
+                confirmed_version?: number;
+                reason?: string;
+                /** @description off, watching, enforcing, partly_enforced or not_enforced */
+                state: string;
+                /** @description the server's agent cannot protect apps */
+                unsupported?: boolean;
+            };
+            version: number;
+        };
+        GuardUnbanInput: {
+            /** @description as guard.bans shows it */
+            address: string;
+            domain?: string;
+            service: string;
+        };
+        GuardUnbanOutput: {
+            /** @description the server took the request; also when there was no such ban */
+            removed: boolean;
+        };
         HostRebootInput: Record<string, never>;
         HostRebootOutput: {
             job: number;
@@ -8369,6 +9078,132 @@ export interface components {
         RegistriesSetServersOutput: {
             host: string;
             servers: string[];
+        };
+        RequestsSearchInput: {
+            /** @description a visitor address or range; only for those who see addresses */
+            address?: string;
+            /** @description continue below the last answer */
+            cursor?: string;
+            /** @description what the guard did, for example blocked */
+            decision?: string;
+            /** @description only requests that ended at or after this time (RFC 3339) */
+            from?: string;
+            /** @description a request ID */
+            id?: string;
+            /** @description stop once this many lines matched, 1 to 200 (default 100); the last page read is returned whole */
+            limit?: number;
+            /** @description match the query as plain text */
+            literal?: boolean;
+            match_case?: boolean;
+            method?: string;
+            /** @description text in the path */
+            path?: string;
+            /** @description an RE2 regular expression (or plain text) matched against the whole line, at most 200 characters */
+            query?: string;
+            /** @description a Cloudflare Ray ID; only the part before the dash is compared */
+            ray?: string;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description a status such as 404, a class such as 5xx, or errors (400 and up) */
+            status?: string;
+            /** @description only requests that ended at or before this time (RFC 3339) */
+            to?: string;
+        };
+        RequestsSearchOutput: {
+            /** @description visitor addresses are shown to you */
+            addresses: boolean;
+            /** @description pass it to read older lines */
+            cursor?: string;
+            /** @description lines not written because the disk was slow or full, since the agent started */
+            disk_lines: number;
+            /** @description the end of the log was reached */
+            done: boolean;
+            /** @description lines read */
+            examined: number;
+            /** @description the part of the log the cursor pointed at is gone: search again */
+            gone?: boolean;
+            /** @description lines not written because of the limit a second, since the agent started */
+            limited_lines: number;
+            /** @description newest first */
+            lines: {
+                aborted?: boolean;
+                address?: string;
+                bytes: number;
+                country?: string;
+                country_from_cloudflare?: string;
+                decision?: string;
+                /** @description the domain as configured; empty for a public port */
+                domain?: string;
+                duration_ms: number;
+                id: string;
+                method: string;
+                /** @description without the query; parts that look like secrets read [hidden] */
+                path: string;
+                port?: number;
+                ray?: string;
+                rule?: number;
+                /** @description 0 when a response was cut before it started */
+                status: number;
+                /** @description when the request ended (RFC 3339, UTC) */
+                time: string;
+                user_agent?: string;
+                /** @description direct, cloudflare, tunnel, undeclared, proxy or unknown */
+                via: string;
+            }[];
+            /** @description off, errors or all */
+            logging: string;
+            note?: string;
+            /** @description the log goes back to */
+            oldest?: string;
+            /** @description the time of the oldest line read */
+            reached?: string;
+            service: string;
+        };
+        RequestsTraceInput: {
+            /** @description a request ID, 32 hex characters */
+            id: string;
+            /** @description <project>/<service>; empty looks in every app that keeps a log */
+            service?: string;
+        };
+        RequestsTraceOutput: {
+            /** @description when the request came in, as the ID says */
+            at: string;
+            id: string;
+            /** @description the line of the request log */
+            line?: {
+                aborted?: boolean;
+                address?: string;
+                bytes: number;
+                country?: string;
+                country_from_cloudflare?: string;
+                decision?: string;
+                /** @description the domain as configured; empty for a public port */
+                domain?: string;
+                duration_ms: number;
+                id: string;
+                method: string;
+                /** @description without the query; parts that look like secrets read [hidden] */
+                path: string;
+                port?: number;
+                ray?: string;
+                rule?: number;
+                /** @description 0 when a response was cut before it started */
+                status: number;
+                /** @description when the request ended (RFC 3339, UTC) */
+                time: string;
+                user_agent?: string;
+                /** @description direct, cloudflare, tunnel, undeclared, proxy or unknown */
+                via: string;
+            } | null;
+            notes: string[];
+            /** @description lines of the project's containers that hold the ID */
+            output: {
+                line: string;
+                service: string;
+                /** @description requests for a line of the request log; empty for the container's output */
+                source?: string;
+            }[];
+            service?: string;
         };
         ServersAddInput: {
             /** @description how long the token works: 5 to 1440 minutes, 60 by default */
@@ -13264,12 +14099,12 @@ export interface components {
                 needs_action: boolean;
                 /** @description RFC 3339 */
                 opened_at: string;
-                /** @description host_check, sign_in_surge, allowlist_reverted, allowlist_reset or protection_weakened */
+                /** @description host_check, sign_in_surge, allowlist_reverted, allowlist_reset, protection_weakened, app_signin_abuse, app_ban_table_full, app_not_enforced, app_log_dropping or app_country_missing */
                 source: string;
                 title: string;
             }[];
             alerts_delivered: boolean;
-            /** @description not_available: ShieldDock does not filter app traffic yet */
+            /** @description off (no app is protected), on (every protection is confirmed by its server), attention (some is not enforced) or not_available */
             app_protection: string;
             checks: {
                 /** @description RFC 3339, only when source is doctor */
@@ -19115,6 +19950,474 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["CertificatesReplaceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "cf_analytics.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CfAnalyticsListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CfAnalyticsListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "cf_analytics.lookup": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CfAnalyticsLookupInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CfAnalyticsLookupOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "cf_analytics.zone_remove": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CfAnalyticsZoneRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CfAnalyticsZoneRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "cf_analytics.zone_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CfAnalyticsZoneSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CfAnalyticsZoneSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -25413,6 +26716,942 @@ export interface operations {
             };
         };
     };
+    "guard.attack_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardAttackSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardAttackSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.bans": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardBansInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardBansOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.overview": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardOverviewInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardOverviewOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.rules_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardRulesSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardRulesSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.settings_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardSettingsSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardSettingsSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "guard.unban": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuardUnbanInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["GuardUnbanOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "host.reboot": {
         parameters: {
             query?: never;
@@ -30359,6 +32598,240 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["RegistriesSetServersOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "requests.search": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestsSearchInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RequestsSearchOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "requests.trace": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestsTraceInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["RequestsTraceOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

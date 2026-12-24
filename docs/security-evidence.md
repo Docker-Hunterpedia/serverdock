@@ -297,7 +297,7 @@ The tests behind six rows of the [threat model](security.md#threats-and-mitigati
 | Module | `github.com/go-jose/go-jose/v3@v3.0.5` |
 | Expires | 2027-03-31 |
 | List | `.github/vuln-accepted.json` |
-| Check | `.github/scripts/vulnfilter` (CI `lint-test` and `make vuln`) |
+| Check | `.github/scripts/vulnfilter` (CI `lint` and `make vuln`) |
 
 Why the code is unreachable from untrusted input:
 
