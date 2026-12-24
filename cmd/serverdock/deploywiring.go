@@ -82,7 +82,7 @@ func localOps(docker *dockerapi.Client, instance, data string, allowLoopbackRegi
 		return nil, err
 	}
 	// The ops only this server's agent has (plan 0042).
-	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, Instance: instance}))
+	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, Instance: instance, Helpers: &localops.Helpers{Docker: docker, Dumps: agentops.NewDumps(d)}}))
 	return ops, nil
 }
 

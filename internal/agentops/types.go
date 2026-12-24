@@ -175,8 +175,8 @@ type ContainerState struct {
 // upgrade or a password reset (plan 0042). Neither is a service label, so nothing takes a helper
 // for the live database.
 const (
-	LabelConvert        = "serverdock.convert"
-	LabelConvertService = "serverdock.convert_service"
+	LabelConvert        = policy.LabelConvert
+	LabelConvertService = policy.LabelConvertService
 )
 
 // StateVolume is one named volume of a container.

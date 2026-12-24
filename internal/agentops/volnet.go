@@ -34,13 +34,18 @@ func (h *handlers) volumeLabels(service int64) map[string]string {
 // the local driver, no driver options, and exactly our three labels with this
 // instance and service. A volume that fails is never touched.
 func (h *handlers) checkOurVolume(v dockerapi.VolumeInfo, service int64) error {
+	return CheckOwnVolume(v, h.Instance, service)
+}
+
+// CheckOwnVolume is the ownership rule of a service's volume, also for package localops.
+func CheckOwnVolume(v dockerapi.VolumeInfo, instance string, service int64) error {
 	switch {
 	case v.Driver != "local":
 		return opErr(agent.CodeRefusedUnowned, "the volume does not use the local driver")
 	case v.HasOptions:
 		return opErr(agent.CodeRefusedUnowned, "the volume has driver options")
 	case v.LabelsDropped || len(v.Labels) != 3 ||
-		v.Labels[LabelManaged] != "1" || v.Labels[LabelInstance] != h.Instance ||
+		v.Labels[LabelManaged] != "1" || v.Labels[LabelInstance] != instance ||
 		v.Labels[LabelService] != strconv.FormatInt(service, 10):
 		return opErr(agent.CodeRefusedUnowned, "the volume is not this service's ServerDock volume")
 	}
