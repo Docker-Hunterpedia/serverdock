@@ -5497,6 +5497,33 @@
               "timezone": {
                 "type": "string"
               },
+              "try_failed": {
+                "additionalProperties": false,
+                "description": "the newest try of upgrade_to, when it did not pass",
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "failed or not_run",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "undo_notes": {
                 "description": "with undo_to: what to read before databases.upgrade_undo",
                 "items": {
@@ -5511,6 +5538,37 @@
               "undo_to": {
                 "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
                 "type": "string"
+              },
+              "upgrade": {
+                "additionalProperties": false,
+                "properties": {
+                  "deploy": {
+                    "description": "the number of its deploy",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "description": "upgrade or undo",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "waiting or running",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "the version it goes to",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "version",
+                  "deploy"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "upgrade_to": {
                 "description": "the version databases.upgrade would move it to; left out when there is none",
@@ -5621,6 +5679,33 @@
                 "timezone": {
                   "type": "string"
                 },
+                "try_failed": {
+                  "additionalProperties": false,
+                  "description": "the newest try of upgrade_to, when it did not pass",
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "failed or not_run",
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "state"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "undo_notes": {
                   "description": "with undo_to: what to read before databases.upgrade_undo",
                   "items": {
@@ -5635,6 +5720,37 @@
                 "undo_to": {
                   "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
                   "type": "string"
+                },
+                "upgrade": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "deploy": {
+                      "description": "the number of its deploy",
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "upgrade or undo",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "waiting or running",
+                      "type": "string"
+                    },
+                    "version": {
+                      "description": "the version it goes to",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "state",
+                    "version",
+                    "deploy"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "upgrade_to": {
                   "description": "the version databases.upgrade would move it to; left out when there is none",

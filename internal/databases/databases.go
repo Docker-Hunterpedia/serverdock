@@ -146,6 +146,25 @@ type Out struct {
 	UndoSince string `json:"undo_since,omitempty" doc:"when the version last changed: what was written since is not in the volume of undo_to"`
 	// UndoNotes is what to read before databases.upgrade_undo; its answer's note says the same.
 	UndoNotes []string `json:"undo_notes,omitempty" doc:"with undo_to: what to read before databases.upgrade_undo"`
+	// Upgrade is there only while one is queued or running: upgrade_to and undo_to are not then.
+	Upgrade   *RunningUpgrade `json:"upgrade,omitempty"`
+	TryFailed *FailedTry      `json:"try_failed,omitempty" doc:"the newest try of upgrade_to, when it did not pass"`
+}
+
+// RunningUpgrade is the upgrade or undo of a database that is queued or running.
+type RunningUpgrade struct {
+	Kind    string `json:"kind" doc:"upgrade or undo"`
+	State   string `json:"state" doc:"waiting or running"`
+	Version string `json:"version" doc:"the version it goes to"`
+	Deploy  int    `json:"deploy" doc:"the number of its deploy"`
+}
+
+// FailedTry is the newest try of the next version, when it did not pass.
+type FailedTry struct {
+	Version    string `json:"version"`
+	State      string `json:"state" doc:"failed or not_run"`
+	Detail     string `json:"detail,omitempty"`
+	FinishedAt string `json:"finished_at,omitempty"`
 }
 
 // ListOut is the output of databases.list.
@@ -354,7 +373,14 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		COALESCE((SELECT v.from_version || ' ' || v.created_at FROM volume_switches v WHERE v.id = (SELECT max(w.id) FROM volume_switches w
 				WHERE w.service_id = x.service_id AND w.reason IN ('upgrade', 'undo') AND w.from_version IS NOT NULL)
 			AND v.to_version = x.engine_version AND EXISTS (SELECT 1 FROM spare_volumes k WHERE k.service_id = x.service_id AND k.volume = v.volume
-				AND k.part = v.from_part AND k.state IN ('ready', 'kept'))), '')
+				AND k.part = v.from_part AND k.state IN ('ready', 'kept'))), ''),
+		COALESCE((SELECT json_object('kind', json_extract(d.snapshot_json, '$.switch.reason'), 'state', iif(j.state = 'queued', 'waiting', 'running'),
+				'version', json_extract(d.snapshot_json, '$.switch.to_version'), 'deploy', d.number)
+			FROM deploys d JOIN jobs j ON j.id = d.job_id WHERE d.service_id = x.service_id AND j.kind = 'data_deploy' AND j.state IN ('queued', 'running')
+				AND json_extract(d.snapshot_json, '$.switch.reason') IN ('upgrade', 'undo') AND json_extract(d.snapshot_json, '$.switch.to_version') IS NOT NULL
+			ORDER BY d.number DESC LIMIT 1), ''),
+		COALESCE((SELECT json_object('version', t.engine_version, 'state', t.state, 'detail', t.detail, 'finished_at', t.finished_at)
+			FROM restore_tests t WHERE t.id = (SELECT max(u.id) FROM restore_tests u WHERE u.service_id = x.service_id AND u.engine_version IS NOT NULL)), '')
 		FROM databases x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id ORDER BY p.name, s.name`)
 	if err != nil {
 		return ListOut{}, err
@@ -367,16 +393,28 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		var id int64
 		var o Out
 		var local bool
-		var undo string
-		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt, &o.Version, &local, &undo); err != nil {
+		var undo, running, tried string
+		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt, &o.Version, &local, &undo, &running, &tried); err != nil {
 			return ListOut{}, err
 		}
 		if local {
 			if _, to, err := UpgradeOf(o.Engine, o.Version); err == nil {
 				o.UpgradeTo = to.Version
+				var t FailedTry
+				if json.Unmarshal([]byte(tried), &t) == nil && t.Version == to.Version && (t.State == "failed" || t.State == "not_run") {
+					o.TryFailed = &t
+				}
 			}
 			if o.UndoTo, o.UndoSince, _ = strings.Cut(undo, " "); o.UndoTo != "" {
 				o.UndoNotes = deploy.SwitchNotes(o.Engine, o.UndoSince, o.Version, o.UndoTo)
+			}
+			// While one goes on, neither is offered.
+			if running != "" {
+				o.Upgrade = &RunningUpgrade{}
+				if err := json.Unmarshal([]byte(running), o.Upgrade); err != nil {
+					return ListOut{}, err
+				}
+				o.UpgradeTo, o.UndoTo, o.UndoSince, o.UndoNotes, o.TryFailed = "", "", "", nil, nil
 			}
 		}
 		o.LastBackupAt = last[id]
