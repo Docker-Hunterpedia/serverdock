@@ -97,6 +97,15 @@ func volumeName(instance string, service int64, short, part string) string {
 	return n
 }
 
+// DockerVolumeName is the Docker name of a volume with its hidden part, checked.
+func DockerVolumeName(instance string, service int64, short, part string) (string, error) {
+	if len(instance) < 8 {
+		return "", errors.New("the install id is not known")
+	}
+	n := volumeName(instance, service, short, part)
+	return n, policy.CheckDataVolumeName(instance, service, n)
+}
+
 // foundVolume reports whether the service has a volume that waits for a choice.
 func foundVolume(ctx context.Context, q rowReader, service int64) (bool, error) {
 	var found bool

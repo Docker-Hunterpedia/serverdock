@@ -1,0 +1,407 @@
+package volumes
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
+)
+
+// fakeAgent answers volume_out with the tar of files.
+type fakeAgent struct {
+	files map[string]string
+	args  []agentops.VolumeOutArgs
+	res   func(*agentops.VolumeStreamResult)
+	err   error
+	stall bool
+}
+
+func (f *fakeAgent) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	f.args = append(f.args, a)
+	if f.err != nil {
+		return agentops.VolumeStreamResult{}, f.err
+	}
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	res := agentops.VolumeStreamResult{Entries: 1, HoldMS: 1200}
+	_ = w.WriteHeader(&tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755})
+	for n, body := range f.files {
+		_ = w.WriteHeader(&tar.Header{Name: "./" + n, Typeflag: tar.TypeReg, Mode: 0o600, Size: int64(len(body))})
+		_, _ = w.Write([]byte(body))
+		res.Entries++
+		res.Bytes += int64(len(body))
+	}
+	_ = w.Close()
+	var r io.Reader = &b
+	if f.stall {
+		r = io.MultiReader(bytes.NewReader(b.Bytes()[:512]), blocked{ctx})
+	}
+	if err := consume(r); err != nil {
+		return res, err
+	}
+	if f.res != nil {
+		f.res(&res)
+	}
+	return res, nil
+}
+
+type blocked struct{ ctx context.Context }
+
+func (b blocked) Read([]byte) (int, error) { <-b.ctx.Done(); return 0, b.ctx.Err() }
+
+type refresher struct{}
+
+func (refresher) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time) (actions.Actor, error) {
+	if a.Kind() == actions.KindToken {
+		return actions.TokenActor(a.ID(), actions.RoleAdmin, a.Scope()), nil
+	}
+	return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.MFAFreshUntil()), nil
+}
+
+type rig struct {
+	t        *testing.T
+	d        *Deps
+	reg      *actions.Registry
+	agent    *fakeAgent
+	sched    *jobs.Scheduler
+	bucket   *s3test.Fake
+	now      time.Time
+	running  string
+	problems []string
+}
+
+func admin() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
+
+const svc = "shop/web"
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	st := storetest.Open(t)
+	log := slog.New(slog.DiscardHandler)
+	al, err := audit.New(st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &rig{t: t, reg: actions.New(al, log), agent: &fakeAgent{files: map[string]string{"a": "hello", "b": "world"}}, now: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC), bucket: s3test.New()}
+	clock := func() time.Time { return g.now }
+	box, _ := secretbox.New(bytes.Repeat([]byte{5}, 32))
+	if g.sched, err = jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, clock), Now: clock, Run: func(context.Context, jobs.Job) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(g.bucket)
+	t.Cleanup(srv.Close)
+	dial := func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	bd := &backup.Deps{DB: st, Box: box, Jobs: g.sched, Locks: &deploy.ServiceLocks{}, Log: log, Now: clock, S3Dial: dial}
+	backup.Register(g.reg, bd)
+	locks := &deploy.ServiceLocks{}
+	g.d = &Deps{DB: st, Box: box, Ops: g.agent, Jobs: g.sched, Refresh: refresher{}, Instance: "0123456789abcdef", Log: log, Now: clock,
+		Open: func(ctx context.Context, _ func(int)) (Place, bool, error) {
+			o, ok, err := bd.OpenOffsite(ctx)
+			if err != nil || !ok {
+				return Place{}, ok, err
+			}
+			return Place{Target: o.Target, Prefix: o.Info.Prefix, Scrub: o.Scrub}, true, nil
+		},
+		Hold: func(context.Context, int64) (*deploy.AppHold, error) {
+			if g.running != "" {
+				return nil, &deploy.CommandRunningError{Name: g.running}
+			}
+			return &deploy.AppHold{Container: strings.Repeat("c", 64), Grace: 7}, nil
+		},
+		Running: func(context.Context, int64) (string, error) { return g.running, nil },
+		Lock:    locks.Lock,
+		Alert:   func(_ int64, _, problem string) { g.problems = append(g.problems, problem) },
+	}
+	Register(g.reg, g.d)
+	g.d.SetInvoker(g.reg.SystemInvoker())
+	for _, q := range []string{
+		`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`,
+		`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at) VALUES (1, 1, 'web', 'nginx:1', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x')`,
+		`INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (1, 'volume', 'data', '/data', 'x')`,
+	} {
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return g
+}
+
+func (g *rig) target() {
+	g.t.Helper()
+	g.must(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:9000", "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": "S3-SECRET-sentinel", "path_style": true, "allow_http": true, "allow_private": true})
+}
+
+func (g *rig) call(a actions.Actor, name string, in any) (any, error) {
+	raw, _ := json.Marshal(in)
+	res, err := g.reg.Invoke(context.Background(), a, name, raw, actions.Options{})
+	return res.Out, err
+}
+
+func (g *rig) must(a actions.Actor, name string, in any) any {
+	g.t.Helper()
+	out, err := g.call(a, name, in)
+	if err != nil {
+		g.t.Fatal(name, ": ", err)
+	}
+	return out
+}
+
+func (g *rig) run(job int64) error {
+	g.t.Helper()
+	j, err := g.sched.Store().Get(context.Background(), job)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	err = g.d.Run(context.Background(), j)
+	// The rig's scheduler does not run jobs: end this one so the next can be queued.
+	if _, e := g.d.DB.W.Exec(`UPDATE jobs SET state = 'succeeded' WHERE id = ?`, job); e != nil {
+		g.t.Fatal(e)
+	}
+	g.now = g.now.Add(time.Minute)
+	return err
+}
+
+func (g *rig) copyNow(mode string) error {
+	g.t.Helper()
+	return g.run(g.must(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": mode}).(QueuedOut).Job)
+}
+
+func (g *rig) copies() []BackupOut {
+	g.t.Helper()
+	return g.must(admin(), "volumes.backups", map[string]any{"service": svc, "volume": "data"}).(BackupsOut).Backups
+}
+
+func (g *rig) states() (s []string) {
+	for _, b := range g.copies() {
+		s = append(s, b.State)
+	}
+	return s
+}
+
+func (g *rig) schedule(extra map[string]any) VolumeOut {
+	g.t.Helper()
+	in := map[string]any{"service": svc, "volume": "data", "mode": "stop", "schedule": "@daily"}
+	for k, v := range extra {
+		in[k] = v
+	}
+	return g.must(admin(), "volumes.schedule_set", in).(VolumeOut)
+}
+
+func TestCopyIsStoredReadBackAndListed(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": "stop"}); err == nil || !strings.Contains(err.Error(), "no backup target") {
+		t.Fatal(err)
+	}
+	g.target()
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	b := g.copies()[0]
+	if b.State != "verified" || b.Label != "Verified" || b.Entries != 3 || b.RawBytes != 10 || b.HoldMS != 1200 || b.StoredBytes == 0 || len(g.bucket.Keys()) != 1 {
+		t.Fatalf("%+v %v", b, g.bucket.Keys())
+	}
+	a := g.agent.args[0]
+	if a.Volume != "sd-01234567-s1-data" || a.Hold == "" || a.Grace != 7 || a.MaxS != 30*60 || a.Live {
+		t.Fatalf("%+v", a)
+	}
+	if o := g.bucket.Object(g.bucket.Keys()[0]); bytes.Contains(o, []byte("hello")) {
+		t.Fatal("the object is not encrypted")
+	}
+
+	g.agent.res = func(r *agentops.VolumeStreamResult) {
+		r.Changed, r.ChangedNames = 2, []string{"log", "wal"}
+	}
+	if err := g.copyNow("live"); err != nil {
+		t.Fatal(err)
+	}
+	b = g.copies()[0]
+	if !strings.HasPrefix(b.Label, "Stored correctly.") || b.Changed != "2 files changed while they were read: log, wal" || g.agent.args[1].Hold != "" || !g.agent.args[1].Live {
+		t.Fatalf("%+v %+v", b, g.agent.args[1])
+	}
+
+	// What the agent says it read is checked against what was stored.
+	g.agent.res = func(r *agentops.VolumeStreamResult) { r.Entries++ }
+	if err := g.copyNow("stop"); err == nil {
+		t.Fatal("a copy that does not match succeeded")
+	}
+	if b = g.copies()[0]; b.State != "failed" || !strings.Contains(b.Error, "read back") || len(g.bucket.Keys()) != 2 {
+		t.Fatalf("%+v %v", b, g.bucket.Keys())
+	}
+}
+
+func TestShrunkVolumeKeepsOldCopiesUntilAccepted(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	g.schedule(map[string]any{"keep": 1})
+	big := map[string]string{"a": strings.Repeat("a", 1000), "b": "b", "c": "c", "d": "d"}
+	g.agent.files = big
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	g.agent.files = map[string]string{"a": "x"}
+	for range 3 {
+		if err := g.copyNow("stop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := g.states(); strings.Join(got, " ") != "verified verified verified verified" {
+		t.Fatal("something was deleted:", got)
+	}
+	newest := g.copies()[0]
+	if newest.Warning == "" || g.problems[len(g.problems)-1] == "" {
+		t.Fatalf("no warning: %+v %v", newest, g.problems)
+	}
+	g.must(admin(), "volumes.accept_copy", map[string]any{"service": svc, "backup": newest.ID})
+	if err := g.copyNow("stop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.states(); strings.Join(got, " ") != "verified deleted deleted deleted deleted" || len(g.bucket.Keys()) != 1 {
+		t.Fatal(got, g.bucket.Keys())
+	}
+
+	// The newest copy with Stop stays beside keep.
+	if err := g.copyNow("live"); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.states(); strings.Join(got[:2], " ") != "verified verified" {
+		t.Fatal(got)
+	}
+}
+
+func TestLimitFailuresPauseTheSchedule(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	queued := func() bool {
+		_, ok, err := g.sched.Store().QueuedScheduledVolumeBackup(context.Background(), 1, "data")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	scheduled := func() error {
+		t.Helper()
+		var id int64
+		if err := g.d.DB.R.QueryRow(`SELECT id FROM jobs WHERE kind = ? AND state = 'queued'`, jobs.KindVolumeBackupScheduled).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.d.DB.W.Exec(`UPDATE jobs SET state = 'running' WHERE id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+		return g.run(id)
+	}
+	if v := g.schedule(nil); v.NextRun == "" {
+		t.Fatalf("%+v", v)
+	}
+	if err := scheduled(); err != nil || !queued() {
+		t.Fatal("the next run was not queued: ", err)
+	}
+
+	g.agent.err = &agent.OpError{Code: agent.CodeTimeout, Msg: "the copy took longer than its limit"}
+	if err := scheduled(); err == nil || queued() {
+		t.Fatal("a limit did not pause the schedule")
+	}
+	v := g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut)
+	if !strings.HasPrefix(v.Volumes[0].Paused, "Paused: ") || !v.Target {
+		t.Fatalf("%+v", v)
+	}
+	if v := g.schedule(nil); v.Paused != "" || v.NextRun == "" {
+		t.Fatalf("saving did not end the pause: %+v", v)
+	}
+
+	// No progress.
+	g.agent.err, g.agent.stall, g.d.stall = nil, true, 100*time.Millisecond
+	if err := scheduled(); err == nil || !strings.Contains(err.Error(), "no progress") || queued() {
+		t.Fatal(err)
+	}
+	if len(g.bucket.Keys()) != 1 || g.bucket.Pending() != 0 {
+		t.Fatal(g.bucket.Keys(), g.bucket.Pending())
+	}
+	// The last copy says it cannot fit: refused before the app is touched.
+	g.schedule(map[string]any{"max_minutes": 1})
+	if _, err := g.d.DB.W.Exec(`UPDATE volume_backups SET copy_ms = 120000 WHERE state = 'verified'`); err != nil {
+		t.Fatal(err)
+	}
+	n := len(g.agent.args)
+	if err := scheduled(); err == nil || len(g.agent.args) != n {
+		t.Fatal(err)
+	}
+}
+
+func TestCopyRefusals(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	token := actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": svc, "volume": "data", "mode": "stop"}
+	refused := func(a actions.Actor, name string, in any, want string) {
+		t.Helper()
+		if _, err := g.call(a, name, in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v, want %q", name, err, want)
+		}
+	}
+	refused(token, "volumes.backup", in, "has a schedule")
+	refused(token, "volumes.schedule_set", in, "")
+	g.schedule(nil)
+	refused(token, "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": "live"}, "schedule's mode")
+	if err := g.run(g.must(token, "volumes.backup", in).(QueuedOut).Job); err != nil {
+		t.Fatal(err)
+	}
+	refused(token, "volumes.backup", in, "once in 6 hours")
+	refused(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "nope", "mode": "stop"}, "no volume")
+	g.running = "the scheduled job nightly"
+	refused(admin(), "volumes.backup", in, "nightly is running")
+
+	// A scheduled copy waits for the command, then says which one it was.
+	g.d.commandWait, g.d.commandPoll = 50*time.Millisecond, 10*time.Millisecond
+	var id int64
+	if err := g.d.DB.R.QueryRow(`SELECT id FROM jobs WHERE kind = ? AND state = 'queued'`, jobs.KindVolumeBackupScheduled).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.run(id); err == nil || !strings.Contains(err.Error(), "nightly was still running") {
+		t.Fatal(err)
+	}
+	g.running = ""
+
+	// The data of a database is copied with stop only.
+	if _, err := g.d.DB.W.Exec(`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (1, 'postgres', 'app', 'app', '17', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE service_volumes SET target = '/var/lib/postgresql/data'`); err != nil {
+		t.Fatal(err)
+	}
+	refused(admin(), "volumes.backup", map[string]any{"service": svc, "volume": "data", "mode": "live"}, "database")
+
+	// A volume that is gone fails the copy and says so.
+	job := g.must(admin(), "volumes.backup", in).(QueuedOut).Job
+	if _, err := g.d.DB.W.Exec(`UPDATE service_volumes SET detached_at = 'x'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.run(job); err == nil || !strings.Contains(err.Error(), "no longer has") {
+		t.Fatal(err)
+	}
+}

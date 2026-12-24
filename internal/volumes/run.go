@@ -1,0 +1,361 @@
+package volumes
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+)
+
+// One copy job.
+
+const (
+	// liveMaxS is the longest a copy beside the running app takes.
+	liveMaxS = 6 * 3600
+	// shrunkBy: a copy with less than half the entries or bytes of the last good one is warned.
+	shrunkBy = 2
+)
+
+// said is an error whose text is ServerDock's own and may be shown.
+type said struct {
+	msg string
+	// limit: the failure was a limit (time, progress, size), which pauses a schedule.
+	limit bool
+}
+
+func (s *said) Error() string { return s.msg }
+
+func failf(format string, a ...any) error { return &said{msg: fmt.Sprintf(format, a...)} }
+
+func (d *Deps) jobPayload(ctx context.Context, job int64) (jobPayload, error) {
+	var raw string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT payload_json FROM jobs WHERE id = ?`, job).Scan(&raw); err != nil {
+		return jobPayload{}, errors.New("the job cannot be read")
+	}
+	var p jobPayload
+	if err := json.Unmarshal([]byte(raw), &p); err != nil || p.Service < 1 || p.Volume == "" {
+		return jobPayload{}, errors.New("the job names no volume")
+	}
+	return p, nil
+}
+
+// runJob runs one queued copy. A row exists from the moment there is something to say.
+func (d *Deps) runJob(ctx context.Context, job int64, kind string) (runOut, error) {
+	p, err := d.jobPayload(ctx, job)
+	if err != nil {
+		return runOut{}, err
+	}
+	set, err := d.settings(ctx, d.DB.R, p.Service, p.Volume)
+	if err != nil {
+		return runOut{}, err
+	}
+	if kind == "scheduled" {
+		if set.cron == "" || set.paused != "" { // switched off or paused since it was queued
+			return runOut{State: "skipped"}, nil
+		}
+		p.Mode = set.mode
+	}
+	unlock, err := d.Lock(ctx, p.Service)
+	if err != nil {
+		return runOut{}, context.Cause(ctx)
+	}
+	defer unlock()
+	id, notice, err := d.backup(ctx, job, kind, p, set)
+	if err == nil {
+		d.alert(p, notice)
+		d.prune(context.WithoutCancel(ctx), p.Service, p.Volume, set.keep)
+		return runOut{Backup: id, State: "verified"}, nil
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return runOut{Backup: id}, err // cancelled: not a failure to tell of
+	}
+	msg, limit := "the copy failed; see ServerDock's log", false
+	var s *said
+	if errors.As(err, &s) {
+		msg, limit = s.msg, s.limit
+	}
+	if limit && set.cron != "" {
+		// One outage, not one every night.
+		if _, uerr := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_schedules SET paused_reason = ? WHERE service_id = ? AND volume = ?`,
+			"Paused: "+msg+". Choose a longer time, another target or Keep it running, and save.", p.Service, p.Volume); uerr != nil {
+			d.Log.Error("a volume's schedule could not be paused", "service", p.Service, "err", uerr.Error())
+		}
+		_ = d.Jobs.DropScheduledVolumeBackup(context.WithoutCancel(ctx), p.Service, p.Volume)
+		msg += ". The schedule is paused"
+	}
+	d.alert(p, msg)
+	return runOut{Backup: id, State: "failed"}, actions.Conflict("%s", msg)
+}
+
+func (d *Deps) alert(p jobPayload, problem string) {
+	if d.Alert != nil {
+		d.Alert(p.Service, p.Volume, problem)
+	}
+}
+
+// insert writes the running row of a copy.
+func (d *Deps) insert(ctx context.Context, job int64, kind, mode, key string, v volume) (int64, error) {
+	null := func(s string) any {
+		if s == "" {
+			return nil
+		}
+		return s
+	}
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO volume_backups(service_id, service_ref, volume, part, engine, engine_version, kind, mode, state, object_key, job_id, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)`, v.service, v.ref, v.name, v.part, null(v.engine), null(v.version), kind, mode, key, job, d.Now().UTC().Format(timeLayout))
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (d *Deps) fail(ctx context.Context, id int64, msg string) {
+	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_backups SET state = 'failed', error = ?, finished_at = ? WHERE id = ? AND state = 'running'`,
+		agent.CleanText(msg, 400), d.Now().UTC().Format(timeLayout), id); err != nil {
+		d.Log.Error("a failed volume copy could not be recorded", "backup", id, "err", err.Error())
+	}
+}
+
+// waitForCommands lets a scheduled copy with Stop wait for a running command of the app.
+func (d *Deps) waitForCommands(ctx context.Context, service int64) error {
+	deadline := time.After(d.commandWait)
+	for {
+		name, err := d.Running(ctx, service)
+		if err != nil || name == "" {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline:
+			return failf("%s was still running after %d minutes", name, int(d.commandWait.Minutes()))
+		case <-time.After(d.commandPoll):
+		}
+	}
+}
+
+// backup makes one copy of p's volume and verifies it. The caller holds the service's lock.
+// notice is what a person has to hear about a copy that was made.
+func (d *Deps) backup(ctx context.Context, job int64, kind string, p jobPayload, set settings) (id int64, notice string, err error) {
+	v, verr := d.load(ctx, d.DB.R, p.Service, p.Volume)
+	var ref string
+	if verr != nil {
+		// Still recorded, under the service's name: a schedule whose volume is gone says so.
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, p.Service).Scan(&ref); err != nil {
+			return 0, "", verr
+		}
+		v = volume{service: p.Service, ref: ref, name: p.Volume}
+	}
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 0, "", err
+	}
+	place, ok, operr := d.Open(ctx, func(int) {})
+	if ok && operr == nil {
+		place.Close()
+	}
+	key := place.Prefix + "volumes/" + v.ref + "/" + v.name + "/" + d.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b[:]) + ".tar.gz.enc"
+	if id, err = d.insert(ctx, job, kind, p.Mode, key, v); err != nil {
+		return 0, "", err
+	}
+	defer func() {
+		if err != nil {
+			msg := "the copy failed; see ServerDock's log"
+			var s *said
+			switch {
+			case errors.As(err, &s):
+				msg = s.msg
+			case ctx.Err() != nil:
+				msg = "cancelled"
+			default:
+				d.Log.Warn("a volume copy failed", "backup", id, "err", agent.CleanText(err.Error(), 300))
+			}
+			d.fail(ctx, id, msg)
+		}
+	}()
+	switch {
+	case verr != nil:
+		return id, "", failf("the service no longer has a volume of this name")
+	case operr != nil:
+		return id, "", failf("the backup target could not be opened")
+	case !ok:
+		return id, "", failf("no backup target is saved")
+	}
+	if err := checkMode(v, p.Mode); err != nil {
+		return id, "", failf("%s", err.Error())
+	}
+	maxS := liveMaxS
+	var hold *deploy.AppHold
+	if p.Mode == ModeStop {
+		maxS = set.maxHoldMin * 60
+		// Refused before the app is touched: the last copy says it cannot fit.
+		var last sql.NullInt64
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT copy_ms FROM volume_backups WHERE service_id = ? AND volume = ? AND state IN ('verified', 'deleted') ORDER BY id DESC LIMIT 1`, p.Service, p.Volume).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return id, "", err
+		}
+		if last.Int64 > int64(maxS)*1000 {
+			return id, "", &said{msg: fmt.Sprintf("the last copy took %d minutes, more than the %d the app may be down", last.Int64/60000, set.maxHoldMin), limit: true}
+		}
+		if kind == "scheduled" {
+			if err := d.waitForCommands(ctx, p.Service); err != nil {
+				return id, "", err
+			}
+		}
+		if hold, err = d.Hold(ctx, p.Service); err != nil {
+			var running *deploy.CommandRunningError
+			if errors.As(err, &running) {
+				return id, "", failf("%s", running.Error())
+			}
+			return id, "", err
+		}
+	}
+	args := agentops.VolumeOutArgs{Service: p.Service, Volume: v.docker, MaxS: maxS, Live: p.Mode == ModeLive}
+	if hold != nil && hold.Container != "" {
+		args.Hold, args.Grace = hold.Container, hold.Grace
+	}
+	start := d.Now()
+	got, cerr := d.copyOut(ctx, key, args)
+	copyMS := d.Now().Sub(start).Milliseconds()
+	var down error
+	if hold != nil {
+		down = hold.Release(context.WithoutCancel(ctx))
+	}
+	if cerr != nil {
+		return id, "", cerr
+	}
+	if err := d.verify(ctx, key, got); err != nil {
+		d.deleteObject(ctx, key)
+		return id, "", err
+	}
+	warning, err := d.shrunk(ctx, p.Service, p.Volume, got)
+	if err != nil {
+		return id, "", err
+	}
+	var changed any
+	if got.res.Changed > 0 {
+		changed = fmt.Sprintf("%d files changed while they were read: %s", got.res.Changed, strings.Join(got.res.ChangedNames, ", "))
+	}
+	if _, err := d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE volume_backups SET state = 'verified', warning = ?, changed = ?, dump_bytes = ?, dump_sha256 = ?, raw_bytes = ?, stored_bytes = ?,
+		entries = ?, skipped = ?, tree_sha256 = ?, hold_ms = ?, copy_ms = ?, finished_at = ? WHERE id = ? AND state = 'running'`,
+		sql.NullString{String: warning, Valid: warning != ""}, changed, got.dumpBytes, got.dumpSHA, got.tree.Bytes, got.storedBytes, got.tree.Entries, got.res.Skipped, got.tree.SHA256,
+		got.res.HoldMS, copyMS, d.Now().UTC().Format(timeLayout), id); err != nil {
+		return id, "", err
+	}
+	notice = warning
+	if down != nil {
+		notice = "the copy was made, but " + down.Error()
+		d.Log.Error("the app did not answer after a volume copy", "service", p.Service)
+	}
+	return id, notice, nil
+}
+
+// shrunk compares a copy with the newest one without a warning.
+func (d *Deps) shrunk(ctx context.Context, service int64, volume string, got copied) (string, error) {
+	var entries, bytes int64
+	err := d.DB.R.QueryRowContext(ctx, `SELECT entries, raw_bytes FROM volume_backups WHERE service_id = ? AND volume = ? AND state = 'verified' AND warning IS NULL ORDER BY id DESC LIMIT 1`, service, volume).Scan(&entries, &bytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if got.tree.Entries*shrunkBy >= entries && got.tree.Bytes*shrunkBy >= bytes {
+		return "", nil
+	}
+	return fmt.Sprintf("much smaller than the copy before: %d entries and %d bytes, down from %d and %d. No old copy is deleted until you accept the new size", got.tree.Entries, got.tree.Bytes, entries, bytes), nil
+}
+
+// requeue queues the next run of a volume's schedule, whatever the last one did.
+func (d *Deps) requeue(ctx context.Context, service int64, volume string) {
+	s, err := d.settings(ctx, d.DB.R, service, volume)
+	if err != nil || s.cron == "" || s.paused != "" {
+		return
+	}
+	sched, err := cron.Parse(s.cron, s.tz)
+	if err != nil {
+		return
+	}
+	if next, ok := sched.Next(d.Now()); ok {
+		if _, _, err := d.Jobs.EnqueueScheduledVolumeBackup(ctx, service, volume, next); err != nil {
+			d.Log.Warn("the next volume copy could not be queued", "service", service, "err", err.Error())
+		}
+	}
+}
+
+// EnsureSchedules queues the next run of every schedule that has none (at start).
+func (d *Deps) EnsureSchedules(ctx context.Context) error {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT service_id, volume FROM volume_schedules WHERE schedule_cron IS NOT NULL AND paused_reason IS NULL`)
+	if err != nil {
+		return err
+	}
+	type key struct {
+		service int64
+		volume  string
+	}
+	var list []key
+	for rows.Next() {
+		var k key
+		if err := rows.Scan(&k.service, &k.volume); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, k)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, k := range list {
+		if _, ok, err := d.Jobs.Store().QueuedScheduledVolumeBackup(ctx, k.service, k.volume); err == nil && ok {
+			continue
+		}
+		d.requeue(ctx, k.service, k.volume)
+	}
+	return nil
+}
+
+// SettleInterrupted follows up the copies the boot pass ended "interrupted by restart": their
+// unfinished uploads are aborted, and a scheduled one raises its alert. It runs once.
+func (d *Deps) SettleInterrupted(ctx context.Context, since time.Time) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT COALESCE(service_id, 0), volume, kind, object_key FROM volume_backups WHERE state = 'failed' AND error = 'interrupted by restart' AND finished_at >= ?`, since.UTC().Format(timeLayout))
+	if err != nil {
+		return
+	}
+	type cut struct {
+		p         jobPayload
+		kind, key string
+	}
+	var list []cut
+	for rows.Next() {
+		var c cut
+		if rows.Scan(&c.p.Service, &c.p.Volume, &c.kind, &c.key) == nil {
+			list = append(list, c)
+		}
+	}
+	rows.Close()
+	for _, c := range list {
+		if c.kind == "scheduled" && c.p.Service > 0 {
+			d.alert(c.p, "ServerDock restarted during the copy")
+		}
+		place, ok, err := d.Open(ctx, func(int) {})
+		if err != nil || !ok {
+			return
+		}
+		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if _, err := place.AbortIncomplete(actx, c.key); err != nil {
+			d.Log.Warn("the incomplete upload of an interrupted volume copy could not be aborted", "err", place.Scrub(err))
+		}
+		cancel()
+		place.Close()
+	}
+}

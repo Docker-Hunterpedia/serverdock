@@ -3829,6 +3829,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/volumes.accept_copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept that a volume is now much smaller than before: old copies are deleted again by the retention rule. */
+        post: operations["volumes.accept_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/volumes.backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, and with stop at most once in 6 hours. */
+        post: operations["volumes.backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/volumes.backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The copies of one volume, newest first. */
+        post: operations["volumes.backups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/volumes.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's volumes: their copy schedules, the newest copy and the volumes kept beside them. */
+        post: operations["volumes.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/volumes.schedule_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["volumes.schedule_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/webhooks.create": {
         parameters: {
             query?: never;
@@ -14847,6 +14932,215 @@ export interface components {
                 /** @description up_to_date, available (the tag now points at another image), pinned (the reference names a digest) or unknown (the check failed; detail says why) */
                 state: string;
             }[];
+        };
+        VolumesAcceptCopyInput: {
+            /** @description the copy whose new size is accepted */
+            backup: number;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        VolumesAcceptCopyOutput: {
+            /** @description the files that changed while a live copy read them */
+            changed?: string;
+            copy_ms?: number;
+            entries?: number;
+            error?: string;
+            finished_at?: string;
+            /** @description how long the app was down */
+            hold_ms?: number;
+            id: number;
+            /** @description scheduled or manual */
+            kind: string;
+            /** @description what a verified copy may claim */
+            label?: string;
+            /** @description stop or live */
+            mode: string;
+            raw_bytes?: number;
+            /** @description devices left out */
+            skipped?: number;
+            started_at: string;
+            /** @description running, verified, failed or deleted */
+            state: string;
+            stored_bytes?: number;
+            /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
+            warning?: string;
+        };
+        VolumesBackupInput: {
+            /** @description stop (the app is down until the copy is uploaded) or live (files that change may be missing or damaged) */
+            mode: string;
+            /** @description <project>/<service> */
+            service: string;
+            volume: string;
+        };
+        VolumesBackupOutput: {
+            job: number;
+            service: string;
+            /** @description queued: poll volumes.backups */
+            status: string;
+        };
+        VolumesBackupsInput: {
+            /** @description <project>/<service> */
+            service: string;
+            /** @description the volume's name, as the service's mounts show it */
+            volume: string;
+        };
+        VolumesBackupsOutput: {
+            backups: {
+                /** @description the files that changed while a live copy read them */
+                changed?: string;
+                copy_ms?: number;
+                entries?: number;
+                error?: string;
+                finished_at?: string;
+                /** @description how long the app was down */
+                hold_ms?: number;
+                id: number;
+                /** @description scheduled or manual */
+                kind: string;
+                /** @description what a verified copy may claim */
+                label?: string;
+                /** @description stop or live */
+                mode: string;
+                raw_bytes?: number;
+                /** @description devices left out */
+                skipped?: number;
+                started_at: string;
+                /** @description running, verified, failed or deleted */
+                state: string;
+                stored_bytes?: number;
+                /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
+                warning?: string;
+            }[];
+            service: string;
+            volume: string;
+        };
+        VolumesListInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        VolumesListOutput: {
+            service: string;
+            /** @description whether a backup target is saved */
+            target: boolean;
+            volumes: {
+                /** @description set for the data volume of a database: it is copied with stop only */
+                database?: string;
+                keep?: number;
+                last_backup?: {
+                    /** @description the files that changed while a live copy read them */
+                    changed?: string;
+                    copy_ms?: number;
+                    entries?: number;
+                    error?: string;
+                    finished_at?: string;
+                    /** @description how long the app was down */
+                    hold_ms?: number;
+                    id: number;
+                    /** @description scheduled or manual */
+                    kind: string;
+                    /** @description what a verified copy may claim */
+                    label?: string;
+                    /** @description stop or live */
+                    mode: string;
+                    raw_bytes?: number;
+                    /** @description devices left out */
+                    skipped?: number;
+                    started_at: string;
+                    /** @description running, verified, failed or deleted */
+                    state: string;
+                    stored_bytes?: number;
+                    /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
+                    warning?: string;
+                } | null;
+                max_minutes?: number;
+                /** @description empty: never set */
+                mode?: string;
+                mount_path: string;
+                name: string;
+                next_run?: string;
+                /** @description why the schedule is paused; saving it again ends the pause */
+                paused?: string;
+                schedule?: string;
+                spares?: {
+                    /** @description the copy it was restored from */
+                    backup?: number;
+                    /** @description what volumes.switch and volumes.remove_kept take */
+                    id: number;
+                    /** @description restore, upgrade, undo or found */
+                    reason: string;
+                    since: string;
+                    /** @description filling, ready, kept, failed or found */
+                    state: string;
+                }[];
+                timezone?: string;
+            }[];
+        };
+        VolumesScheduleSetInput: {
+            /** @description how many copies to keep, 1 to 90 (default 7) */
+            keep?: number;
+            /** @description the longest the app may be down for a copy with stop, 1 to 360 (default 30) */
+            max_minutes?: number;
+            /** @description stop or live; there is no default */
+            mode: string;
+            /** @description 5-field cron or @daily, @weekly...; empty: copies by hand only */
+            schedule: string;
+            /** @description <project>/<service> */
+            service: string;
+            /** @description IANA timezone (default UTC) */
+            timezone?: string;
+            volume: string;
+        };
+        VolumesScheduleSetOutput: {
+            /** @description set for the data volume of a database: it is copied with stop only */
+            database?: string;
+            keep?: number;
+            last_backup?: {
+                /** @description the files that changed while a live copy read them */
+                changed?: string;
+                copy_ms?: number;
+                entries?: number;
+                error?: string;
+                finished_at?: string;
+                /** @description how long the app was down */
+                hold_ms?: number;
+                id: number;
+                /** @description scheduled or manual */
+                kind: string;
+                /** @description what a verified copy may claim */
+                label?: string;
+                /** @description stop or live */
+                mode: string;
+                raw_bytes?: number;
+                /** @description devices left out */
+                skipped?: number;
+                started_at: string;
+                /** @description running, verified, failed or deleted */
+                state: string;
+                stored_bytes?: number;
+                /** @description much smaller than the copy before: no old copy is deleted until volumes.accept_copy */
+                warning?: string;
+            } | null;
+            max_minutes?: number;
+            /** @description empty: never set */
+            mode?: string;
+            mount_path: string;
+            name: string;
+            next_run?: string;
+            /** @description why the schedule is paused; saving it again ends the pause */
+            paused?: string;
+            schedule?: string;
+            spares?: {
+                /** @description the copy it was restored from */
+                backup?: number;
+                /** @description what volumes.switch and volumes.remove_kept take */
+                id: number;
+                /** @description restore, upgrade, undo or found */
+                reason: string;
+                since: string;
+                /** @description filling, ready, kept, failed or found */
+                state: string;
+            }[];
+            timezone?: string;
         };
         WebhooksCreateInput: {
             /** @description whose deliveries it accepts: generic (signed by your own sender), gitlab, gitea (also Forgejo) or bitbucket (Cloud). Left out: the current webhook's, else generic */
@@ -41157,6 +41451,591 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["UpdatesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "volumes.accept_copy": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumesAcceptCopyInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["VolumesAcceptCopyOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "volumes.backup": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumesBackupInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["VolumesBackupOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "volumes.backups": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumesBackupsInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["VolumesBackupsOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "volumes.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["VolumesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "volumes.schedule_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VolumesScheduleSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["VolumesScheduleSetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

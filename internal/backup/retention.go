@@ -19,6 +19,8 @@ const (
 // `keep` verified scheduled or manual backups stay; pre-restore and pre-update backups
 // stay 7 days, except the newest pre-update backup of the database, which always stays
 // (plan 0021 D6).
+// A pre-upgrade backup does not count in keep; the newest one of the database stays while the
+// volume of the upgrade (or of its undo) is still kept (plan 0042).
 // An object that cannot be deleted keeps its row as it is, to be tried next time.
 func (r *Runner) prune(ctx context.Context, service int64) {
 	d := r.d
@@ -30,9 +32,11 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, object_key FROM backups WHERE service_id = ? AND state = 'verified' AND (
 		(kind IN ('scheduled', 'manual') AND id NOT IN (SELECT id FROM backups WHERE service_id = ? AND state = 'verified' AND kind IN ('scheduled', 'manual') ORDER BY id DESC LIMIT ?))
 		OR (kind = 'pre_restore' AND started_at < ?)
-		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_update')))
+		OR (kind = 'pre_update' AND started_at < ? AND id NOT IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_update'))
+		OR (kind = 'pre_upgrade' AND started_at < ? AND NOT (id IN (SELECT max(id) FROM backups WHERE service_id = ? AND state = 'verified' AND kind = 'pre_upgrade')
+			AND EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND reason IN ('upgrade', 'undo')))))
 		AND id NOT IN (SELECT backup_id FROM restores WHERE state = 'running')
-		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, cutoff, service)
+		AND id NOT IN (SELECT backup_id FROM restore_tests WHERE state = 'running' AND backup_id IS NOT NULL)`, service, service, info.Keep, cutoff, cutoff, service, cutoff, service, service)
 	if err != nil {
 		return
 	}
