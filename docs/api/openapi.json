@@ -3046,6 +3046,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -6498,6 +6502,60 @@
               "null"
             ]
           },
+          "pending_deletions": {
+            "description": "records that are still at Cloudflare and wait to be deleted (domains.dns_fix on the name deletes them now)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "server": {
+                  "description": "the server the record points at; absent: this one",
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "zone": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "zone",
+                "name",
+                "type",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "server_addresses": {
+            "description": "the entered public addresses of enrolled servers",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "ipv4": {
+                  "type": "string"
+                },
+                "ipv6": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "server"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "zones": {
             "items": {
               "additionalProperties": false,
@@ -6556,7 +6614,9 @@
         },
         "required": [
           "zones",
-          "address"
+          "address",
+          "server_addresses",
+          "pending_deletions"
         ],
         "type": "object"
       },
@@ -7466,6 +7526,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -8019,6 +8083,10 @@
       "DomainsDnsFixInput": {
         "additionalProperties": false,
         "properties": {
+          "delete_only": {
+            "description": "only delete the records of a removed name that wait to be deleted; refused when a domain has the name again, so nothing is ever created",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -8395,6 +8463,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -8787,6 +8859,10 @@
                 "certificate_name": {
                   "type": "string"
                 },
+                "challenge": {
+                  "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                  "type": "string"
+                },
                 "cloudflare_origin": {
                   "type": "boolean"
                 },
@@ -9048,6 +9124,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -9436,6 +9516,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -9816,6 +9900,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -10210,6 +10298,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -10594,6 +10686,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -10995,6 +11091,10 @@
               "certificate_name": {
                 "type": "string"
               },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                "type": "string"
+              },
               "cloudflare_origin": {
                 "type": "boolean"
               },
@@ -11375,6 +11475,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -11762,6 +11866,10 @@
                 "type": "integer"
               },
               "certificate_name": {
+                "type": "string"
+              },
+              "challenge": {
+                "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                 "type": "string"
               },
               "cloudflare_origin": {
@@ -12205,6 +12313,10 @@
         "properties": {
           "delete_volumes": {
             "description": "also delete the services' named volumes and their data (default false: they are kept)",
+            "type": "boolean"
+          },
+          "keep_dns": {
+            "description": "keep ServerDock's DNS records of the services' domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)",
             "type": "boolean"
           },
           "project": {
@@ -19404,6 +19516,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -20796,6 +20912,10 @@
                 "certificate_name": {
                   "type": "string"
                 },
+                "challenge": {
+                  "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                  "type": "string"
+                },
                 "cloudflare_origin": {
                   "type": "boolean"
                 },
@@ -21650,6 +21770,10 @@
                         "type": "integer"
                       },
                       "certificate_name": {
+                        "type": "string"
+                      },
+                      "challenge": {
+                        "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                         "type": "string"
                       },
                       "cloudflare_origin": {
@@ -22919,6 +23043,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -24114,6 +24242,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -25101,6 +25233,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -26095,6 +26231,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -27278,6 +27418,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -28370,6 +28514,10 @@
                     "certificate_name": {
                       "type": "string"
                     },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
+                      "type": "string"
+                    },
                     "cloudflare_origin": {
                       "type": "boolean"
                     },
@@ -29314,6 +29462,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -30289,6 +30441,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -31388,6 +31544,10 @@
                       "type": "integer"
                     },
                     "certificate_name": {
+                      "type": "string"
+                    },
+                    "challenge": {
+                      "description": "how an automatic certificate is proved: http or dns (a DNS check)",
                       "type": "string"
                     },
                     "cloudflare_origin": {
@@ -49674,7 +49834,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted.",
+        "summary": "Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted; delete_only does nothing but that.",
         "tags": [
           "domains"
         ],

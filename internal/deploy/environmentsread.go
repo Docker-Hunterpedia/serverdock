@@ -231,6 +231,7 @@ type EnvironmentDeleteIn struct {
 	Project       string   `json:"project" doc:"the environment's project; not a production project"`
 	Services      []string `json:"services" doc:"the names of its services that you saw; with one more in the project nothing is deleted"`
 	DeleteVolumes bool     `json:"delete_volumes,omitempty" doc:"also delete the services' named volumes and their data (default false: they are kept)"`
+	KeepDNS       bool     `json:"keep_dns,omitempty" doc:"keep ServerDock's DNS records of the services' domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)"`
 }
 
 // Validate implements actions.Validator.
@@ -308,7 +309,7 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 	}
 	for _, name := range names {
 		ref := in.Project + "/" + name
-		q, err := d.queueDelete(ctx, c, ServiceDeleteIn{Service: ref, DeleteVolumes: in.DeleteVolumes}, stillEnvironment)
+		q, err := d.queueDelete(ctx, c, ServiceDeleteIn{Service: ref, DeleteVolumes: in.DeleteVolumes, KeepDNS: in.KeepDNS}, stillEnvironment)
 		switch {
 		case err == nil:
 			out.Queued = append(out.Queued, q)
