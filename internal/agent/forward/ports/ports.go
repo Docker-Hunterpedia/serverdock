@@ -29,6 +29,7 @@ type Options struct {
 // Server is the public ports of this server.
 type Server struct {
 	ca     func() (*portca.CA, error)
+	log    *slog.Logger
 	onOpen func(bool)
 	m      *forward.Manager
 
@@ -44,13 +45,16 @@ func New(o Options) *Server {
 	if o.OnBurst != nil {
 		burst = func(p forward.Proto, n uint16) { o.OnBurst(string(p), int(n)) }
 	}
-	return &Server{ca: o.CA, onOpen: o.OnOpen, m: forward.New(forward.Options{Log: o.Log, OnBurst: burst})}
+	return &Server{ca: o.CA, log: o.Log, onOpen: o.OnOpen, m: forward.New(forward.Options{Log: o.Log, OnBurst: burst})}
 }
 
 // Apply makes the public ports what forwards says.
 func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.Prefix, retry bool) ([]agentops.PortStatus, error) {
 	cfg := forward.Config{Refuse: refuse, Targets: targets}
-	for _, f := range forwards {
+	// A port whose certificate cannot be made is left out, so closed, and told as failed:
+	// it stops no other port.
+	broken := map[int]string{}
+	for i, f := range forwards {
 		x := forward.Forward{Proto: forward.Proto(f.Proto), Port: uint16(f.Port), Public: f.Public}
 		if f.Target != "" {
 			to, err := netip.ParseAddrPort(f.Target)
@@ -69,7 +73,11 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 		if f.Mode != "" {
 			h, err := s.handshake(f)
 			if err != nil {
-				return nil, err
+				if s.log != nil {
+					s.log.Warn("the certificate of a database port cannot be made", "port", f.Port, "err", err)
+				}
+				broken[i] = "the database certificate cannot be made or read (see the server log)"
+				continue
 			}
 			x.Database, x.Handshake, x.Verify = true, h, f.Verify
 			if x.Target.IsValid() && x.Verify == nil {
@@ -84,9 +92,15 @@ func (s *Server) Apply(forwards []agentops.PortForward, refuse, targets []netip.
 	if err != nil {
 		return nil, err
 	}
-	out := make([]agentops.PortStatus, len(got))
-	open := false
-	for i, g := range got {
+	out := make([]agentops.PortStatus, len(forwards))
+	open, next := false, 0
+	for i, f := range forwards {
+		if why, left := broken[i]; left {
+			out[i] = agentops.PortStatus{Proto: f.Proto, Port: f.Port, State: agentops.PortFailed, Error: why}
+			continue
+		}
+		g := got[next]
+		next++
 		if g.State == forward.StateFailed && retry {
 			if again, ok := s.m.Retry(g.Proto, g.Port); ok {
 				g = again

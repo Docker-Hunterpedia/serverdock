@@ -338,6 +338,15 @@ func TestAnUncheckedDatabaseStaysClosedAndIsTriedAgain(t *testing.T) {
 	if a.target() != "" || a.rows() != 1 {
 		t.Fatal(a.target(), a.rows())
 	}
+	// Listed from the second failure on.
+	for end := time.Now().Add(10 * time.Second); len(a.r.PortProblems()) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never listed", a.chk.count())
+		}
+	}
+	if a.chk.count() < 3 { // the open and two failures
+		t.Fatal("listed after one failure")
+	}
 	if p := a.r.PortProblems(); len(p) != 1 || !p[0].Database || !p[0].Unchecked || p[0].App != "p/db" {
 		t.Fatalf("%+v", p)
 	}
@@ -507,7 +516,7 @@ func TestPortsListShowsADatabaseWithoutItsPassword(t *testing.T) {
 // The strings are the ones the engines' own clients take (checked against the real images).
 func TestDatabaseURLs(t *testing.T) {
 	for engine, want := range map[string]string{
-		"redis":      "rediss://default:<password>@db.example.com:6000",
+		"redis":      "rediss://default:<password>@db.example.com:6000?ssl_ca_certs=serverdock-ca.pem",
 		"mongodb":    "mongodb://app:<password>@db.example.com:6000/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin",
 		"clickhouse": "clickhouse://app:<password>@db.example.com:6000/app?secure",
 	} {
@@ -524,5 +533,204 @@ func TestAStaticSiteHasNoPortToOpen(t *testing.T) {
 	set := m{"service": "p/site", "proto": "tcp", "public_port": 6001, "container_port": 80, "public": true}
 	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "ports.set", set); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), StaticMessage) || a.rows() != 0 {
 		t.Fatal(err)
+	}
+}
+
+// A certificate authority that cannot be made opens nothing and saves nothing.
+func TestNoRowWithoutACertificateAuthority(t *testing.T) {
+	a := newAccessRig(t)
+	a.r.PrepareDatabaseCA = func() error { return errors.New("disk full") }
+	if _, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn); err == nil || !strings.Contains(err.Error(), "nothing was opened") || a.rows() != 0 {
+		t.Fatal(err, a.rows())
+	}
+}
+
+// The check of a database that stays unclear waits longer each time.
+func TestAnUnclearCheckBacksOff(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.r.ports.first = 100 * time.Millisecond
+	a.chk.set(errors.New("its access rules include other files"))
+	before := a.chk.count()
+	a.start("2026-12-24T11:00:00Z")
+	a.apply()
+	time.Sleep(1600 * time.Millisecond) // at 0, 0.1, 0.3, 0.7 and 1.5 s
+	if n := a.chk.count() - before; n < 2 || n > 5 {
+		t.Fatal(n, "checks")
+	}
+	// A new start is checked at once, and waits the first step again.
+	a.chk.set(nil)
+	a.start("2026-12-24T12:00:00Z")
+	a.apply()
+	a.settle()
+	if a.target() == "" {
+		t.Fatal("not opened")
+	}
+}
+
+// What was said of an unchecked database goes with its access.
+func TestClosingAccessDropsItsProblem(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.r.ports.first = 10 * time.Millisecond
+	a.chk.set(errors.New("it cannot be reached"))
+	a.start("2026-12-24T11:00:00Z")
+	a.apply()
+	for end := time.Now().Add(10 * time.Second); len(a.r.PortProblems()) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never listed")
+		}
+	}
+	must[DatabaseClosedOut](a.svcRig, "databases.close_access", m{"service": "p/db"})
+	if p := a.r.PortProblems(); len(p) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// A check whose own time ran out while it waited for the route lock is still applied.
+func TestAPassedCheckIsAppliedAfterAWaitForTheLock(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	was := databaseCheckBound
+	databaseCheckBound = 50 * time.Millisecond
+	defer func() { databaseCheckBound = was }()
+	a.chk.gate = make(chan struct{})
+	a.start("2026-12-24T11:00:00Z")
+	a.apply()
+	a.r.lock <- struct{}{}
+	free := sync.OnceFunc(a.r.release)
+	defer free()
+	close(a.chk.gate)
+	time.Sleep(200 * time.Millisecond)
+	free()
+	a.settle()
+	if a.target() == "" {
+		t.Fatal("the verdict was lost")
+	}
+}
+
+// The release of a restore's hold waits for the route lock however long that takes.
+func TestAHoldIsReleasedAfterALongWaitForTheLock(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	release, err := a.r.HoldDatabase(t.Context(), a.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.r.lock <- struct{}{}
+	free := sync.OnceFunc(a.r.release)
+	defer free()
+	done := make(chan struct{})
+	go func() { release(); close(done) }()
+	time.Sleep(portApplyBound + time.Second)
+	free()
+	<-done
+	a.settle()
+	if a.target() == "" {
+		t.Fatal("still held")
+	}
+}
+
+// While access is open every rollback needs a person with a fresh code: an older version
+// brings its variables, files and command with it, whatever the image.
+func TestARollbackNeedsAPersonWhileADatabaseIsOpen(t *testing.T) {
+	c := newCfgRig(t)
+	// The same image, other variables: the old ones held a short password.
+	v1 := c.envVersion(1, envDocVar{Name: "POSTGRES_PASSWORD", Value: "short", Secret: true})
+	v2 := c.envVersion(2, envDocVar{Name: "POSTGRES_PASSWORD", Value: dbPass, Secret: true})
+	c.fixture(1, snapWith(sv(v1, 1)), false)
+	c.fixture(2, snapWith(sv(v2, 2)), true)
+	c.pointAt(v2)
+	mustExec(t, c.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'a', 'a', 'x')`, c.svc)
+	mustExec(t, c.st, `INSERT INTO port_forwards(service_id, proto, public_port, container_port, mode, allow_json, created_at, updated_at)
+		VALUES (?, 'tcp', 6000, 5432, 'postgres', '["192.0.2.0/24"]', 1, 1)`, c.svc)
+	in := m{"service": "p/web", "to": 1}
+	if _, err := c.invoke(adminTok, "services.rollback", in); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "database access from outside is open") {
+		t.Fatal(err)
+	}
+	mustExec(t, c.st, `DELETE FROM port_forwards`)
+	if _, err := c.invoke(adminTok, "services.rollback", in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What was accepted and checked before the database was asked is looked at again inside
+// the opening transaction.
+func TestAChangeDuringTheCheckIsNotOpenedOver(t *testing.T) {
+	for name, change := range map[string]func(a *accessRig){
+		"a command": func(a *accessRig) {
+			mustExec(a.t, a.st, `UPDATE services SET after_deploy_json = '{"command":["psql"],"timeout_s":60}' WHERE id = ?`, a.db)
+		},
+		"the flag":    func(a *accessRig) { mustExec(a.t, a.st, `UPDATE services SET database_open = 1 WHERE id = ?`, a.db) },
+		"a new start": func(a *accessRig) { a.start("2026-12-24T11:00:00Z") },
+		"variables": func(a *accessRig) {
+			must[EnvSetOut](a.svcRig, "services.env_set", m{"service": "p/db", "base_version": 1, "vars": []m{{"name": "POSTGRES_PASSWORD", "value": "short", "secret": false}}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAccessRig(t)
+			a.chk.gate = make(chan struct{})
+			got := make(chan error, 1)
+			go func() {
+				_, err := callAs[PortChangeOut](a.svcRig, adminActor(), "databases.open_access", openIn)
+				got <- err
+			}()
+			for a.chk.count() == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+			change(a)
+			close(a.chk.gate)
+			if err := <-got; !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "changed meanwhile") || a.rows() != 0 {
+				t.Fatal(err, a.rows())
+			}
+		})
+	}
+}
+
+// A password that became short closes the port, whatever refused it before.
+func TestAShortPasswordKeepsTheDatabaseClosed(t *testing.T) {
+	a := newAccessRig(t)
+	a.r.DatabaseCheck = DatabaseCheck(a.st, testBox(t, 7), func(context.Context, string, string, string, string, string) error { return nil })
+	a.open()
+	a.settle()
+	a.live("short-password")
+	a.start("2026-12-24T11:00:00Z")
+	a.apply()
+	a.settle()
+	if a.target() != "" || a.rows() != 1 || !strings.Contains(a.list()[0].Reason, "shorter than 20") {
+		t.Fatal(a.target(), a.rows(), a.list())
+	}
+}
+
+// Until the port is confirmed closed, removing the access does not lift the gate.
+func TestTheGateHoldsUntilTheCloseIsConfirmed(t *testing.T) {
+	for _, action := range []string{"databases.close_access", "ports.close"} {
+		a := newAccessRig(t)
+		a.open()
+		a.settle()
+		a.r.ports.first = time.Hour
+		a.fw.mu.Lock()
+		a.fw.sendFails = true
+		a.fw.mu.Unlock()
+		in := m{"service": "p/db"}
+		if action == "ports.close" {
+			in = m{"service": "p/db", "proto": "tcp", "public_port": 6000}
+		}
+		closing, _ := json.Marshal(in)
+		if _, err := a.reg.Invoke(context.Background(), adminActor(), action, closing, actions.Options{}); err != nil {
+			t.Fatal(action, err)
+		}
+		change := m{"service": "p/db", "after": m{"command": []string{"psql"}}}
+		raw, _ := json.Marshal(change)
+		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
+			t.Fatal(action, "lifted the gate:", err)
+		}
+		a.fw.mu.Lock()
+		a.fw.sendFails = false
+		a.fw.mu.Unlock()
+		a.apply()
+		if _, err := a.reg.Invoke(context.Background(), adminTok, "services.set_deploy_commands", raw, actions.Options{}); err != nil {
+			t.Fatal(action, "after the close was confirmed:", err)
+		}
 	}
 }

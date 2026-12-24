@@ -1238,6 +1238,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	ca, caCert := databaseCA(cfg.Data)
+	routes.PrepareDatabaseCA = func() error { _, err := ca(); return err }
 	forwarder := publicPorts(alertEngine, ports.Options{Log: log, CA: ca})
 	defer forwarder.Close()
 	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, forwarder, projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, log)

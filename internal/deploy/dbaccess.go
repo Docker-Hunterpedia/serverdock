@@ -26,7 +26,7 @@ import (
 var ErrDatabaseNotRefused = errors.New("the database does not ask for its password")
 
 // databaseCheckBound is the time of one check, the reading of its password included.
-const databaseCheckBound = 40 * time.Second
+var databaseCheckBound = 40 * time.Second // tests shorten it
 
 // acceptsWrongPassword is why a database that services.database_open names is never open.
 const acceptsWrongPassword = "this database accepts a wrong password over the network"
@@ -38,6 +38,10 @@ func DatabaseCheck(db *store.Store, box *secretbox.Box, check func(ctx context.C
 		creds, err := databaseCreds(ctx, db, box, service)
 		if err != nil {
 			return err
+		}
+		// Also after opening: a later change must not leave a short one reachable.
+		if len(creds.password) < minDatabasePassword {
+			return fmt.Errorf("the password in %s is shorter than %d characters: set a longer one and deploy", creds.passVar, minDatabasePassword)
 		}
 		return check(ctx, creds.engine, addr, creds.user, creds.dbName, creds.password)
 	}
@@ -106,6 +110,8 @@ type dbState struct {
 	port    int
 	wait    time.Duration // before the next check of an unclear one
 	timer   *time.Timer
+	due     bool // the wait is over: the next send checks again
+	failed  int  // unclear answers in a row for this start
 }
 
 // dbNeed is a database port that wants a check, or whose database is flagged open.
@@ -140,6 +146,8 @@ func (r *Routes) dbTarget(f *agentops.PortForward, c Container, found, acceptsWr
 		return "", nil
 	case st == nil || st.key != key:
 		return "the database is being checked before the port opens", &dbNeed{service: f.Service, name: name, port: f.Port, key: key}
+	case st.due:
+		return "closed: it could not be checked (" + st.reason + "); it is checked again", &dbNeed{service: f.Service, name: name, port: f.Port, key: key}
 	case st.verdict == dbChecking:
 		return "the database is being checked before the port opens", nil
 	case st.verdict == dbUnclear:
@@ -153,8 +161,14 @@ func (r *Routes) dbTarget(f *agentops.PortForward, c Container, found, acceptsWr
 
 // lookAtDatabases starts the checks that are wanted and removes the access to databases
 // that let in what they must refuse, once their ports are confirmed closed. The route
-// lock is held, and want has just been confirmed or is what the agent already has.
-func (r *Routes) lookAtDatabases(needs []dbNeed) {
+// lock is held, and list has just been confirmed or is what the agent already has; what
+// is known of a database that list no longer names is forgotten.
+func (r *Routes) lookAtDatabases(list []agentops.PortForward, needs []dbNeed) {
+	for service := range r.ports.db.state {
+		if !slices.ContainsFunc(list, func(f agentops.PortForward) bool { return f.Service == service && f.Mode != "" }) {
+			r.dropDBState(service)
+		}
+	}
 	for _, n := range needs {
 		switch st := r.ports.db.state[n.service]; {
 		case n.acceptsWrong:
@@ -162,8 +176,8 @@ func (r *Routes) lookAtDatabases(needs []dbNeed) {
 				r.dropDBState(n.service)
 				r.ports.db.state[n.service] = &dbState{verdict: dbRefused, reason: acceptsWrongPassword, name: n.name, port: n.port}
 			}
-		case st == nil || st.key != n.key:
-			r.startCheck(n, 0)
+		case st == nil || st.key != n.key || st.due:
+			r.startCheck(n)
 		}
 	}
 	for service, st := range r.ports.db.state {
@@ -173,7 +187,41 @@ func (r *Routes) lookAtDatabases(needs []dbNeed) {
 			r.removeAccess(service, st)
 		}
 	}
+	r.clearClosing()
 	r.noteDBProblems()
+}
+
+// clearClosing forgets the marks of removed access whose port the server no longer holds.
+func (r *Routes) clearClosing() {
+	if r.ports.unknown {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, err := r.db.R.QueryContext(ctx, `SELECT key FROM meta WHERE key LIKE ?`, closingPrefix+"%")
+	if err != nil {
+		return
+	}
+	var gone []string
+	for rows.Next() {
+		var key string
+		if rows.Scan(&key) != nil {
+			break
+		}
+		if !slices.ContainsFunc(r.ports.sent, func(f agentops.PortForward) bool {
+			return f.Mode != "" && f.Target != "" && closingKey(f.Service) == key
+		}) {
+			gone = append(gone, key)
+		}
+	}
+	// A mark that stays only refuses more; the next send tries again.
+	_ = rows.Close()
+	for _, key := range gone {
+		_ = r.db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
+			return err
+		})
+	}
 }
 
 func (r *Routes) dropDBState(service int64) {
@@ -183,12 +231,16 @@ func (r *Routes) dropDBState(service int64) {
 	delete(r.ports.db.state, service)
 }
 
-func (r *Routes) startCheck(n dbNeed, wait time.Duration) {
+func (r *Routes) startCheck(n dbNeed) {
 	if r.ports.stopped {
 		return
 	}
+	st := &dbState{key: n.key, name: n.name, port: n.port, verdict: dbChecking}
+	// Checked again for the same start: it goes on waiting longer each time.
+	if was := r.ports.db.state[n.service]; was != nil && was.key == n.key {
+		st.wait, st.failed, st.reason = was.wait, was.failed, was.reason
+	}
 	r.dropDBState(n.service)
-	st := &dbState{key: n.key, name: n.name, port: n.port, wait: wait, verdict: dbChecking}
 	r.ports.db.state[n.service] = st
 	check, ctx := r.DatabaseCheck, r.ports.db.ctx
 	addr := n.addr
@@ -209,7 +261,11 @@ func (r *Routes) startCheck(n dbNeed, wait time.Duration) {
 			return // another start of the container, or a restore: this answer is old
 		}
 		r.judge(n.service, st, err)
-		if err := r.syncForwards(cctx, false); err != nil {
+		// Its own bound, from here: the check may have used its own, and the lock was
+		// waited for.
+		sctx, done := context.WithTimeout(ctx, r.ports.bound)
+		defer done()
+		if err := r.syncForwards(sctx, false); err != nil {
 			r.log.Warn("the public ports could not be applied after a database check", "err", err.Error())
 		}
 	}()
@@ -224,6 +280,7 @@ func (r *Routes) judge(service int64, st *dbState, err error) {
 		st.verdict, st.reason = dbRefused, err.Error()
 	default:
 		st.verdict, st.reason = dbUnclear, truncate(err.Error(), 200)
+		st.failed++
 		st.wait = min(max(2*st.wait, r.ports.first), portRetryMost)
 		st.timer = time.AfterFunc(st.wait, func() {
 			if r.acquire(r.ports.db.ctx) != nil {
@@ -233,7 +290,7 @@ func (r *Routes) judge(service int64, st *dbState, err error) {
 			if r.ports.db.state[service] != st || r.ports.stopped {
 				return
 			}
-			st.key, st.timer = "", nil // due: the next send starts a check
+			st.due, st.timer = true, nil // the next send starts a check
 			ctx, cancel := context.WithTimeout(r.ports.db.ctx, r.ports.bound)
 			defer cancel()
 			if err := r.syncForwards(ctx, false); err != nil {
@@ -245,11 +302,12 @@ func (r *Routes) judge(service int64, st *dbState, err error) {
 }
 
 // noteDBProblems publishes the databases that are closed because they could not be
-// checked, for Needs attention.
+// checked, for Needs attention: from the second time on, as a database that is still
+// starting fails the first.
 func (r *Routes) noteDBProblems() {
 	var out []PortProblem
 	for service, st := range r.ports.db.state {
-		if st.reason != "" && st.verdict == dbUnclear {
+		if st.failed >= 2 && (st.verdict == dbUnclear || st.verdict == dbChecking) {
 			out = append(out, PortProblem{Proto: "tcp", Port: st.port, Service: service, App: st.name, Database: true, Unchecked: true, Reason: st.reason})
 		}
 	}
@@ -325,21 +383,25 @@ func (r *Routes) HoldDatabase(ctx context.Context, service int64) (release func(
 	var once sync.Once
 	release = func() {
 		once.Do(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), portApplyBound)
-			defer cancel()
-			if r.acquire(ctx) != nil {
+			// Without a bound: given up, the port would stay closed as "being restored"
+			// until a restart.
+			if r.acquire(context.Background()) != nil {
 				return
 			}
 			defer r.release()
 			r.ports.db.holds[service]--
 			r.dropDBState(service)
+			ctx, cancel := context.WithTimeout(context.Background(), r.ports.bound)
+			defer cancel()
 			if err := r.syncForwards(ctx, false); err != nil && !errors.Is(err, ErrRoutesNotReady) {
 				r.log.Warn("the public ports could not be applied after a restore", "err", err.Error())
 			}
 		})
 	}
 	// Not ready means that nothing was sent yet: the port is closed already.
-	if err := r.syncForwards(ctx, false); err != nil && !(errors.Is(err, ErrRoutesNotReady) && len(r.ports.sent) == 0 && !r.ports.unknown) {
+	sctx, done := context.WithTimeout(ctx, r.ports.bound)
+	defer done()
+	if err := r.syncForwards(sctx, false); err != nil && !(errors.Is(err, ErrRoutesNotReady) && len(r.ports.sent) == 0 && !r.ports.unknown) {
 		r.ports.db.holds[service]--
 		return func() {}, fmt.Errorf("the database's port could not be closed first: %w", err)
 	}

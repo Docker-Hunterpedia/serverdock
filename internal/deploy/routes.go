@@ -379,6 +379,9 @@ type Routes struct {
 	// DatabaseCheck asks a running database whether it may be opened to the outside (plan
 	// 0043, D). nil: none can be checked, so no database port opens.
 	DatabaseCheck func(ctx context.Context, service int64, addr string) error
+	// PrepareDatabaseCA makes or reads the certificate authority of database ports,
+	// before the first one is saved.
+	PrepareDatabaseCA func() error
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style

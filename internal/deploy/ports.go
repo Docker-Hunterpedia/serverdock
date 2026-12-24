@@ -234,7 +234,7 @@ func (r *Routes) sendForwards(ctx context.Context) error {
 			return err
 		}
 	}
-	r.lookAtDatabases(needs)
+	r.lookAtDatabases(want, needs)
 	return nil
 }
 

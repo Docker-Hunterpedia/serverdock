@@ -137,6 +137,7 @@ type PortDatabaseOut struct {
 	DBName   string   `json:"db_name,omitempty"`
 	Password string   `json:"password_variable" doc:"the secret variable of the database service that holds the password"`
 	URL      string   `json:"url" doc:"the connection string with the password left as <password>"`
+	CAUsage  string   `json:"ca_usage" doc:"how this engine's client is given the CA file (databases.access_ca)"`
 }
 
 // PortsOut is the output of ports.list.
@@ -564,6 +565,16 @@ func (d *svcDeps) closePort(ctx context.Context, in PortRefIn) (PortChangeOut, e
 	}
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		// Database access is closed by databases.close_access (and here too: closing is safe).
+		var database bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM port_forwards WHERE service_id = ? AND proto = ? AND public_port = ? AND mode <> 'plain')`,
+			cur.id, in.Proto, in.PublicPort).Scan(&database); err != nil {
+			return err
+		}
+		if database {
+			if err := markClosing(ctx, tx, cur.id); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM port_forwards WHERE service_id = ? AND proto = ? AND public_port = ?`, cur.id, in.Proto, in.PublicPort)
 		if err != nil {
 			return err
@@ -703,17 +714,31 @@ func (d *svcDeps) portDatabase(ctx context.Context, service int64, names string,
 		if creds.engine == "" {
 			return nil, err
 		}
-		out.Engine = creds.engine
+		out.Engine, out.CAUsage = creds.engine, caUsage(creds.engine)
 		return out, nil // its variables cannot be read: the port is still listed
 	}
 	out.Engine, out.User, out.DBName, out.Password = creds.engine, creds.user, creds.dbName, creds.passVar
+	out.CAUsage = caUsage(creds.engine)
 	if len(out.Names) > 0 {
 		out.URL = databaseURL(creds, net.JoinHostPort(out.Names[0], strconv.Itoa(port)))
 	}
 	return out, nil
 }
 
-// databaseURL is the connection string a client uses, with the password left out.
+// caUsage is how each engine's client is given the CA file. Checked against the real
+// clients; none of them may be told to skip the check instead.
+func caUsage(engine string) string {
+	switch engine {
+	case "postgres":
+		return "The string names it (sslrootcert=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
+	case "redis":
+		return "redis-cli needs --tls --cacert serverdock-ca.pem; libraries that read the string use its ssl_ca_certs."
+	case "mongodb":
+		return "The string names it (tlsCAFile=serverdock-ca.pem): keep the file where the client runs, or put its full path there."
+	}
+	return "The string cannot name it. Give clickhouse-client --config-file with a file that sets openSSL.client.caConfig to serverdock-ca.pem and verificationMode to strict."
+}
+
 // DatabaseURL is the connection string shown for an opened database; the password is never
 // in it.
 func DatabaseURL(engine, userName, dbName, at string) string {
@@ -726,7 +751,7 @@ func databaseURL(c dbCreds, at string) string {
 	case "postgres":
 		return "postgres://" + user + ":<password>@" + at + "/" + url.PathEscape(c.dbName) + "?sslmode=verify-full&sslrootcert=serverdock-ca.pem&require_auth=scram-sha-256"
 	case "redis":
-		return "rediss://default:<password>@" + at
+		return "rediss://default:<password>@" + at + "?ssl_ca_certs=serverdock-ca.pem"
 	case "mongodb":
 		return "mongodb://" + user + ":<password>@" + at + "/?tls=true&tlsCAFile=serverdock-ca.pem&authSource=admin"
 	}

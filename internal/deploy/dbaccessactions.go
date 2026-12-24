@@ -283,6 +283,50 @@ func (d *svcDeps) runsWithPassword(ctx context.Context, service int64) ([]string
 	return out, rows.Err()
 }
 
+// stillSo repeats, inside the opening transaction, what databaseReady saw: the check of
+// the database takes a while, and anyone who may write can have changed things meanwhile.
+// Nothing is written yet and there is one writer, so the other reads see what tx sees.
+func (d *svcDeps) stillSo(ctx context.Context, tx *sql.Tx, p databasePlan, in DatabaseOpenIn) error {
+	if err := databaseIdle(ctx, tx, p.cur.id); err != nil {
+		return err
+	}
+	changed := actions.Conflict("the database was changed meanwhile: look again and open it again")
+	cur, err := d.load(ctx, tx, in.Service)
+	if err != nil {
+		return err
+	}
+	mounts, err := loadMounts(ctx, tx, p.cur.id)
+	if err != nil {
+		return err
+	}
+	var flagged bool
+	var deploy sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT database_open, active_deploy_id FROM services WHERE id = ?`, p.cur.id).Scan(&flagged, &deploy); err != nil {
+		return err
+	}
+	if cur.id != p.cur.id || flagged || deploy.Int64 != p.con.Deploy || len(pendingChanges(frozenOf(cur, mounts), cur.activeSnap)) > 0 {
+		return changed
+	}
+	runs, err := d.runsWithPassword(ctx, p.cur.id)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(runs, func(s string) bool { return !slices.Contains(in.Accept, s) }) {
+		return changed
+	}
+	creds, err := databaseCreds(ctx, d.DB, d.Box, p.cur.id)
+	if err != nil || len(creds.password) < minDatabasePassword {
+		return changed
+	}
+	// The start of the container that was asked, not a later one.
+	if !slices.ContainsFunc(d.Routes.state.snapshot(), func(c Container) bool {
+		return c.ID == p.con.ID && c.StartedAt == p.con.StartedAt && c.State == StateRunning
+	}) {
+		return changed
+	}
+	return nil
+}
+
 func (d *svcDeps) openDatabase(ctx context.Context, in DatabaseOpenIn) (PortChangeOut, error) {
 	var none PortChangeOut
 	p, err := d.databaseReady(ctx, in)
@@ -304,6 +348,13 @@ func (d *svcDeps) openDatabase(ctx context.Context, in DatabaseOpenIn) (PortChan
 	case err != nil:
 		return none, actions.Conflict("the database could not be checked, so it was not opened: %s", truncate(err.Error(), 200))
 	}
+	// Made before anything is saved: without it no database port can be opened.
+	if r.PrepareDatabaseCA != nil {
+		if err := r.PrepareDatabaseCA(); err != nil {
+			d.Log.Error("the database certificate authority cannot be made or read", "err", err.Error())
+			return none, actions.Unavailable("the database certificate authority cannot be made or read (see the server log): nothing was opened")
+		}
+	}
 	allow, err := json.Marshal(p.allow)
 	if err != nil {
 		return none, err
@@ -315,8 +366,8 @@ func (d *svcDeps) openDatabase(ctx context.Context, in DatabaseOpenIn) (PortChan
 	ref := PortRefIn{Service: in.Service, Proto: "tcp", PublicPort: in.PublicPort}
 	var before *savedAccess
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		// What the check saw must still be so.
-		if err := databaseIdle(ctx, tx, p.cur.id); err != nil {
+		// What was seen and accepted before the check must still be so.
+		if err := d.stillSo(ctx, tx, p, in); err != nil {
 			return err
 		}
 		var owner int64
@@ -448,8 +499,10 @@ func (d *svcDeps) closeDatabase(ctx context.Context, service string) (DatabaseCl
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM port_forwards WHERE service_id = ? AND mode <> 'plain'`, cur.id)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM port_forwards WHERE service_id = ? AND mode <> 'plain'`, cur.id); err != nil {
+			return err
+		}
+		return markClosing(ctx, tx, cur.id)
 	})
 	if err != nil {
 		return out, err
@@ -460,9 +513,9 @@ func (d *svcDeps) closeDatabase(ctx context.Context, service string) (DatabaseCl
 	}
 	out.Applied = done.Applied
 	if !out.Applied {
-		out.Notice = "removed, but the server has not confirmed that the port is closed; it is sent again with the next change, and a restart of ServerDock closes it"
+		out.Notice = "removed, but the server has not confirmed that the port is closed; it is tried again by itself, and a restart of ServerDock closes it"
 	}
-	if d.Routes.PortAlerts != nil {
+	if out.Applied && d.Routes.PortAlerts != nil {
 		d.Routes.PortAlerts.Resolve(DatabaseAccessClosedKey(cur.id))
 	}
 	return out, nil
