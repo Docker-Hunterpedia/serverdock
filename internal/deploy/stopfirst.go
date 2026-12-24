@@ -237,6 +237,7 @@ func (rn *run) stopOldFirst(ctx context.Context) *failure {
 		}
 		return &failure{code: CodeStopFailed, msg: "the previous version could not be stopped: " + rn.opText(failed, "Docker did not answer")}
 	}
+	rn.oldDown = true
 	rn.trackOld(context.WithoutCancel(ctx))
 	if ctx.Err() != nil { // a cancel that arrived during the stop: the stop finished, the previous version comes back
 		return rn.ctxFailure(ctx)
@@ -347,6 +348,9 @@ func (rn *run) leaveKept(f *failure) *failure {
 	_ = rn.routesBack(ctx) // best effort: the override is deleted first, whatever the apply does
 	f.appSafe = AppSafeUnknown
 	switch {
+	case rn.stopSent && f.left && !rn.oldDown:
+		f.msg += "; ServerDock could not confirm that the previous version stopped, and the new version could not be removed: nothing was started"
+		rn.setAttention(AttentionVersionsKept)
 	case rn.stopSent && f.left:
 		f.appSafe = AppSafeNo // the previous version is down, and the new one never got traffic
 		f.msg += "; the previous version is stopped and was not started again: the new version could not be removed, and two versions must never run"
