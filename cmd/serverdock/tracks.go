@@ -54,7 +54,7 @@ type tracks struct {
 
 func newTracks() *tracks {
 	return &tracks{
-		Hooks:        &deploy.DataHooks{EngineVersion: databases.ImageVersion},
+		Hooks:        &deploy.DataHooks{},
 		SetInvoker:   func(*actions.SystemInvoker) {},
 		VolumeStart:  func(context.Context) error { return nil },
 		VolumeSettle: func(context.Context, time.Time) {},

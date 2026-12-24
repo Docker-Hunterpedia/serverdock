@@ -37,16 +37,31 @@ var versions = map[string][]EngineVersion{
 func Versions(engine string) []EngineVersion { return slices.Clone(versions[engine]) }
 
 // ImageVersion is the major version an image of the engine's official repository says it is, as
-// databases.engine_version holds it. ok is false (the version is unknown) for another image, a
-// digest, or a tag that does not name the version.
+// databases.engine_version holds it, going by its tag (a digest after the tag is passed over).
+// ok is false (the version is unknown) for another image, a digest alone, or a tag that does not
+// name the version. What a deploy starts is judged by the image itself (ConfigVersion).
 func ImageVersion(engine, image string) (version string, ok bool) {
 	repo := map[string]string{Postgres: "postgres", MySQL: "mysql", Redis: "redis", MongoDB: "mongo", ClickHouse: "clickhouse/clickhouse-server"}[engine]
-	ref := strings.TrimPrefix(strings.TrimPrefix(image, "docker.io/"), "library/")
-	tag, found := strings.CutPrefix(ref, repo+":")
-	if repo == "" || !found || strings.Contains(tag, "@") {
+	ref, _, _ := strings.Cut(image, "@")
+	for _, registry := range []string{"index.docker.io/", "registry-1.docker.io/", "docker.io/"} {
+		ref = strings.TrimPrefix(ref, registry)
+	}
+	tag, found := strings.CutPrefix(strings.TrimPrefix(ref, "library/"), repo+":")
+	if repo == "" || !found {
 		return "", false
 	}
-	tag, _, _ = strings.Cut(tag, "-")
+	return majorOf(engine, tag)
+}
+
+// ConfigVersion is the major version an image says in its own configuration that it runs
+// (agentops.ImageInfo.Engines), which no tag or digest can disguise.
+func ConfigVersion(engine string, engines map[string]string) (version string, ok bool) {
+	return majorOf(engine, engines[engine])
+}
+
+// majorOf is the part of a version that databases.engine_version holds.
+func majorOf(engine, version string) (string, bool) {
+	tag, _, _ := strings.Cut(version, "-")
 	parts := strings.Split(tag, ".")
 	n := 2 // the others: major and minor
 	if engine == Postgres {

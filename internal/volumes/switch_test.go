@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,7 +132,7 @@ func TestRemoveKeptAndKeepCurrent(t *testing.T) {
 		t.Fatal(g.agent.removed)
 	}
 
-	// The data of a database waits for the password handling.
+	// Another version of a database is reached by its undo only.
 	for _, q := range []string{
 		`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (1, 'postgres', 'app', 'app', '17', 'x')`,
 		`UPDATE service_volumes SET target = '/var/lib/postgresql/data'`,
@@ -141,7 +142,99 @@ func TestRemoveKeptAndKeepCurrent(t *testing.T) {
 		}
 	}
 	id := g.spare("ready", "restore", "1a1b2c3d")
-	if _, err := g.confirm("volumes.switch", map[string]any{"service": svc, "volume": "data", "to": id}); err == nil || !strings.Contains(err.Error(), "database") {
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET engine_version = '18' WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := g.confirm("volumes.switch", map[string]any{"service": svc, "volume": "data", "to": id}); err == nil || !strings.Contains(err.Error(), "upgrade_undo") {
+		t.Fatal(err)
+	}
+}
+
+// A found volume runs with the image of the version its files say, one whose version cannot be
+// told is refused, and so is one that was being filled when the state was saved.
+func TestSwitchToAFoundDatabaseVolume(t *testing.T) {
+	g := newRig(t)
+	g.live()
+	for _, q := range []string{
+		`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (1, 'postgres', 'app', 'app', '17', 'x')`,
+		`UPDATE service_volumes SET target = '/var/lib/postgresql/data'`,
+	} {
+		if _, err := g.d.DB.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := ""
+	g.d.Version = func(context.Context, int64, string, string) (string, error) { return says, nil }
+	id := g.spare("found", "found", "1a1b2c3d")
+	in := map[string]any{"service": svc, "volume": "data", "to": id}
+	if _, err := g.confirm("volumes.switch", in); err == nil || !strings.Contains(err.Error(), "cannot tell which version") {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET error = 'was being filled' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	says = "18"
+	if _, err := g.confirm("volumes.switch", in); err == nil || !strings.Contains(err.Error(), "still being filled") {
+		t.Fatal(err)
+	}
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET error = NULL WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	// What volumes.list says before the switch is what its answer says after.
+	var notes []string
+	for _, v := range g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes {
+		for _, sp := range v.Spares {
+			notes = append(notes, sp.SwitchNotes...)
+		}
+	}
+	out, err := g.confirm("volumes.switch", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) == 0 || out.(SwitchOut).Note != strings.Join(notes, " ") || !strings.Contains(out.(SwitchOut).Note, "pg_hba.conf") {
+		t.Fatalf("%q %q", notes, out.(SwitchOut).Note)
+	}
+	snap, err := deploy.ParseSnapshot(g.rows(`SELECT snapshot_json AS x FROM deploys ORDER BY id DESC LIMIT 1`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sw := snap.Switch; sw == nil || sw.ToVersion != "18" || sw.FromVersion != "17" || snap.ImageRef != "postgres:18.7-alpine" || snap.Mounts[0].Target != "/var/lib/postgresql" {
+		t.Fatalf("%+v %+v", snap, snap.Switch)
+	}
+	if got := g.rows(`SELECT engine_version AS x FROM spare_volumes`); got != "18" {
+		t.Fatal(got)
+	}
+}
+
+// A volume that may hold the only copy of early writes says so before it is deleted.
+func TestAVolumeWithEarlyWritesSaysSo(t *testing.T) {
+	g := newRig(t)
+	marked := g.spare("ready", "upgrade", "0a1b2c3d")
+	g.spare("ready", "restore", "1a1b2c3d")
+	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET engine_version = '18' WHERE id = ?`, marked); err != nil {
+		t.Fatal(err)
+	}
+	const want = "Version 18 may have run on this volume for a moment. What was written then is only here."
+	out := g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut)
+	got := map[int64]string{}
+	for _, s := range out.Volumes[0].Spares {
+		got[s.ID] = s.EarlyWrites
+	}
+	if len(got) != 2 || got[marked] != want {
+		t.Fatal(got)
+	}
+	for id, w := range got {
+		if id != marked && w != "" {
+			t.Error(w)
+		}
+	}
+	res, err := g.dryRun("volumes.remove_kept", map[string]any{"service": svc, "spare": marked})
+	if err != nil || res.Plan == nil || !slices.Contains(res.Plan.Steps, want) || len(g.agent.removed) != 0 {
+		t.Fatal(res.Plan, err)
+	}
+}
+
+func (g *rig) dryRun(name string, in any) (actions.Result, error) {
+	raw, _ := json.Marshal(in)
+	return g.reg.Invoke(context.Background(), admin(), name, raw, actions.Options{Confirm: svc, DryRun: true})
 }

@@ -31,7 +31,8 @@ func TestVersionsStartWithTheTemplate(t *testing.T) {
 func TestImageVersionUnknown(t *testing.T) {
 	for image, want := range map[string]string{
 		"postgres:17": "17", "library/postgres:16.4-bookworm": "16", "docker.io/library/postgres:18.7-alpine": "18",
-		"postgres": "", "postgres:latest": "", "postgres:alpine": "", "postgres:17@sha256:x": "", "ghcr.io/x/postgres:17": "",
+		"postgres": "", "postgres:latest": "", "postgres:alpine": "", "postgres@sha256:x": "",
+		"postgres:17@sha256:x": "17", "index.docker.io/library/postgres:18.7": "18", "ghcr.io/x/postgres:17": "",
 		"timescale/timescaledb:2": "", "mysql:17": "", "postgres:017": "",
 	} {
 		got, ok := ImageVersion(Postgres, image)
@@ -56,5 +57,26 @@ func TestEverySwitchKnowsEveryEngine(t *testing.T) {
 		if _, ok := agentops.DataDir(engine, Versions(engine)[0].Version); !ok {
 			t.Error(engine, "has no data directory")
 		}
+	}
+}
+
+// Every offered image says its version in its configuration the way ConfigVersion reads it (the
+// values are those of the pinned images).
+func TestConfigVersion(t *testing.T) {
+	for engine, said := range map[string]map[string]string{
+		Postgres: {"17": "17", "18": "18"}, MySQL: {"8.4": "8.4.6-1.el9", "9.7": "9.7.4.1-1.el9"}, Redis: {"7.4": "7.4.5", "8.8": "8.8.6"},
+		MongoDB: {"8.0": "8.0.40"}, ClickHouse: {"26.8": "26.8.73.10-alpine"},
+	} {
+		for want, raw := range said {
+			if got, ok := ConfigVersion(engine, map[string]string{engine: raw}); !ok || got != want {
+				t.Errorf("%s %q: %q %v", engine, raw, got, ok)
+			}
+		}
+		if len(said) != len(Versions(engine)) {
+			t.Error(engine, "has a version that is not covered")
+		}
+	}
+	if v, ok := ConfigVersion(MySQL, map[string]string{"mysql": "innovation"}); ok {
+		t.Error(v)
 	}
 }

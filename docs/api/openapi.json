@@ -5497,11 +5497,92 @@
               "timezone": {
                 "type": "string"
               },
+              "try_failed": {
+                "additionalProperties": false,
+                "description": "the newest try of upgrade_to, when it did not pass",
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "finished_at": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "failed or not_run",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "undo_notes": {
+                "description": "with undo_to: what to read before databases.upgrade_undo",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "undo_since": {
+                "description": "when the version last changed: what was written since is not in the volume of undo_to",
+                "type": "string"
+              },
+              "undo_to": {
+                "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
+                "type": "string"
+              },
+              "upgrade": {
+                "additionalProperties": false,
+                "properties": {
+                  "deploy": {
+                    "description": "the number of its deploy",
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "description": "upgrade or undo",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "waiting or running",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "the version it goes to",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "state",
+                  "version",
+                  "deploy"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "upgrade_to": {
+                "description": "the version databases.upgrade would move it to; left out when there is none",
+                "type": "string"
+              },
               "url": {
                 "description": "the connection string with the password left as \u003cpassword\u003e",
                 "type": "string"
               },
               "user": {
+                "type": "string"
+              },
+              "version": {
+                "description": "the major version of the data; left out when it is not known",
                 "type": "string"
               }
             },
@@ -5598,11 +5679,92 @@
                 "timezone": {
                   "type": "string"
                 },
+                "try_failed": {
+                  "additionalProperties": false,
+                  "description": "the newest try of upgrade_to, when it did not pass",
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "failed or not_run",
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "state"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "undo_notes": {
+                  "description": "with undo_to: what to read before databases.upgrade_undo",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "undo_since": {
+                  "description": "when the version last changed: what was written since is not in the volume of undo_to",
+                  "type": "string"
+                },
+                "undo_to": {
+                  "description": "the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back",
+                  "type": "string"
+                },
+                "upgrade": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "deploy": {
+                      "description": "the number of its deploy",
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "upgrade or undo",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "waiting or running",
+                      "type": "string"
+                    },
+                    "version": {
+                      "description": "the version it goes to",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "state",
+                    "version",
+                    "deploy"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "upgrade_to": {
+                  "description": "the version databases.upgrade would move it to; left out when there is none",
+                  "type": "string"
+                },
                 "url": {
                   "description": "the connection string with the password left as \u003cpassword\u003e",
                   "type": "string"
                 },
                 "user": {
+                  "type": "string"
+                },
+                "version": {
+                  "description": "the major version of the data; left out when it is not known",
                   "type": "string"
                 }
               },
@@ -5901,6 +6063,265 @@
           "pooler",
           "job",
           "notice"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeCheckInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeCheckOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "facts": {
+            "description": "what holds for every upgrade: downtime, the kept volume, what a failed one does",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "type": "string"
+          },
+          "image": {
+            "description": "the image of the new version",
+            "type": "string"
+          },
+          "losses": {
+            "description": "what would not come along; databases.upgrade needs every line in acknowledged",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "description": "what the check could not find out; nothing here stops the upgrade",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "service": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "tried_at": {
+            "description": "when a try of this version last passed, within the last 7 days",
+            "type": "string"
+          },
+          "try": {
+            "additionalProperties": false,
+            "description": "the newest try of this version, whatever its state; absent: never tried",
+            "properties": {
+              "backup": {
+                "description": "the backup that was tested; absent when its record is gone",
+                "type": "integer"
+              },
+              "detail": {
+                "description": "what was read back, such as 42 tables, or why the test failed. Never what the database printed",
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service",
+          "from",
+          "to",
+          "image",
+          "facts",
+          "problems",
+          "losses"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "description": "every line of upgrade_check's losses, which will not come along",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          },
+          "skip_try": {
+            "description": "upgrade without a try of this version having passed in the last 7 days",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "the deploy's number: follow it like any deploy",
+            "type": "integer"
+          },
+          "from": {
+            "type": "string"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued",
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "from",
+          "to",
+          "deploy",
+          "job",
+          "status",
+          "note"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeTryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeTryOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "note": {
+            "description": "restore: what to know before it runs, such as a backup of unknown version",
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: poll backups.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeUndoInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesUpgradeUndoOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "the deploy's number: follow it like any deploy",
+            "type": "integer"
+          },
+          "from": {
+            "type": "string"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued",
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "from",
+          "to",
+          "deploy",
+          "job",
+          "status",
+          "note"
         ],
         "type": "object"
       },
@@ -19867,6 +20288,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -21398,6 +21823,10 @@
             "description": "the service is a database that ServerDock manages (databases.list)",
             "type": "boolean"
           },
+          "database_open": {
+            "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+            "type": "boolean"
+          },
           "detached_volumes": {
             "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
             "items": {
@@ -22387,6 +22816,10 @@
                 },
                 "database": {
                   "description": "the service is a database that ServerDock manages (databases.list)",
+                  "type": "boolean"
+                },
+                "database_open": {
+                  "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                   "type": "boolean"
                 },
                 "detached_volumes": {
@@ -23799,6 +24232,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -25148,6 +25585,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -26274,6 +26715,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -27407,6 +27852,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -28782,6 +29231,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -29871,6 +30324,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -31104,6 +31561,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -32187,6 +32648,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -33301,6 +33766,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -34539,6 +35008,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -37546,6 +38019,10 @@
                   "description": "the copy it was restored from",
                   "type": "integer"
                 },
+                "early_writes": {
+                  "description": "set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else",
+                  "type": "string"
+                },
                 "id": {
                   "description": "what volumes.switch and volumes.remove_kept take",
                   "type": "integer"
@@ -37568,6 +38045,13 @@
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
+                },
+                "switch_notes": {
+                  "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -37791,6 +38275,10 @@
                         "description": "the copy it was restored from",
                         "type": "integer"
                       },
+                      "early_writes": {
+                        "description": "set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else",
+                        "type": "string"
+                      },
                       "id": {
                         "description": "what volumes.switch and volumes.remove_kept take",
                         "type": "integer"
@@ -37813,6 +38301,13 @@
                       "state": {
                         "description": "filling, ready, kept, failed or found",
                         "type": "string"
+                      },
+                      "switch_notes": {
+                        "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
                       }
                     },
                     "required": [
@@ -38134,6 +38629,10 @@
                   "description": "the copy it was restored from",
                   "type": "integer"
                 },
+                "early_writes": {
+                  "description": "set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else",
+                  "type": "string"
+                },
                 "id": {
                   "description": "what volumes.switch and volumes.remove_kept take",
                   "type": "integer"
@@ -38156,6 +38655,13 @@
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
+                },
+                "switch_notes": {
+                  "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -38213,6 +38719,10 @@
           },
           "job": {
             "type": "integer"
+          },
+          "note": {
+            "description": "for a database: the lines of switch_notes, as one text",
+            "type": "string"
           },
           "service": {
             "type": "string"
@@ -51783,6 +52293,746 @@
         "x-sd-risk": "mutate",
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.upgrade": {
+      "post": {
+        "operationId": "databases.upgrade",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesUpgradeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesUpgradeOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.upgrade_check": {
+      "post": {
+        "operationId": "databases.upgrade_check",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesUpgradeCheckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesUpgradeCheckOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.upgrade_try": {
+      "post": {
+        "operationId": "databases.upgrade_try",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesUpgradeTryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesUpgradeTryOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Try an upgrade without downtime: the newest backup is restored into a throwaway container of the new version, which has no network, read back and removed. Poll backups.list.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.upgrade_undo": {
+      "post": {
+        "operationId": "databases.upgrade_undo",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesUpgradeUndoInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesUpgradeUndoOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
         "x-sd-session-only": false
       }
     },

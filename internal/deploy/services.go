@@ -223,6 +223,8 @@ type ServiceOut struct {
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
 	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	// DatabaseOpen stands beside NeedsAttention, not in it.
+	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// FilesLost is the same for the config files (plan 0038).
 	FilesLost bool `json:"files_lost,omitempty" doc:"the service's config files were lost with the master key; save them again before deploying"`
 	// Database: made by databases.create, so it is not promoted.
@@ -844,7 +846,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
-	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, ` + instancesColumn
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, ` + instancesColumn
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -896,9 +898,10 @@ type svcRow struct {
 	beforeDeploy, afterDeploy sql.NullString
 	logins                    int
 	// Plan 0038: the config files.
-	fileID    sql.NullInt64
-	filesLost bool
-	database  bool
+	fileID       sql.NullInt64
+	filesLost    bool
+	database     bool
+	databaseOpen bool // services.database_open (plan 0042)
 	// Plan 0039: the project's environment.
 	environment, environmentOf string
 }
@@ -920,7 +923,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.instances)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.instances)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1045,6 +1048,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
+	o.DatabaseOpen = r.databaseOpen
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy

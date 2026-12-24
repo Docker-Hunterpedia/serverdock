@@ -49,6 +49,9 @@ func CheckDatabaseEnv(engine string, env map[string]string) error {
 			return fmt.Errorf("%s is not allowed on a managed database, as it can open it or replace its password: remove it (allowed: %s)", name, strings.Join(rule.allowed, ", "))
 		}
 	}
+	if err := CheckPGData(engine, env); err != nil {
+		return err
+	}
 	if m, set := env["POSTGRES_HOST_AUTH_METHOD"]; set && engine == "postgres" && m != "scram-sha-256" && m != "md5" {
 		return errors.New("POSTGRES_HOST_AUTH_METHOD may only be scram-sha-256 or md5: remove it")
 	}
@@ -60,6 +63,16 @@ func CheckDatabaseEnv(engine string, env map[string]string) error {
 		if env[name] == "" {
 			return fmt.Errorf("the database would have no password: %s must have a value", name)
 		}
+	}
+	return nil
+}
+
+// CheckPGData refuses PGDATA on a managed Postgres (plan 0042, D): the helpers that copy,
+// convert and set passwords look where the image puts the data, so an upgrade would compare one
+// folder and start the database on another, which would be empty.
+func CheckPGData(engine string, env map[string]string) error {
+	if _, set := env["PGDATA"]; set && engine == "postgres" {
+		return errors.New("PGDATA is not allowed on a managed Postgres: ServerDock does not look there. If the database was made with it, its data is in that folder and removing the variable starts an empty database: dump the data first")
 	}
 	return nil
 }

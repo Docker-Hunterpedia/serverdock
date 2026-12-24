@@ -694,6 +694,14 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 				d += " (" + code + ")"
 			}
 			d += ". The previous version, if any, was kept. Open the deploy in the panel for its log."
+			// Fixed words of our own at the start of the reason, never the rest of it.
+			var reason string
+			_ = e.DB.R.QueryRowContext(ctx, `SELECT COALESCE(reason, '') FROM deploys WHERE service_id = ? AND number = ?`, service, number).Scan(&reason)
+			for _, note := range []string{store.NewDataNote, store.OtherDataNote} {
+				if strings.HasPrefix(reason, note) {
+					d += " Note: " + note + "."
+				}
+			}
 			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d, Event: true})
 		})
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // This file is the pre-switch half of a deploy (plan 0004 step 8a): pull, check,
@@ -137,6 +138,8 @@ type RunnerOps interface {
 	VolumeRemove(ctx context.Context, name string, service int64) error
 	// VolumeMustExist is for a volume with a part (plan 0042): it is never created here.
 	VolumeMustExist(ctx context.Context, name string, service int64) error
+	// DBCheck signs in to a database over the network (checkOpen).
+	DBCheck(ctx context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error)
 	// TaskOps are the commands around a deploy and the scheduled jobs (plan 0037).
 	TaskOps
 }
@@ -547,6 +550,18 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			// the one of the steps before a switch.
 			if f := rn.convert(pctx); f != nil {
 				return f
+			}
+			// Docker would make an empty volume for a container that names a missing one.
+			sw := rn.snap.Switch
+			if f := rn.ensureVolume(pctx, sw.Volume, sw.ToPart, volumeName(rn.r.cfg.Instance, rn.svc.id, sw.Volume, sw.ToPart)); f != nil {
+				return f
+			}
+		} else if h := rn.r.cfg.Hooks; h.BeforeStart != nil {
+			if err := h.BeforeStart(pctx, rn.dataDeploy()); err != nil {
+				if pctx.Err() != nil {
+					return rn.ctxFailure(pctx)
+				}
+				return &failure{code: CodeDocker, msg: "the data could not be prepared: " + rn.opText(err, "no answer")}
 			}
 		}
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
@@ -1066,7 +1081,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
-	if f := rn.checkData(ctx); f != nil { // before any volume is looked at or made
+	if f := rn.checkData(ctx, RunImage{ID: rn.imageID, Engines: info.Engines}); f != nil { // before any volume is looked at or made
 		return f
 	}
 
@@ -1378,6 +1393,9 @@ func (rn *run) start(ctx context.Context) *failure {
 	}
 	// A stop-first app with files has its containers already (goLive).
 	if f := rn.createWithFiles(ctx); f != nil {
+		return f
+	}
+	if f := rn.keepNewData(ctx); f != nil {
 		return f
 	}
 	for _, c := range rn.cands {
@@ -2051,6 +2069,19 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		}
 		// Only a row that is still live: an end state the queue wrote (a cancel, a
 		// supersede of a queued deploy) is not rewritten.
+		if sw := rn.snap.Switch; sw != nil {
+			note, query, arg := store.NewDataNote, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE job_id = ? AND state = 'ready' AND reason = 'upgrade')`, rn.job.ID
+			if sw.Reason != SwitchUpgrade {
+				note, query, arg = store.OtherDataNote, `SELECT EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage = 'start' AND state IN ('running', 'ok', 'failed'))`, rn.deploy
+			}
+			var ran bool
+			if err := tx.QueryRowContext(ctx, query, arg).Scan(&ran); err != nil {
+				return err
+			}
+			if ran && status != StatusSucceeded {
+				msg = note + "; " + msg
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),
 			finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, status, f.code, agent.CleanText(msg, agent.MaxReasonText), safe, by, rn.now(), rn.deploy)
 		if err != nil {

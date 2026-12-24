@@ -129,6 +129,7 @@ jobs:
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
+          .github/scripts/upgrades-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
           .github/scripts/split-tests_test.sh
@@ -643,6 +644,7 @@ jobs:
       scope: ${{ steps.diff.outputs.scope }}
       docker_rc: ${{ steps.diff.outputs.docker_rc }}
       docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
+      upgrades: ${{ steps.diff.outputs.upgrades }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -673,13 +675,14 @@ jobs:
             fi
           fi
           if [ -n "$full" ]; then
-            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
+            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh
             .github/scripts/docker-rc-needed.sh
+            .github/scripts/upgrades-needed.sh
           fi
-          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # Docker integration tests (-tags integration): the real Docker on the runner
   # and a local registry:2 on loopback, with the test app image built from
@@ -898,6 +901,9 @@ jobs:
           clickhouse/clickhouse-server:26.8.73-alpine sha256:5552f1ac43dc172821bcf083ba1f13f368b8c318920a43b0d10ce68b8b08be69
           cloudflare/cloudflared:pinned sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
           busybox:1 sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          postgres:18.7-alpine sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          mysql:9.7 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
           IMAGES
       - name: go test -race -tags integration, with the real images
         run: |
@@ -906,6 +912,47 @@ jobs:
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationDumpScripts$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
           mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go | awk '{print $2}')
           .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
+
+  # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
+  # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are
+  # made with a small filesystem mounted over a volume. It runs nightly, on demand, on release branches and on
+  # pull requests that change code an upgrade goes through (.github/scripts/upgrades-needed.sh).
+  integration-db-upgrades:
+    needs: [changes]
+    if: needs.changes.outputs.upgrades == 'true' && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: pull the pinned images
+        run: |
+          set -euo pipefail
+          while read -r image digest; do
+            docker pull -q "${image%:*}@$digest"
+            docker tag "${image%:*}@$digest" "$image"
+          done <<'IMAGES'
+          postgres:17.6-alpine sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          postgres:18.7-alpine sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          mysql:8.4.6 sha256:869218921e61d6c3c89820955d63cca42971f0e3e6c1e2792247bbd944ebc6e9
+          mysql:9.7.4 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          redis:7.4.5-alpine sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
+          redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
+          IMAGES
+      - name: go test -tags integration, the upgrades
+        env:
+          SD_TEST_UPGRADES: "1"
+        run: |
+          set -euo pipefail
+          go test -tags integration -count=1 -timeout 45m -v -exec "sudo -E env PATH=$PATH" -run '^TestIntegrationUpgrade' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee upgrades.log
+          mapfile -t names < <(grep -hoE '^func TestIntegrationUpgrade[A-Za-z0-9_]+' cmd/serverdock/*_integration_test.go | awk '{print $2}')
+          .github/scripts/pass-check.sh upgrades.log "${names[@]}"
 
   # The Docker RC leg (plan 0005 step 12): the integration tests again, against the newest
   # Engine on Docker's `test` apt channel (usually a release candidate), so a Docker change

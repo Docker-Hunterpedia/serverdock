@@ -111,6 +111,9 @@ type BackupResult struct {
 	DumpSHA256  string `json:"dump_sha256"`  // its SHA-256
 	RawBytes    int64  `json:"raw_bytes"`    // the dump before compression
 	StoredBytes int64  `json:"stored_bytes"` // the object
+	// RawSHA256 is of the dump before compression; only Dumps.Run's caller, which is in this
+	// process, sees it.
+	RawSHA256 string `json:"-"`
 }
 
 var (
@@ -308,6 +311,11 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
 		return nil, err
 	}
+	return h.dumpInto(ctx, a, key, wrapped)
+}
+
+// dumpInto dumps a.Container, whose ownership the caller has checked, into the target.
+func (h *handlers) dumpInto(ctx context.Context, a BackupArgs, key, wrapped []byte) (any, error) {
 	s3, err := h.target(a.Target)
 	if err != nil {
 		return nil, err
@@ -343,7 +351,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	}
 	dump := &counter{h: sha256.New()}
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(enc, dump), gzip.BestSpeed)
-	rawCount := &counter{}
+	rawCount := &counter{h: sha256.New()}
 	var stderr stderrTail
 	code, err := h.Docker.ExecStart(ctx, execID, io.MultiWriter(gz, rawCount), &stderr)
 	if out.p.slow {
@@ -372,7 +380,8 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 		return nil, uploadErr("the upload could not be completed", err)
 	}
 	ok = true
-	return BackupResult{DumpBytes: dump.n, DumpSHA256: hex.EncodeToString(dump.h.Sum(nil)), RawBytes: rawN, StoredBytes: stored.n}, nil
+	return BackupResult{DumpBytes: dump.n, DumpSHA256: hex.EncodeToString(dump.h.Sum(nil)), RawBytes: rawN, StoredBytes: stored.n,
+		RawSHA256: hex.EncodeToString(rawCount.h.Sum(nil))}, nil
 }
 
 func uploadErr(what string, err error) error {
@@ -454,6 +463,11 @@ func (h *handlers) backupVerify(ctx context.Context, raw json.RawMessage, _ *age
 	if !sha256Re().MatchString(a.DumpSHA256) || a.DumpBytes < 1 {
 		return nil, opErr(agent.CodeInvalid, "verify needs the recorded size and SHA-256")
 	}
+	return h.verifyCopy(ctx, a, key)
+}
+
+// verifyCopy downloads the copy and compares it with what the upload recorded.
+func (h *handlers) verifyCopy(ctx context.Context, a BackupArgs, key []byte) (any, error) {
 	r, dump, stored, closeAll, err := h.open(ctx, a, key)
 	if err != nil {
 		return nil, err

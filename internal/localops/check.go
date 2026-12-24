@@ -81,8 +81,15 @@ func answer(stdout, stderr string, code int, refusals ...string) (agentops.DBChe
 		}
 		return r, opErr(agent.CodeConflict, notAnswering)
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &r); err != nil {
-		return agentops.DBCheckResult{}, opErr(agent.CodeConflict, "the database's answer could not be read")
+	unreadable := opErr(agent.CodeConflict, "the database's answer could not be read")
+	d, n := json.NewDecoder(strings.NewReader(stdout)), 0
+	for ; d.More(); n++ {
+		if d.Decode(&r) != nil {
+			return agentops.DBCheckResult{}, unreadable
+		}
+	}
+	if n == 0 {
+		return agentops.DBCheckResult{}, unreadable
 	}
 	r.OK = true
 	return r, nil
@@ -94,17 +101,47 @@ func pgList(query string) string {
 
 const pgOwnSchemas = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
 
-var pgQuery = sync.OnceValue(func() string {
-	return `SELECT json_build_object(` +
+// ownCode are the functions of the database's own schemas that no extension brought.
+const ownCode = `pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE ` + pgOwnSchemas +
+	` AND NOT EXISTS (SELECT 1 FROM pg_depend x WHERE x.classid = 'pg_proc'::regclass AND x.objid = p.oid AND x.deptype = 'e')`
+
+// pgGrants are the grants and the restrictions that --no-privileges leaves behind. A list that
+// is there and has no entry for PUBLIC where the default has one is a restriction.
+var pgGrants = sync.OnceValue(func() string {
+	// entries lists, for one kind of object, who else than the owner has a right on it.
+	entries := func(label, from, acl, owner, except string) string {
+		return ` UNION SELECT coalesce(r.rolname, 'PUBLIC') || ` + label + ` AS n FROM ` + from + ` CROSS JOIN LATERAL aclexplode(` + acl + `) a LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE a.grantee <> ` + owner + except
+	}
+	noPublic := func(acl, right string) string {
+		return acl + ` IS NOT NULL AND NOT EXISTS (SELECT 1 FROM aclexplode(` + acl + `) a WHERE a.grantee = 0 AND a.privilege_type = '` + right + `')`
+	}
+	return `SELECT m.rolname || ' is a member of ' || r.rolname AS n FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE m.rolname !~ '^pg_'` +
+		entries(`' on ' || c.oid::regclass::text`, `pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace`, `c.relacl`, `c.relowner`, ` AND `+pgOwnSchemas) +
+		entries(`' on column ' || c.oid::regclass::text || '.' || t.attname`, `pg_attribute t JOIN pg_class c ON c.oid = t.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace`, `t.attacl`, `c.relowner`, ` AND `+pgOwnSchemas) +
+		entries(`' on ' || p.oid::regprocedure::text`, `pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace`, `p.proacl`, `p.proowner`, ` AND a.grantee <> 0 AND `+pgOwnSchemas) +
+		entries(`' on schema ' || n.nspname`, `pg_namespace n`, `n.nspacl`, `n.nspowner`, ` AND `+pgOwnSchemas+` AND NOT (n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'USAGE')`) +
+		entries(`' ' || a.privilege_type || ' on the database'`, `pg_database d`, `d.datacl`, `d.datdba`, ` AND d.datname = current_database() AND a.grantee <> 0`) +
+		` UNION SELECT 'restriction: PUBLIC may not run ' || p.oid::regprocedure::text FROM ` + ownCode + ` AND ` + noPublic(`p.proacl`, "EXECUTE") +
+		` UNION SELECT 'restriction: PUBLIC may not use schema public' FROM pg_namespace WHERE nspname = 'public' AND ` + noPublic(`nspacl`, "USAGE") +
+		` UNION SELECT 'restriction: PUBLIC may not connect to the database' FROM pg_database WHERE datname = current_database() AND ` + noPublic(`datacl`, "CONNECT") +
+		` UNION SELECT 'default privileges of ' || pg_get_userbyid(d.defaclrole) || coalesce(' in schema ' || n.nspname, '') FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace`
+})
+
+// pgQueries each print one JSON object; together they are the answer. An argument of an exec is
+// bounded, so it is not one query.
+var pgQueries = sync.OnceValue(func() []string {
+	grants := `SELECT json_build_object('grants', ` + pgList(pgGrants()) + `)`
+	// A time limit a person set for the role or the server must not end the check.
+	return []string{"SET statement_timeout = 0", grants, `SELECT json_build_object(` +
 		`'databases', ` + pgList(`SELECT datname AS n FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', current_database())`) + `,` +
 		`'roles', ` + pgList(`SELECT rolname AS n FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user`) + `,` +
-		`'grants', ` + pgList(`SELECT m.rolname || ' is a member of ' || r.rolname AS n FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE m.rolname !~ '^pg_'`+
-		` UNION SELECT coalesce(r.rolname, 'PUBLIC') || ' on ' || c.oid::regclass::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE `+pgOwnSchemas+` AND a.grantee <> c.relowner`) + `,` +
 		`'settings', ` + pgList(`SELECT concat_ws(' ', 'database ' || d.datname, 'role ' || r.rolname) || ': ' || split_part(c, '=', 1) AS n FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid = s.setdatabase LEFT JOIN pg_roles r ON r.oid = s.setrole, unnest(s.setconfig) c`+
 		` UNION SELECT 'server: ' || name FROM pg_file_settings WHERE sourcefile LIKE '%postgresql.auto.conf'`) + `,` +
-		`'definers', ` + pgList(`SELECT c.oid::regclass::text AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v', 'm') AND `+pgOwnSchemas+` AND pg_get_userbyid(c.relowner) <> current_user`+
-		` UNION SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE `+pgOwnSchemas+` AND pg_get_userbyid(p.proowner) <> current_user`) + `,` +
-		`'max_connections', current_setting('max_connections')::int)`
+		`'definers', ` + pgList(`SELECT c.oid::regclass::text AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('v', 'm') AND `+pgOwnSchemas+` AND pg_get_userbyid(c.relowner) <> current_user`) + `,` +
+		// A dump is loaded by a superuser, so another role's code would run with all rights.
+		`'blockers', ` + pgList(postgresOwners) + `,` +
+		`'security_definers', ` + pgList(`SELECT p.oid::regprocedure::text AS n FROM `+ownCode+` AND p.prosecdef AND pg_get_userbyid(p.proowner) = current_user`) + `,` +
+		`'max_connections', current_setting('max_connections')::int)`}
 })
 
 func (h *handlers) checkPostgres(ctx context.Context, container, ip string, vars map[string]string) (any, error) {
@@ -112,7 +149,11 @@ func (h *handlers) checkPostgres(ctx context.Context, container, ip string, vars
 	if !nameRe().MatchString(user) || !nameRe().MatchString(db) || pw == "" {
 		return nil, opErr(agent.CodeInvalid, "POSTGRES_USER, POSTGRES_DB and POSTGRES_PASSWORD are needed")
 	}
-	out, errText, code, err := h.run(ctx, container, []string{"psql", "-XqtA", "-w", "-v", "ON_ERROR_STOP=1", "-h", ip, "-U", user, "-d", db, "-c", pgQuery()},
+	argv := []string{"psql", "-XqtA", "-w", "-v", "ON_ERROR_STOP=1", "-h", ip, "-U", user, "-d", db}
+	for _, q := range pgQueries() {
+		argv = append(argv, "-c", q)
+	}
+	out, errText, code, err := h.run(ctx, container, argv,
 		[]string{"PGPASSWORD=" + pw, "PGCONNECT_TIMEOUT=10"})
 	if err != nil {
 		return nil, err
@@ -138,7 +179,32 @@ func myQuery(user, db string) string {
 		"'settings', " + myList("SELECT variable_name AS n FROM performance_schema.persisted_variables") + "," +
 		"'definers', " + myList("SELECT CONCAT(table_schema, '.', table_name) AS n FROM information_schema.views WHERE table_schema NOT IN "+system+" AND definer <> "+definer+
 		" UNION SELECT CONCAT(routine_schema, '.', routine_name) FROM information_schema.routines WHERE routine_schema NOT IN "+system+" AND definer <> "+definer+
-		" UNION SELECT CONCAT(event_schema, '.', event_name) FROM information_schema.events WHERE definer <> "+definer) +
+		" UNION SELECT CONCAT(event_schema, '.', event_name) FROM information_schema.events WHERE definer <> "+definer+
+		" UNION SELECT CONCAT(trigger_schema, '.', trigger_name) FROM information_schema.triggers WHERE trigger_schema NOT IN "+system+" AND definer <> "+definer) +
+		")"
+}
+
+// removedCall matches a call of MD5(), SHA1() or SHA(), which MySQL 9.6 moved out of the
+// server, and not of sha2() or of a stored function of a schema (`db`.`md5`).
+const removedCall = "'(^|[^0-9a-z_$.`''\"])(md5|sha1?)[[:space:]]*[(]'"
+
+// myRemoved lists db's objects that call them. MySQL does not allow them in a table's
+// definition or a view any more, so those cannot be loaded; code loads and fails when it runs.
+// db has passed nameRe.
+func myRemoved(db string) string {
+	uses := func(col string) string { return "REGEXP_LIKE(" + col + ", " + removedCall + ", 'i')" }
+	from := func(what, name, table, schema, where string) string {
+		return "SELECT CONCAT(" + what + ", ' ', " + name + ") AS n FROM information_schema." + table + " WHERE " + schema + " = '" + db + "' AND (" + where + ")"
+	}
+	return "SELECT JSON_OBJECT(" +
+		"'no_load', " + myList(from("'column'", "table_name, '.', column_name", "columns", "table_schema",
+		uses("generation_expression")+" OR extra LIKE '%DEFAULT_GENERATED%' AND "+uses("column_default"))+
+		" UNION "+from("'check constraint'", "constraint_name", "check_constraints", "constraint_schema", uses("check_clause"))+
+		" UNION "+from("'index'", "table_name, '.', index_name", "statistics", "table_schema", uses("expression"))+
+		" UNION "+from("'view'", "table_name", "views", "table_schema", uses("view_definition"))) + "," +
+		"'no_run', " + myList(from("LOWER(routine_type)", "routine_name", "routines", "routine_schema", uses("routine_definition"))+
+		" UNION "+from("'trigger'", "trigger_name", "triggers", "trigger_schema", uses("action_statement"))+
+		" UNION "+from("'event'", "event_name", "events", "event_schema", uses("event_definition"))) +
 		")"
 }
 
@@ -159,7 +225,19 @@ func (h *handlers) checkMySQL(ctx context.Context, container, ip string, vars ma
 	if r, err := client(user, pw, "SELECT JSON_OBJECT()"); err != nil || !r.OK {
 		return r, err
 	}
-	return client("root", root, myQuery(user, db))
+	// A persisted max_execution_time must not end the check.
+	// Two calls: an argument of an exec is bounded.
+	const unlimited = "SET SESSION max_execution_time = 0; "
+	r, err := client("root", root, unlimited+myQuery(user, db))
+	if err != nil || !r.OK {
+		return r, err
+	}
+	removed, err := client("root", root, unlimited+myRemoved(db))
+	if err != nil || !removed.OK {
+		return removed, err
+	}
+	r.NoLoad, r.NoRun = removed.NoLoad, removed.NoRun
+	return r, nil
 }
 
 // checkRedis: redis-cli exits 0 when it is refused, so only PONG counts.

@@ -475,7 +475,7 @@ func validInput(name string) string {
 		return `{"id":1,"name":"n"}`
 	case "backups.schedule_set":
 		return `{"service":"p/x","schedule":"@daily"}`
-	case "backups.list", "backups.run", "backups.test_restore":
+	case "backups.list", "backups.run", "backups.test_restore", "databases.upgrade_check", "databases.upgrade_try", "databases.upgrade", "databases.upgrade_undo":
 		return `{"service":"p/x"}`
 	case "backups.restore":
 		return `{"service":"p/x","backup":1}`
@@ -616,6 +616,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "databases.upgrade_check":
+						want = 409 // the fixture's database has no known version
 					}
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {

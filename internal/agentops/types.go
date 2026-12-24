@@ -113,6 +113,8 @@ type ImageInfo struct {
 	// bytes): the one label value that leaves the agent, for the auto-update
 	// major-version check.
 	Version string `json:"version,omitempty"`
+	// Engines is what a database image says it runs, by engine (dockerapi.ImageInfo).
+	Engines map[string]string `json:"engines,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the
@@ -176,8 +178,8 @@ type ContainerState struct {
 // upgrade or a password reset (plan 0042). Neither is a service label, so nothing takes a helper
 // for the live database.
 const (
-	LabelConvert        = "serverdock.convert"
-	LabelConvertService = "serverdock.convert_service"
+	LabelConvert        = policy.LabelConvert
+	LabelConvertService = policy.LabelConvertService
 )
 
 // StateVolume is one named volume of a container.

@@ -221,6 +221,14 @@ func (h *handlers) checkTestDisk(ctx context.Context, engine string, raw int64) 
 	return nil
 }
 
+// DiskFactor is how many times a dump's raw size its load needs on Docker's disk.
+func DiskFactor(engine string) int64 {
+	if engine == "postgres" {
+		return RestoreTestDiskFactorPostgres
+	}
+	return RestoreTestDiskFactor
+}
+
 // watchDisk runs load (of a restore test or a volume restore) and stops it when the free space
 // of Docker's disk falls below policy.MinFreeBytes, its free inodes below minFreeInodes, or the
 // space cannot be read several times in a row: how large the data gets is only

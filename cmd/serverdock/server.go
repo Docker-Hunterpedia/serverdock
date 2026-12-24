@@ -1304,6 +1304,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bctx, cancel := context.WithTimeout(schedCtx, 2*time.Minute)
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
+			deploy.AlertInterrupted(bctx, st, processStart, alertEngine.DeployFinished)
 			tr.VolumeSettle(bctx, processStart)
 			// The container of a restore test that was cut off is found by its label, once the
 			// agent answers.

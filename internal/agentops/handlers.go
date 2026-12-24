@@ -612,6 +612,7 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 		Volumes:           capped(info.Volumes, maxImageLists),
 		ReservedLabelKeys: capped(info.ReservedLabelKeys, maxReserved),
 		Version:           info.Version,
+		Engines:           info.Engines,
 	}, nil
 }
 
