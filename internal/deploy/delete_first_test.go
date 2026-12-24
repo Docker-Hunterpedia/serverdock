@@ -145,3 +145,37 @@ func TestDeleteFirstTwoAtOnce(t *testing.T) {
 		t.Errorf("%d services and %d containers left", rows, containers)
 	}
 }
+
+// A deploy of the other service that is still pulling is cancelled, not waited for.
+func TestDeleteFirstCancelsARunningDeploy(t *testing.T) {
+	g := newRRig(t, withLogs(t.TempDir()))
+	pooler := g.service("api")
+	g.start(false)
+	g.services()
+	web := g.svc
+	g.liveOf(web)
+	g.liveOf(pooler)
+	g.goesFirst(map[int64]int64{web: pooler})
+	pulling := make(chan struct{}, 1)
+	g.ops.pullFn = func(ctx context.Context, _ string, _ func(agentops.PullProgress)) (agentops.PullResult, error) {
+		pulling <- struct{}{}
+		<-ctx.Done() // only a cancel of the job ends it
+		return agentops.PullResult{}, context.Cause(ctx)
+	}
+	_, running := g.deploy(pooler)
+	<-pulling
+	admin := g.adminSession("sess-pull", time.Now().Add(time.Hour))
+	out, err := g.deleteAs(admin, "p/web", "p/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatalf("delete %s: %s", s, g.jobError(out.Job))
+	}
+	if rows, containers := g.left(web, pooler); rows != 0 || containers != 0 {
+		t.Errorf("%d services and %d containers left", rows, containers)
+	}
+	if g.rows(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'cancelled'`, running) != 1 {
+		t.Error("the running deploy was not cancelled")
+	}
+}

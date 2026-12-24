@@ -49,6 +49,22 @@ func TestLockOrderCheckerCatchesReversals(t *testing.T) {
 			t.Errorf("%s: %v", name, c.violations)
 		}
 	}
+	// A database then its pooler, permitted: silent. The reverse, and any other pair under the
+	// same permit, are recorded.
+	for name, tc := range map[string]struct {
+		keys []int64
+		bad  int
+	}{"database then pooler": {[]int64{1, 2}, 0}, "pooler then database": {[]int64{2, 1}, 1}, "another service": {[]int64{1, 3}, 1}, "the same twice": {[]int64{2, 2}, 1}} {
+		c := newChecker()
+		release := c.permitted(inst, 1, 2)
+		for _, k := range tc.keys {
+			c.taken(lockService, inst, k)
+		}
+		release()
+		if len(c.violations) != tc.bad {
+			t.Errorf("%s: %v", name, c.violations)
+		}
+	}
 	// Another goroutine's locks do not count against this one.
 	c := newChecker()
 	c.taken(lockRoute, inst, 0)

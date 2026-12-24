@@ -413,16 +413,25 @@ func (p *Pooler) set(ctx context.Context, c actions.Call, in PoolerSetIn) (Poole
 	if err != nil {
 		return out, err
 	}
-	var memory sql.NullInt64
+	var memory, cpus sql.NullInt64
 	var image string
-	if err := p.d.DB.R.QueryRowContext(ctx, `SELECT memory_mb, image_ref FROM services WHERE id = ?`, id).Scan(&memory, &image); err != nil {
+	var noNewPrivileges bool
+	if err := p.d.DB.R.QueryRowContext(ctx, `SELECT memory_mb, cpus_milli, no_new_privileges, image_ref FROM services WHERE id = ?`, id).Scan(&memory, &cpus, &noNewPrivileges, &image); err != nil {
 		return out, err
 	}
 	fail := func(step string, err error) (PoolerSetOut, error) {
 		return PoolerSetOut{}, actions.Conflict("the pooler %s is not finished: %s failed: %s. Press Update pooler to try again", ref, step, userText(err))
 	}
-	if !memory.Valid || memory.Int64 == 0 {
-		if _, err := p.call(ctx, c, "services.set_resources", map[string]any{"service": ref, "memory_mb": PoolerMemoryMB, "no_new_privileges": true}, ""); err != nil {
+	// A memory limit somebody chose stays; no-new-privileges is always on.
+	if !memory.Valid || memory.Int64 == 0 || !noNewPrivileges {
+		limits := map[string]any{"service": ref, "memory_mb": PoolerMemoryMB, "no_new_privileges": true}
+		if memory.Int64 > 0 {
+			limits["memory_mb"] = memory.Int64
+		}
+		if cpus.Int64 > 0 {
+			limits["cpus_milli"] = cpus.Int64
+		}
+		if _, err := p.call(ctx, c, "services.set_resources", limits, ""); err != nil {
 			return fail("setting its memory limit", err)
 		}
 	}

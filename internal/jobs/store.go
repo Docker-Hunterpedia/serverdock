@@ -434,12 +434,14 @@ func (s *Store) cancelServiceWork(ctx context.Context, tx *sql.Tx, lock string) 
 }
 
 // CancelServiceWork is what a delete job does to the work of a service it deletes along with
-// its own (a database's pooler, plan 0042).
-func (s *Store) CancelServiceWork(ctx context.Context, service int64) error {
-	return s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, _, err := s.cancelServiceWork(ctx, tx, LockKey(service))
+// its own (a database's pooler, plan 0042). It returns the running jobs it flagged; a
+// scheduler must also close their contexts (Scheduler.CancelServiceWork).
+func (s *Store) CancelServiceWork(ctx context.Context, service int64) (running []int64, err error) {
+	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, running, err = s.cancelServiceWork(ctx, tx, LockKey(service))
 		return err
 	})
+	return running, err
 }
 
 func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob int64, now time.Time, out *Enqueued) error {
