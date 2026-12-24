@@ -500,7 +500,7 @@ func TestKillNineVolumeCopyOfSeveralContainers(t *testing.T) {
 	p := g.start()
 	g.setup()
 	p.Stop()
-	g.seedShapedService()
+	g.seedShapedService(2)
 	p = g.start()
 	g.waitFor("deploy 1", 3*time.Minute, func() bool {
 		st := g.deployStatus(1)
@@ -579,7 +579,7 @@ func TestKillNineVolumeCopyOfSeveralContainers(t *testing.T) {
 
 // seedShapedService is seedService for two web copies, three workers and another process, on a
 // volume that is read-only (a writable one allows one copy).
-func (g *volRig) seedShapedService() {
+func (g *volRig) seedShapedService(graceS int) {
 	t := g.t
 	t.Helper()
 	ctx := context.Background()
@@ -600,7 +600,7 @@ func (g *volRig) seedShapedService() {
 	}{
 		{`INSERT INTO projects(id, name, created_at) VALUES (1, ?, 'x')`, []any{g.project}},
 		{`INSERT INTO services(id, project_id, name, image_ref, container_port, public_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
-			VALUES (1, 1, 'web', ?, 8080, ?, 'tcp', 60, 1, 'stop_first', 10, 2, 'x', 'x')`, []any{g.image, g.port}},
+			VALUES (1, 1, 'web', ?, 8080, ?, 'tcp', 60, 1, 'stop_first', 10, ?, 'x', 'x')`, []any{g.image, g.port, graceS}},
 		{`INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) VALUES (1, 'volume', 'data', '/data', 1, 'x')`, nil},
 	} {
 		if _, err := s.W.ExecContext(ctx, q.sql, q.args...); err != nil {
@@ -615,7 +615,7 @@ func (g *volRig) seedShapedService() {
 		return deploy.Process{Name: name, Command: []string{"sleep", "3600"}, Replicas: n, Health: deploy.ProcessHealth{Kind: "running", TimeoutS: 30, Passes: 1}}
 	}
 	snap := deploy.Snapshot{V: deploy.SnapshotVersion, ImageRef: g.image, ContainerPort: 8080, Health: deploy.SnapHealth{Kind: "tcp", TimeoutS: 60, Passes: 1},
-		Strategy: "stop_first", DrainS: 10, StopGraceS: 2, Replicas: 2, Processes: []deploy.Process{worker("worker", 3), worker("other", 1)},
+		Strategy: "stop_first", DrainS: 10, StopGraceS: graceS, Replicas: 2, Processes: []deploy.Process{worker("worker", 3), worker("other", 1)},
 		Mounts: []deploy.SnapMount{{Kind: "volume", Source: "data", Target: "/data", ReadOnly: true}}}
 	raw, err := snap.Marshal()
 	if err != nil {
@@ -625,4 +625,60 @@ func (g *volRig) seedShapedService() {
 	if _, err := jobs.NewStore(s, nil).EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: g.svc, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(actor)}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Plan 0043: ServerDock is killed while Docker is still inside a container's stop grace and
+// is back before the grace ends. The container runs then and exits afterwards; the late look
+// starts it again. The workers ignore SIGTERM (a sleep as the first process).
+func TestKillNineDuringAStopGrace(t *testing.T) {
+	image := os.Getenv("SD_TEST_APP_IMAGE")
+	if image == "" {
+		t.Skip("SD_TEST_APP_IMAGE is not set")
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("no docker CLI")
+	}
+	g := newVolRig(t, image)
+	g.project = "sd-43a-grace"
+	g.args[len(g.args)-3], g.args[len(g.args)-1] = "10.233.3.0/24", "10.234.3.0/24"
+	p := g.start()
+	g.setup()
+	p.Stop()
+	g.seedShapedService(20)
+	p = g.start()
+	g.waitFor("deploy 1", 3*time.Minute, func() bool { return g.deployStatus(1) == "succeeded" })
+	var workers []string
+	for _, id := range strings.Fields(g.docker("ps", "-q", "--no-trunc", "--filter", "label=serverdock.instance="+g.instance, "--filter", "label="+policy.LabelProcess+"=worker")) {
+		workers = append(workers, id)
+	}
+	if len(workers) != 3 {
+		t.Fatalf("workers: %v", workers)
+	}
+	g.do("backups.target_set", map[string]any{"endpoint": g.endpoint, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": "S3-SECRET-value", "path_style": true, "allow_http": true, "allow_private": true})
+	g.do("volumes.backup", map[string]any{"service": g.name(), "volume": "data", "mode": "stop"})
+	g.waitFor("the stop to begin", 2*time.Minute, func() bool {
+		return g.docker("ps", "-q", "--filter", "label="+policy.LabelVolumeCopy, "--filter", "label=serverdock.instance="+g.instance, "--filter", "status=created") != ""
+	})
+	time.Sleep(2 * time.Second)
+	killed := time.Now()
+	g.kill(p)
+	g.start()
+	for _, id := range workers {
+		if s := g.state(id); s != "running" {
+			t.Fatalf("a worker is %q right after the start: the grace time is already over", s)
+		}
+	}
+	// Each worker ends (the old stop), and runs again.
+	g.waitFor("every worker stopped by the old stop and started again", 3*time.Minute, func() bool {
+		for _, id := range workers {
+			f := strings.Fields(g.docker("inspect", "-f", "{{.State.Status}} {{.State.FinishedAt}} {{.State.StartedAt}}", id))
+			ended, err1 := time.Parse(time.RFC3339Nano, f[1])
+			started, err2 := time.Parse(time.RFC3339Nano, f[2])
+			if err1 != nil || err2 != nil || f[0] != "running" || !ended.After(killed) || !started.After(ended) {
+				return false
+			}
+		}
+		return true
+	})
 }

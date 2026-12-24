@@ -124,6 +124,10 @@ type ReconcilerConfig struct {
 	Instance string
 	// Hooks are plan 0042's (the Runner's too).
 	Hooks *DataHooks
+	// Late is the services looked at once more that long after the first resync
+	// (InterruptedStops); LateRetry is for a look that found the lock held (3 s).
+	Late      map[int64]time.Duration
+	LateRetry time.Duration
 
 	// Tunables (zero means the default; tests shorten them).
 	BackoffMin time.Duration // 1 s
@@ -162,6 +166,7 @@ type Reconciler struct {
 	svcMu   sync.Mutex
 	svcWant map[int64]struct{} // services whose per-service resync is requested
 	svcWake chan struct{}      // capacity 1
+	late    lateLooks
 }
 
 // NewReconciler returns a Reconciler; it panics on a missing dependency (a wiring bug).
@@ -177,6 +182,9 @@ func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
+	}
+	if cfg.LateRetry == 0 {
+		cfg.LateRetry = lateRetry
 	}
 	if cfg.BackoffMin == 0 {
 		cfg.BackoffMin = time.Second
@@ -402,6 +410,7 @@ func (q *eventQueue) reset() { q.take() }
 // only while the stream is down. It returns when ctx ends, after the events call
 // has been joined.
 func (rc *Reconciler) Run(ctx context.Context) {
+	defer rc.stopLate()
 	if rc.cfg.PanelUp != nil {
 		select {
 		case <-rc.cfg.PanelUp:
@@ -488,6 +497,7 @@ func (rc *Reconciler) session(ctx context.Context) (reached bool, err error) {
 		join()
 		return false, errRoutesNotApplied
 	}
+	rc.armLate()
 	// Events buffered during the list and the rules: re-inspect them one by one.
 	if err := rc.drain(cctx); err != nil {
 		join()

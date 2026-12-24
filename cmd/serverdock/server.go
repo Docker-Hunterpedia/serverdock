@@ -829,6 +829,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// Settle the jobs a previous process left running (database only, before the
 	// scheduler can start anything), so none holds its service's lock key forever.
+	// Services whose job was cut off are looked at again after their grace time (read before
+	// the jobs are settled).
+	lateLooks, err := deploy.InterruptedStops(ctx, st, sched.BootID())
+	if err != nil {
+		return fmt.Errorf("reading the interrupted jobs: %w", err)
+	}
 	if n, err := deploy.ResolveInterrupted(ctx, st, sched.BootID(), time.Now(), auditLog); err != nil {
 		return fmt.Errorf("resolving interrupted jobs: %w", err)
 	} else if n > 0 {
@@ -1069,7 +1075,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks})
+		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {

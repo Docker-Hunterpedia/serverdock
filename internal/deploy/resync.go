@@ -315,9 +315,11 @@ func (rc *Reconciler) removeOrphanNetworks(ctx context.Context) {
 func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 	unlock, ok := rc.cfg.Locks.TryLock(service)
 	if !ok {
+		rc.lateBusy(service)
 		return nil // another job holds it: that job's own resync follows
 	}
 	defer unlock()
+	rc.lateDone(service)
 	items, err := rc.collect(ctx, service)
 	if err != nil {
 		return err
