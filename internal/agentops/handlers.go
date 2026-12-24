@@ -267,9 +267,7 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}
-	for _, ops := range []map[string]agent.Handler{h.siteOps(), h.portOps()} { // plan 0043, local-only
-		maps.Copy(table, ops)
-	}
+	maps.Copy(table, h.portOps()) // plan 0043, local-only
 	h.initIPv6()
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade

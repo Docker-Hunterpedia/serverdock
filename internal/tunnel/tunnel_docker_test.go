@@ -50,6 +50,7 @@ func newRig(t *testing.T) *rig {
 	if err := exec.Command("docker", "image", "inspect", "busybox:1").Run(); err != nil {
 		t.Skip("no Docker or no busybox:1:", err)
 	}
+	keepImage(t, "busybox:1")
 	data, err := os.MkdirTemp("", "sdtun") // short: the socket's path has a limit
 	if err != nil {
 		t.Fatal(err)
@@ -74,6 +75,17 @@ func newRig(t *testing.T) *rig {
 		_ = exec.Command("docker", "network", "rm", m.network()).Run()
 	})
 	return r
+}
+
+// keepImage gives an image a second name while the test runs: the manager removes a tunnel's image
+// that nothing else uses, and the next test needs it.
+func keepImage(t *testing.T, image string) {
+	t.Helper()
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	name := "sdtest-tunnel-keep:" + hex.EncodeToString(b[:])
+	docker(t, "tag", image, name)
+	t.Cleanup(func() { _ = exec.Command("docker", "image", "rm", name).Run() })
 }
 
 func (r *rig) ids(t *testing.T) []string {
@@ -348,6 +360,7 @@ func TestRealCloudflared(t *testing.T) {
 	if err := exec.Command("docker", "image", "inspect", Image).Run(); err != nil {
 		t.Skip("the pinned cloudflared is not here")
 	}
+	keepImage(t, Image)
 	real := New(r.m.docker, r.m.instance, r.data, nil).(*Manager)
 	r.m.image = Image
 	r.m.cmd = append(append(real.cmd[:len(real.cmd)-1:len(real.cmd)-1], "--edge", "192.0.2.1:7844"), "run")
