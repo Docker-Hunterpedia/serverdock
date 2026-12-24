@@ -207,6 +207,7 @@
 			title: `Restore ${ref} from backup ${b.id}?`,
 			lines: [
 				`The database's current data is replaced by the backup from ${absolute(b.started_at)}. A new backup of the current data is taken first and verified; if that fails, nothing is restored.`,
+				...(db?.engine === 'postgres' ? ['The backup is loaded with all rights: code in it that another database user wrote runs with them too. Restore only backups you trust.'] : []),
 				'Connections may fail while the restore runs. Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${ref} to confirm`,

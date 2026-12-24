@@ -3,9 +3,9 @@
 	import Badge from './Badge.svelte';
 	import { severalMark, type Instance } from './processes';
 	import { stateInfo } from './services';
-	let { state, instances }: { state: string; instances?: Instance[] } = $props();
+	let { state, instances, short = false }: { state: string; instances?: Instance[]; short?: boolean } = $props();
 	// Several containers: "2 of 3 running" says more than the worst container's state (plan 0043).
-	const several = $derived(severalMark(instances));
+	const several = $derived(severalMark(instances, short));
 	const info = $derived(several ?? stateInfo(state));
 	const tone = $derived(several || state === 'restarting' || state === 'exited' ? 'strong' : state === 'unknown' ? 'dashed' : 'normal');
 </script>

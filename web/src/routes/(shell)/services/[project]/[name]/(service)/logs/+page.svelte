@@ -57,7 +57,7 @@
 		s.onopen = () => {
 			if (ws !== s) return;
 			phase = 'open';
-			liveStatus = `Showing the live output of ${streamRef}${instance ? `, container ${instance}` : ''}. The newest ${MAX_LINES} lines are kept on this page.`;
+			liveStatus = `Showing the live output of ${streamRef}${instance ? `, container ${instance}` : containers.length > 1 ? ', from web.1 or another container that runs; which one is not reported' : ''}. The newest ${MAX_LINES} lines are kept on this page.`;
 		};
 		s.onmessage = async (ev) => {
 			if (ws !== s || typeof ev.data !== 'string') return;

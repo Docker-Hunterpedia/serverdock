@@ -21534,6 +21534,27 @@
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
               },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
                 "type": "boolean"
@@ -23069,6 +23090,27 @@
             "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
             "type": "string"
           },
+          "last_restart": {
+            "additionalProperties": false,
+            "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+            "properties": {
+              "reason": {
+                "description": "why it did not succeed, with the container it stopped at",
+                "type": "string"
+              },
+              "state": {
+                "description": "succeeded, failed or cancelled",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "maintenance": {
             "description": "maintenance mode is on: visitors see the maintenance page",
             "type": "boolean"
@@ -24063,6 +24105,27 @@
                 "last_oom_at": {
                   "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                   "type": "string"
+                },
+                "last_restart": {
+                  "additionalProperties": false,
+                  "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                  "properties": {
+                    "reason": {
+                      "description": "why it did not succeed, with the container it stopped at",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "succeeded, failed or cancelled",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "maintenance": {
                   "description": "maintenance mode is on: visitors see the maintenance page",
@@ -25478,6 +25541,27 @@
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
               },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
                 "type": "boolean"
@@ -26831,6 +26915,27 @@
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
               },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
                 "type": "boolean"
@@ -27962,6 +28067,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
@@ -29099,6 +29225,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
@@ -30477,6 +30624,27 @@
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
               },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
                 "type": "boolean"
@@ -31571,6 +31739,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
@@ -32807,6 +32996,27 @@
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
               },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
                 "type": "boolean"
@@ -33895,6 +34105,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
@@ -35013,6 +35244,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
@@ -36255,6 +36507,27 @@
               "last_oom_at": {
                 "description": "when a process of this service last ran out of memory, as the Docker event stream reported it. An event during a gap in the stream is missed",
                 "type": "string"
+              },
+              "last_restart": {
+                "additionalProperties": false,
+                "description": "services.get only: how the last restart ended; left out while one is queued or runs, and when there was none",
+                "properties": {
+                  "reason": {
+                    "description": "why it did not succeed, with the container it stopped at",
+                    "type": "string"
+                  },
+                  "state": {
+                    "description": "succeeded, failed or cancelled",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "maintenance": {
                 "description": "maintenance mode is on: visitors see the maintenance page",
@@ -44363,7 +44636,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. Destructive: needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
+        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
         "tags": [
           "backups"
         ],

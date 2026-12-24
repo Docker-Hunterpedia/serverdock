@@ -34,6 +34,10 @@
 		.badge {
 			white-space: nowrap;
 		}
+		/* beside a page heading a long state (several containers) wraps */
+		:global(h1) .badge {
+			white-space: normal;
+		}
 	}
 	.mk {
 		display: inline-flex;

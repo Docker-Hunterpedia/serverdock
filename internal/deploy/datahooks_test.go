@@ -76,9 +76,12 @@ func switchSnap(reason string) Snapshot {
 	return s
 }
 
-func (s *dataRig) queueSwitch(reason string) jobs.Enqueued {
+func (s *dataRig) queueSwitch(reason string, mods ...snapMod) jobs.Enqueued {
 	s.t.Helper()
 	snap := switchSnap(reason)
+	for _, m := range mods {
+		m(&snap)
+	}
 	raw, err := snap.Marshal()
 	if err != nil {
 		s.t.Fatal(err)
@@ -777,6 +780,40 @@ func TestAFailedSwitchThatStartedSaysWhereTheWritesAre(t *testing.T) {
 		}
 		if may() {
 			t.Errorf("%s: an old failure still marks it", reason)
+		}
+	}
+}
+
+// The command before a switch already runs on the volume switched to: when it fails, or
+// ServerDock is killed while it runs, what it wrote is named too, though nothing was started.
+func TestACommandBeforeASwitchCountsAsAWriter(t *testing.T) {
+	for _, reason := range []string{SwitchRestore, SwitchUndo} {
+		s := newDataRig(t)
+		s.ops.script = func(agentops.TaskStartArgs) agentops.TaskWaitResult {
+			return agentops.TaskWaitResult{Done: true, ExitCode: 3}
+		}
+		out := s.queueSwitch(reason, withCommands(cmd("migrate"), nil))
+		s.wait(out.JobID)
+		if r := s.row(out.DeployID); r.status != StatusFailed || !strings.HasPrefix(r.reason, store.OtherDataNote) {
+			t.Errorf("%s, the command failed: %+v", reason, r)
+		}
+		if st := s.stages(out.DeployID); st[StageStart] == StageOK || st[StageStart] == StageFailed {
+			t.Fatalf("something was started: %v", st)
+		}
+		mustExec(t, s.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, 'data', ?, 'kept', 'upgrade', '/data', 'x', '2000-01-01T00:00:00.000Z')
+			ON CONFLICT(service_id, volume, part) DO UPDATE SET state = 'kept', since = excluded.since`, s.svc, newPart)
+		var may bool
+		if err := s.st.R.QueryRow(`SELECT `+EarlyWrites+` FROM spare_volumes x WHERE x.service_id = ? AND x.part = ?`, s.svc, newPart).Scan(&may); err != nil || !may {
+			t.Errorf("%s: the volume is not marked: %v %v", reason, may, err)
+		}
+		mustExec(t, s.st, `UPDATE jobs SET state = 'running', finished_at = NULL, boot_id = 'old' WHERE id = ?`, out.JobID)
+		mustExec(t, s.st, `UPDATE deploys SET status = 'running', reason = NULL, finished_at = NULL WHERE id = ?`, out.DeployID)
+		mustExec(t, s.st, `UPDATE deploy_stages SET state = 'running' WHERE deploy_id = ? AND stage = ?`, out.DeployID, StageBefore)
+		if _, err := ResolveInterrupted(context.Background(), s.st, "new", time.Now(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if r := s.row(out.DeployID); r.status != StatusFailed || !strings.HasPrefix(r.reason, store.OtherDataNote) {
+			t.Errorf("%s, killed during the command: %+v", reason, r)
 		}
 	}
 }

@@ -113,7 +113,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = 'interrupted',
 						reason = CASE WHEN EXISTS (SELECT 1 FROM spare_volumes v WHERE v.job_id = deploys.job_id AND v.state = 'ready' AND v.reason = 'upgrade') THEN ? || '; '
 							WHEN json_valid(snapshot_json) AND json_extract(snapshot_json, '$.switch.reason') IN ('restore', 'undo')
-							AND EXISTS (SELECT 1 FROM deploy_stages g WHERE g.deploy_id = deploys.id AND g.stage = 'start' AND g.state IN ('running', 'ok', 'failed')) THEN ? || '; '
+							AND EXISTS (SELECT 1 FROM deploy_stages g WHERE g.deploy_id = deploys.id AND g.stage IN ('before_deploy', 'start') AND g.state IN ('running', 'ok', 'failed')) THEN ? || '; '
 							ELSE '' END || 'interrupted by restart',
 						app_safe = COALESCE(app_safe, 'unknown') WHERE id = ? AND status IN ('queued', 'running')`, ts, store.NewDataNote, store.OtherDataNote, dep); err != nil {
 						return err

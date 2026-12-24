@@ -218,9 +218,11 @@ A service's storage is a list of at most 10 mounts (`services.set_volumes`, admi
 
 ### Bind mounts and `--bind-root`
 
-Bind mounts are **off** until the operator names host directories with `--bind-root DIR` (repeatable; Linux hosts only: the POSIX ACL check reads an extended attribute that exists on Linux). A service may bind-mount only a directory **inside** a root. The server refuses to start when a root:
+Bind mounts are **off** until the operator names host directories with `--bind-root DIR` (repeatable; Linux hosts only: the POSIX ACL check reads an extended attribute that exists on Linux). A service may bind-mount only a directory **inside** a root. **A root that cannot be used** when ServerDock starts (its disk is not mounted, or its folder fails the owner and mode rules) is left out until the next start: a deploy, a rollback and a job of an app with a folder in it fail at the check, before anything is stopped, and the Overview says so. Other apps and the panel are not affected. After the disk is back, restart ServerDock; it then starts the apps that stopped. **Put the root on the disk and use a folder inside it,** never the mount point itself: Docker starts containers by itself after a reboot, refuses a folder that is missing, but would start an app on the empty mount point.
 
-- is not an existing directory, is equal to, above or inside a denied path (`/`, ServerDock's data directory, the directories of the Docker, control and debug sockets, Docker's data root, `/var/lib/containerd`, `/run`, `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr`, the system library directories, `/root`, the directory of the ServerDock binary), or is nested in another root (the pair is named);
+The server refuses to start when a root:
+
+- is equal to, above or inside a denied path (`/`, ServerDock's data directory, the directories of the Docker, control and debug sockets, Docker's data root, `/var/lib/containerd`, `/run`, `/proc`, `/sys`, `/dev`, `/boot`, `/etc`, `/usr`, the system library directories, `/root`, the directory of the ServerDock binary), or is nested in another root (the pair is named);
 - or ServerDock itself runs in a container (the paths it sees are not the host's).
 
 How to prepare a root:
