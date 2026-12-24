@@ -84,6 +84,7 @@ const REASONS: Record<string, string> = {
 	db: 'ServerDock could not save its state',
 	denied: 'not allowed',
 	versions_kept: 'two versions may be running',
+	database_open: 'the database accepted a wrong password',
 	switch_failed: 'traffic could not be switched',
 	commit_failed: 'the switch could not be saved',
 	bad_snapshot: 'the saved settings could not be read',

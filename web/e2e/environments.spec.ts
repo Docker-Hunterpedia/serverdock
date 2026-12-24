@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, target, test, expectDialogStart } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -298,7 +298,7 @@ test('Delete an environment: the channels are named, the name is typed, and pres
 	await expect(ask).toContainText('web: data, at /data');
 	await expect(ask).toContainText('The alert channel team lists only shop-staging');
 	await expect(ask).not.toContainText('channel ops');
-	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await expectDialogStart(ask);
 	await sound(page, 'the delete dialog');
 	// Ticked, the title changes: the dialog is then found by its role.
 	const box = page.getByRole('checkbox', { name: 'Also delete their volumes and data' });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { howLong } from '../../../../../../../lib/volumes';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import Mark from '../../../../../../../lib/Mark.svelte';
 	// The Deploy detail page (plan 0004 step 14): what a deploy did, its stages, the pull's
@@ -122,6 +123,11 @@
 	/** What is shown may be out of date: nothing on the page can be acted on until the server answers again. */
 	const stale = $derived(watch.unknown || !!watch.refused);
 	const retrying = $derived(watch.data?.stages.find((s) => isRetrying(s)));
+	/** How long an upgrade's copy of the data has run, as of the last answer: the server says no percentage, so none is shown. */
+	const converting = $derived.by(() => {
+		const s = unfinished ? watch.data?.stages.find((x) => x.stage === 'convert' && x.state === 'running') : undefined;
+		return s?.started_at ? howLong(Date.now() - Date.parse(s.started_at)) : undefined;
+	});
 	const strategy = $derived(d?.strategy || 'blue_green');
 	const cfg = $derived(watch.data?.config ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
@@ -384,6 +390,10 @@
 						</li>
 					{/each}
 				</ol>
+			{/if}
+
+			{#if converting}
+				<p data-testid="convert-progress">Copying the data into the new version: {converting} so far at the last check. The database is down until the deploy ends; how long that takes is not known.</p>
 			{/if}
 
 			{#if pulling && !retrying}

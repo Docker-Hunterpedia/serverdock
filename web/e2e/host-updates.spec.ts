@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { refusal } from './domains-helpers';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, expectDialogStart } from './fixtures';
 import { mockAction, mockExposure, mockServices } from './seed';
 
 // Plan 0030 (server updates from the panel): the "Server (Linux) updates" card on Settings > Updates and the ShieldDock row link.
@@ -256,7 +256,12 @@ test.describe('Server (Linux) updates', () => {
 		await restart.focus();
 		await page.keyboard.press('Enter');
 		const dlg = page.getByRole('dialog', { name: 'Restart vps-1?' });
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		// from the heading of a tall dialog, the field and Cancel come first
+		if (await expectDialogStart(dlg)) {
+			await page.keyboard.press('Tab');
+			await page.keyboard.press('Tab');
+			await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		}
 		await page.keyboard.press('Tab');
 		await expect(dlg.getByRole('button', { name: 'Restart server' })).toBeFocused();
 		await page.keyboard.press('Shift+Tab');

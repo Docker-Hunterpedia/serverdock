@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target, expectDialogStart } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
@@ -223,7 +223,7 @@ test.describe('Service detail: dialogs', () => {
 		const dd = dialog(page, 'Deploy shop/api');
 		await expect(dd.getByLabel('Tag or digest')).toHaveValue('registry.example.com/shop/api:2.4.1');
 		await expect(dd).toContainText('The repository stays registry.example.com/shop/api');
-		await expect(dd.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(dd);
 		await expectNoAxeViolations(page, 'deploy dialog');
 		await dd.getByRole('button', { name: 'Cancel' }).click();
 		await expect(dd).toBeHidden();
@@ -351,7 +351,7 @@ test.describe('Service detail: Settings', () => {
 		const opener = page.getByRole('button', { name: 'Delete service' });
 		await opener.click();
 		const d = dialog(page, 'Delete shop/api?');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expect(d).toContainText('cannot be undone');
 		await d.getByLabel('Type shop/api to confirm').fill('shop/ap');
 		await d.getByRole('button', { name: 'Delete service' }).click({ force: true }); // aria-disabled until the target matches, but it still answers
@@ -514,7 +514,7 @@ test.describe('Service detail: every dialog', () => {
 				await opener.click();
 				await expect(d).toBeVisible();
 				for (const re of c.says) await expect(d).toContainText(re);
-				await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+				await expectDialogStart(d);
 				await expect(d.getByRole('button', { name: c.confirm, exact: true })).toBeVisible();
 				if (how === 'Escape') {
 					await expectNoAxeViolations(page, `${c.name} dialog`);
@@ -588,9 +588,9 @@ test.describe('Service detail: refusals and errors', () => {
 		await open(page, server.baseURL, 'shop/api');
 		await page.getByRole('button', { name: 'Restart', exact: true }).click();
 		await dialog(page, 'Restart shop/api?').getByRole('button', { name: 'Restart now' }).click();
-		const alert = page.getByRole('alert').filter({ hasText: 'Try again once the service has settled.' });
+		const alert = page.getByRole('alert').filter({ hasText: 'two versions of this service may be running' });
 		await expect(alert).toBeVisible();
-		await expect(alert).not.toContainText('afterwards'); // the server's "try again afterwards" is not repeated
+		await expect(alert).not.toContainText('afterwards'); // the next step is said once
 		expect((await alert.innerText()).match(/try again/gi)?.length).toBe(1);
 		await expect(page.getByRole('status').filter({ hasText: 'Restart queued' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'restart refused (versions_kept)');
@@ -691,8 +691,7 @@ test.describe('Service detail: keyboard only', () => {
 		await opener.focus();
 		await page.keyboard.press('Space');
 		const d = dialog(page, 'Deploy shop/api');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
-		await page.keyboard.press('Shift+Tab'); // from Cancel back to the field
+		await page.keyboard.press((await expectDialogStart(d)) ? 'Tab' : 'Shift+Tab'); // from the heading or from Cancel to the field
 		await expect(d.getByLabel('Tag or digest')).toBeFocused();
 		await page.keyboard.press('ControlOrMeta+a');
 		await page.keyboard.type('registry.example.com/shop/api:2.5.0');
@@ -717,8 +716,7 @@ test.describe('Service detail: keyboard only', () => {
 		await page.getByRole('button', { name: 'Delete service' }).focus();
 		await page.keyboard.press('Enter');
 		const d = dialog(page, 'Delete shop/api?');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
-		await page.keyboard.press('Shift+Tab');
+		await page.keyboard.press((await expectDialogStart(d)) ? 'Tab' : 'Shift+Tab');
 		await expect(d.getByLabel('Type shop/api to confirm')).toBeFocused();
 		await page.keyboard.type('shop/api');
 		await page.keyboard.press('Enter');

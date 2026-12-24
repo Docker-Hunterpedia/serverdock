@@ -128,6 +128,9 @@ export function suggestedPort(imageRef: string): { image: string; port: number }
 	return port ? { image, port } : undefined;
 }
 
+/** The database let a wrong password in (its own field, beside needs_attention): the lists and the banners say the same. */
+export const DATABASE_OPEN = 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.';
+
 /** What needs attention on a service, one entry per reason (the Overview list). */
 export type Attention = { symbol?: string; icon?: IconName; text: string };
 export function attentionOf(s: Service): Attention[] {
@@ -154,12 +157,13 @@ export function attentionOf(s: Service): Attention[] {
 		}
 		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
+	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
 	switch (s.needs_attention) {
 		case 'delete_interrupted':
 			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
 		case 'versions_kept':
-			out.push({ icon: 'warn', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
+			out.push({ icon: 'warn', text: 'A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
 		case 'delete_confirm_again':
 			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
@@ -183,8 +187,10 @@ export const VERSIONS_KEPT_FRAGMENT = 'two versions of this service may be runni
 /** A refused action's message; the versions_kept refusal gets the next step added. */
 export function actionMessage(message: string): string {
 	if (!message.includes(VERSIONS_KEPT_FRAGMENT)) return message;
-	// The server ends with "try again afterwards": say it once, with the next step.
-	return `${message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '').replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
+	// An older message ends with "try again afterwards": say it once, with the next step. A newer one says its own.
+	const rest = message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '');
+	if (/try again/i.test(rest)) return rest;
+	return `${rest.replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
 }
 
 /** Maps a load error to the page's message; a 401 goes to the Signed-out screen and returns undefined. */
@@ -239,6 +245,7 @@ const STAGES: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'stopping the old version',
+	convert: 'copying the data into the new version',
 	before_deploy: 'command before going live',
 	start: 'starting the new version',
 	health: 'health check',
@@ -354,6 +361,7 @@ const STAGE_LABELS: Record<string, string> = {
 	check: 'Checks',
 	maintenance: 'Show the maintenance page',
 	stop_old_first: 'Stop the old version first',
+	convert: 'Copy the data into the new version',
 	before_deploy: 'Command before going live',
 	start: 'Start the new version',
 	health: 'Health check',
@@ -370,6 +378,7 @@ const STAGE_NOUNS: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'first stop of the old version',
+	convert: 'copy of the data into the new version',
 	before_deploy: 'command before going live',
 	start: 'start of the new version',
 	health: 'health check',
