@@ -147,7 +147,7 @@ func dumpSpec(p prepared, restore bool) (agentops.DumpSpec, error) {
 			// failure leaves it part-restored, and the service is flagged).
 			s.Cmd = []string{"mysql", "-uroot", p.info.DBName}
 		} else {
-			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
+			s.Cmd = []string{"mysqldump", "--single-transaction", "--routines", "--triggers", "--events", "--no-tablespaces", "-uroot", "--databases", p.info.DBName}
 		}
 	case databases.Redis:
 		if pw := p.env[t.PassVar]; pw != "" {

@@ -368,6 +368,13 @@ func (h *handlers) restoreTestReady(ctx context.Context, op, id string, d Restor
 	}
 }
 
+// PostgresEmptyLoadCmd loads a dump into an empty server: the restore test, and an upgrade's
+// try and convert. Such a server has only the database's own user, so a GRANT to another role
+// would fail a load that is whole: grants do not come along.
+func PostgresEmptyLoadCmd(user, db string) []string {
+	return []string{"pg_restore", "--no-privileges", "--clean", "--if-exists", "--no-owner", "--single-transaction", "--exit-on-error", "-U", user, "-d", db}
+}
+
 // testExec runs argv in a test's container. Its stderr is thrown away, always.
 func (h *handlers) testExec(ctx context.Context, id string, argv, env []string, stdin io.Reader, stdout io.Writer) (int, error) {
 	if stdin == nil {

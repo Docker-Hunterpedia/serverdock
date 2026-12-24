@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -348,9 +347,7 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 		return "", err
 	}
 	if info.Engine == databases.Postgres {
-		// The empty server has only the database's own user: a GRANT to another role would
-		// fail a dump that is whole.
-		spec.Cmd = slices.Insert(spec.Cmd, 1, "--no-privileges")
+		spec.Cmd = agentops.PostgresEmptyLoadCmd(info.User, info.DBName)
 	}
 	db := agentops.RestoreTestDB{Test: id, Engine: info.Engine, User: info.User, DBName: info.DBName, Password: pw}
 	defer func() {

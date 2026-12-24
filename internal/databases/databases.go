@@ -26,9 +26,11 @@ import (
 
 // Engines.
 const (
-	Postgres = "postgres"
-	MySQL    = "mysql"
-	Redis    = "redis"
+	Postgres   = "postgres"
+	MySQL      = "mysql"
+	Redis      = "redis"
+	MongoDB    = "mongodb"
+	ClickHouse = "clickhouse"
 )
 
 // Template is how one engine runs. Images are pinned to an exact version; a new
@@ -148,6 +150,20 @@ func Register(r *actions.Registry, d Deps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) { return d.list(ctx) },
 	})
+}
+
+// CheckEnv refuses the variables of a database service that would serve it openly (plan 0042):
+// its password missing or empty, or a switch of the image that turns the password off. The
+// text names variables only, never a value.
+func CheckEnv(engine string, env map[string]string) error {
+	// With any value at all, so that no reading of "1" is left to the image.
+	if _, set := env["CLICKHOUSE_SKIP_USER_SETUP"]; set && engine == ClickHouse {
+		return errors.New("CLICKHOUSE_SKIP_USER_SETUP would open the database without a password: remove it before deploying")
+	}
+	if t, ok := templates[engine]; ok && env[t.PassVar] == "" {
+		return fmt.Errorf("the database has no password: set %s before deploying it", t.PassVar)
+	}
+	return nil
 }
 
 // password returns 24 random bytes, base64url: 32 characters with no character that
