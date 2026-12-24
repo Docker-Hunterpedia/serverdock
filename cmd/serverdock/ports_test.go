@@ -94,3 +94,19 @@ type noSender struct{}
 func (noSender) Enabled(context.Context) ([]notify.Channel, error) { return nil, nil }
 
 func (noSender) SendTo(context.Context, notify.Channel, notify.Message) error { return nil }
+
+// The database CA is made at the first opening only; before that there is no certificate.
+func TestTheDatabaseCAIsMadeAtTheFirstUse(t *testing.T) {
+	get, cert := databaseCA(t.TempDir())
+	if pem, err := cert(); err != nil || pem != nil {
+		t.Fatal(pem, err)
+	}
+	a, err := get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := get()
+	if pem, err := cert(); err != nil || a != b || string(pem) != string(a.CertPEM()) || strings.Contains(string(pem), "PRIVATE KEY") {
+		t.Fatal(err)
+	}
+}
