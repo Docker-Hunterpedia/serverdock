@@ -296,6 +296,9 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 	}()
 
 	f := rn.execute(ctx)
+	if f != nil && rn.releaseStarted() {
+		f.retry = false // the command may have changed the database: never run it again by itself
+	}
 	status := rn.statusOf(f)
 	ferr := rn.finish(f)
 	if r.cfg.OnFinished != nil && (f == nil || !f.noRecord) {
@@ -464,6 +467,9 @@ func (rn *run) execute(ctx context.Context) *failure {
 		return f
 	}
 	pausePoint("pull:after")
+	if rn.snap.Static != nil { // no container: its own path to the end (static.go)
+		return rn.static(pctx)
+	}
 	pausePoint("check:before")
 	if f := rn.check(sctx); f != nil {
 		return f
@@ -828,7 +834,7 @@ func serviceOpText(ctx context.Context, hook ServiceSecretsFunc, service int64, 
 	return cleanRedactCut(rd, oe.Msg, 240)
 }
 
-func (rn *run) canRetry() bool { return rn.attempt < rn.job.MaxAttempts }
+func (rn *run) canRetry() bool { return rn.attempt < rn.job.MaxAttempts && !rn.releaseStarted() }
 
 // ---- stage 1: pull ----
 

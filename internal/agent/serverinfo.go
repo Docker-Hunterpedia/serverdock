@@ -39,6 +39,9 @@ const (
 	// CapVolumeStream is the capability of volume_out and volume_in on an enrolled server
 	// (plan 0042 B7). No agent announces it yet.
 	CapVolumeStream = "volume_stream/1"
+	// CapInstances (plan 0043): several containers of one deploy (names that end in -i<k>)
+	// and pools in proxy_apply.
+	CapInstances = "instances/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32
@@ -74,6 +77,14 @@ type ServerInfoResult struct {
 	NowMS int64 `json:"now_ms"`
 	// LastUpgrade is the agent's last self-upgrade, sent only with CapUpgrade.
 	LastUpgrade *LastUpgrade `json:"last_upgrade,omitempty"`
+	// IPv6 is sent only by an agent started with --app-ipv6=on (plan 0043, E).
+	IPv6 *IPv6Status `json:"app_ipv6,omitempty"`
+}
+
+// IPv6Status says whether the app network has IPv6, and if not why.
+type IPv6Status struct {
+	On     bool   `json:"on"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // LastUpgrade is upgrade.json as the hub sees it (plan 0032 D5).
@@ -162,6 +173,9 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 	r.ProxyState.Reason = CleanText(r.ProxyState.Reason, 200)
 	if r.Caps == nil {
 		r.Caps = []string{}
+	}
+	if r.IPv6 != nil {
+		r.IPv6.Reason = CleanText(r.IPv6.Reason, 200)
 	}
 	if r.LastUpgrade != nil {
 		u := r.LastUpgrade

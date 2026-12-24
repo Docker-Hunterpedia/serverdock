@@ -330,6 +330,14 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		}
 	}
 
+	// Nothing is stopped or removed while a public port may still name it (plan 0043).
+	if err := r.portsConfirm(ctx, p.Service); err != nil {
+		return fail("a public port of the service could not be closed, so nothing was deleted; delete again to retry")
+	}
+	if err := r.removeSite(ctx, p.Service); err != nil {
+		return fail("the files of the static site could not be removed; delete again to retry")
+	}
+
 	// 0b. The commands of the service: its scheduled jobs are stopped and none starts until the
 	// delete has ended, and what an earlier process left behind goes too (it holds volumes).
 	if r.cfg.HoldTasks != nil {

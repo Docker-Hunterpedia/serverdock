@@ -109,6 +109,9 @@ func checkFrozen(ctx context.Context, tx *sql.Tx, service int64, was frozen, wit
 	if err := cur.refuseLost(); err != nil {
 		return cur, err
 	}
+	if err := checkContainers(ctx, tx, service, cur); err != nil {
+		return cur, err
+	}
 	if !was.equal(cur, withEnv) {
 		return cur, actions.Conflict("%s", changedMessage)
 	}
@@ -201,6 +204,9 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 		// the enqueue transaction, so a bind mount added since the request read the
 		// service is seen.
 		if err := d.bindGate(ctx, tx, c, r.id); err != nil {
+			return err
+		}
+		if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ? AND image_ref = ?`, image, d.stamp(), r.id, r.imageRef)
@@ -569,6 +575,16 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		}
 		if err := tokenRules(tx, imageRef, publicPort, containerPort, cur); err != nil {
 			return err
+		}
+		// Running another image than the live one (plan 0043, "While access is open").
+		var live string
+		if err := tx.QueryRowContext(ctx, `SELECT ifnull((SELECT d.image_id FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?), '')`, r.id).Scan(&live); err != nil {
+			return err
+		}
+		if live != src.imageID.String {
+			if err := accessGate(ctx, tx, c, r.id, d.Now()); err != nil {
+				return err
+			}
 		}
 		return swapGate(tx, imageRef)
 	})

@@ -44,6 +44,9 @@ func (h *handlers) domainPart(a ApplyArgs) (proxyspec.TLSPart, bool, error) {
 		if err := proxyspec.ValidDomainName(d.Host); err != nil {
 			return p, false, opErr(agent.CodeInvalid, "domain: %v", err)
 		}
+		if err := h.checkSite(d.Site); err != nil {
+			return p, false, err
+		}
 		if (d.Upstream != "") && d.Page != "" {
 			return p, false, opErr(agent.CodeInvalid, "domain %s needs at most one of an upstream and a page", d.Host)
 		}
@@ -150,6 +153,16 @@ func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
 		rules, err := rulesAt(a.Rules, r.Rules)
 		if err != nil {
 			return nil, err
+		}
+		if r.Site != nil {
+			if err := h.checkSite(r.Site); err != nil {
+				return nil, err
+			}
+			if r.Upstream != "" || r.Page != "" {
+				return nil, opErr(agent.CodeInvalid, "route port %d: a site has no upstream and no page", r.Port)
+			}
+			out = append(out, proxyspec.AppRoute{Port: r.Port, Site: r.Site, Rules: rules, Guard: r.Guard, Closed: r.Closed})
+			continue
 		}
 		if (r.Upstream == "") == (r.Page == "") {
 			return nil, opErr(agent.CodeInvalid, "route port %d needs exactly one of an upstream and a page", r.Port)

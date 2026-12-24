@@ -204,6 +204,9 @@ func (p domainPart) hash() string {
 		if d.Guard != 0 {
 			fmt.Fprintf(&b, "|guard %d %t", d.Guard, d.Closed)
 		}
+		if d.Site != nil {
+			fmt.Fprintf(&b, "|site %+v", *d.Site)
+		}
 		if d.Block {
 			b.WriteString("|block") // a table value: it is sent, and costs no load
 		}
@@ -385,6 +388,13 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		}
 		if !boot {
 			spec.Upstream, spec.Page = r.domainTarget(containers, x)
+			site, err := r.staticRef(ctx, x.service)
+			if err != nil {
+				return domainPart{}, err
+			}
+			if site != nil {
+				spec.Upstream, spec.Page, spec.Site = "", "", site
+			}
 			spec.Rules = r.rules.at[x.service]
 			spec.Guard, spec.Closed = r.guards.of(x.service)
 			if x.redirectTo != "" {

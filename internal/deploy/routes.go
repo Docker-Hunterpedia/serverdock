@@ -590,6 +590,10 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 		return fmt.Errorf("reading the site rules: %w", err)
 	}
 	r.rules = rules
+	// Plan 0043: forwards that are gone close before a route may take their port.
+	if err := r.portsBefore(ctx); err != nil {
+		return err
+	}
 	// Plan 0040: the policies, then the routes, then what the routes no longer need.
 	after, err := r.pushGuards(ctx)
 	if err != nil {
@@ -602,6 +606,7 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	if err == nil {
 		after(ctx)
+		err = r.portsAfter(ctx)
 	}
 	r.statusMu.Lock()
 	r.routeRefused = err != nil || r.configRefused
@@ -862,6 +867,12 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 		rules := r.rules.at[x.service]
 		guard, closed := r.guards.of(x.service)
 		deploy, ip, port := x.deploy, x.ip, x.containerPort
+		if site, err := r.staticRef(ctx, x.service); err != nil {
+			return nil, err
+		} else if site != nil {
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Site: site})
+			continue
+		}
 		if o, ok := r.overrideOf(x.service); ok {
 			switch o.Kind {
 			case OverrideMaintenance:
@@ -912,6 +923,9 @@ func hashRoutes(routes []agentops.Route) string {
 	var b strings.Builder
 	for _, r := range routes {
 		fmt.Fprintf(&b, "%d|%s|%s|%d\n", r.Port, r.Upstream, r.Page, r.Rules)
+		if r.Site != nil {
+			fmt.Fprintf(&b, "site %+v\n", *r.Site)
+		}
 		if r.Guard != 0 {
 			fmt.Fprintf(&b, "guard %d %t\n", r.Guard, r.Closed)
 		}

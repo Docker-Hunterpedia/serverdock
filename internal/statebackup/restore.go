@@ -596,6 +596,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if err := KeepVolumesTx(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
 	}
+	if err := holdRestoredPorts(ctx, tx); err != nil {
+		return ended, nil, fmt.Errorf("holding the public ports: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return ended, nil, err
 	}

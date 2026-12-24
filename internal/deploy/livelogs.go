@@ -126,6 +126,9 @@ func (l *LiveLogs) target(ctx context.Context, ref string) (t logTarget, err err
 	if err != nil {
 		return t, err
 	}
+	if err := refuseStatic(ctx, l.DB.R, service); err != nil {
+		return t, err
+	}
 	t.service, t.src = service, l.Src
 	routes := l.Routes
 	if server.Valid {

@@ -39,7 +39,8 @@ type appEntry struct {
 	retryAfter string // "" = no header
 	upstream   string // "ip:port"
 	rules      *siteRules
-	guardRef   // plan 0040
+	site       *SiteRef // a static site (plan 0043)
+	guardRef            // plan 0040
 }
 
 // appTable maps a public port to its entry. A table is never modified after it
@@ -61,7 +62,9 @@ var table atomic.Pointer[appTable]
 func newTable(routes []AppRoute) *appTable {
 	t := make(appTable, len(routes))
 	for _, r := range routes {
-		if r.Static != nil {
+		if r.Site != nil {
+			t[r.Port] = appEntry{site: r.Site, rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
+		} else if r.Static != nil {
 			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body), rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
 			if r.Static.RetryAfter > 0 {
 				e.retryAfter = strconv.Itoa(r.Static.RetryAfter)
@@ -134,6 +137,9 @@ func serveGuardedPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Han
 func answerPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e appEntry, visit Visit) error {
 	if e.rules.answer(w, r, visit) {
 		return nil
+	}
+	if e.site != nil {
+		return serveSite(w, r, *e.site, visit)
 	}
 	if e.upstream == "" {
 		writePage(w, e.status, e.body, e.retryAfter)

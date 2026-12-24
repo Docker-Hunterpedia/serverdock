@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -49,6 +50,11 @@ type Deps struct {
 	// --https-listen (the proxy knows those two): today --agent-listen's. An app
 	// route may not use them.
 	ReservedPorts []int
+	// Data is the data folder, for what the server's own agent keeps there (plan 0043: the
+	// published static sites and the ports CA). Empty on an enrolled server.
+	Data string
+	// AppIPv6 is --app-ipv6=on (plan 0043, E).
+	AppIPv6 bool
 	// AppSubnet returns the recorded app subnet (meta.app_subnet), or "" while
 	// none is recorded. proxy_apply calls it on every request that carries an
 	// upstream and checks the upstreams against it, with no Docker call. It must
@@ -251,6 +257,10 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}
+	for _, ops := range []map[string]agent.Handler{h.siteOps(), h.portOps()} { // plan 0043, local-only
+		maps.Copy(table, ops)
+	}
+	h.initIPv6()
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
 	}

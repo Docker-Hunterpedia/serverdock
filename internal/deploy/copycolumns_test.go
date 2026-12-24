@@ -19,7 +19,8 @@ var copyColumns = map[string]map[string]string{
 	"services": {
 		"id": reset, "project_id": reset, "name": copied, "image_ref": copied, "container_port": copied, "public_port": noted,
 		"health_kind": copied, "health_path": copied, "health_timeout_s": copied, "health_passes": copied, "strategy": copied,
-		"drain_s": copied, "stop_grace_s": copied, "active_deploy_id": reset, "needs_attention": reset, "created_at": reset,
+		"drain_s": copied, "stop_grace_s": copied, "replicas": copied, "processes_json": copied, "static_json": copied,
+		"active_deploy_id": reset, "needs_attention": reset, "created_at": reset,
 		"updated_at": reset, "last_oom_at": reset, "last_oom_deploy_id": reset, "env_version_id": reset, "env_lost": reset,
 		"memory_mb": copied, "cpus_milli": copied, "no_new_privileges": copied, "command_json": copied, "keep_versions": copied,
 		"maintenance": reset, "maintenance_message": reset, "before_deploy_json": copied, "after_deploy_json": copied,
@@ -28,7 +29,7 @@ var copyColumns = map[string]map[string]string{
 	"git_sources": {
 		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,
 		"credential_id": copied, "github_installation": copied, "github_repo": copied, "auto_deploy": noted, "created_at": reset,
-		"updated_at": reset, "status_provider": noted, "status_credential_id": noted,
+		"updated_at": reset, "static_folder": copied, "status_provider": noted, "status_credential_id": noted,
 	},
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
@@ -57,6 +58,7 @@ var copyTables = map[string]string{
 	"alerts": reset, "change_requests": reset, "image_updates": reset, "metrics_10m": reset,
 	// Plan 0040: a copy starts unprotected (its note comes with that plan's actions).
 	"app_guard": reset, "guard_rules": reset,
+	"port_forwards": noted, // plan 0043
 	// Plan 0042. The copies, spare volumes and switches belong to the original's data. Still to
 	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b), and
 	// the copy of db_poolers (track E).

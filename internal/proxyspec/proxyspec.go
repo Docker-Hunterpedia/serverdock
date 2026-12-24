@@ -39,9 +39,19 @@ type AppRoute struct {
 	Static *Static
 	// Rules are the app's site rules (plan 0037); nil: none.
 	Rules *SiteRules
+	// Site: the port serves a static site's files; then there is no upstream and no page.
+	Site *SiteRef
 	// Guard and Closed are as in Domain.
 	Guard  int64
 	Closed bool
+}
+
+// SiteRef names the published folder of a static site (plan 0043): it is served from the
+// agent's data folder, never from a path in a request.
+type SiteRef struct {
+	Service int64 `json:"service"`
+	Deploy  int64 `json:"deploy"`
+	SPA     bool  `json:"spa,omitempty"`
 }
 
 // Static is a fixed response.
@@ -167,6 +177,8 @@ type Domain struct {
 	// Static is the page served when there is no upstream; both empty means "not
 	// running" (the boot base config, before the first route apply).
 	Static *Static
+	// Site is as in AppRoute.
+	Site *SiteRef
 	// Test asks for test certificates (staging issuer).
 	Test bool
 	// Paused leaves the name out of the config (D10a): it keeps its route, and so
@@ -369,6 +381,9 @@ func (p TLSPart) Validate() error {
 			return fmt.Errorf("a domain appears twice")
 		}
 		seen[d.Host] = true
+		if d.Site != nil && (d.Upstream != "" || d.Static != nil) {
+			return fmt.Errorf("a domain has both a site and an upstream or a page")
+		}
 		if (d.Upstream != "") && d.Static != nil {
 			return fmt.Errorf("a domain has both an upstream and a page")
 		}

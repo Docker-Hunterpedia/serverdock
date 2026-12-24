@@ -408,6 +408,9 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 			out.Version, out.Applied, out.Notice = st.curNumber, st.applied(), "No changes."
 			return nil
 		}
+		if err := accessGate(ctx, tx, c, st.id, d.Now()); err != nil {
+			return err
+		}
 		// Rule 2: it equals the live deploy's version (or that has no files and the set is
 		// empty): point back at it, write no version.
 		if st.hasActive && st.liveID != st.curID {

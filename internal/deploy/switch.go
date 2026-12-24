@@ -313,6 +313,12 @@ func (rn *run) revert(f *failure) *failure {
 	} else {
 		err = rn.r.cfg.Routes.ClearOverride(fctx, rn.svc.id)
 	}
+	if err == nil || errors.Is(err, ErrRoutesNotReady) {
+		// The candidate may go only when no public port names it either.
+		if perr := rn.r.portsConfirm(fctx, rn.svc.id); perr != nil {
+			err = perr
+		}
+	}
 	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		rn.r.cfg.Log.Warn("the previous routes could not be re-applied; the new container is kept", "deploy", rn.deploy, "err", err.Error())
 		f.keep, f.appSafe = true, AppSafeUnknown
@@ -676,6 +682,11 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 		return "nothing was stopped" // never before the commit, never the candidate
 	}
 	rn.trace("stop_old")
+	if err := rn.r.portsConfirm(ctx, rn.svc.id); err != nil {
+		msg := "the previous container is kept: a public port could not be moved away from it; the next resync removes it"
+		rn.warn(msg)
+		return msg
+	}
 	ids, lerr := rn.oldContainers(ctx, old)
 	if len(ids) == 0 {
 		if lerr != nil {

@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
@@ -403,6 +404,8 @@ type ServiceCreateIn struct {
 	// deploying image_ref, which must then be empty. With deploy:true the first build
 	// is queued; it deploys when it succeeds.
 	Git *GitSourceIn `json:"git,omitempty" doc:"build the service from a Dockerfile in this git repository instead of deploying an image (image_ref must then be empty); with deploy:true the first build is queued"`
+	// StaticCreate is track 43-C's (static.go).
+	StaticCreate
 }
 
 // Validate implements actions.Validator. It checks everything that does not
@@ -438,8 +441,19 @@ func (in ServiceCreateIn) Validate() error {
 	if _, err := in.settings(); err != nil {
 		return err
 	}
+	if spec := in.staticSpec(); spec != nil {
+		if err := spec.valid(); err != nil {
+			return err
+		}
+		if in.ContainerPort != nil {
+			return errors.New("container_port: a static site has no container")
+		}
+		if in.Server != "" {
+			return errors.New("server: a static site runs on this server only")
+		}
+	}
 	if in.Domain != "" {
-		if in.ContainerPort == nil {
+		if in.ContainerPort == nil && in.staticSpec() == nil {
 			return errors.New("domain: a domain needs a container port")
 		}
 		if strings.HasPrefix(strings.TrimSpace(in.Domain), "*.") {
@@ -482,7 +496,7 @@ func (in ServiceCreateIn) settings() (svcSettings, error) {
 			return s, err
 		}
 	}
-	if in.PublicPort != nil && in.ContainerPort == nil {
+	if in.PublicPort != nil && in.ContainerPort == nil && in.staticSpec() == nil {
 		return s, errors.New("public_port needs a container_port: say which port the app listens on")
 	}
 	base := HealthOut{Kind: "running", TimeoutS: 60, Passes: 3}
@@ -765,6 +779,9 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerSetCommand(r, d)
+	registerProcessActions(r, d)
+	registerStaticActions(r, d)
+	registerPortActions(r, d)
 	registerDeployCommandActions(r, d)
 	registerFileActions(r, d)
 	registerSiteActions(r, d)
@@ -1263,6 +1280,14 @@ func (d *svcDeps) checkPort(ctx context.Context, q rowQuerier, port int, self in
 	switch {
 	case err == nil:
 		return actions.Conflict("port %d is already used by %s", port, owner)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	err = q.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM port_forwards f JOIN services s ON s.id = f.service_id
+		JOIN projects p ON p.id = s.project_id WHERE f.proto = 'tcp' AND f.public_port = ?`, port).Scan(&owner)
+	switch {
+	case err == nil:
+		return actions.Conflict("port %d is a public port of %s", port, owner)
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	}
@@ -1287,6 +1312,17 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		}
 	} else if pull, err = d.checkImage(in.ImageRef); err != nil {
 		return ServiceChangeOut{}, err
+	}
+	var static sql.NullString
+	if spec := in.staticSpec(); spec != nil {
+		if err := d.checkStaticCreate(ctx, in); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		b, err := json.Marshal(spec)
+		if err != nil {
+			return ServiceChangeOut{}, err
+		}
+		static = sql.NullString{String: string(b), Valid: true}
 	}
 	if in.Deploy && d.Jobs == nil {
 		return ServiceChangeOut{}, actions.Unavailable("deploys are not available on this server")
@@ -1358,6 +1394,8 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				// A project on another server runs image services only, with no public port:
 				// the checks hold whether the server was named or came from the project.
 				switch {
+				case in.staticSpec() != nil:
+					return actions.Conflict("%s cannot publish static sites: they run on this server", have.String)
 				case in.Git != nil:
 					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
 				case in.PublicPort != nil:
@@ -1378,10 +1416,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				path = set.health.Path
 			}
 			res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, public_port, health_kind, health_path,
-				health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, keep_versions, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, keep_versions, static_json, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				pid, in.Name, pull, in.ContainerPort, in.PublicPort, set.health.Kind, path,
-				set.health.TimeoutS, set.health.Passes, set.strategy, set.drainS, set.stopGraceS, set.keepVersions, now, now)
+				set.health.TimeoutS, set.health.Passes, set.strategy, set.drainS, set.stopGraceS, set.keepVersions, static, now, now)
 			if err != nil {
 				if isUnique(err) {
 					return actions.Conflict("service %s/%s or its public port is already taken", in.Project, in.Name)
@@ -1536,6 +1574,9 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 				if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
 					return err
 				}
+				if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
+					return err
+				}
 			}
 			image = pull
 		}
@@ -1580,6 +1621,20 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 				}
 			}
 		}
+		if cport.Valid && cport != cur.containerPort {
+			// A forwarded port must not become the web port (plan 0043, D).
+			exposed := cur.publicPort.Valid
+			if !exposed {
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE service_id = ?)`, cur.id).Scan(&exposed); err != nil {
+					return err
+				}
+			}
+			if exposed {
+				if err := checkWebPort(ctx, tx, cur.id, int(cport.Int64)); err != nil {
+					return err
+				}
+			}
+		}
 		var path any
 		if h.Path != "" {
 			path = h.Path
@@ -1615,6 +1670,9 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 			return err
 		}
 		if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
+			return err
+		}
+		if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
 			return err
 		}
 		id = cur.id
@@ -1698,10 +1756,13 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 		if err := d.needProxy(); err != nil {
 			return ServiceChangeOut{}, err
 		}
-		if !cur.containerPort.Valid {
+		if !cur.containerPort.Valid && !isStatic(ctx, d.DB.R, cur.id) {
 			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first")
 		}
 		if err := d.checkPort(ctx, d.DB.R, *in.PublicPort, cur.id); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if err := checkWebPort(ctx, d.DB.R, cur.id, 0); err != nil {
 			return ServiceChangeOut{}, err
 		}
 		want = sql.NullInt64{Int64: int64(*in.PublicPort), Valid: true}
@@ -1762,7 +1823,7 @@ func (d *svcDeps) writePort(ctx context.Context, id int64, port sql.NullInt64) e
 	if isUnique(err) {
 		return actions.Conflict("that public port is already used by another service")
 	}
-	return err
+	return portRefusal(err)
 }
 
 // retryPort is "Try again": it sends the route list again (Routes.Refresh). The

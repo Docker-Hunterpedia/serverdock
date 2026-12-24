@@ -42,6 +42,10 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			r.DockerRootFreeBytes = int64(free)
 		}
 	}
+	if instancesSupported {
+		r.Caps = append(r.Caps, agent.CapInstances)
+	}
+	r.IPv6 = h.ipv6Status()
 	if h.Upgrade != nil {
 		r.Caps = append(r.Caps, agent.CapUpgrade)
 		r.LastUpgrade = h.Upgrade.Last()
