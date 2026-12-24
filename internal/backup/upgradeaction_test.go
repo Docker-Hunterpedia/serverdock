@@ -111,7 +111,8 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 	}
 	snap := g.queued()
 	if snap.Switch.Reason != deploy.SwitchUndo || snap.Switch.ToVersion != "17" || snap.Switch.ToPart != "" || snap.ImageRef != old || snap.ImageID == "" ||
-		snap.Mounts[0].Target != "/var/lib/postgresql/data" || !strings.Contains(out.Note, "since 2026-01-03") {
+		snap.Mounts[0].Target != "/var/lib/postgresql/data" || !strings.Contains(out.Note, "since 2026-01-03") ||
+		out.Note != strings.Join(deploy.SwitchNotes("postgres", "2026-01-03", "18", "17"), " ") {
 		t.Fatalf("%+v %+v %q", snap, snap.Switch, out.Note)
 	}
 	// The hook before the start sets the password in the old volume, with its version.

@@ -5497,6 +5497,13 @@
               "timezone": {
                 "type": "string"
               },
+              "undo_notes": {
+                "description": "with undo_to: what to read before databases.upgrade_undo",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "undo_since": {
                 "description": "when the version last changed: what was written since is not in the volume of undo_to",
                 "type": "string"
@@ -5613,6 +5620,13 @@
                 },
                 "timezone": {
                   "type": "string"
+                },
+                "undo_notes": {
+                  "description": "with undo_to: what to read before databases.upgrade_undo",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "undo_since": {
                   "description": "when the version last changed: what was written since is not in the volume of undo_to",
@@ -5952,6 +5966,13 @@
       "DatabasesUpgradeCheckOutput": {
         "additionalProperties": false,
         "properties": {
+          "facts": {
+            "description": "what holds for every upgrade: downtime, the kept volume, what a failed one does",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "from": {
             "type": "string"
           },
@@ -6031,6 +6052,7 @@
           "from",
           "to",
           "image",
+          "facts",
           "problems",
           "losses"
         ],
@@ -35002,6 +35024,13 @@
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
+                },
+                "switch_notes": {
+                  "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -35247,6 +35276,13 @@
                       "state": {
                         "description": "filling, ready, kept, failed or found",
                         "type": "string"
+                      },
+                      "switch_notes": {
+                        "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
                       }
                     },
                     "required": [
@@ -35590,6 +35626,13 @@
                 "state": {
                   "description": "filling, ready, kept, failed or found",
                   "type": "string"
+                },
+                "switch_notes": {
+                  "description": "for a database's volume that can be switched to: what to read before volumes.switch",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -35649,7 +35692,7 @@
             "type": "integer"
           },
           "note": {
-            "description": "for a database: what happens to the passwords in the volume",
+            "description": "for a database: the lines of switch_notes, as one text",
             "type": "string"
           },
           "service": {

@@ -54,7 +54,7 @@ type SwitchOut struct {
 	Deploy  int    `json:"deploy" doc:"the deploy's number: follow it like any deploy"`
 	Job     int64  `json:"job"`
 	Status  string `json:"status" doc:"queued"`
-	Note    string `json:"note,omitempty" doc:"for a database: what happens to the passwords in the volume"`
+	Note    string `json:"note,omitempty" doc:"for a database: the lines of switch_notes, as one text"`
 }
 
 // OKOut is the output of volumes.remove_kept.
@@ -131,7 +131,7 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	}
 	out := SwitchOut{Service: in.Service, Deploy: q.Number, Job: q.JobID, Status: "queued"}
 	if v.engine != "" {
-		out.Note = deploy.PasswordNote
+		out.Note = strings.Join(deploy.SwitchNotes(v.engine, "", "", ""), " ")
 	}
 	return out, nil
 }

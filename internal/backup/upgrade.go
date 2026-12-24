@@ -46,10 +46,11 @@ func (in UpgradeCheckIn) Validate() error {
 
 // UpgradeCheckOut is the output of databases.upgrade_check.
 type UpgradeCheckOut struct {
-	Service string `json:"service"`
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Image   string `json:"image" doc:"the image of the new version"`
+	Service string   `json:"service"`
+	From    string   `json:"from"`
+	To      string   `json:"to"`
+	Image   string   `json:"image" doc:"the image of the new version"`
+	Facts   []string `json:"facts" doc:"what holds for every upgrade: downtime, the kept volume, what a failed one does"`
 	// Problems stop the upgrade; an empty list means it can be tried.
 	Problems []string        `json:"problems"`
 	Losses   []string        `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
@@ -137,7 +138,7 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 	if err != nil {
 		return out, err
 	}
-	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}}
+	out = UpgradeCheckOut{Service: in.Service, From: from.Version, To: to.Version, Image: to.Image, Problems: []string{}, Losses: []string{}, Facts: deploy.UpgradeFacts(from.Version)}
 	problem := func(format string, a ...any) {
 		out.Problems = append(out.Problems, agent.CleanText(fmt.Sprintf(format, a...), 300))
 	}

@@ -144,6 +144,8 @@ type Out struct {
 	UpgradeTo string `json:"upgrade_to,omitempty" doc:"the version databases.upgrade would move it to; left out when there is none"`
 	UndoTo    string `json:"undo_to,omitempty" doc:"the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back"`
 	UndoSince string `json:"undo_since,omitempty" doc:"when the version last changed: what was written since is not in the volume of undo_to"`
+	// UndoNotes is what to read before databases.upgrade_undo; its answer's note says the same.
+	UndoNotes []string `json:"undo_notes,omitempty" doc:"with undo_to: what to read before databases.upgrade_undo"`
 }
 
 // ListOut is the output of databases.list.
@@ -373,7 +375,9 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 			if _, to, err := UpgradeOf(o.Engine, o.Version); err == nil {
 				o.UpgradeTo = to.Version
 			}
-			o.UndoTo, o.UndoSince, _ = strings.Cut(undo, " ")
+			if o.UndoTo, o.UndoSince, _ = strings.Cut(undo, " "); o.UndoTo != "" {
+				o.UndoNotes = deploy.SwitchNotes(o.Engine, o.UndoSince, o.Version, o.UndoTo)
+			}
 		}
 		o.LastBackupAt = last[id]
 		t := templates[o.Engine]

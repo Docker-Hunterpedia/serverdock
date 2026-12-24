@@ -36,7 +36,9 @@ func TestIntegrationCompareNoticesLosses(t *testing.T) {
 	t.Run("postgres", func(t *testing.T) {
 		env := []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=right-pw", "POSTGRES_DB=app"}
 		r := start(t, "postgres:17.6-alpine", env, nil, "pg_isready", "-h", "127.0.0.1")
-		sql := func(q string) { docker(t, "exec", r.container, "psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", q) }
+		sql := func(q string) {
+			docker(t, "exec", r.container, "psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", q)
+		}
 		sql(`CREATE TABLE a(x int PRIMARY KEY, y int CHECK (y > 0)); CREATE TABLE b(x int); INSERT INTO a VALUES (1,1),(2,2); CREATE SEQUENCE s; SELECT setval('s', 40);
 			CREATE VIEW v AS SELECT 1; CREATE MATERIALIZED VIEW m AS SELECT 1; CREATE INDEX i ON b(x); CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';
 			CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TRIGGER tr BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION tf();

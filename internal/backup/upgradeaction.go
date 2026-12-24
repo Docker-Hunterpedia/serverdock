@@ -172,7 +172,7 @@ func (d *Deps) queueUpgrade(ctx context.Context, c actions.Call, in UpgradeIn) (
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, nil)
-	out.Note = "The database is down until the deploy has ended. The volume of version " + from.Version + " is kept."
+	out.Note = strings.Join(deploy.UpgradeFacts(from.Version), " ")
 	return out, err
 }
 
@@ -246,6 +246,6 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, func(ctx context.Context, tx *sql.Tx) error { return kept(ctx, tx) })
-	out.Note = "Everything written since " + at[:min(10, len(at))] + " is in the volume of version " + version.String + ", which is kept, not in that of version " + otherVersion + ". " + deploy.PasswordNote
+	out.Note = strings.Join(deploy.SwitchNotes(info.Engine, at, version.String, otherVersion), " ")
 	return out, err
 }

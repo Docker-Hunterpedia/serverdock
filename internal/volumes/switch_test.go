@@ -179,8 +179,19 @@ func TestSwitchToAFoundDatabaseVolume(t *testing.T) {
 	if _, err := g.d.DB.W.Exec(`UPDATE spare_volumes SET error = NULL WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.confirm("volumes.switch", in); err != nil {
+	// What volumes.list says before the switch is what its answer says after.
+	var notes []string
+	for _, v := range g.must(admin(), "volumes.list", map[string]any{"service": svc}).(ListOut).Volumes {
+		for _, sp := range v.Spares {
+			notes = append(notes, sp.SwitchNotes...)
+		}
+	}
+	out, err := g.confirm("volumes.switch", in)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(notes) == 0 || out.(SwitchOut).Note != strings.Join(notes, " ") || !strings.Contains(out.(SwitchOut).Note, "pg_hba.conf") {
+		t.Fatalf("%q %q", notes, out.(SwitchOut).Note)
 	}
 	snap, err := deploy.ParseSnapshot(g.rows(`SELECT snapshot_json AS x FROM deploys ORDER BY id DESC LIMIT 1`))
 	if err != nil {

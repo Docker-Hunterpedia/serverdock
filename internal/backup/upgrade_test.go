@@ -64,7 +64,7 @@ func TestUpgradeCheck(t *testing.T) {
 	g.bucketTarget()
 	ops.check.Roles = []string{"boss"}
 	out := g.upgradeCheck()
-	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Problems) != 0 || out.TriedAt != "" ||
+	if out.From != "17" || out.To != "18" || out.Image != "postgres:18.7-alpine" || len(out.Facts) != 3 || !strings.Contains(out.Facts[1], "version 17 is kept") || len(out.Problems) != 0 || out.TriedAt != "" ||
 		len(out.Losses) != 1 || out.Losses[0] != "user or role: boss" {
 		t.Fatalf("%+v", out)
 	}
