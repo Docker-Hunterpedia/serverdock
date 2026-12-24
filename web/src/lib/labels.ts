@@ -92,6 +92,7 @@ const REASONS: Record<string, string> = {
 	env_lost: 'the variables were lost with the master key',
 	env_gone: 'the variables were not found',
 	env_unreadable: 'the variables cannot be read right now',
+	config_unreadable: 'the serverdock.toml of this version cannot be read; build again',
 	files_lost: 'the config files were lost with the master key',
 	files_gone: 'the config files were not found',
 	files_unreadable: 'the config files cannot be read right now',

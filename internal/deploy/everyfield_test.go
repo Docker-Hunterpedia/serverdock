@@ -123,8 +123,9 @@ func TestEveryFrozenFieldIsCompared(t *testing.T) {
 }
 
 func TestEveryFrozenFieldIsApplied(t *testing.T) {
-	// The lost marks only refuse a deploy.
-	eachChange(t, []string{".lost", ".filesLost"}, func(path string, was, now frozen) {
+	// The lost marks only refuse a deploy; the source's switch says whether a config file
+	// is laid over the settings.
+	eachChange(t, []string{".lost", ".filesLost", ".git", ".configPath", ".staticFolder"}, func(path string, was, now frozen) {
 		var a, b Snapshot
 		was.apply(&a, "blue_green", false)
 		now.apply(&b, "blue_green", false)

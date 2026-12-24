@@ -375,6 +375,9 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 			if err != nil {
 				return err
 			}
+			if err := checkFileRow(ctx, tx, r.id, snap); err != nil {
+				return err
+			}
 			if err := d.memberBind(ctx, tx, c, r.id, snap.ImageRef, snap.ImageID); err != nil {
 				return err
 			}
@@ -445,6 +448,9 @@ func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in ServiceRefIn)
 		return DeployOut{}, err
 	}
 	f.apply(&snap, r.strategy, false)
+	if err := d.again(ctx, r, &snap, f, false); err != nil {
+		return DeployOut{}, err
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -494,6 +500,10 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		return DeployOut{}, err
 	}
 	f.apply(&snap, strategySetting(snap), true)
+	// The target's file, without its commands.
+	if err := d.again(ctx, r, &snap, f, true); err != nil {
+		return DeployOut{}, err
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -513,6 +523,15 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		}
 		if refusal != "" {
 			return &actions.DeniedError{Reason: refusal + ": rolling back to it needs an administrator"}
+		}
+		// With a config file the port that receives visitors is the live version's, which the
+		// saved one does not say.
+		var liveRaw sql.NullString
+		if err := q.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, r.id).Scan(&liveRaw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if live, err := ParseSnapshot(liveRaw.String); err == nil && (live.ConfigFileID != 0 || snap.ConfigFileID != 0) {
+			containerPort = sql.NullInt64{Int64: int64(live.ContainerPort), Valid: live.ContainerPort != 0}
 		}
 		if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
 			// A domain's route follows the container port of the live version, as a public port does.

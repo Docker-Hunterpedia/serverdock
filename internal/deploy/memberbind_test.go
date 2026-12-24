@@ -138,7 +138,7 @@ func TestADemotedAdministratorsBuildDoesNotQueueItsDeploy(t *testing.T) {
 	}
 	a := actions.UserActor("7", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	queue := func() error {
-		_, _, err := g.e.svc.queueBuilt(context.Background(), actions.Call{Actor: a}, svc, "serverdock.invalid/s1:b1", "sha256:"+strings.Repeat("b", 64), "")
+		_, _, err := g.e.svc.queueBuilt(context.Background(), actions.Call{Actor: a}, svc, "serverdock.invalid/s1:b1", "sha256:"+strings.Repeat("b", 64), "", builtFrom{})
 		return err
 	}
 	if err := queue(); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "role") {

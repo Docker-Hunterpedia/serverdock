@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"io"
 )
 
@@ -11,4 +12,12 @@ type Source interface {
 	// Open returns the build context as a plain tar, never a compressed one. The builder
 	// unpacks it as its own user and closes it.
 	Open(ctx context.Context) (io.ReadCloser, error)
+}
+
+// checkUpload refuses an upload request that also names a repository.
+func (r Request) checkUpload() error {
+	if r.Repo.URL != "" || r.Ref != "" || r.Commit != "" || r.Username != "" || r.Token != "" {
+		return errors.New("build: an upload has no repository, branch, commit or credential")
+	}
+	return nil
 }
