@@ -33,6 +33,7 @@ const KINDS: Record<string, string> = {
 	files_changed: 'config files changed',
 	resources_changed: 'resources changed',
 	volumes_changed: 'volumes changed',
+	processes_changed: 'processes changed',
 	source_changed: 'image source changed',
 	public_port_changed: 'public port changed',
 	service_restarted: 'service restarted',

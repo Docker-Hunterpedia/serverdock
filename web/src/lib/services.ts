@@ -7,6 +7,7 @@ import { plain as plainName, unlessLost } from './labels';
 import type { components } from './api-types';
 import { absolute } from './time';
 import type { IconName, Mark } from './mark';
+import { names, partlyBack, summary as containers, visitorsServed } from './processes';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
 export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
@@ -140,9 +141,13 @@ export function attentionOf(s: Service): Attention[] {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
 		out.push({ icon: 'error', text: `Last deploy #${l.number} failed (${safe}).` });
 	}
-	if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
-	if (s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
-	if (s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
+	if (s.instances?.length) {
+		// Decided from all containers: the state alone is the worst of them.
+		const c = containers(s.instances);
+		if (c.down.length) out.push({ icon: c.webUp ? 'warn' : 'error', text: `${c.running} of ${c.of} containers run. Not running: ${names(c.down)}. ${visitorsServed(s.instances)}` });
+	} else if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
+	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
+	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.route_error) out.push({ icon: 'error', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
@@ -172,7 +177,10 @@ export function attentionOf(s: Service): Attention[] {
 			out.push({ icon: 'error', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
 			break;
 		case 'previous_version_down':
-			out.push({ icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			{
+				const partly = partlyBack(s.instances);
+				out.push(partly ? { icon: 'warn', text: partly } : { icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			}
 			break;
 		case undefined:
 		case '':
@@ -629,7 +637,9 @@ const PENDING_WORDS: Record<string, string> = {
 	storage: 'storage',
 	memory: 'memory limit',
 	cpus: 'CPU limit',
-	no_new_privileges: 'no new privileges'
+	no_new_privileges: 'no new privileges',
+	copies: 'copies',
+	processes: 'workers'
 };
 export function pendingText(list: string[] | undefined): string {
 	const words = (list ?? []).map((p) => PENDING_WORDS[p] ?? p);

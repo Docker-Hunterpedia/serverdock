@@ -11,6 +11,7 @@
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 	import { METRICS_TEXT } from '../../../../../../lib/servers';
+	import { hasShape, names, shapeWords, summary, visitorWords, visitorsServed } from '../../../../../../lib/processes';
 	import { useService } from '../../../../../../lib/servicectx.svelte';
 	import { SEC6_DOCS_URL, appAddress, breakable, servicePath, sharesPanelText, strategyWord } from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
@@ -19,13 +20,18 @@
 	const svc = $derived(ctx.service!);
 	const rt = $derived(ctx.runtime);
 	const live = $derived(ctx.live);
-	const liveC = $derived(rt?.containers.find((c) => c.role === 'live'));
+	/** Several containers (plan 0043): every one has a row; a service with one has no list and looks as before. */
+	const list = $derived(svc.instances?.length ? svc.instances : undefined);
+	const several = $derived(list ? summary(list) : undefined);
+	const rows = $derived((list ?? []).map((i) => ({ ...i, c: rt?.containers.find((c) => c.role === 'live' && c.instance === i.name) })));
+	const others = $derived(list ? (rt?.containers.filter((c) => c.role !== 'live') ?? []) : []);
+	const liveC = $derived(rt?.containers.find((c) => c.role === 'live' && (!list || c.state === 'running')));
 	const remote = $derived(!!svc.server && svc.server !== 'local');
 	const domains = $derived(svc.domains);
 	const clock = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'unknown' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 	const sec6 = $derived(svc?.warnings.find((w) => w.code === 'shares_panel_address'));
 	const forced = $derived(svc.strategy !== 'stop_first' && (svc.volumes ?? []).some((m) => !m.read_only) && (svc.effective_strategy ?? 'stop_first') === 'stop_first');
-	const down = $derived(svc.state === 'exited' || svc.state === 'missing');
+	const down = $derived(several ? !several.webUp : svc.state === 'exited' || svc.state === 'missing');
 	const restarts = (n: number) => `${n} ${n === 1 ? 'restart' : 'restarts'}`;
 	const health = $derived.by(() => {
 		const h = svc.health;
@@ -64,7 +70,14 @@
 		{#if live}
 			<!-- What is wrong comes first; the state itself is the badge beside the page's title. -->
 			<div class="cardtext problem">
-				{#if svc.state === 'missing'}
+				{#if several}
+					{#if several.missing.length}
+						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> Missing: {names(several.missing)}. ServerDock cannot find {several.missing.length === 1 ? 'that container' : 'those containers'}; a restart cannot bring {several.missing.length === 1 ? 'it' : 'them'} back. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy to create {several.missing.length === 1 ? 'it' : 'them'} again</button></p>
+					{/if}
+					{#if several.down.length}
+						<p class="warn" data-testid="state-partly"><StatusIcon name={several.webUp ? 'warn' : 'error'} /> {several.running} of {several.of} containers run. Not running: {names(several.down)}. {visitorsServed(list!)}</p>
+					{/if}
+				{:else if svc.state === 'missing'}
 					<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> ServerDock cannot find the container of the live version. Redeploy to create it again.</p>
 				{:else if svc.state === 'exited'}
 					<p class="warn"><StatusIcon name="error" /> The live version has exited. Restart it, or Redeploy.</p>
@@ -92,14 +105,14 @@
 						<dd class="unk"><span aria-hidden="true">◌</span> Unknown</dd>
 						<dd class="sl">{ctx.runtimeFailed ? 'Docker could not be asked just now' : rt ? 'not read from Docker' : 'reading…'}</dd>
 					{/if}
-					{#if liveC?.restart_count !== undefined && liveC.restart_count !== null}<dd class="sl">{restarts(liveC.restart_count)}</dd>{/if}
+					{#if !list && liveC?.restart_count !== undefined && liveC.restart_count !== null}<dd class="sl">{restarts(liveC.restart_count)}</dd>{/if}
 				</div>
 				{#if svc.metrics !== 'not_available' && !down}
 					<div>
 						<dt>CPU</dt>
 						{#if rt?.cpu_pct !== undefined && rt.cpu_pct !== null}
 							<dd>{cpu(rt.cpu_pct)}</dd>
-							<dd class="sl">of one core</dd>
+							<dd class="sl">of one core{list ? ', all containers together' : ''}</dd>
 						{:else}
 							<dd class="unk"><span aria-hidden="true">◌</span> Unknown</dd>
 							<dd class="sl">no sample in the last minute</dd>
@@ -109,7 +122,10 @@
 						<dt>Memory</dt>
 						{#if rt?.mem_bytes !== undefined && rt.mem_bytes !== null}
 							<dd>{mem(rt.mem_bytes)}</dd>
-							{#if rt.mem_limit_bytes}
+							{#if list}
+								<!-- The limit is per container, the figure is their sum: one bar would compare the two. -->
+								<dd class="sl">all containers together</dd>
+							{:else if rt.mem_limit_bytes}
 								<dd class="sl">of {mem(rt.mem_limit_bytes)} limit<meter class="bar" aria-hidden="true" min="0" max={rt.mem_limit_bytes} value={Math.min(rt.mem_bytes, rt.mem_limit_bytes)}></meter></dd>
 							{:else}
 								<dd class="sl">no limit set</dd>
@@ -164,7 +180,30 @@
 		</Card>
 
 		<div class="side">
-		<Card landmark={false} id="c-runtime" title="Container" testid="card-runtime">
+		<Card landmark={false} id="c-runtime" title={list ? 'Containers' : 'Container'} testid="card-runtime">
+			{#if hasShape(svc)}
+				<p class="sl" data-testid="shape-saved">Set up: {shapeWords(svc)}.{#if svc.pending_changes?.some((c) => c === 'copies' || c === 'processes')}{' '}Saved, runs from the next deploy.{/if}{#if isAdmin()}{' '}<a href="{servicePath(svc)}/settings">Change<span class="sr"> copies and workers</span></a>{/if}</p>
+			{/if}
+			{#if several}<p class="count" data-testid="running-count"><strong>{several.running} of {several.of} running</strong></p>{/if}
+			{#if list}
+				<ul class="ctrs" role="list" data-testid="instances">
+					{#each rows as r (r.name)}
+						<li>
+							<div class="top">
+								<strong>{r.name}</strong>
+								{#if safeName(r.c?.name)}<button type="button" onclick={() => copy(r.c!.name!, 'container name')}>Copy<span class="sr"> container name of {r.name}</span></button>{/if}
+							</div>
+							<span class="sl"><StateBadge state={r.state} />{#if r.c?.started_at && r.state === 'running'}{' · up '}{uptime(r.c.started_at, rt!.sampled_at)}{/if}{#if r.c?.restart_count !== undefined && r.c.restart_count !== null}{' · '}{restarts(r.c.restart_count)}{/if}{#if r.state !== 'running' && r.c?.last_exit_code !== undefined && r.c.last_exit_code !== null}{' · last exit code '}{r.c.last_exit_code}{/if}</span>
+							{#if r.visitors}<span class="sl">{visitorWords(r.visitors)}</span>{/if}
+							{#if safeName(r.c?.name)}<code class="sl">{r.c!.name}</code>{/if}
+						</li>
+					{/each}
+					{#each others as c (c.name ?? `${c.role} ${c.instance}`)}
+						<li><strong>{c.instance ?? 'web.1'}</strong> <span class="sl">{roleWord(c.role)} version · <StateBadge state={c.state} /></span></li>
+					{/each}
+				</ul>
+				{#if ctx.runtimeFailed}<p class="hint"><span aria-hidden="true">◌</span> Uptime and restarts are unknown: Docker could not be asked just now.</p>{/if}
+			{/if}
 			{#if !live}
 				<p class="hint"><span aria-hidden="true">◌</span> No running container to show: this service has no live version yet.</p>
 			{:else if ctx.runtimeFailed}
@@ -172,7 +211,7 @@
 			{:else if !rt}
 				<p class="hint">Reading the containers…</p>
 			{:else}
-				{#if rt.containers.length}
+				{#if rt.containers.length && !list}
 				<ul class="ctrs" role="list">
 					{#each rt.containers as c (c.name ?? c.role)}
 						<li>
@@ -200,7 +239,7 @@
 				</div>
 				{/if}
 				<div class="cmdbox">
-					<p class="lbl">Open a shell</p>
+					<p class="lbl">Open a shell{list && liveC?.instance ? ` (in ${liveC.instance})` : ''}</p>
 					{#if safeName(liveC?.name) && liveC?.state === 'running'}
 						<div class="cmd"><code>{execCommand(liveC.name)}</code><button type="button" onclick={() => copy(execCommand(liveC.name!), 'shell command')}>Copy<span class="sr"> shell command</span></button></div>
 						<p class="sl">Run it on the server over ssh. It is not recorded in ServerDock's audit log. If the image has no <code>sh</code>, try <code>bash</code>.</p>
@@ -242,7 +281,7 @@
 	}
 	.facts {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
 		gap: 1rem 1.5rem;
 		margin: 0;
 	}

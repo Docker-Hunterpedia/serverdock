@@ -34,7 +34,7 @@
 		const ref = ctx.ref;
 		// A rollback keeps the settings (and the strategy) the target deploy recorded.
 		const strategy = d.strategy || svc.strategy;
-		const spec = await rollbackSpec(ref, d, strategy);
+		const spec = await rollbackSpec(ref, d, strategy, svc);
 		if (ctx.ref !== ref) return;
 		const ok = await dialog?.ask(spec);
 		if (!ok || ctx.ref !== ref) return;

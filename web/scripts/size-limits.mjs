@@ -196,7 +196,10 @@ export const JS_TRACKS = {
 	upgradeFacts: 600,
 	// Plan 0042 D4 (the open-database warning on the service and database pages, the line of a volume with early writes, a
 	// Refresh that says how an upgrade is): measured +701 B (475,332 -> 476,033 B), rounded up to 800 B.
-	openDatabaseWarning: 800
+	openDatabaseWarning: 800,
+	// Plan 0043 F1 (copies and workers: the settings form, one row per container, restart progress, the log picker): measured
+	// +5,652 B (470,783 -> 476,435 B), rounded up to 5,700 B; the plan estimated about 16 KB for all of track F. Lazy chunks.
+	processScreens: 5_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

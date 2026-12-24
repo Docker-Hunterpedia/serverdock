@@ -511,7 +511,7 @@
 							{#if key === 'service'}
 								<a href={servicePath(r)}>{r.service}</a>
 							{:else if key === 'status'}
-								{#if r.state}<StateBadge state={r.state} />{:else}<span aria-hidden="true">◌</span>{' '}Unknown{/if}
+								{#if r.state}<StateBadge state={r.state} instances={r.instances} />{:else}<span aria-hidden="true">◌</span>{' '}Unknown{/if}
 							{:else if key === 'cpu'}
 								{#if r.cpu === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.cpu}<span class="sr"> of one core</span>{/if}
 							{:else if r.mem === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.mem}{/if}
