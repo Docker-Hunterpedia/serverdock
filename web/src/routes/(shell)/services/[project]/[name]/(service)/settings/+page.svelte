@@ -8,6 +8,7 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import ProcessesForm from '../../../../../../../lib/ProcessesForm.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
 	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
 	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
@@ -542,6 +543,8 @@
 	</section>
 
 	<ResourcesForm {ctx} {docker} />
+
+	{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} />{/if}
 
 	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
 

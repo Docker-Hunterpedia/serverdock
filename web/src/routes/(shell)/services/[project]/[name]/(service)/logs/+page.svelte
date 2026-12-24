@@ -14,6 +14,11 @@
 	const ctx = useService();
 	const MAX_LINES = 1000;
 
+	// Several containers (plan 0043): which one is read. '' leaves the choice to ServerDock (web.1, else a running one).
+	const containers = $derived(ctx.service?.instances ?? []);
+	let instance = $state('');
+	let searchInstance = $state('');
+
 	// ---- live ----
 	let lines: string[] = $state([]);
 	type Phase = 'idle' | 'connecting' | 'open' | 'ended';
@@ -42,7 +47,7 @@
 		streamRef = ctx.ref;
 		let s: WebSocket;
 		try {
-			s = new WebSocket(liveLogsURL(ctx.project, ctx.name, 200));
+			s = new WebSocket(liveLogsURL(ctx.project, ctx.name, 200, instance));
 		} catch {
 			phase = 'ended';
 			liveStatus = 'The live output could not be opened.';
@@ -52,7 +57,7 @@
 		s.onopen = () => {
 			if (ws !== s) return;
 			phase = 'open';
-			liveStatus = `Showing the live output of ${streamRef}. The newest ${MAX_LINES} lines are kept on this page.`;
+			liveStatus = `Showing the live output of ${streamRef}${instance ? `, container ${instance}` : ''}. The newest ${MAX_LINES} lines are kept on this page.`;
 		};
 		s.onmessage = async (ev) => {
 			if (ws !== s || typeof ev.data !== 'string') return;
@@ -79,7 +84,7 @@
 	/** Why a stream could not open, in the server's words (logs.live is the same gate the stream runs). */
 	async function refusal(): Promise<string> {
 		try {
-			const g = await runAction<{ ready: boolean; note?: string }>('logs.live', { service: streamRef });
+			const g = await runAction<{ ready: boolean; note?: string }>('logs.live', { service: streamRef, ...(instance ? { instance } : {}) });
 			return g.ready ? 'The live output could not be opened. Try again in a moment (at most 4 streams can be open at once).' : (g.note ?? 'This service has no container to show output from.');
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) {
@@ -102,6 +107,8 @@
 			lines = [];
 			phase = 'idle';
 			liveStatus = '';
+			instance = '';
+			searchInstance = '';
 		}
 	});
 
@@ -129,7 +136,7 @@
 		searchStatus = 'Searching…';
 		try {
 			const n = Number(tail);
-			result = await runAction<SearchResult>('logs.search', { query, literal, tail: n, ...(everywhere ? {} : { services: [ctx.ref] }) });
+			result = await runAction<SearchResult>('logs.search', { query, literal, tail: n, ...(everywhere ? {} : { services: [ctx.ref], ...(searchInstance ? { instance: searchInstance } : {}) }) });
 			const m = result.matches.length;
 			searchStatus = `${m}${result.truncated ? '+' : ''} matching ${m === 1 ? 'line' : 'lines'} in ${result.services.length} ${result.services.length === 1 ? 'service' : 'services'}.`;
 		} catch (err) {
@@ -157,6 +164,15 @@
 		<button type="button" class:primary={!running} data-testid="live-toggle" onclick={() => (running ? stop() : void start())}>{running ? 'Stop live output' : phase === 'ended' ? 'Start live output again' : 'Start live output'}</button>
 	{/snippet}
 	<p class="note">Nothing is read until you start the live output. Times come from the app's own lines; the output of the live version is shown, the newest last.</p>
+	{#if containers.length > 1}
+		<div class="field">
+			<label for="live-instance">Container to read</label>
+			<select id="live-instance" bind:value={instance} onchange={() => running && stop('Stopped: another container was chosen. Start the live output again.')}>
+				<option value="">ServerDock picks one (web.1, or one that runs)</option>
+				{#each containers as c (c.name)}<option value={c.name}>{c.name}{c.state === 'running' ? '' : ` (${c.state})`}</option>{/each}
+			</select>
+		</div>
+	{/if}
 	<p role="status" class="small" data-testid="live-status">{liveStatus}</p>
 	<label class="chk"><input type="checkbox" bind:checked={follow} aria-describedby="follow-hint" data-testid="live-follow" /> Follow the newest line</label>
 	<p id="follow-hint" class="hint">Untick it to stop the output scrolling by itself while you read.</p>
@@ -173,6 +189,15 @@
 		<Field id="q" label="Look for" bind:value={query} autocomplete="off" maxlength={200} error={qError} hint="Plain text, or a regular expression (RE2) when the box below is unticked. Case is ignored." />
 		<label class="chk"><input type="checkbox" bind:checked={literal} /> Plain text</label>
 		<label class="chk"><input type="checkbox" bind:checked={everywhere} /> Search every service, not only {ctx.ref}</label>
+		{#if containers.length > 1 && !everywhere}
+			<div class="field">
+				<label for="search-instance">Container to search</label>
+				<select id="search-instance" bind:value={searchInstance}>
+					<option value="">ServerDock picks one (web.1, or one that runs)</option>
+					{#each containers as c (c.name)}<option value={c.name}>{c.name}{c.state === 'running' ? '' : ` (${c.state})`}</option>{/each}
+				</select>
+			</div>
+		{/if}
 		<div class="field">
 			<label for="tail">Lines to read from each service</label>
 			<select id="tail" bind:value={tail}>
@@ -262,6 +287,7 @@
 	}
 	select {
 		min-height: var(--target);
+		max-width: 100%;
 	}
 	.line {
 		white-space: pre-wrap;

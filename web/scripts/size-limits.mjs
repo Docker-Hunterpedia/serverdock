@@ -183,7 +183,10 @@ export const JS_TRACKS = {
 	volumeBackups: 6_100,
 	// Large text on a small screen (cards, usage rows and tables wrap instead of overflowing): under 50 B over the allowance, rounded
 	// up to 100 B; the maintainer approved higher ceilings for Phase 2 in writing (2026-12-23).
-	largeText: 100
+	largeText: 100,
+	// Plan 0043 F1 (copies and workers: the settings form, one row per container, restart progress, the log picker): measured
+	// +5,578 B (470,783 -> 476,361 B), rounded up to 5,600 B; the plan estimated about 16 KB for all of track F. Lazy chunks.
+	processScreens: 5_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

@@ -6,6 +6,7 @@ import { goto } from '$app/navigation';
 import { getContext, setContext, tick } from 'svelte';
 import { ApiError, Cancelled, runAction, signedOutReason } from './api';
 import type { components } from './api-types';
+import { restartNews } from './processes';
 import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service } from './services';
 
 const KEY = Symbol('service-detail');
@@ -30,6 +31,8 @@ export class ServiceCtx {
 	status = $state('');
 	/** One action at a time on this service (a request is in flight). */
 	busy = $state(false);
+	/** Set by the layout: the Redeploy button's own action, with its dialog, for a card that offers it too. */
+	redeploy: (() => void) | undefined;
 	/** Set by the layout: moves focus to the alert region. */
 	focusAlert: (() => void) | undefined;
 	/** Set by a sub-page that has its own data (Domains): the toolbar's Refresh asks it to reload too. */
@@ -55,10 +58,11 @@ export class ServiceCtx {
 		try {
 			const [s, d] = await Promise.all([getService(ref, c.signal), listDeploys(ref, c.signal)]);
 			if (c !== this.ctrl) return;
+			const news = announce ? restartNews(this.service, s) : '';
 			this.service = s;
 			this.deploys = d;
 			void this.loadRuntime(c, ref, !!d.find((x) => x.active));
-			if (announce) this.status = 'Updated.';
+			if (announce) this.status = `Updated.${news}`;
 		} catch (e) {
 			if (c !== this.ctrl) return;
 			this.status = '';
