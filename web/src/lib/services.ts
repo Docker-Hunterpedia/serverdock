@@ -161,6 +161,9 @@ export function attentionOf(s: Service): Attention[] {
 		case 'versions_kept':
 			out.push({ icon: 'warn', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
+		case 'database_open':
+			out.push({ icon: 'error', text: 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.' });
+			break;
 		case 'delete_confirm_again':
 			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
 			break;

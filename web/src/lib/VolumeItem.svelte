@@ -9,7 +9,7 @@
 	import FormDialog from './FormDialog.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import type { Targets } from './targets';
-	import { OLD_PASSWORDS, noteLines } from './upgrades';
+	import { noteLines } from './upgrades';
 	import TargetSelect from './TargetSelect.svelte';
 	import { absolute } from './time';
 	import { LIVE_SAYS, MODE_WORDS, SPARE_STATE, STOP_SAYS, changedWords, copyWords, howLong, restoreWords, sizeWords, spareKind, spareWhy, type Copy, type Spare, type Volume } from './volumes';
@@ -135,8 +135,8 @@
 			title: `Switch ${v.name} of ${service}?`,
 			lines: [
 				`${service} is stopped and started again on the volume of ${absolute(s.since)}. It is down in between.`,
-				'The volume in use now is kept. What was written to it since stays there and is not in the other one.',
-				...(v.database ? [OLD_PASSWORDS] : []),
+				// for a database the server's own lines say what comes back with that volume
+				...(s.switch_notes?.length ? s.switch_notes : ['The volume in use now is kept. What was written to it since stays there and is not in the other one.']),
 				'Only a signed-in administrator can cancel or repeat a switch. Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${service} to confirm`,

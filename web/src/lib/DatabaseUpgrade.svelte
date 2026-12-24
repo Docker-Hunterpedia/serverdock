@@ -11,7 +11,7 @@
 	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { absolute } from './time';
-	import { OLD_PASSWORDS, noteLines } from './upgrades';
+	import { noteLines } from './upgrades';
 
 	type Check = components['schemas']['DatabasesUpgradeCheckOutput'];
 	type Queued = components['schemas']['DatabasesUpgradeOutput'];
@@ -42,8 +42,15 @@
 
 	const ref = $derived(db.service);
 	const from = $derived(db.version ? `version ${db.version}` : 'the present version');
-	const since = $derived(db.undo_since ? absolute(db.undo_since) : 'the version last changed');
-	const undoSays = $derived(`Everything written since ${since} stays in the volume of ${from}, not in that of version ${db.undo_to}.`);
+	/** A check that was read before this upgrade began or ended no longer says anything. */
+	const going = $derived(db.upgrade);
+	const failedTry = (state: string) => (state === 'not_run' ? 'did not run' : 'failed');
+	// what the server says next is the truth: what this page queued or checked before is dropped
+	$effect(() => {
+		void db;
+		queued = undefined;
+		if (db.upgrade) check = undefined;
+	});
 
 	/** One action at a time; what was typed or ticked stays when it fails. The status is said; `to` takes the focus. */
 	async function act(label: string, run: () => Promise<string>, unknown: string, to: () => Promise<unknown> = focusStatus) {
@@ -91,9 +98,9 @@
 				const out = await runAction<components['schemas']['DatabasesUpgradeTryOutput']>('databases.upgrade_try', { service: ref }, giveUpAfter(30_000));
 				notesOf = 'try';
 				notes = noteLines(out.note);
-				return `Try queued (job ${out.job}). The live database is not touched. Choose Refresh to follow the restore test, then check again to see whether the try passed.${read()}`;
+				return `Try queued (job ${out.job}). The live database is not touched. Choose Check again to see how it went: a large database takes long.${read()}`;
 			},
-			'choose Refresh and look at the restore test before trying again'
+			'choose Check again and look at the try before trying again'
 		);
 
 	async function upgrade(e: SubmitEvent) {
@@ -112,9 +119,8 @@
 		const r = await dialog?.ask({
 			title: `Upgrade ${ref} to version ${c.to}?`,
 			lines: [
-				`The database is down from the start to the end. How long that takes is not known: a new backup is made first, so it is longer than a try.`,
+				...c.facts,
 				c.tried_at ? `A try of version ${c.to} passed on ${absolute(c.tried_at)}.` : `No try of version ${c.to} has passed in the last 7 days. Whether it works, and how long it takes, is not known.`,
-				`The volume of ${from} is kept. If the upgrade fails, ${from} keeps running on it, untouched.`,
 				...(c.losses.length ? [`${c.losses.length === 1 ? 'The 1 thing' : `The ${c.losses.length} things`} you ticked will not come along.`] : []),
 				'Your next step is a fresh authenticator code.'
 			],
@@ -146,11 +152,7 @@
 		if (queued) return onstatus(`Deploy #${queued} is queued already: follow that deploy.`);
 		const r = await dialog?.ask({
 			title: `Go to version ${db.undo_to} of ${ref}?`,
-			lines: [
-				undoSays,
-				`No backup is made first. ${OLD_PASSWORDS}`,
-				'The database is down while it changes over. Your next step is a fresh authenticator code.'
-			],
+			lines: [...(db.undo_notes ?? []), 'No backup is made first. The database is down while it changes over. Your next step is a fresh authenticator code.'],
 			label: `Type ${ref} to confirm`,
 			value: '',
 			confirm: `Go to version ${db.undo_to}`,
@@ -182,9 +184,21 @@
 	{/if}
 {/snippet}
 
+<!-- unlabelled: a description or a name taken from a labelled list would be its label only -->
+{#snippet lines(list: string[], id?: string)}
+	<ul {id}>{#each list as l, i (i)}<li><bdi>{l}</bdi></li>{/each}</ul>
+{/snippet}
+
 <Card id="upgrade" title="Version" testid="upgrade">
 	<div class="upgrade">
 		<p>{engineLabel(db.engine)}, {from} now.{db.upgrade_to ? ` Version ${db.upgrade_to} is offered.` : ''}</p>
+
+		{#if going}
+			<p><StatusIcon name="warn" /> {going.kind === 'undo' ? 'Going' : 'An upgrade'} to version {going.version} {going.state === 'running' ? 'is running: the database is down until it ends.' : 'is waiting to start: the database goes down when it does.'} <a href="/services/{ref}/deploys/{going.deploy}">Follow deploy #{going.deploy}</a>. Choose Refresh to see how it stands.</p>
+		{/if}
+		{#if db.try_failed}
+			<p><StatusIcon name="error" /> The last try of version {db.try_failed.version} {failedTry(db.try_failed.state)} {absolute(db.try_failed.finished_at)}: <bdi>{db.try_failed.detail}</bdi></p>
+		{/if}
 
 		{#if !isAdmin()}
 			<p>Upgrading to another version, and going back, need a signed-in administrator. An API token cannot do it either.</p>
@@ -196,13 +210,20 @@
 
 				{#if check?.problems.length}
 					<h3 bind:this={result} tabindex="-1">An upgrade is not possible yet</h3>
-					<ul role="list">
+					<ul class="plain" role="list">
 						{#each check.problems as p, i (i)}
 							<li><StatusIcon name="error" /> <bdi>{p}</bdi></li>
 						{/each}
 					</ul>
 				{:else if check}
 					<h3 bind:this={result} tabindex="-1">An upgrade is possible</h3>
+					{#if check.notes?.length}<p>What the check could not find out:</p>
+						{@render lines(check.notes)}{/if}
+					{#if check.try?.state === 'running'}
+						<p>A try of version {check.to} is running since {absolute(check.try.started_at)}. Choose Check again to see how it ends.</p>
+					{:else if check.try && check.try.state !== 'passed'}
+						<p><StatusIcon name="error" /> The last try of version {check.to} {failedTry(check.try.state)} {absolute(check.try.finished_at)}: <bdi>{check.try.detail}</bdi></p>
+					{/if}
 					<p>{check.tried_at ? `A try of version ${check.to} passed on ${absolute(check.tried_at)}.` : `No try of version ${check.to} has passed in the last 7 days.`} A try restores the newest backup into version {check.to} beside the live database, with no downtime.</p>
 					<div class="actions"><button type="button" onclick={runTry} aria-disabled={busy ? 'true' : undefined}>{check.tried_at ? 'Try it again' : 'Try it (no downtime)'}</button></div>
 					{#if notesOf === 'try'}{@render said('Notes on the try')}{/if}
@@ -222,7 +243,7 @@
 							<p id="up-skip-hint" class="hint">Not recommended: a try shows whether version {check.to} can take this database, without stopping it.</p>
 							{#if errors.skip}<p id="up-skip-error" class="error">{errors.skip}</p>{/if}
 						{/if}
-						<p id="up-says">The database is down from the start to the end, and how long that takes is not known. The volume of {from} is kept; a failure leaves {from} running.</p>
+						{@render lines(check.facts, 'up-says')}
 						<div class="actions"><button type="submit" class="primary" aria-describedby="up-says" aria-disabled={busy ? 'true' : undefined}>Upgrade to version {check.to}</button></div>
 					</form>
 				{/if}
@@ -230,8 +251,9 @@
 
 			{#if db.undo_to}
 				<h3>The way back</h3>
-				<p id="up-since">The volume of version {db.undo_to} is kept. {undoSays}</p>
-				<p id="up-first" class="hint">No backup is made first. {OLD_PASSWORDS}</p>
+				<p>The volume of version {db.undo_to} is kept.</p>
+				{@render lines(db.undo_notes ?? [], 'up-since')}
+				<p id="up-first" class="hint">No backup is made first.</p>
 				<div class="actions"><button type="button" onclick={undo} aria-describedby="up-since up-first" aria-disabled={busy || queued ? 'true' : undefined}>Go to version {db.undo_to}</button></div>
 			{/if}
 		{/if}
@@ -253,7 +275,9 @@
 		margin: 1rem 0 0.25rem;
 	}
 	ul {
-		margin: 0;
+		padding-left: 1.25rem;
+	}
+	ul.plain {
 		padding: 0;
 		list-style: none;
 	}

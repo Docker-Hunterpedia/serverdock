@@ -6293,10 +6293,30 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
                 timezone: string;
+                /** @description the newest try of upgrade_to, when it did not pass */
+                try_failed?: {
+                    detail?: string;
+                    finished_at?: string;
+                    /** @description failed or not_run */
+                    state: string;
+                    version: string;
+                } | null;
+                /** @description with undo_to: what to read before databases.upgrade_undo */
+                undo_notes?: string[];
                 /** @description when the version last changed: what was written since is not in the volume of undo_to */
                 undo_since?: string;
                 /** @description the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back */
                 undo_to?: string;
+                upgrade?: {
+                    /** @description the number of its deploy */
+                    deploy: number;
+                    /** @description upgrade or undo */
+                    kind: string;
+                    /** @description waiting or running */
+                    state: string;
+                    /** @description the version it goes to */
+                    version: string;
+                } | null;
                 /** @description the version databases.upgrade would move it to; left out when there is none */
                 upgrade_to?: string;
                 /** @description the connection string with the password left as <password> */
@@ -6334,10 +6354,30 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
                 timezone: string;
+                /** @description the newest try of upgrade_to, when it did not pass */
+                try_failed?: {
+                    detail?: string;
+                    finished_at?: string;
+                    /** @description failed or not_run */
+                    state: string;
+                    version: string;
+                } | null;
+                /** @description with undo_to: what to read before databases.upgrade_undo */
+                undo_notes?: string[];
                 /** @description when the version last changed: what was written since is not in the volume of undo_to */
                 undo_since?: string;
                 /** @description the version databases.upgrade_undo would go to, on the volume kept from then; left out when there is no way back */
                 undo_to?: string;
+                upgrade?: {
+                    /** @description the number of its deploy */
+                    deploy: number;
+                    /** @description upgrade or undo */
+                    kind: string;
+                    /** @description waiting or running */
+                    state: string;
+                    /** @description the version it goes to */
+                    version: string;
+                } | null;
                 /** @description the version databases.upgrade would move it to; left out when there is none */
                 upgrade_to?: string;
                 /** @description the connection string with the password left as <password> */
@@ -6443,16 +6483,32 @@ export interface components {
             service: string;
         };
         DatabasesUpgradeCheckOutput: {
+            /** @description what holds for every upgrade: downtime, the kept volume, what a failed one does */
+            facts: string[];
             from: string;
             /** @description the image of the new version */
             image: string;
             /** @description what would not come along; databases.upgrade needs every line in acknowledged */
             losses: string[];
+            /** @description what the check could not find out; nothing here stops the upgrade */
+            notes?: string[];
             problems: string[];
             service: string;
             to: string;
             /** @description when a try of this version last passed, within the last 7 days */
             tried_at?: string;
+            /** @description the newest try of this version, whatever its state; absent: never tried */
+            try?: {
+                /** @description the backup that was tested; absent when its record is gone */
+                backup?: number;
+                /** @description what was read back, such as 42 tables, or why the test failed. Never what the database printed */
+                detail?: string;
+                finished_at?: string;
+                id: number;
+                started_at: string;
+                /** @description running, passed, failed or not_run (it could not start or was cut off, so it says nothing about the backup) */
+                state: string;
+            } | null;
         };
         DatabasesUpgradeInput: {
             /** @description every line of upgrade_check's losses, which will not come along */
@@ -15864,6 +15920,8 @@ export interface components {
                 size_bytes?: number;
                 /** @description filling, ready, kept, failed or found */
                 state: string;
+                /** @description for a database's volume that can be switched to: what to read before volumes.switch */
+                switch_notes?: string[];
             }[];
             /** @description the target this volume names; 0: it follows the default */
             target_id?: number;
@@ -15952,6 +16010,8 @@ export interface components {
                     size_bytes?: number;
                     /** @description filling, ready, kept, failed or found */
                     state: string;
+                    /** @description for a database's volume that can be switched to: what to read before volumes.switch */
+                    switch_notes?: string[];
                 }[];
                 /** @description the target this volume names; 0: it follows the default */
                 target_id?: number;
@@ -16071,6 +16131,8 @@ export interface components {
                 size_bytes?: number;
                 /** @description filling, ready, kept, failed or found */
                 state: string;
+                /** @description for a database's volume that can be switched to: what to read before volumes.switch */
+                switch_notes?: string[];
             }[];
             /** @description the target this volume names; 0: it follows the default */
             target_id?: number;
@@ -16087,7 +16149,7 @@ export interface components {
             /** @description the deploy's number: follow it like any deploy */
             deploy: number;
             job: number;
-            /** @description for a database: what happens to the passwords in the volume */
+            /** @description for a database: the lines of switch_notes, as one text */
             note?: string;
             service: string;
             /** @description queued */

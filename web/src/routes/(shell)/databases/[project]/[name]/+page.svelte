@@ -280,7 +280,7 @@
 		</Card>
 	{/if}
 
-	{#if db?.upgrade_to || db?.undo_to}
+	{#if db?.upgrade_to || db?.undo_to || db?.upgrade}
 		<DatabaseUpgrade
 			{db}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}

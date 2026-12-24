@@ -148,7 +148,7 @@ test('the volume of a database switches, but not to the other version an upgrade
 	const since = '2026-12-01T03:00:00Z';
 	const spares = [
 		{ id: 21, state: 'kept', reason: 'upgrade', since },
-		{ id: 22, state: 'kept', reason: 'restore', backup: 2, since }
+		{ id: 22, state: 'kept', reason: 'restore', backup: 2, since, switch_notes: ['Users removed since come back with the passwords they had.'] }
 	];
 	await open(page, server, admin, listed([{ name: 'data', mount_path: '/data', database: 'postgres', spares }]));
 	const rows = page.getByTestId('spare');
@@ -161,7 +161,7 @@ test('the volume of a database switches, but not to the other version an upgrade
 	await del.getByRole('button', { name: 'Cancel' }).click();
 	await page.getByRole('button', { name: 'Switch to it (data, volume 22)' }).click();
 	const ask = page.getByRole('dialog', { name: 'Switch data of shop/web?' });
-	await expect(ask).toContainText('other users in that volume keep their old ones');
+	await expect(ask).toContainText('Users removed since come back with the passwords they had.');
 	await mockAction(page, 'volumes.switch', { service: 'shop/web', deploy: 13, job: 10, status: 'queued', note: 'The password of app is set to today’s.' });
 	await ask.getByRole('textbox').fill('shop/web');
 	await ask.getByRole('button', { name: 'Switch' }).click();
