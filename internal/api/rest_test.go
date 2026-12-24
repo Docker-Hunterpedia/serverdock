@@ -389,6 +389,8 @@ func validInput(name string) string {
 		return `{"service":"p/x","strategy":"stop_first"}`
 	case "services.set_source":
 		return `{"service":"p/x","image_ref":"nginx"}`
+	case "services.set_static":
+		return `{"service":"p/x","spa":true}`
 	case "services.set_public_port":
 		return `{"service":"p/x","public_port":9000}`
 	case "ports.set":

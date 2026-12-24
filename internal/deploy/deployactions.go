@@ -509,7 +509,13 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		if refusal != "" {
 			return &actions.DeniedError{Reason: refusal + ": rolling back to it needs an administrator"}
 		}
-		if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
+		// A static site has no container port; its folder says what is public, and only an
+		// administrator sets it (services.set_static).
+		if snap.Static != nil {
+			if now.static == nil || now.static.Dir != snap.Static.Dir {
+				return &actions.DeniedError{Reason: "that version publishes another folder than the one set now: rolling back to it needs an administrator"}
+			}
+		} else if !containerPort.Valid || containerPort.Int64 != int64(snap.ContainerPort) {
 			// A domain's route follows the container port of the live version, as a public port does.
 			exposed := publicPort.Valid
 			if !exposed {

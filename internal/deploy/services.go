@@ -1255,6 +1255,8 @@ func stateFromMap(routes *Routes, r svcRow) string {
 			return ServiceMissing
 		case routes.State().FilesGone(r.id):
 			return ServiceMissing
+		case routes.State().FilesUnseen(r.id):
+			return ServiceUnknown
 		}
 		return ServicePublished
 	}

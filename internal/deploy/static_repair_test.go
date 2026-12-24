@@ -5,12 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // shown is what services.get says of p/<name>: the state and the attention reason.
@@ -270,6 +274,23 @@ func TestStaticCommitNotConfirmedKeepsTheOldFolder(t *testing.T) {
 	if detail := g.stageText(d, StageStopOld); !strings.Contains(detail, "did not confirm") {
 		t.Fatalf("detail %q", detail)
 	}
+	// The look that follows leaves the folder the proxy may still serve.
+	rc := NewReconciler(ReconcilerConfig{DB: g.st, Ops: &recOps{fakeOps: g.ops}, Routes: g.routes, Locks: g.runner.cfg.Locks, Act: g.runner.cfg.Inv})
+	g.runner.trace = nil
+	if !g.routes.Stale() {
+		t.Fatal("the routes are not stale")
+	}
+	if rc.tendSite(context.Background(), g.ops, svc) != siteDone || !slices.Equal(g.ops.has(svc), []int64{old, d}) {
+		t.Fatalf("folders %v while the routes are stale", g.ops.has(svc))
+	}
+	// Once the proxy has the list, the older folder goes.
+	g.px.failIf = nil
+	if err := g.routes.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rc.tendSite(context.Background(), g.ops, svc) != siteDone || !slices.Equal(g.ops.has(svc), []int64{d}) {
+		t.Fatalf("folders %v after the routes were confirmed", g.ops.has(svc))
+	}
 }
 
 func (g *rrig) stageText(deploy int64, stage string) string {
@@ -371,5 +392,102 @@ func TestStaticFolderBuildUsesTheFolder(t *testing.T) {
 	}
 	if source != "web/dist" || dockerfile.Valid {
 		t.Fatalf("record %q %v", source, dockerfile)
+	}
+}
+
+// The resync's own list fails: the sites are looked at all the same, and nothing is removed
+// on the word of a list that did not come.
+func TestStaticResyncSurvivesAFailedList(t *testing.T) {
+	r, svc, d := lostSite(t)
+	r.ops.listFails = 1
+	r.run()
+	r.back(svc, d)
+}
+
+// While the folders cannot be listed a site is unknown, never published; once they can, a
+// missing one is published again without a restart.
+func TestStaticSiteIsUnknownWhileTheFoldersCannotBeListed(t *testing.T) {
+	r, svc, d := lostSite(t)
+	r.ops.fakeSites.listErr = opErr(agent.CodeDocker, "no")
+	r.run()
+	r.until("the site says unknown", func() bool { state, _ := r.shown("site"); return state == ServiceUnknown })
+	for i := 0; i < 20; i++ {
+		if state, _ := r.shown("site"); state == ServicePublished {
+			t.Fatal("published although the folders could not be listed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	r.ops.smu.Lock()
+	r.ops.fakeSites.listErr = nil
+	r.ops.smu.Unlock()
+	r.back(svc, d)
+}
+
+// A write token rolls a static site back only to the folder it publishes now: another one is
+// a folder an admin may have retired. A site has no container port, exposed or not.
+func TestStaticRollbackByAWriteToken(t *testing.T) {
+	for _, exposed := range []bool{false, true} {
+		t.Run("exposed="+strconv.FormatBool(exposed), func(t *testing.T) {
+			g := newRRig(t)
+			svc := g.site("site")
+			g.start(false)
+			g.services()
+			if !exposed {
+				mustExec(t, g.st, `UPDATE services SET public_port = NULL WHERE id = ?`, svc)
+			}
+			g.publishOK(svc, func(s *Snapshot) { s.Static.Dir = "/a" })
+			g.publishOK(svc, func(s *Snapshot) { s.Static.Dir = "/b" })
+			g.publishOK(svc, func(s *Snapshot) { s.Static.Dir = "/b" })
+			mustExec(t, g.st, `UPDATE services SET static_json = '{"dir":"/b","spa":true}' WHERE id = ?`, svc)
+			var denied *actions.DeniedError
+			if _, err := g.invoke(rigWrite, "services.rollback", m{"service": "p/site", "to": 1}); !errors.As(err, &denied) || !strings.Contains(denied.Reason, "folder") {
+				t.Fatalf("another folder: %v", err)
+			}
+			out := g.deployOut(g.invoke(rigWrite, "services.rollback", m{"service": "p/site", "to": 2}))
+			if s := g.wait(out.Job); s != jobs.StateSucceeded {
+				t.Fatalf("job %s", s)
+			}
+		})
+	}
+}
+
+// A Docker fault while the files are copied is tried again, and left-out links are said.
+func TestStaticPublishRetriesAndSaysWhatItLeftOut(t *testing.T) {
+	g := newRRig(t)
+	svc, _ := g.published()
+	g.ops.links = 2
+	var once atomic.Bool
+	g.ops.putFn = func(context.Context, agentops.SitePutArgs) (agentops.SitePutResult, error) {
+		if once.CompareAndSwap(false, true) {
+			return agentops.SitePutResult{}, opErr(agent.CodeDocker, "the Docker request failed")
+		}
+		return agentops.SitePutResult{}, nil
+	}
+	before := g.ops.count("site_put")
+	d := g.publishOK(svc)
+	if n := g.ops.count("site_put") - before; n != 2 {
+		t.Fatalf("%d puts", n)
+	}
+	const left = "2 links and 0 special files of the folder were left out"
+	if detail := g.stageText(d, StageExtract); !strings.Contains(detail, left) {
+		t.Fatalf("detail %q", detail)
+	}
+	if why := g.row(d).reason; !strings.Contains(why, left) {
+		t.Fatalf("warning %q", why)
+	}
+}
+
+// A deploy queued for a project that is on another server is refused before anything is made.
+func TestStaticDeployOnAnotherServerIsRefused(t *testing.T) {
+	g := newRRig(t)
+	svc := g.site("site")
+	g.runner.bundled, g.runner.server, g.runner.lease = true, RemoteServer("web1"), &Lease{}
+	g.start(false)
+	d, job := g.deploy(svc, staticSnap)
+	if s := g.wait(job); s != jobs.StateFailed || g.row(d).code != CodePolicy || g.row(d).reason != staticRemoteMessage {
+		t.Fatalf("job %s: %+v", s, g.row(d))
+	}
+	if n := g.ops.count("site_put"); n != 0 {
+		t.Fatalf("%d puts", n)
 	}
 }
