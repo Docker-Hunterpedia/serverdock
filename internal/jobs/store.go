@@ -222,6 +222,9 @@ type NewDeploy struct {
 	// is inserted; an error from it rolls everything back. services.deploy uses it
 	// to record the new image reference in the same transaction as the deploy.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// After are the jobs this one starts after (depends_on of a Compose file). It is passed
+	// in process only and is in the input of no action.
+	After []int64
 }
 
 // Enqueued is the result of EnqueueDeploy.
@@ -307,6 +310,10 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET job_id = ? WHERE id = ?`, out.JobID, out.DeployID); err != nil {
+			return err
+		}
+		// Before the supersede: a job behind a deploy of its own service would be moved with it.
+		if err := addWaits(ctx, tx, out.JobID, n.After); err != nil {
 			return err
 		}
 		return supersede(ctx, tx, lock, out.DeployID, out.JobID, now, &out)
@@ -483,6 +490,9 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 			reason = 'superseded by a newer deploy' WHERE id = ? AND status IN ('queued', 'running')`, newDeploy, ts, p.deploy); err != nil {
 			return err
 		}
+		if err := moveFollowers(ctx, tx, p.job, newJob); err != nil {
+			return err
+		}
 		out.Superseded = append(out.Superseded, p.job)
 	}
 	// A running job is only flagged. Its deploy may still finish (even succeed),
@@ -493,6 +503,9 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 	}
 	for _, p := range running {
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = 'superseded' WHERE id = ? AND state = 'running'`, p.job); err != nil {
+			return err
+		}
+		if err := moveFollowers(ctx, tx, p.job, newJob); err != nil {
 			return err
 		}
 		out.CancelRunning = append(out.CancelRunning, p.job)
@@ -524,6 +537,7 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
 				AND (kind NOT IN `+longKindsSQL()+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL()+`))
+`+notBlockedSQL+`
 				ORDER BY kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
@@ -599,7 +613,10 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 		}
 		n, _ := res.RowsAffected()
 		switch {
-		case n == 1 && (state == StateFailed || state == StateCancelled):
+		case n == 1 && (state == StateFailed || state == StateCancelled || state == StateDeferred):
+			if err := EndFollowersTx(ctx, tx, id, now); err != nil {
+				return err
+			}
 			if err := endBuildTx(ctx, tx, id, state, errText, denied, now); err != nil {
 				return err
 			}
@@ -768,31 +785,39 @@ func (s *Store) cancelTx(ctx context.Context, tx *sql.Tx, id int64, reason strin
 	}
 	switch state {
 	case StateQueued:
-		ts := FormatTime(s.now())
-		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = 'cancelled', cancel_requested = 1, cancel_reason = ?, finished_at = ?, error = ? WHERE id = ?`,
-			reason, ts, reason, id); err != nil {
-			return "", err
-		}
-		// The deploy of a queued job (never started, or waiting to retry) ends
-		// with it, in the same transaction.
-		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
-			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id); err != nil {
-			return "", err
-		}
-		// A queued build (plan 0007) ends with its job too: superseded by a newer build,
-		// or cancelled.
-		bStatus, bReason := "cancelled", reason
-		if reason == ReasonSuperseded {
-			bStatus, bReason = "superseded", "superseded by a newer build"
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
-			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
-		return StateCancelled, err
+		return StateCancelled, cancelQueuedTx(ctx, tx, id, reason, s.now())
 	case StateRunning:
 		_, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = COALESCE(cancel_reason, ?) WHERE id = ?`, reason, id)
 		return StateRunning, err
 	}
 	return "", ErrNotCancellable
+}
+
+// cancelQueuedTx ends a queued job: with it its deploy or build row, and its followers.
+func cancelQueuedTx(ctx context.Context, tx *sql.Tx, id int64, reason string, now time.Time) error {
+	ts := FormatTime(now)
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = 'cancelled', cancel_requested = 1, cancel_reason = ?, finished_at = ?, error = ? WHERE id = ?`,
+		reason, ts, reason, id); err != nil {
+		return err
+	}
+	// The deploy of a queued job (never started, or waiting to retry) ends
+	// with it, in the same transaction.
+	if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id); err != nil {
+		return err
+	}
+	// A queued build (plan 0007) ends with its job too: superseded by a newer build,
+	// or cancelled.
+	bStatus, bReason := "cancelled", reason
+	if reason == ReasonSuperseded {
+		bStatus, bReason = "superseded", "superseded by a newer build"
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
+	if err != nil {
+		return err
+	}
+	return EndFollowersTx(ctx, tx, id, now)
 }
 
 // ErrStageNotCancellable is returned by CancelDeploy for a deploy whose runner is

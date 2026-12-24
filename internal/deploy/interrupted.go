@@ -160,6 +160,11 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = ?, finished_at = ?, error = ? WHERE id = ? AND state = 'running'`, jobState, ts, e, j.id); err != nil {
 				return err
 			}
+			if jobState != jobs.StateSucceeded { // the jobs behind it never start (plan 0044)
+				if err := jobs.EndFollowersTx(ctx, tx, j.id, now); err != nil {
+					return err
+				}
+			}
 			settled = append(settled, settledJob{reqID: j.reqID, ok: jobState == jobs.StateSucceeded, errText: jobErr})
 			n++
 		}
