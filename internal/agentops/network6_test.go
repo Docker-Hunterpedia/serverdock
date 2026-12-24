@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
@@ -118,7 +119,7 @@ func (d *v6docker) state() (creates []map[string]any, deletes int) {
 	return d.creates, d.deletes
 }
 
-func newV6(t *testing.T, d *v6docker, on bool) *handlers {
+func newV6(t *testing.T, d *v6docker, on bool, mods ...func(*Deps)) *handlers {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "sd6")
 	if err != nil {
@@ -134,7 +135,10 @@ func newV6(t *testing.T, d *v6docker, on bool) *handlers {
 	t.Cleanup(srv.Close)
 	c := dockerapi.New(filepath.Join(dir, "d.sock"))
 	t.Cleanup(c.Close)
-	h := &handlers{Deps: Deps{Docker: c, Instance: testInstance, AppIPv6: on, Log: quiet}, network: testNet}
+	h := &handlers{Deps: Deps{Docker: c, Instance: testInstance, AppIPv6: on, Log: quiet, freeBytes: func(string) (uint64, error) { return 1 << 30, nil }}, network: testNet}
+	for _, m := range mods {
+		m(&h.Deps)
+	}
 	h.initIPv6()
 	return h
 }
@@ -255,5 +259,40 @@ func TestAppNetworkThatExistsStays(t *testing.T) {
 	d.vanish()
 	if n := ensure(t, h); n.Subnet6 != first.Subnet6 {
 		t.Errorf("%+v", n)
+	}
+}
+
+// With the option off, an IPv6 network is still checked at start: the panel is told, the hub
+// gets it in server_info, and a later start that passes ends the warning.
+func TestIPv6WarningWithTheOptionOff(t *testing.T) {
+	host := useHost(t)
+	d := &v6docker{}
+	ensure(t, newV6(t, d, true))
+	start := func() (told *agent.IPv6Status, info agent.ServerInfoResult) {
+		t.Helper()
+		h := newV6(t, d, false, func(dp *Deps) { dp.OnIPv6 = func(s *agent.IPv6Status) { told = s } })
+		out, err := h.serverInfo(context.Background(), json.RawMessage(`{"app_ipv6":true}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return told, out.(agent.ServerInfoResult)
+	}
+	host[nfFile] = "0"
+	told, info := start()
+	if told == nil || !told.On || !strings.Contains(told.Reason, "firewall") || !info.HasCap(agent.CapIPv6) || info.IPv6 == nil || info.IPv6.Reason != told.Reason {
+		t.Fatalf("told %+v, info %+v %v", told, info.IPv6, info.Caps)
+	}
+	if strings.Contains(told.Reason, "dockerapi") || len(told.Reason) > 200 {
+		t.Errorf("not a sentence to show: %q", told.Reason)
+	}
+	host[nfFile] = "1"
+	if told, info = start(); told == nil || !told.On || told.Reason != "" || info.IPv6 == nil || info.IPv6.Reason != "" {
+		t.Errorf("a later start that passes: %+v", told)
+	}
+	// Without IPv6 anywhere there is nothing to say.
+	d = &v6docker{}
+	ensure(t, newV6(t, d, false))
+	if told, info = start(); told != nil || info.HasCap(agent.CapIPv6) {
+		t.Errorf("%+v %v", told, info.Caps)
 	}
 }

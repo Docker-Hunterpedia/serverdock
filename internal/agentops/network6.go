@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,8 +66,9 @@ func (osFiles) ReadDir(name string) ([]string, error) {
 	return out, err
 }
 
-// initIPv6 decides at start, when IPv6 is asked for. If Docker does not answer yet, the
-// decision is taken when the app network is first asked for.
+// initIPv6 decides at start, when IPv6 is asked for. If Docker does not answer yet, that
+// happens when the app network is first asked for. With the option off, a network with IPv6 is
+// seen, and checked again, by whoever first asks for it (network_ensure, server_info).
 func (h *handlers) initIPv6() {
 	if !h.AppIPv6 {
 		return
@@ -76,7 +78,7 @@ func (h *handlers) initIPv6() {
 	ctx, cancel := context.WithTimeout(context.Background(), ipv6DecideTimeout)
 	defer cancel()
 	if err := h.decideIPv6(ctx); err != nil {
-		h.Log.Warn("--app-ipv6=on: Docker did not answer; deciding when the app network is first needed", "err", err)
+		h.Log.Debug("IPv6: Docker did not answer; deciding when the app network is first needed", "err", err)
 	}
 }
 
@@ -97,7 +99,7 @@ func (h *handlers) decideIPv6(ctx context.Context) error {
 			return ferr
 		}
 		if why := checks.IPv6Host(hostFS, facts.Version); why != nil {
-			h.ipv6.reason = why.Error()
+			h.ipv6.reason = sentence(why.Error())
 			h.Log.Warn("--app-ipv6=on is refused: the app network will use IPv4", "reason", h.ipv6.reason)
 		} else {
 			h.ipv6.subnet = randomSubnet6()
@@ -106,7 +108,30 @@ func (h *handlers) decideIPv6(ctx context.Context) error {
 		return err
 	}
 	h.ipv6.decided = true
+	h.tellIPv6()
 	return nil
+}
+
+// observeIPv6 takes note of the app network another op has read, once per start.
+func (h *handlers) observeIPv6(ctx context.Context, n dockerapi.NetworkInfo) {
+	if !n.EnableIPv6 && !h.AppIPv6 {
+		return
+	}
+	h.ipv6.mu.Lock()
+	defer h.ipv6.mu.Unlock()
+	if h.ipv6.seen {
+		return
+	}
+	h.sawNetwork(ctx, n)
+	h.ipv6.decided = true
+	h.tellIPv6()
+}
+
+// tellIPv6 gives the state to this server's own panel (Deps.OnIPv6). It needs h.ipv6.mu.
+func (h *handlers) tellIPv6() {
+	if h.OnIPv6 != nil {
+		h.OnIPv6(h.statusLocked())
+	}
 }
 
 // sawNetwork records an app network that exists and, when it has IPv6, checks again that
@@ -115,7 +140,7 @@ func (h *handlers) sawNetwork(ctx context.Context, n dockerapi.NetworkInfo) {
 	h.ipv6.seen, h.ipv6.subnet, h.ipv6.reason = true, "", ""
 	if !n.EnableIPv6 {
 		if h.AppIPv6 {
-			h.ipv6.reason = "the app network was made without IPv6 and is not changed: see Gateway mode recovery in docs/architecture.md"
+			h.ipv6.reason = "The app network was made without IPv6 and is not changed: see Gateway mode recovery in docs/architecture.md."
 		}
 		return
 	}
@@ -124,15 +149,18 @@ func (h *handlers) sawNetwork(ctx context.Context, n dockerapi.NetworkInfo) {
 		h.ipv6.subnet = randomSubnet6()
 	}
 	facts, err := h.Docker.Facts(ctx)
-	if err == nil {
+	if err != nil {
+		h.Log.Warn("IPv6: Docker did not say its version", "err", err)
+		err = errors.New("Docker did not answer")
+	} else {
 		err = checks.IPv6Firewall(hostFS, facts.Version)
 	}
 	if err == nil {
 		err = checks.BridgeFilter6(hostFS)
 	}
 	if err != nil {
-		h.ipv6.reason = "check Docker's IPv6 firewall: " + agent.CleanText(err.Error(), 160)
-		h.Log.Warn("the app network has IPv6 and a firewall check failed", "reason", h.ipv6.reason)
+		h.ipv6.reason = "The app network has IPv6, but a check of Docker's firewall failed: " + agent.CleanText(err.Error(), 110) + "."
+		h.Log.Warn("the app network has IPv6 and a firewall check failed", "err", err)
 	}
 }
 
@@ -142,6 +170,7 @@ func (h *handlers) sawNetwork(ctx context.Context, n dockerapi.NetworkInfo) {
 func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkSpec) (dockerapi.NetworkInfo, error) {
 	h.ipv6.mu.Lock()
 	defer h.ipv6.mu.Unlock()
+	defer h.tellIPv6()
 	if h.AppIPv6 {
 		if err := h.decideIPv6(ctx); err != nil {
 			return dockerapi.NetworkInfo{}, err
@@ -156,7 +185,8 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 	var ae *dockerapi.APIError
 	switch {
 	case err != nil && spec.Subnet6 != "" && (errors.As(err, &ae) || errors.Is(err, dockerapi.ErrSubnetOverlap) || errors.Is(err, dockerapi.ErrNetworkSettings)):
-		refusal = "Docker did not make the network with IPv6: " + agent.CleanText(err.Error(), 140)
+		h.Log.Warn("Docker did not make the app network with IPv6", "err", err)
+		refusal = "Docker did not make the network with IPv6. ServerDock's log has Docker's answer."
 	case err != nil:
 		return n, err
 	case spec.Subnet6 != "" && n.Subnet6 == spec.Subnet6: // made just now
@@ -164,7 +194,7 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 		if why == nil {
 			break
 		}
-		refusal = why.Error()
+		refusal = sentence(why.Error())
 		rerr := h.Docker.NetworkRemoveIf(ctx, spec.Name, func(x dockerapi.NetworkInfo) error {
 			if x.ID != n.ID || len(x.Used) != 0 {
 				return errors.New("the network is in use")
@@ -193,19 +223,32 @@ func (h *handlers) ensureAppNetwork(ctx context.Context, spec dockerapi.NetworkS
 	return n, nil
 }
 
-// ipv6Status is what server_info says about it; nil when nobody asked for IPv6. On means that
-// the network has it, not that it was asked for.
+// ipv6Status is what server_info says about it; nil when IPv6 was not asked for and the app
+// network has none. On means that the network has it, not that it was asked for. A reason
+// with On true is a warning.
 func (h *handlers) ipv6Status() *agent.IPv6Status {
-	if !h.AppIPv6 {
-		return nil
-	}
 	h.ipv6.mu.Lock()
 	defer h.ipv6.mu.Unlock()
+	return h.statusLocked()
+}
+
+func (h *handlers) statusLocked() *agent.IPv6Status {
 	st := &agent.IPv6Status{On: h.ipv6.seen && h.ipv6.subnet != "", Reason: h.ipv6.reason}
+	if !st.On && !h.AppIPv6 {
+		return nil
+	}
 	if !st.On && st.Reason == "" {
-		st.Reason = "the app network is not made yet"
+		st.Reason = "The app network is not made yet."
 	}
 	return st
+}
+
+// sentence makes a check's text one to show.
+func sentence(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
 // randomSubnet6 is a random private /64 (RFC 4193: fd and 40 random bits).

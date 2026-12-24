@@ -113,7 +113,7 @@ func IPv6Firewall(fsys IPv6FS, engine string) error {
 // BridgeFilter6 says whether the kernel passes bridged IPv6 traffic through the firewall.
 func BridgeFilter6(fsys IPv6FS) error {
 	if v, err := sysctlValue(fsys, bridgeNF6); err != nil || v != "1" {
-		return errors.New("bridge-nf-call-ip6tables is not 1, so apps could reach each other over IPv6")
+		return errors.New("the kernel setting bridge-nf-call-ip6tables is not 1, so apps could reach each other over IPv6")
 	}
 	return nil
 }

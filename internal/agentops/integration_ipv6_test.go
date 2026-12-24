@@ -128,7 +128,7 @@ func TestIntegrationAppNetworkIPv6Decision(t *testing.T) {
 	if n.EnableIPv6 != st.On || (want != nil) == st.On {
 		t.Errorf("network %+v, status %+v, the host: %v", n, st, want)
 	}
-	if want != nil && !strings.Contains(st.Reason, want.Error()) {
+	if want != nil && !strings.Contains(strings.ToLower(st.Reason), strings.ToLower(want.Error())) {
 		t.Errorf("reason %q, want %q", st.Reason, want)
 	}
 }

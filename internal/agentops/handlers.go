@@ -55,6 +55,9 @@ type Deps struct {
 	Data string
 	// AppIPv6 is --app-ipv6=on (plan 0043, E).
 	AppIPv6 bool
+	// OnIPv6, on the panel's own server, gets the app network's IPv6 state whenever it was
+	// looked at; nil means none. It must not block or call back.
+	OnIPv6 func(*agent.IPv6Status)
 	// DatabaseAccess says whether a database of this server may be reached from outside
 	// (plan 0043, D); the server's own agent only.
 	DatabaseAccess func(context.Context) (bool, error)

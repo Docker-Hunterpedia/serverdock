@@ -9796,6 +9796,15 @@ export interface components {
             /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
             address_changed_at?: string;
             agent_version?: string;
+            /** @description IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet) */
+            app_ipv6?: {
+                /** @description the app network has outgoing IPv6 */
+                on: boolean;
+                /** @description when off although asked for: why, as a sentence */
+                reason?: string;
+                /** @description when on: a check of this start failed; it ends when a later start passes */
+                warning?: string;
+            } | null;
             app_subnet?: string;
             /** @description the services assigned to this server; services.list has their state */
             apps: {
@@ -9871,6 +9880,15 @@ export interface components {
                 /** @description when the server last reconnected from a new address (information only; it never pauses a renewal) */
                 address_changed_at?: string;
                 agent_version?: string;
+                /** @description IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet) */
+                app_ipv6?: {
+                    /** @description the app network has outgoing IPv6 */
+                    on: boolean;
+                    /** @description when off although asked for: why, as a sentence */
+                    reason?: string;
+                    /** @description when on: a check of this start failed; it ends when a later start passes */
+                    warning?: string;
+                } | null;
                 /** @description why the server needs attention, when it does */
                 attention?: string;
                 /** @description what the agent can do, as it reported (text from the remote server) */

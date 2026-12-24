@@ -68,8 +68,8 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 //
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
-func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, databaseAccess func(context.Context) (bool, error), log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, DatabaseAccess: databaseAccess,
+func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, databaseAccess func(context.Context) (bool, error), onIPv6 func(*agent.IPv6Status), log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, OnIPv6: onIPv6, DatabaseAccess: databaseAccess,
 		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) {
 			return targets.Open(t, targets.Env{Dial: s3Dial, CheckDir: dirs.Check})
 		}}
