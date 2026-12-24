@@ -669,26 +669,55 @@ func TestCheckOpenFlagsADatabaseThatTakesAnyPassword(t *testing.T) {
 	rn := &run{r: s.runner, svc: svcInfo{id: s.svc}, cid: "c", gate: dbGate{engine: "postgres"}, jobCtx: context.Background(),
 		snap:  Snapshot{Switch: &DataSwitch{Reason: SwitchUndo}},
 		input: CreateInput{Env: []policy.EnvVar{{Name: "POSTGRES_USER", Value: "app"}, {Name: "POSTGRES_PASSWORD", Value: "right", Secret: true}, {Name: "OTHER", Value: "x"}}}}
-	attention := func() (v string) {
-		if err := s.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&v); err != nil {
+	// Its own column: the safety flag of needs_attention neither hides it nor is hidden.
+	flags := func() (open bool, attention string) {
+		if err := s.st.R.QueryRow(`SELECT database_open, COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&open, &attention); err != nil {
 			t.Fatal(err)
 		}
-		return v
+		return open, attention
 	}
+	open := func() bool { o, _ := flags(); return o }
 	s.ops.dbOpen = true
 	rn.checkOpen(context.Background())
-	if env := s.ops.dbChecked[0].Env.Get(); attention() != AttentionDatabaseOpen || !slices.Equal(env, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=not-right"}) {
-		t.Fatal(attention(), len(env))
+	if env := s.ops.dbChecked[0].Env.Get(); !open() || !slices.Equal(env, []string{"POSTGRES_USER=app", "POSTGRES_PASSWORD=not-right"}) {
+		t.Fatal(open(), len(env))
 	}
 	// A flagged database is looked at by any deploy.
 	s.ops.dbOpen, rn.snap.Switch = false, nil
 	rn.checkOpen(context.Background())
-	if attention() != "" {
-		t.Fatal(attention())
+	if open() {
+		t.Fatal("still flagged")
 	}
 	rn.checkOpen(context.Background())
 	if len(s.ops.dbChecked) != 2 {
 		t.Fatal("an ordinary deploy of an unflagged database asked")
+	}
+	rn.snap.Switch, s.ops.dbOpen = &DataSwitch{Reason: SwitchUndo}, true
+	rn.checkOpen(context.Background())
+	if _, err := s.st.W.Exec(`UPDATE services SET needs_attention = ? WHERE id = ? AND needs_attention IS NULL`, AttentionVersionsKept, s.svc); err != nil {
+		t.Fatal(err)
+	}
+	if o, a := flags(); !o || a != AttentionVersionsKept {
+		t.Fatal(o, a)
+	}
+	if kept, err := serviceVersionsKept(context.Background(), s.st.R, s.svc); err != nil || !kept {
+		t.Fatal(kept, err)
+	}
+	rows, err := s.st.R.Query(`SELECT `+serviceCols+serviceFrom+` WHERE s.id = ?`, s.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	shown := 0
+	for rows.Next() {
+		r, err := scanService(rows)
+		if err != nil || !r.databaseOpen || r.attention.String != AttentionVersionsKept {
+			t.Fatal(r.databaseOpen, r.attention.String, err)
+		}
+		shown++
+	}
+	if shown != 1 {
+		t.Fatal(shown)
 	}
 }
 

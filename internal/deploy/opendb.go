@@ -12,24 +12,20 @@ import (
 // "host all all all trust" in them the password is set and tried inside a helper, which has its
 // own rules, and the real server then lets anyone in (plan 0042, D).
 
-// AttentionDatabaseOpen is services.needs_attention of a database that was seen to accept a
-// wrong password over the network.
-const AttentionDatabaseOpen = "database_open"
-
 // checkOpen signs in to the database with a wrong password, after the commit of a deploy that
-// switched its data, or of any deploy while it is flagged. It flags or unflags the service and
-// fails nothing: the data is already in place.
+// switched its data, or of any deploy while services.database_open is set. It sets or clears
+// that column and fails nothing: the data is already in place.
 func (rn *run) checkOpen(ctx context.Context) {
 	engine := rn.gate.engine // set for a database of this server only
 	password := map[string]string{"postgres": "POSTGRES_PASSWORD", "mysql": "MYSQL_PASSWORD", "redis": "REDIS_PASSWORD"}[engine]
 	if password == "" {
 		return
 	}
-	var attention string
-	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, rn.svc.id).Scan(&attention); err != nil {
+	var flagged bool
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT database_open FROM services WHERE id = ?`, rn.svc.id).Scan(&flagged); err != nil {
 		return
 	}
-	if rn.snap.Switch == nil && attention != AttentionDatabaseOpen {
+	if rn.snap.Switch == nil && !flagged {
 		return
 	}
 	var env []string
@@ -47,15 +43,12 @@ func (rn *run) checkOpen(ctx context.Context) {
 	switch {
 	case err != nil:
 		rn.warn("whether the database refuses a wrong password could not be checked")
-	case res.OK:
-		rn.r.cfg.Log.Warn("a database accepts a wrong password over the network", "service", rn.svc.id)
-		rn.soft("the service's attention flag", func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND needs_attention IS NULL`, AttentionDatabaseOpen, rn.svc.id)
-			return err
-		})
 	default:
-		rn.soft("the service's attention flag", func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, rn.svc.id, AttentionDatabaseOpen)
+		if res.OK {
+			rn.r.cfg.Log.Warn("a database accepts a wrong password over the network", "service", rn.svc.id)
+		}
+		rn.soft("the service's database_open flag", func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE services SET database_open = ? WHERE id = ?`, res.OK, rn.svc.id)
 			return err
 		})
 	}
