@@ -20269,6 +20269,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -21669,6 +21673,10 @@
             "description": "the service is a database that ServerDock manages (databases.list)",
             "type": "boolean"
           },
+          "database_open": {
+            "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+            "type": "boolean"
+          },
           "detached_volumes": {
             "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
             "items": {
@@ -22527,6 +22535,10 @@
                 },
                 "database": {
                   "description": "the service is a database that ServerDock manages (databases.list)",
+                  "type": "boolean"
+                },
+                "database_open": {
+                  "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                   "type": "boolean"
                 },
                 "detached_volumes": {
@@ -23808,6 +23820,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -25015,6 +25031,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -26010,6 +26030,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -27012,6 +27036,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -28203,6 +28231,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -29303,6 +29335,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
+                "type": "boolean"
+              },
               "detached_volumes": {
                 "description": "named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)",
                 "items": {
@@ -30255,6 +30291,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -31238,6 +31278,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -32345,6 +32389,10 @@
               },
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
+                "type": "boolean"
+              },
+              "database_open": {
+                "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
               },
               "detached_volumes": {
@@ -35232,6 +35280,10 @@
                   "description": "the copy it was restored from",
                   "type": "integer"
                 },
+                "early_writes": {
+                  "description": "set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else",
+                  "type": "string"
+                },
                 "id": {
                   "description": "what volumes.switch and volumes.remove_kept take",
                   "type": "integer"
@@ -35483,6 +35535,10 @@
                       "backup": {
                         "description": "the copy it was restored from",
                         "type": "integer"
+                      },
+                      "early_writes": {
+                        "description": "set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else",
+                        "type": "string"
                       },
                       "id": {
                         "description": "what volumes.switch and volumes.remove_kept take",
@@ -35833,6 +35889,10 @@
                 "backup": {
                   "description": "the copy it was restored from",
                   "type": "integer"
+                },
+                "early_writes": {
+                  "description": "set when something may have run on it without the switch being recorded: it may hold writes that are nowhere else",
+                  "type": "string"
                 },
                 "id": {
                   "description": "what volumes.switch and volumes.remove_kept take",

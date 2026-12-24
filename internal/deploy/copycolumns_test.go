@@ -25,6 +25,8 @@ var copyColumns = map[string]map[string]string{
 		"memory_mb": copied, "cpus_milli": copied, "no_new_privileges": copied, "command_json": copied, "keep_versions": copied,
 		"maintenance": reset, "maintenance_message": reset, "before_deploy_json": copied, "after_deploy_json": copied,
 		"file_version_id": reset, "files_lost": reset,
+		// Plan 0042: the copy has its own, new database, and the check after a switch is about the data that was switched.
+		"database_open": reset,
 	},
 	"git_sources": {
 		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,
