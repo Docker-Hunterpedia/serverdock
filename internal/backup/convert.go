@@ -50,8 +50,8 @@ func UpgradeHooks(d *Deps, h *deploy.DataHooks) {
 	h.CheckQueue = func(ctx context.Context, tx *sql.Tx, service int64, snap deploy.Snapshot) error {
 		return databases.CheckVersion(ctx, tx, service, snap)
 	}
-	h.CheckRun = func(ctx context.Context, service int64, snap deploy.Snapshot) error {
-		return databases.CheckVersion(ctx, d.DB.R, service, snap)
+	h.CheckRun = func(ctx context.Context, service int64, snap deploy.Snapshot, img deploy.RunImage) error {
+		return databases.CheckStartImage(ctx, d.DB.R, service, snap, img)
 	}
 }
 

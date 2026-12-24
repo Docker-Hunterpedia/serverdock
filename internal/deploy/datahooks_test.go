@@ -541,3 +541,19 @@ func TestASwitchToAMissingFirstVolumeCreatesNothing(t *testing.T) {
 		t.Fatal(calls)
 	}
 }
+
+// The run-time check is told what the pulled image says it is, and refuses before the version
+// that runs is stopped.
+func TestCheckRunSeesTheImageBeforeTheStop(t *testing.T) {
+	s := newDataRig(t)
+	var seen RunImage
+	s.runner.cfg.Hooks.CheckRun = func(_ context.Context, _ int64, _ Snapshot, img RunImage) error {
+		seen = img
+		return errors.New("another version")
+	}
+	stops := countPrefix(s.ops.names(), "stop:")
+	_, job := s.deploy(s.svc, withData(""))
+	if state := s.wait(job); state != jobs.StateFailed || countPrefix(s.ops.names(), "stop:") != stops || seen.ID != testImageID || seen.Engines["mysql"] != "9.7.4" {
+		t.Fatal(state, seen, s.ops.names())
+	}
+}

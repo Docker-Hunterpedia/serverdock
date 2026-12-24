@@ -184,7 +184,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}}, nil
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, Engines: map[string]string{"mysql": "9.7.4"}}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {

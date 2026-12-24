@@ -40,7 +40,7 @@ type DataHooks struct {
 	// CheckQueue refuses a deploy that is being queued (in its transaction), CheckRun the same
 	// deploy when it runs, under the service's lock. An error's text is shown to the user.
 	CheckQueue func(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot) error
-	CheckRun   func(ctx context.Context, service int64, snap Snapshot) error
+	CheckRun   func(ctx context.Context, service int64, snap Snapshot, img RunImage) error
 	// Convert is the convert stage of an upgrade: the old version is stopped, the new one not
 	// yet started. Its context has the job's limit, not the 10 minutes before a switch.
 	Convert func(ctx context.Context, d DataDeploy) error
@@ -171,8 +171,14 @@ func partsMatch(ctx context.Context, q rowReader, service int64, snap Snapshot) 
 	return true, nil
 }
 
+// RunImage is the image a deploy is about to start, as inspected after the pull.
+type RunImage struct {
+	ID      string
+	Engines map[string]string // agentops.ImageInfo.Engines
+}
+
 // checkData is the run-time guard of the data, in the check stage under the service's lock.
-func (rn *run) checkData(ctx context.Context) *failure {
+func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 	if f := rn.checkDatabaseRun(ctx); f != nil {
 		return f
 	}
@@ -198,7 +204,7 @@ func (rn *run) checkData(ctx context.Context) *failure {
 		return &failure{code: CodePolicy, msg: staleDataMessage}
 	}
 	if h != nil && h.CheckRun != nil {
-		if err := h.CheckRun(ctx, rn.svc.id, rn.snap); err != nil {
+		if err := h.CheckRun(ctx, rn.svc.id, rn.snap, img); err != nil {
 			return &failure{code: CodePolicy, msg: rn.opText(err, "refused")}
 		}
 	}

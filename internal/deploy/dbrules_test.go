@@ -107,15 +107,15 @@ func TestDatabaseRulesHoldOnEveryWay(t *testing.T) {
 func TestDatabaseRulesAtTheRun(t *testing.T) {
 	c := dbCfgRig(t)
 	rn := &run{r: c.runner, jobCtx: context.Background(), svc: svcInfo{id: c.svc}, snap: c.snapMongo("mongo:8.0.40", c.envVersion(2, withoutPW))}
-	if f := rn.checkData(context.Background()); f == nil || f.code != CodePolicy || !strings.Contains(f.msg, noPassword) {
+	if f := rn.checkData(context.Background(), RunImage{}); f == nil || f.code != CodePolicy || !strings.Contains(f.msg, noPassword) {
 		t.Fatalf("%+v", f)
 	}
 	rn.snap = c.snapMongo("mongo:8.0.36", c.envVersion(3, withPW))
-	if f := rn.checkData(context.Background()); f == nil || !strings.Contains(f.msg, oldMongo) {
+	if f := rn.checkData(context.Background(), RunImage{}); f == nil || !strings.Contains(f.msg, oldMongo) {
 		t.Fatalf("%+v", f)
 	}
 	rn.snap = c.snapMongo("mongo:8.0.40", c.envVersion(4, withPW))
-	if f := rn.checkData(context.Background()); f != nil {
+	if f := rn.checkData(context.Background(), RunImage{}); f != nil {
 		t.Fatalf("%+v", f)
 	}
 }
@@ -266,7 +266,7 @@ func TestDatabaseCommand(t *testing.T) {
 		snap := c.snapMongo("redis:7.4.5-alpine", env)
 		snap.Command = strings.Fields(command)
 		rn := &run{r: c.runner, jobCtx: context.Background(), svc: svcInfo{id: c.svc}, snap: snap}
-		if f := rn.checkData(context.Background()); (f == nil) != ok {
+		if f := rn.checkData(context.Background(), RunImage{}); (f == nil) != ok {
 			t.Errorf("%q: %+v", command, f)
 		}
 	}

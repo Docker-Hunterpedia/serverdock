@@ -293,7 +293,17 @@ type ImageInfo struct {
 	// at most 64 bytes), for the auto-update major-version check (plan 0021 D10). No
 	// other label value is returned.
 	Version string
+	// Engines is the version an image of a database engine says it carries, by engine: the
+	// variable or label the official image sets (engineEnv), cleaned, at most 32 bytes (plan
+	// 0042, D). Nothing else of the image's environment is returned.
+	Engines map[string]string
 }
+
+// engineEnv is the variable of an official database image that names what it runs.
+var engineEnv = map[string]string{"PG_MAJOR": "postgres", "MYSQL_VERSION": "mysql", "REDIS_VERSION": "redis", "MONGO_VERSION": "mongodb"}
+
+// clickhouseLabel is what the ClickHouse image has instead.
+const clickhouseLabel = "com.clickhouse.build.version"
 
 const (
 	maxImageList = 32  // entries kept per list
@@ -319,6 +329,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 			ExposedPorts map[string]json.RawMessage
 			Volumes      map[string]json.RawMessage
 			Labels       map[string]json.RawMessage
+			Env          []string
 		}
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -343,6 +354,22 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 			if json.Unmarshal(raw, &v) == nil {
 				info.Version = agent.CleanText(v, 64)
 			}
+		}
+		engines := map[string]string{}
+		for _, kv := range r.Config.Env {
+			name, value, _ := strings.Cut(kv, "=")
+			if engine, ok := engineEnv[name]; ok {
+				engines[engine] = agent.CleanText(value, 32)
+			}
+		}
+		if raw, ok := r.Config.Labels[clickhouseLabel]; ok {
+			var v string
+			if json.Unmarshal(raw, &v) == nil {
+				engines["clickhouse"] = agent.CleanText(v, 32)
+			}
+		}
+		if len(engines) > 0 {
+			info.Engines = engines
 		}
 		info.HasReservedLabel = len(reserved) > 0
 		info.ReservedLabelKeys = capList(reserved)

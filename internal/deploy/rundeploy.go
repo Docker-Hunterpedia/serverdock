@@ -1063,7 +1063,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		return f
 	}
 
-	if f := rn.checkData(ctx); f != nil { // before any volume is looked at or made
+	if f := rn.checkData(ctx, RunImage{ID: rn.imageID, Engines: info.Engines}); f != nil { // before any volume is looked at or made
 		return f
 	}
 

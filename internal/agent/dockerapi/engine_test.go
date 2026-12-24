@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1208,5 +1210,16 @@ func TestLogsSinceSendsTheStartTime(t *testing.T) {
 	}
 	if q, _ := url.ParseQuery(e.last().Query); q.Has("since") {
 		t.Fatalf("since sent for a zero time: %v", q)
+	}
+}
+
+// Of an image's environment and labels only the database engines' version leaves (plan 0042, D).
+func TestImageInspectReturnsEngineVersionsOnly(t *testing.T) {
+	c, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Env":["PG_MAJOR=18","SECRET=hidden","MYSQL_VERSION=9.7.4.1-1.el9","REDIS_VERSION=8.8.6","MONGO_VERSION=8.0.40"],
+	 "Labels":{"com.clickhouse.build.version":"26.8.73.10-alpine","other":"hidden"}}}`))
+	info, err := c.ImageInspect(context.Background(), "x:1")
+	want := map[string]string{"postgres": "18", "mysql": "9.7.4.1-1.el9", "redis": "8.8.6", "mongodb": "8.0.40", "clickhouse": "26.8.73.10-alpine"}
+	if err != nil || !maps.Equal(info.Engines, want) || strings.Contains(fmt.Sprint(info), "hidden") {
+		t.Fatalf("%+v %v", info, err)
 	}
 }
