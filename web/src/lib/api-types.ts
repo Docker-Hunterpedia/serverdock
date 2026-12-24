@@ -6439,6 +6439,8 @@ export interface components {
                 repo_digest?: string;
                 /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
                 rollback?: string;
+                /** @description present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them */
+                schema_ahead?: number;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -6502,6 +6504,8 @@ export interface components {
                 repo_digest?: string;
                 /** @description present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to) */
                 rollback?: string;
+                /** @description present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them */
+                schema_ahead?: number;
                 stage?: string;
                 started_at?: string;
                 /** @description queued, running, succeeded, failed, cancelled or superseded */
@@ -10668,6 +10672,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -11009,6 +11015,8 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+            /** @description of a rollback: later deploys ran a command that may have changed the database */
+            warning?: string;
         };
         ServicesEnvGetInput: {
             /** @description <project>/<service> */
@@ -11749,6 +11757,8 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+            /** @description of a rollback: later deploys ran a command that may have changed the database */
+            warning?: string;
         };
         ServicesRemoveLoginInput: {
             /** @description needed to remove the last login: the app is then open to everyone */
@@ -11842,6 +11852,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -12151,6 +12163,8 @@ export interface components {
             /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
             status: string;
             superseded?: number;
+            /** @description of a rollback: later deploys ran a command that may have changed the database */
+            warning?: string;
         };
         ServicesRunCommandInput: {
             /**
@@ -12247,6 +12261,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -12580,6 +12596,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -12919,6 +12937,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -13316,6 +13336,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -13682,6 +13704,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -14003,6 +14027,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -14334,6 +14360,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -14698,6 +14726,8 @@ export interface components {
                 /** @description queued: the deploy runs when the scheduler picks it; poll deploys.get */
                 status: string;
                 superseded?: number;
+                /** @description of a rollback: later deploys ran a command that may have changed the database */
+                warning?: string;
             } | null;
             notice?: string;
             service: {
@@ -15016,6 +15046,8 @@ export interface components {
                 refs: string[];
                 /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
                 rollback?: string;
+                /** @description how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version */
+                schema_ahead?: number;
                 /** @description other services with a deploy of this image that was live */
                 shared_with?: string[];
                 /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */
