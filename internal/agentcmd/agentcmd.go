@@ -296,6 +296,7 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 		AppSubnet: ownAppSubnet(docker, instance)}
 	if data != "" {
 		d.PulledFile = filepath.Join(data, "pulled-images.json")
+		d.Data = data // plan 0043, E: the record of Docker's filter
 	}
 	if edge != nil {
 		d.Proxy = edge.Applier

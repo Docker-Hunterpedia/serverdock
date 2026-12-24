@@ -279,7 +279,7 @@ func TestIntegrationAppNetworkIPv6RealDecision(t *testing.T) {
 	hostFS = routeFile{}
 	t.Cleanup(func() { hostFS = old })
 	instance := itRandHex(16)
-	h := &handlers{Deps: Deps{Docker: docker, Instance: instance, AppIPv6: true, Log: quiet}, network: NetworkName(instance)}
+	h := &handlers{Deps: Deps{Docker: docker, Instance: instance, AppIPv6: true, Data: t.TempDir(), Log: quiet}, network: NetworkName(instance)}
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", h.network).Run() })
 	h.initIPv6()
 	n, err := h.ensureAppNetwork(context.Background(), dockerapi.NetworkSpec{Name: h.network, Subnet: itSubnet(t), Labels: map[string]string{LabelInstance: instance}})
@@ -308,7 +308,7 @@ func TestIntegrationAppNetworkIPv6Decision(t *testing.T) {
 	want := checks.IPv6Host(osFiles{}, checks.Engine{Version: facts.Version, API: facts.DaemonAPIVersion, Firewall: facts.FirewallBackend})
 	t.Logf("Docker %s; this host: %v", facts.Version, want)
 	instance := itRandHex(16)
-	h := &handlers{Deps: Deps{Docker: docker, Instance: instance, AppIPv6: true, Log: quiet}, network: NetworkName(instance)}
+	h := &handlers{Deps: Deps{Docker: docker, Instance: instance, AppIPv6: true, Data: t.TempDir(), Log: quiet}, network: NetworkName(instance)}
 	t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", h.network).Run() })
 	h.initIPv6()
 	n, err := h.ensureAppNetwork(ctx, dockerapi.NetworkSpec{Name: h.network, Subnet: itSubnet(t), Labels: map[string]string{LabelInstance: instance}})

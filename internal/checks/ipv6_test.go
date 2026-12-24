@@ -249,6 +249,7 @@ func TestIPv6FirewallSettingsChangedAfterDockerStarted(t *testing.T) {
 		"daemon.json in the same second":        {set: v6files{daemon: "{}", "@" + daemon: "100"}},
 		"unit changed":                          {set: v6files{"@" + unit: "101"}},
 		"drop-in changed":                       {set: v6files{dropIn: "[Service]\n", "@" + dropIn: "101"}},
+		"a service.d drop-in removed":           {set: v6files{"/etc/systemd/system/service.d/a.conf": "[Service]\n", "@/etc/systemd/system/service.d": "101"}},
 		"a drop-in removed":                     {set: v6files{dropIn: "[Service]\n", "@" + path.Dir(dropIn): "101"}},
 		"environment file changed":              {set: v6files{dropIn: env, envFile: "A=1\n", "@" + envFile: "101"}},
 		"environment file removed":              {set: v6files{dropIn: env, "/etc/default/x": "", "@/etc/default": "101"}},
@@ -274,7 +275,11 @@ func TestIPv6FirewallSettingsChangedAfterDockerStarted(t *testing.T) {
 	for _, set := range []v6files{{daemon: `{"ip6tables":false}`}, {dropIn: "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd --ip6tables=false\n"}} {
 		host := goodV6Host()
 		maps.Copy(host, set)
-		if err := IPv6Firewall(host, engineV("28.0.1")); err == nil || !strings.Contains(err.Error(), "restart Docker") || len(err.Error()) > 110 {
+		want := "restart Docker"
+		if set[daemon] == "" {
+			want = "change it, then restart the server"
+		}
+		if err := IPv6Firewall(host, engineV("28.0.1")); err == nil || !strings.Contains(err.Error(), want) || len(err.Error()) > 110 {
 			t.Errorf("turned off: %v", err)
 		}
 	}

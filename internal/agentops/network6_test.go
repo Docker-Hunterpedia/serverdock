@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,7 +36,11 @@ func (f hostFiles) ReadFile(name string, _ int) ([]byte, error) {
 // Changed: Docker started after every file.
 func (f hostFiles) Changed(name string) (time.Time, error) {
 	if name == "/run/docker.pid" {
-		return time.Unix(100, 0), nil
+		n, err := strconv.Atoi(f["@pid"])
+		if err != nil {
+			n = 100
+		}
+		return time.Unix(int64(n), 0), nil
 	}
 	return time.Unix(0, 0), nil
 }
@@ -52,7 +58,10 @@ func (f hostFiles) ReadDir(name string) ([]string, error) {
 	return out, nil
 }
 
-const nfFile = "/proc/sys/net/bridge/bridge-nf-call-ip6tables"
+const (
+	nfFile   = "/proc/sys/net/bridge/bridge-nf-call-ip6tables"
+	bootFile = "/proc/sys/kernel/random/boot_id"
+)
 
 func useHost(t *testing.T, mods ...func(hostFiles)) hostFiles {
 	t.Helper()
@@ -63,6 +72,7 @@ func useHost(t *testing.T, mods ...func(hostFiles)) hostFiles {
 		"/lib/systemd/system/docker.service":     "[Service]\nExecStart=/usr/bin/dockerd -H fd://\n",
 		nfFile:                                   "1",
 		"/run/docker.pid":                        "4242",
+		bootFile:                                 "11111111-2222-3333-4444-555555555555\n",
 	}
 	for _, m := range mods {
 		m(f)
@@ -159,7 +169,7 @@ func newV6(t *testing.T, d *v6docker, on bool, mods ...func(*Deps)) *handlers {
 	t.Cleanup(srv.Close)
 	c := dockerapi.New(filepath.Join(dir, "d.sock"))
 	t.Cleanup(c.Close)
-	h := &handlers{Deps: Deps{Docker: c, Instance: testInstance, AppIPv6: on, Log: quiet, freeBytes: func(string) (uint64, error) { return 1 << 30, nil }}, network: testNet}
+	h := &handlers{Deps: Deps{Docker: c, Instance: testInstance, AppIPv6: on, Log: quiet, Data: t.TempDir(), freeBytes: func(string) (uint64, error) { return 1 << 30, nil }}, network: testNet}
 	for _, m := range mods {
 		m(&h.Deps)
 	}
@@ -409,5 +419,121 @@ func TestIPv6EmptyNetworkAfterARestart(t *testing.T) {
 		if _, deletes := d.state(); deletes != 1 {
 			t.Errorf("on=%v: %d deletes", on, deletes)
 		}
+	}
+}
+
+// A filter seen turned off stays refused after the file is fixed, until what runs can have
+// read the fix: Docker's pid file for daemon.json, the server's boot for the unit.
+func TestIPv6FilterSeenOffIsRemembered(t *testing.T) {
+	const dropIn, daemon = "/etc/systemd/system/docker.service.d/off.conf", "/etc/docker/daemon.json"
+	unitOff := "[Service]\nExecStart=\nExecStart=/usr/bin/dockerd --ip6tables=false\n"
+	daemonOff := `{"ip6tables":false}`
+	newDocker := func(h hostFiles) { h["@pid"] = "200" }
+	newBoot := func(h hostFiles) { newDocker(h); h[bootFile] = "99999999-2222-3333-4444-555555555555\n" }
+	for name, tc := range map[string]struct {
+		off   map[string]string
+		later func(hostFiles)
+		want  string // part of the reason; "": IPv6 is allowed
+	}{
+		"unit, ServerDock restarted":    {off: map[string]string{dropIn: unitOff}, want: "restart the server"},
+		"unit, Docker restarted":        {off: map[string]string{dropIn: unitOff}, later: newDocker, want: "restart the server"},
+		"unit, a new boot":              {off: map[string]string{dropIn: unitOff}, later: newBoot},
+		"daemon.json, ServerDock only":  {off: map[string]string{daemon: daemonOff}, want: "restart Docker"},
+		"daemon.json, Docker restarted": {off: map[string]string{daemon: daemonOff}, later: newDocker},
+		"both: the unit's rule wins":    {off: map[string]string{dropIn: unitOff, daemon: daemonOff}, later: newDocker, want: "restart the server"},
+		"both, a new boot":              {off: map[string]string{dropIn: unitOff, daemon: daemonOff}, later: newBoot},
+	} {
+		host := useHost(t)
+		data := t.TempDir()
+		d := &v6docker{}
+		same := func(dp *Deps) { dp.Data = data }
+		maps.Copy(host, tc.off)
+		newV6(t, d, false, same) // seen with the option off
+		for k := range tc.off {
+			delete(host, k)
+		}
+		if tc.later != nil {
+			tc.later(host)
+		}
+		h := newV6(t, d, true, same)
+		n := ensure(t, h)
+		if st := h.ipv6Status(); n.EnableIPv6 != (tc.want == "") || !strings.Contains(st.Reason, tc.want) || len(st.Reason) > 120 {
+			t.Errorf("%s: IPv6 %v, %+v", name, n.EnableIPv6, st)
+		}
+	}
+}
+
+// Also an existing IPv6 network is warned about while the filter is remembered as off.
+func TestIPv6FilterRememberedWarns(t *testing.T) {
+	host := useHost(t)
+	data := t.TempDir()
+	d := &v6docker{}
+	same := func(dp *Deps) { dp.Data = data }
+	ensure(t, newV6(t, d, true, same))
+	d.stopped = true
+	host["/etc/docker/daemon.json"] = `{"ip6tables":false}`
+	newV6(t, d, false, same)
+	delete(host, "/etc/docker/daemon.json")
+	h := newV6(t, d, false, same)
+	ensure(t, h)
+	if st := h.ipv6Status(); st == nil || !st.On || !strings.Contains(st.Reason, "restart Docker") {
+		t.Errorf("%+v", st)
+	}
+}
+
+// A record that cannot be read, or one that cannot be written, refuses.
+func TestIPv6FilterRecordThatCannotBeUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		off    bool
+		record func(data string) string
+	}{
+		"not JSON": {record: func(d string) string {
+			_ = os.WriteFile(filepath.Join(d, "ipv6-filter.json"), []byte("{"), 0o600)
+			return d
+		}},
+		"an unknown one": {record: func(d string) string {
+			_ = os.WriteFile(filepath.Join(d, "ipv6-filter.json"), []byte(`{}`), 0o600)
+			return d
+		}},
+		"a directory":    {record: func(d string) string { _ = os.Mkdir(filepath.Join(d, "ipv6-filter.json"), 0o700); return d }},
+		"no data folder": {record: func(string) string { return "" }},
+		"not writable":   {off: true, record: func(d string) string { return filepath.Join(d, "gone") }},
+	} {
+		host := useHost(t)
+		data := tc.record(t.TempDir())
+		d := &v6docker{}
+		same := func(dp *Deps) { dp.Data = data }
+		if tc.off {
+			host["/etc/docker/daemon.json"] = `{"ip6tables":false}`
+		}
+		h := newV6(t, d, !tc.off, same) // with the file off: seen, not yet decided
+		delete(host, "/etc/docker/daemon.json")
+		h.AppIPv6 = true
+		if n := ensure(t, h); n.EnableIPv6 {
+			t.Errorf("%s: IPv6 is on", name)
+		}
+		if st := h.ipv6Status(); !strings.Contains(st.Reason, "ipv6-filter.json") {
+			t.Errorf("%s: %+v", name, st)
+		}
+	}
+}
+
+// A link that was switched to an older file is a change.
+func TestOSFilesChangedSeesASwitchedLink(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "old"), filepath.Join(dir, "link")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := osFiles{}.Changed(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (osFiles{}).Changed(link); err != nil || !got.After(old) {
+		t.Errorf("the link's own change is missed: %v, %v %v", got, old, err)
 	}
 }
