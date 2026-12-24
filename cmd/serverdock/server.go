@@ -955,6 +955,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	if dnsSide != nil {
+		dnsSide.Moves = func(ctx context.Context, name string) error {
+			raw, err := json.Marshal(deploy.MovesIn{Name: name})
+			if err != nil {
+				return err
+			}
+			_, err = inv.Invoke(ctx, "domains.finish_moves", raw, actions.Options{})
+			return err
+		}
+	}
 	// Plan 0020: state archives are copied to this target; Getting started reads the first service.
 	maint.offsite = backupOffsite{d: backupDeps}
 	maint.panelDomain = routes.PanelDomain

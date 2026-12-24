@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // The records ServerDock writes at Cloudflare (plan 0041, section B). The rules:
@@ -123,6 +124,8 @@ type (
 	dnsDomainOut struct {
 		Proxied bool              `json:"proxied,omitempty" doc:"marked as behind Cloudflare's proxy"`
 		Zone    string            `json:"zone,omitempty" doc:"the stored Cloudflare zone this name is in"`
+		Via     string            `json:"via,omitempty" doc:"tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly"`
+		ViaTo   string            `json:"via_to,omitempty" doc:"where a moving name is going: tunnel or direct"`
 		Records []DomainRecordOut `json:"records,omitempty" doc:"ServerDock's DNS records of this name, as last seen"`
 	}
 	dnsChangeOut struct {
@@ -439,8 +442,29 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 			foreign = foreignError{q.Name, rec.Content}
 		}
 	}
+	// A CNAME cannot stand beside address records: one batch replaces the one with the other, as
+	// one transaction (plan 0041). Resolvers can still see it at different moments.
+	alias := slices.ContainsFunc(q.Want, func(w wantRecord) bool { return w.Type == "CNAME" })
+	var replaced []domainstore.DNSRecord
+	for _, r := range rows {
+		if (r.Type == "CNAME") != alias {
+			replaced = append(replaced, r)
+		}
+	}
+	if len(replaced) > 0 {
+		if foreign != nil {
+			return foreign
+		}
+		done, err := s.swapLocked(ctx, c, q, rows, replaced, list)
+		if err != nil || done {
+			return err
+		}
+		if rows, err = domainstore.DNSRecords(ctx, s.DB.R, `zone_id = ? AND name = ?`, q.Zone.ID, q.Name); err != nil {
+			return err
+		}
+	}
 	for _, w := range q.Want {
-		row := domainstore.DNSRecord{ZoneID: q.Zone.ID, Kind: domainstore.RecordAddress, Type: w.Type, Name: q.Name, Content: w.Content}
+		row := domainstore.DNSRecord{ZoneID: q.Zone.ID, Kind: recordKind(w.Type), Type: w.Type, Name: q.Name, Content: w.Content}
 		if i := slices.IndexFunc(rows, func(r domainstore.DNSRecord) bool { return r.Type == w.Type }); i >= 0 {
 			row = rows[i]
 		}
@@ -459,6 +483,113 @@ func (s *DNS) ensureLocked(ctx context.Context, q ensureReq) error {
 		}
 	}
 	return foreign
+}
+
+func recordKind(typ string) string {
+	if typ == "CNAME" {
+		return domainstore.RecordTunnel
+	}
+	return domainstore.RecordAddress
+}
+
+// swapLocked replaces ServerDock's own records of the other kind (replaced) by what is wanted,
+// in one batch call, which Cloudflare runs as one transaction. The new rows are written before
+// the call. done is false when none of the old records is there any more: their rows are gone
+// then, and the caller creates or finds the wanted ones as usual (a crash after the call).
+func (s *DNS) swapLocked(ctx context.Context, c *cloudflare.Client, q ensureReq, rows, replaced []domainstore.DNSRecord, list []cloudflare.Record) (done bool, err error) {
+	var ids []string
+	for _, row := range replaced {
+		i := slices.IndexFunc(list, func(rec cloudflare.Record) bool {
+			return row.CFID != "" && rec.ID == row.CFID || row.CFID == "" && s.matches(rec, row.Type, row.Name, row.Content)
+		})
+		if i < 0 {
+			continue
+		}
+		if !s.matches(list[i], row.Type, row.Name, row.Content) {
+			row.State, row.Detail = domainstore.RecordChangedOutside, changedOutside
+			if err := s.save(ctx, &row); err != nil {
+				return false, err
+			}
+			return false, actions.Conflict("somebody changed the %s record of %s in Cloudflare, so ServerDock leaves it alone: change or delete it there by hand", row.Type, row.Name)
+		}
+		ids = append(ids, list[i].ID)
+	}
+	if len(ids) == 0 {
+		for _, row := range replaced {
+			if err := s.forget(ctx, row.ID); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	var made []domainstore.DNSRecord
+	var specs []cloudflare.RecordSpec
+	for _, w := range q.Want {
+		// A swapped record has a new row: when it was made is when the record changed.
+		if i := slices.IndexFunc(rows, func(r domainstore.DNSRecord) bool { return r.Type == w.Type }); i >= 0 {
+			if err := s.forget(ctx, rows[i].ID); err != nil {
+				return false, err
+			}
+		}
+		row := domainstore.DNSRecord{ZoneID: q.Zone.ID, Kind: recordKind(w.Type), Type: w.Type, Name: q.Name}
+		row.DomainID, row.Server, row.CFID, row.Content, row.Proxied, row.State, row.Detail = q.DomainID, q.Server, "", w.Content, q.Proxied, domainstore.RecordCreating, ""
+		if err := s.save(ctx, &row); err != nil {
+			return false, err
+		}
+		made = append(made, row)
+		specs = append(specs, cloudflare.RecordSpec{Type: w.Type, Name: q.Name, Content: w.Content, Proxied: q.Proxied, Comment: s.RecordComment()})
+	}
+	recs, err := c.Batch(ctx, q.Zone.CFZoneID, ids, specs)
+	if err == nil {
+		for i := range recs {
+			if !s.answers(recs[i], specs[i]) {
+				err = cloudflare.ErrBadAnswer
+			}
+		}
+	}
+	if err != nil {
+		if noRecordMade(err) { // nothing changed: the old records and their rows stay
+			for _, row := range made {
+				if ferr := s.forget(ctx, row.ID); ferr != nil {
+					return false, ferr
+				}
+			}
+		}
+		return false, cfError(err)
+	}
+	for _, row := range replaced {
+		if err := s.forget(ctx, row.ID); err != nil {
+			return false, err
+		}
+	}
+	for i := range made {
+		made[i].CFID, made[i].Content, made[i].Proxied, made[i].State = recs[i].ID, recs[i].Content, recs[i].Proxied, domainstore.RecordOK
+		if err := s.save(ctx, &made[i]); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// wantFor is what the records of a stored name of an app on server should be: the CNAME of the
+// server's tunnel for a name that goes, or is moving, through it, else the server's address.
+func (s *DNS) wantFor(ctx context.Context, name, server string) (want []wantRecord, proxied bool, err error) {
+	way, _, err := domainstore.Way(ctx, s.DB.R, name)
+	if err != nil {
+		return nil, false, err
+	}
+	if way.Via == "tunnel" || way.ViaTo == "tunnel" {
+		t, ok, err := s.tunnelOn(ctx, server)
+		if err != nil {
+			return nil, false, err
+		}
+		if !ok {
+			return nil, false, actions.Conflict("the tunnel of this name's server is gone: create it first, or move the name to direct")
+		}
+		return []wantRecord{{Type: "CNAME", Content: tunnelTarget(t)}}, true, nil
+	}
+	want, err = serverAddressFor(ctx, s.DB.R, server)
+	return want, way.Proxied, err
 }
 
 // ensureOne brings one record of a name to what is wanted.
@@ -735,6 +866,10 @@ func (s *DNS) sweep(ctx context.Context, where string, args ...any) (res sweepRe
 		return res, err
 	}
 	defer unlock()
+	// A domain that went with its service leaves no reason of a move behind.
+	if err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error { return forgetMoveProblems(ctx, tx) }); err != nil {
+		return res, err
+	}
 	rows, err := domainstore.DNSRecords(ctx, s.DB.R, cond, args...)
 	if err != nil || len(rows) == 0 {
 		return res, err
@@ -904,6 +1039,9 @@ func (s *DNS) AddedTx(ctx context.Context, tx *sql.Tx, row domainstore.Domain, i
 	if err := domainstore.RetakeDNSRecordsTx(ctx, tx, row.Name, row.ID, server, s.now()); err != nil {
 		return err
 	}
+	if in.Via == "tunnel" {
+		return s.addedViaTunnelTx(ctx, tx, row, server)
+	}
 	ask := in.dns()
 	if !ask.Create && !ask.Proxied {
 		return nil
@@ -977,14 +1115,15 @@ func (s *DNS) AfterAdd(ctx context.Context, name string, out *DomainChangeOut) {
 	switch {
 	case err != nil:
 		res.Message = "The record was not created."
-	case way.Proxied && !out.Applied:
+	case (way.Proxied || way.Via != "direct") && !out.Applied:
 		// A proxied record before the proxy knows the mark would have it judge Cloudflare's
 		// addresses as visitors.
 		res.Message = "The record was not created, because the proxy does not have the domain yet. Once it has, press Fix it."
 	default:
-		if err := s.createFor(ctx, rows[0], way.Proxied); err != nil {
+		proxied := way.Proxied || way.Via == "tunnel"
+		if err := s.createFor(ctx, rows[0]); err != nil {
 			res.Message = recordFailure(err)
-		} else if res.Done = s.confirmed(ctx, name, way.Proxied); res.Done {
+		} else if res.Done = s.confirmed(ctx, name, proxied); res.Done {
 			res.Message = "The DNS record was created."
 		} else {
 			res.Message = "The record was not created: somebody changed a record of this name in Cloudflare, or it could not be confirmed."
@@ -1005,12 +1144,12 @@ func (s *DNS) confirmed(ctx context.Context, name string, proxied bool) bool {
 }
 
 // createFor makes or corrects the records of the name of a queued row.
-func (s *DNS) createFor(ctx context.Context, row domainstore.DNSRecord, proxied bool) error {
+func (s *DNS) createFor(ctx context.Context, row domainstore.DNSRecord) error {
 	z, err := s.zoneByID(ctx, row.ZoneID)
 	if err != nil {
 		return err
 	}
-	want, err := serverAddressFor(ctx, s.DB.R, row.Server)
+	want, proxied, err := s.wantFor(ctx, row.Name, row.Server)
 	if err != nil {
 		return err
 	}
@@ -1030,12 +1169,16 @@ func recordFailure(err error) string {
 // BeforeRemoveTx forgets the records of a domain that is to be removed with its records kept.
 // Without keep_dns the trigger on the delete queues them.
 func (s *DNS) BeforeRemoveTx(ctx context.Context, tx *sql.Tx, in DomainRemoveIn) error {
-	if !in.KeepDNS {
-		return nil
-	}
 	n, err := recordName(in.Name)
 	if err != nil {
 		return err
+	}
+	// Why a move of this name waited goes with the domain.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, moveProblemKey+n); err != nil {
+		return err
+	}
+	if !in.KeepDNS {
+		return nil
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM dns_records WHERE kind <> 'challenge' AND domain_id = (SELECT id FROM domains WHERE name = ? AND kind = 'app')`, n)
 	return err
@@ -1133,7 +1276,12 @@ func (s *DNS) FillDomains(ctx context.Context, outs []DomainOut) error {
 	if err != nil {
 		return err
 	}
+	ways, err := domainstore.Ways(ctx, s.DB.R)
+	if err != nil {
+		return err
+	}
 	for i := range outs {
+		outs[i].Via, outs[i].ViaTo = ways[outs[i].Name].Via, ways[outs[i].Name].ViaTo
 		outs[i].Proxied = proxied[outs[i].Name]
 		// The longest stored zone that holds the name.
 		for _, z := range zones {
@@ -1162,6 +1310,17 @@ func (h *Housekeeping) DNSRecordsTask(ctx context.Context) (string, error) {
 	}
 	if err := s.syncRevokedAlerts(ctx); err != nil {
 		return "", err
+	}
+	if h.Run != nil {
+		todo, err := s.needsMoves(ctx)
+		if err != nil {
+			return "", err
+		}
+		if todo {
+			if _, err := h.Run.Invoke(ctx, "domains.finish_moves", []byte(`{}`), actions.Options{}); err != nil && s.Log != nil {
+				s.Log.Warn("moving domains could not be looked at", "err", agent.CleanText(err.Error(), 200))
+			}
+		}
 	}
 	if pending == 0 || h.Run == nil {
 		return "", housekeeping.ErrSkipped
@@ -1278,6 +1437,9 @@ func (d *svcDeps) answersCloudflare(ctx context.Context, name string) error {
 // and gives the warnings of a proxied name.
 func (d *svcDeps) checkDNSAdd(ctx context.Context, c actions.Call, in DomainAddIn) (warnings []string, err error) {
 	ask := in.dns()
+	if in.Via == proxyspec.ViaTunnel {
+		return nil, d.checkTunnelAdd(ctx, c, in)
+	}
 	if !ask.Create && !ask.Proxied {
 		return nil, nil
 	}
@@ -1563,7 +1725,13 @@ func (d *svcDeps) fixRecords(ctx context.Context, row domainstore.Domain, server
 	if err := s.RefuseUnderHold(ctx); err != nil {
 		return res, err
 	}
-	want, err := serverAddressFor(ctx, s.DB.R, server)
+	// The panel's domain is always direct and DNS only; an app's follows its way in.
+	var want []wantRecord
+	if row.Kind == domainstore.KindPanel {
+		want, err = serverAddressFor(ctx, s.DB.R, server)
+	} else {
+		want, proxied, err = s.wantFor(ctx, row.Name, server)
+	}
 	if err != nil {
 		return res, err
 	}
@@ -1631,8 +1799,8 @@ func (d *svcDeps) dnsFix(ctx context.Context, c actions.Call, in DomainRefIn, ch
 	if err != nil {
 		return out, err
 	}
-	if way.Via != "direct" {
-		return out, actions.Conflict("%s goes through the tunnel: its record is set where the tunnel is", name)
+	if way.Via == "moving" {
+		return out, actions.Conflict("%s is being moved: domains.set_via changes its record", name)
 	}
 	server, err := d.serverOfDomain(ctx, name)
 	if err != nil {
