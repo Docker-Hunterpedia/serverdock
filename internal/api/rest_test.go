@@ -614,6 +614,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "databases.upgrade_check":
+						want = 409 // the fixture's database has no known version
 					}
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {
