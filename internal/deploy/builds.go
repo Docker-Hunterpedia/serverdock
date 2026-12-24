@@ -765,6 +765,7 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 		}
 		return BuildCancelOut{}, err
 	}
+	e.sweepUploads() // a queued build ends here, and no job of it ever runs
 	out := BuildCancelOut{Service: in.Service, Number: in.Number, Status: "cancelling"}
 	if b.Status == "queued" {
 		out.Status = "cancelled"

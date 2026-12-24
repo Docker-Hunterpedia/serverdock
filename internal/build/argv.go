@@ -81,6 +81,12 @@ func (r Request) Validate() error {
 	return nil
 }
 
+// app is "s<service id>", taken from the tag that Validate has checked.
+func (r Request) app() string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(r.Tag, ImageHost+"/"), ":")
+	return name
+}
+
 // gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
 // known, so the exact pushed commit is built.
 func (r Request) gitContext() string {
@@ -113,6 +119,17 @@ func (r Request) Argv() ([]string, error) {
 		argv = append(argv, "--local", "context="+dir, "--local", "dockerfile="+dir)
 	} else {
 		argv = append(argv, "--opt", "context="+r.gitContext())
+	}
+	app := r.app()
+	argv = append(argv, "--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS="+app)
+	// An upload may come from a one-app token, and the builder is every app's (plan 0044).
+	if r.Source != nil {
+		// cmdline: what BuildKit sets for a frontend it has already started, so no
+		// "# syntax=" line brings one of its own, which could name any cache mount.
+		// add-hosts: a mount's own id is not in the cache key of a RUN step, so a step
+		// filled from this app's cache would be handed to an app that runs the same
+		// line. A host name of the app is in the key.
+		argv = append(argv, "--opt", "cmdline=builtin", "--opt", "add-hosts=sd-cache-"+app+".invalid=127.0.0.1")
 	}
 	argv = append(argv, "--opt", "filename="+r.Dockerfile, "--output", "type=docker,name="+r.Tag)
 	if r.Token != "" {

@@ -181,7 +181,7 @@
 				<p id="can-ask-h" class="hint">An AI client can then request a deploy, a restart or the deletion of a service. Nothing happens before you approve it on Change requests.</p>
 			{/if}
 			{#if tokenScope === 'write' && isAdmin()}
-				<Field id="token-app" label="Only upload to one app (optional)" bind:value={uploadApp} autocomplete="off" hint="As project/service. The token can then only send a folder to that app with serverdock up, and read its builds and deploys." />
+				<Field id="token-app" label="Only upload to one app (optional)" bind:value={uploadApp} autocomplete="off" hint="As project/service. The token can then only send a folder to that app (serverdock up) and read its builds and deploys. What it sends runs as the app, so its holder can read the app’s variables, volumes and databases." />
 			{/if}
 			<div class="field">
 				<label for="token-expiry">Expires</label>

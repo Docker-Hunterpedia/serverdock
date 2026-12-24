@@ -223,7 +223,10 @@ func TestUpWithAOneAppTokenAndCreate(t *testing.T) {
 func TestUpDryRunAndCompose(t *testing.T) {
 	r := newRig(t) // not signed in: a dry run needs no panel
 	dir := project(t, map[string]string{"Dockerfile": "FROM scratch", ".env": "x"})
-	r.up(t, exitOK, "Nothing was sent.", dir, "--dry-run")
+	r.up(t, exitOK, "Sends: Dockerfile", dir, "--dry-run")
+	if !strings.Contains(r.stderr.String(), "Nothing was sent.") {
+		t.Error(r.stderr.String())
+	}
 	if !strings.Contains(r.stderr.String(), "may hold secrets: .env") {
 		t.Error(r.stderr.String())
 	}

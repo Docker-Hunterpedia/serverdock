@@ -987,7 +987,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
-	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: agentupgrade.FreeBytes, InUse: deploy.UploadsInUse(st), Log: log})
+	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
 	builds.engine.Uploads = ups
 	builds.engine.RegisterUploads(reg, ups)
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.

@@ -6,6 +6,7 @@ package uploads
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -22,6 +23,9 @@ import (
 const (
 	maxName    = 4096
 	maxSegment = 255
+	// maxDepth bounds the parts of a name and of a link's target: each part is looked up
+	// by the path up to it.
+	maxDepth = 256
 	// maxNames bounds the memory of the names that are kept to judge later entries.
 	maxNames = 16 << 20
 	// overhead is what headers and padding may add to the files, for each entry allowed.
@@ -173,7 +177,7 @@ func rewrite(ctx context.Context, out io.Writer, in io.Reader, lim limits) (stri
 	if m.n != lim.packed {
 		return "", refuse("fewer bytes were sent than announced")
 	}
-	if err := c.judgeLinks(); err != nil {
+	if err := c.judgeLinks(ctx); err != nil {
 		return "", err
 	}
 	if err := tw.Close(); err != nil {
@@ -232,6 +236,9 @@ func (c *checker) entry(h *tar.Header, max int) (name string, size int64, err er
 	if name == "" || name == "." || len(name) > maxName || path.IsAbs(name) || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") {
 		return "", 0, refuse("the name %s is absolute, has .. in it, or is not a plain path", quoted(name))
 	}
+	if strings.Count(name, "/") >= maxDepth {
+		return "", 0, refuse("the name %s has more than %d parts", quoted(name), maxDepth)
+	}
 	for seg := range strings.SplitSeq(name, "/") {
 		if len(seg) > maxSegment {
 			return "", 0, refuse("the name %s is too long", quoted(name))
@@ -246,6 +253,9 @@ func (c *checker) entry(h *tar.Header, max int) (name string, size int64, err er
 		t := h.Linkname
 		if t == "" || len(t) > maxName || path.IsAbs(t) || !utf8.ValidString(t) || strings.ContainsRune(t, 0) {
 			return "", 0, refuse("the link %s is absolute or cannot be taken", quoted(name))
+		}
+		if strings.Count(t, "/") >= maxDepth {
+			return "", 0, refuse("the link %s has a target of more than %d parts", quoted(name), maxDepth)
 		}
 		c.links[name] = t
 		c.names += len(t)
@@ -281,11 +291,15 @@ func (c *checker) entry(h *tar.Header, max int) (name string, size int64, err er
 
 // judgeLinks runs after the last entry, so that a link sent later counts too: each target
 // stays inside and passes through no link.
-func (c *checker) judgeLinks() error {
+func (c *checker) judgeLinks(ctx context.Context) error {
+	var at []byte // the path so far, grown and cut in place
 	for name, target := range c.links {
-		var at []string
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		at = at[:0]
 		if d := path.Dir(name); d != "." {
-			at = strings.Split(d, "/")
+			at = append(at, d...)
 		}
 		for part := range strings.SplitSeq(target, "/") {
 			switch part {
@@ -294,10 +308,13 @@ func (c *checker) judgeLinks() error {
 				if len(at) == 0 {
 					return refuse("the link %s leaves the folder", quoted(name))
 				}
-				at = at[:len(at)-1]
+				at = at[:max(bytes.LastIndexByte(at, '/'), 0)]
 			default:
-				at = append(at, part)
-				if c.paths[strings.Join(at, "/")] == symlink {
+				if len(at) > 0 {
+					at = append(at, '/')
+				}
+				at = append(at, part...)
+				if c.paths[string(at)] == symlink {
 					return refuse("the link %s leads through another link", quoted(name))
 				}
 			}

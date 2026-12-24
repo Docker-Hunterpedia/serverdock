@@ -559,3 +559,61 @@ func TestTheWritersArchiveIsTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A target is judged part by part, and both its parts and a name's are bounded: without
+// that a small archive costs minutes.
+func TestDeepNamesAndTargetsAreRefused(t *testing.T) {
+	ok, deep := strings.Repeat("a/", maxDepth-1)+"a", strings.Repeat("a/", maxDepth)+"a"
+	for name, h := range map[string]*tar.Header{
+		"a name":   {Typeflag: tar.TypeDir, Name: deep},
+		"a target": {Typeflag: tar.TypeSymlink, Name: "l", Linkname: deep},
+	} {
+		c := &checker{paths: map[string]kind{}, links: map[string]string{}}
+		var r *Refused
+		if _, _, err := c.entry(h, 50000); !errors.As(err, &r) || !strings.Contains(r.Msg, "parts") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	c := &checker{paths: map[string]kind{}, links: map[string]string{}}
+	if _, _, err := c.entry(&tar.Header{Typeflag: tar.TypeSymlink, Name: "l", Linkname: ok}, 50000); err != nil {
+		t.Fatal(err)
+	}
+	// The check of the links ends with the upload's context.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.judgeLinks(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestOneAppTokensNeverHoldEverySlot(t *testing.T) {
+	s := New(Config{Dir: t.TempDir(), Free: func(string) (uint64, error) { return 1 << 40, nil },
+		InUse: func(context.Context) (map[string]bool, error) { return nil, nil }})
+	ctx := context.Background()
+	if _, _, err := s.Begin(ctx, Owner{Kind: "token", ID: "1", OneApp: true}, 1, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Begin(ctx, Owner{Kind: "token", ID: "2", OneApp: true}, 2, 1, 1); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a second one-app token: %v", err)
+	}
+	if _, _, err := s.Begin(ctx, Owner{Kind: "token", ID: "3"}, 3, 1, 1); err != nil {
+		t.Fatalf("an administrator's token: %v", err)
+	}
+}
+
+func TestFreeSpaceIsTheSmallerOfTwoDisks(t *testing.T) {
+	disks := map[string]uint64{"data": 100, "docker": 7}
+	free := func(dir string) (uint64, error) {
+		n, ok := disks[dir]
+		if !ok {
+			return 0, errors.New("no such disk")
+		}
+		return n, nil
+	}
+	for root, want := range map[string]uint64{"docker": 7, "gone": 100, "": 100} {
+		got, err := LowestFree(free, func(context.Context) (string, error) { return root, nil })("data")
+		if err != nil || got != want {
+			t.Errorf("%q: %d %v", root, got, err)
+		}
+	}
+}

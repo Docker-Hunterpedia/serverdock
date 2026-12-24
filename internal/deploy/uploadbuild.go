@@ -50,7 +50,7 @@ type UploadBeginOut struct {
 type StartUploadIn struct {
 	Service string `json:"service" doc:"<project>/<service>"`
 	Upload  string `json:"upload" doc:"the id of builds.upload_begin, after its archive arrived"`
-	SHA256  string `json:"sha256" doc:"the SHA-256 of the gzip tar that was sent, in lowercase hex"`
+	SHA256  string `json:"sha256" sd:"audit" doc:"the SHA-256 of the gzip tar that was sent, in lowercase hex"`
 }
 
 // Validate implements actions.Validator.

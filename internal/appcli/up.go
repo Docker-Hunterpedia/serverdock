@@ -40,7 +40,7 @@ Sign in first: serverdock app login https://your-panel
   --create         make the app first (needs an admin token)
   --port N         with --create: the port the app listens on in its container
   --yes            do not ask before sending (needs --service)
-  --dry-run        show what would be sent and left out, and send nothing
+  --dry-run        list what would be sent and left out, and send nothing
   --include-env    send the .env files too
   --include PATH   send a file or folder that was left out because it may hold a secret
   --json           print the panel's answer about the deploy as it is
@@ -131,7 +131,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		}
 	}
 
-	opts := uparchive.Options{IncludeEnv: o.includeEnv, Include: o.include}
+	opts := uparchive.Options{IncludeEnv: o.includeEnv, Include: o.include, List: o.dryRun}
 	dockerfile := "Dockerfile"
 	if cl != nil && !o.create {
 		var s deploy.ServiceOut
@@ -249,6 +249,12 @@ func (c *cli) report(r uparchive.Report) {
 	}
 	for _, s := range r.Included {
 		c.note("  SENT, although by its name it may hold a secret: %s", s)
+	}
+	for _, s := range r.Maybe {
+		c.note("  SENT, may hold a secret: %s", s)
+	}
+	for _, s := range r.Names {
+		c.note("  Sends: %s", s)
 	}
 	c.note("  %d files, %s (%s to send).", r.Files, size(r.Unpacked), size(r.Packed))
 	if len(r.LeftOut) == 0 {

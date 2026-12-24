@@ -306,6 +306,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	return RunBuildOut{Build: b.number, Status: "succeeded", Deploy: dep.Deploy}, nil
 }
 
+// sweepUploads removes the files of uploads that no queued or running build names.
+func (e *BuildEngine) sweepUploads() {
+	s, ok := e.Uploads.(interface{ Sweep(context.Context) error })
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := s.Sweep(ctx); err != nil {
+		e.Log.Warn("the old uploads could not be swept", "err", err.Error())
+	}
+}
+
 func statusText(msg string) string {
 	if len(msg) > 120 {
 		msg = msg[:117] + "..."
@@ -484,6 +497,8 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 // the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.
 func (e *BuildEngine) DeployDone(j jobs.Job) {
+	// Every job that ran ends here, however it ended: an upload whose build is over goes now.
+	e.sweepUploads()
 	if j.Kind != jobs.KindDeploy && j.Kind != jobs.KindDataDeploy {
 		return
 	}

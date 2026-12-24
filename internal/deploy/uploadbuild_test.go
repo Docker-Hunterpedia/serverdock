@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 )
 
@@ -406,5 +407,45 @@ func TestAServiceCreatedForAnUpload(t *testing.T) {
 	begun := must[UploadBeginOut](u.svcRig, "builds.upload_begin", m{"service": "p/web", "bytes": 1, "unpacked_bytes": 1})
 	if !begun.ReplacedByPush {
 		t.Error("a git service: the next push replaces an upload")
+	}
+}
+
+// The uploaded files go when their build ends, however it ends, and not only at the next
+// upload.
+func TestAnUploadIsSweptWhenItsBuildEnds(t *testing.T) {
+	u := newUploadRig(t)
+	files := func() int {
+		f, err := os.ReadDir(u.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(f)
+	}
+	queue := func() BuildStartOut {
+		id, sum := u.send(adminTok, "p/web")
+		q, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+	// A job that ran, whatever became of it.
+	q := queue()
+	u.e.DeployDone(jobs.Job{ID: q.Job, Kind: jobs.KindBuild})
+	if files() != 1 {
+		t.Fatal("a queued build lost its files")
+	}
+	if err := u.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	u.e.DeployDone(jobs.Job{ID: q.Job, Kind: jobs.KindBuild})
+	if n := files(); n != 0 {
+		t.Fatalf("%d files after the build", n)
+	}
+	// A queued build that is cancelled never runs.
+	q = queue()
+	must[BuildCancelOut](u.svcRig, "builds.cancel", m{"service": "p/web", "number": q.Build})
+	if n := files(); n != 0 {
+		t.Fatalf("%d files after the cancel", n)
 	}
 }

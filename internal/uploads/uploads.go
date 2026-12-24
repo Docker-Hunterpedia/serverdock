@@ -57,11 +57,16 @@ func (r *Refused) Error() string { return r.Msg }
 func refuse(format string, a ...any) error { return &Refused{fmt.Sprintf(format, a...)} }
 
 // Owner is the credential an upload belongs to: a token, or a person's session.
-type Owner struct{ Kind, ID, Session string }
+type Owner struct {
+	Kind, ID, Session string
+	// OneApp marks a token that may only upload to one app: those never hold every slot.
+	OneApp bool
+}
 
 // OwnerOf is the credential an actor acts with.
 func OwnerOf(a actions.Actor) Owner {
-	return Owner{Kind: string(a.Kind()), ID: a.ID(), Session: a.SessionID()}
+	_, one := a.UploadOnly()
+	return Owner{Kind: string(a.Kind()), ID: a.ID(), Session: a.SessionID(), OneApp: one}
 }
 
 // Config is what New needs.
@@ -113,6 +118,26 @@ func (s *Store) Path(id string) (string, error) {
 func validID(id string) bool {
 	b, err := hex.DecodeString(id)
 	return err == nil && len(b) == 16 && strings.ToLower(id) == id
+}
+
+// LowestFree is free, but never more than what is left on the disk of other, where the
+// files are unpacked for the build (Docker's data root). A disk that cannot be read is not
+// counted.
+func LowestFree(free func(string) (uint64, error), other func(context.Context) (string, error)) func(string) (uint64, error) {
+	return func(dir string) (uint64, error) {
+		n, err := free(dir)
+		if err != nil {
+			return 0, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if root, err := other(ctx); err == nil && root != "" {
+			if m, err := free(root); err == nil {
+				n = min(n, m)
+			}
+		}
+		return n, nil
+	}
 }
 
 // Sweep removes every file that no queued or running build and no live id names.
@@ -175,7 +200,7 @@ func (s *Store) Begin(ctx context.Context, owner Owner, service, bytes, unpacked
 	// was stopped does not lock its own app out.
 	var replaced string
 	need := uint64(policy.MinFreeBytes) + 2*uint64(unpacked)
-	n := 0
+	n, oneApp := 0, 0
 	for id, e := range s.live {
 		if e.service == service {
 			if e.owner != owner || e.arriving || e.claimed {
@@ -185,9 +210,13 @@ func (s *Store) Begin(ctx context.Context, owner Owner, service, bytes, unpacked
 			continue
 		}
 		n++
+		if e.owner.OneApp {
+			oneApp++
+		}
 		need += 2 * uint64(e.unpacked)
 	}
-	if n >= MaxLive {
+	// One slot stays for people and admin tokens, whatever one-app tokens ask.
+	if n >= MaxLive || owner.OneApp && oneApp >= MaxLive-1 {
 		return "", time.Time{}, ErrBusy
 	}
 	if err := os.MkdirAll(s.cfg.Dir, 0o700); err != nil {

@@ -152,6 +152,7 @@ func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
 	}
 	want := []string{"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain", "--frontend", "dockerfile.v0",
 		"--opt", "context=https://github.com/acme/app.git#" + r.Commit + ":svc/api",
+		"--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS=s7",
 		"--opt", "filename=docker/Dockerfile",
 		"--output", "type=docker,name=serverdock.invalid/s7:b3",
 		"--secret", "id=GIT_AUTH_HEADER.github.com,env=" + authEnv}

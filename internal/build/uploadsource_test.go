@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,6 +42,21 @@ func TestRefuseLinksOnThePathsOfTheBuild(t *testing.T) {
 	} {
 		if err := refuseLinks(context.Background(), TarFile(name), c.dir, c.file); (err == nil) != c.ok {
 			t.Errorf("%q %q: %v", c.dir, c.file, err)
+		}
+	}
+}
+
+// An upload follows no "# syntax=" line, and its RUN steps have cache keys of its app
+// (uploadshare_integration_test.go proves both with the real builder).
+func TestAnUploadsArgvKeepsItApart(t *testing.T) {
+	argv, err := Request{Source: TarFile("x.tar"), Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}.Argv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := " " + strings.Join(argv, " ") + " "
+	for _, want := range []string{"--opt build-arg:BUILDKIT_CACHE_MOUNT_NS=s7", "--opt cmdline=builtin", "--opt add-hosts=sd-cache-s7.invalid=127.0.0.1"} {
+		if !strings.Contains(got, " "+want+" ") {
+			t.Errorf("%q is missing in %s", want, got)
 		}
 	}
 }
