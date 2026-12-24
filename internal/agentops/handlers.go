@@ -78,6 +78,9 @@ type Deps struct {
 	// netpolicy-checked, with private addresses only when allowPrivate. Nil means
 	// backups are off on this agent: the backup ops are refused.
 	S3Dial func(allowPrivate bool) stream.DialFunc
+	// OpenTarget opens any backup target (plan 0042): the server gives it, the slim agent
+	// has none.
+	OpenTarget func(TargetArgs) (stream.Target, error)
 	// Log receives internal errors that are not sent to the control plane.
 	Log *slog.Logger
 	// Remote turns on the remote-only rules (plan 0031 D2, D3): the agent serves an

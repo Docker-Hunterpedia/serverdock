@@ -42,6 +42,8 @@ type SFTPTarget struct {
 	PrivateKey   Hidden[string] `json:"private_key,omitzero"` // secret
 	Password     Hidden[string] `json:"password,omitzero"`    // secret
 	AllowPrivate bool           `json:"allow_private,omitempty"`
+	// Marker is the random id that must be in the folder; "": the folder is not set up yet.
+	Marker string `json:"marker,omitempty"`
 }
 
 func (t TargetArgs) wire() any {

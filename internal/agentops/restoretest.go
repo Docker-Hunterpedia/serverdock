@@ -74,6 +74,15 @@ type RestoreTestLoadArgs struct {
 	Backup BackupArgs    `json:"backup"`
 }
 
+// wire writes the target's secret, as BackupArgs does.
+func (a RestoreTestLoadArgs) wire() any {
+	type plain RestoreTestLoadArgs
+	return struct {
+		plain
+		Backup any `json:"backup"`
+	}{plain(a), a.Backup.wire()}
+}
+
 // RestoreTestCheckArgs is the restore_test_check request.
 type RestoreTestCheckArgs struct {
 	DB RestoreTestDB `json:"db"`

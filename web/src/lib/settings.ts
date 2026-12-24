@@ -64,7 +64,7 @@ export const GROUPS: GroupDef[] = [
 		id: 'backups',
 		title: 'Backups and maintenance',
 		cards: [
-			{ key: 'backups', title: 'Backups', href: '/settings/backups', icon: 'archive', blurb: "The S3 target, the panel's own backups and the passphrase." },
+			{ key: 'backups', title: 'Backups', href: '/settings/backups', icon: 'archive', blurb: "Backup targets, the panel's own backups and the passphrase." },
 			{ key: 'updates', title: 'Updates', href: '/settings/updates', icon: 'refresh', blurb: 'The version running, the daily check and the last update.' },
 			{ key: 'housekeeping', title: 'Housekeeping', href: '/settings/housekeeping', icon: 'disk', blurb: 'Disk use, cleanup of old images and the daily run.' }
 		]
