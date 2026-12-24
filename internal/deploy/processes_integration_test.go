@@ -83,7 +83,7 @@ func TestCopiesAndAWorkerOnARealDaemon(t *testing.T) {
 		return out
 	}
 	old := bodies(web)
-	load := startLoad([]itTarget{{"the app", "http://127.0.0.1:" + strconv.Itoa(port) + "/cgi-bin/id", func(s int, b string) string {
+	load := startLoad(t, []itTarget{{"the app", "http://127.0.0.1:" + strconv.Itoa(port) + "/cgi-bin/id", func(s int, b string) string {
 		if s/100 != 2 || !strings.HasPrefix(b, "app-") {
 			return fmt.Sprintf("%d %q", s, b)
 		}
