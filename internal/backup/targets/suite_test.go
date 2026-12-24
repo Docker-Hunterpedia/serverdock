@@ -56,7 +56,7 @@ func walk(dir string) []string {
 func localSubject(t testing.TB) (subject, *Local, string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "disk")
-	marker, err := Mark(dir)
+	marker, err := Mark(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestLocalRefusesLinksAndAMissingDisk(t *testing.T) {
 		t.Errorf("written to the empty folder: %q", walk(dir))
 	}
 	// Another target's marker is as good as none.
-	if _, err := Mark(dir); err != nil {
+	if _, err := Mark(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
 	_, err = l.HeadObject(ctx, key)

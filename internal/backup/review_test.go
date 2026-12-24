@@ -164,3 +164,54 @@ func TestInterruptedCopyIsDeleted(t *testing.T) {
 		})
 	}
 }
+
+// A folder changed while the first test marks it gets a marker of its own.
+func TestMarkerOfAChangedFolder(t *testing.T) {
+	g := newRig(t)
+	g.deps.S3Dial = dialLoopback
+	srv := startSFTP(t)
+	if err := os.Mkdir(filepath.Join(srv.Dir, "new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	in := obj{"kind": "sftp", "name": "N", "host": "sftp.test", "port": srv.Port, "user": "backup", "auth": "password", "password": sftpPassword, "host_key": srv.HostKey}
+	one := g.must(in)
+	read, err := g.deps.targetByID(context.Background(), one.ID) // as the first test read it
+	if err != nil {
+		t.Fatal(err)
+	}
+	in["id"], in["folder"] = one.ID, "new"
+	g.must(in)
+	if err := g.deps.ensurePlaced(context.Background(), &read); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := g.st.R.QueryRow(`SELECT marker FROM backup_targets WHERE id = ?`, one.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	there, err := os.ReadFile(filepath.Join(srv.Dir, "new", ".serverdock-target"))
+	if err != nil || strings.TrimSpace(string(there)) != stored || read.Args.SFTP.Folder != "new" || !g.works(one.ID) {
+		t.Fatal(stored, string(there), err)
+	}
+}
+
+// Moving a database says how many copies stay, and where.
+func TestTargetUseSaysWhatStays(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	g.manualBackup()
+	g.manualBackup()
+	two := g.must(s3In("second", "other", ""))
+	out, err := g.call(admin(), "backups.target_use", obj{"service": "shop/db", "id": two.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := out.(TargetUseOut).Left
+	if len(left) != 1 || left[0].Copies != 2 || !strings.Contains(left[0].Place, "bucket") {
+		t.Fatalf("%+v", left)
+	}
+	out, err = g.call(admin(), "backups.target_use", obj{"service": "shop/db", "id": 0})
+	if err != nil || len(out.(TargetUseOut).Left) != 0 {
+		t.Fatal(out, err)
+	}
+}

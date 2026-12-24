@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -123,6 +124,10 @@ const MissingNotice = "This backup is no longer in the backup target (removed ou
 // ensurePlaced sets up the folder of an SFTP target at its first use. Once that is done the
 // folder's marker is required and never written again.
 func (d *Deps) ensurePlaced(ctx context.Context, t *target) error {
+	return d.place(ctx, t, false)
+}
+
+func (d *Deps) place(ctx context.Context, t *target, again bool) error {
 	if t.Args.SFTP == nil || t.Args.SFTP.Marker != "" {
 		return nil
 	}
@@ -130,11 +135,26 @@ func (d *Deps) ensurePlaced(ctx context.Context, t *target) error {
 	if err != nil {
 		return err
 	}
-	if _, err := d.DB.W.ExecContext(ctx, `UPDATE backup_targets SET marker = ?, settings_json = json_set(settings_json, '$.marked', json('true')) WHERE id = ?`, marker, t.ID); err != nil {
+	// Stored only for the settings that were read: the folder may have been changed while
+	// it was marked, and the new one needs its own marker.
+	res, err := d.DB.W.ExecContext(ctx, `UPDATE backup_targets SET marker = ?, settings_json = json_set(settings_json, '$.marked', json('true'))
+		WHERE id = ? AND settings_json = ? AND host_key = ?`, marker, t.ID, t.setJSON, t.hostKey)
+	if err != nil {
 		return err
 	}
-	t.Args.SFTP.Marker = marker
-	return nil
+	if n, _ := res.RowsAffected(); n == 1 {
+		t.Args.SFTP.Marker = marker
+		return nil
+	}
+	if again {
+		return errors.New("the target was changed while its folder was set up: try again")
+	}
+	fresh, err := d.targetByID(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	*t = fresh
+	return d.place(ctx, t, true)
 }
 
 // openTarget opens a target as a place backups are kept.
@@ -155,7 +175,7 @@ func (d *Deps) checkRoom(ctx context.Context, t target, service int64) error {
 	if t.Args.Local == nil {
 		return nil
 	}
-	free, err := targets.FreeBytes(t.Args.Local.Dir)
+	free, err := targets.FreeBytes(ctx, t.Args.Local.Dir)
 	if err == nil && free < uint64(d.lastSize(ctx, service))+policy.MinFreeBytes {
 		return fmt.Errorf("the disk of %q has too little free space for one more copy", t.Name)
 	}

@@ -167,7 +167,7 @@ func TestLocalReallyFull(t *testing.T) {
 		t.Skipf("cannot mount here: %s", out)
 	}
 	t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
-	marker, err := Mark(dir)
+	marker, err := Mark(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestLocalOnItsOwnFileSystem(t *testing.T) {
 		}
 	})
 	dir := filepath.Join(mount, "copies")
-	marker, err := Mark(dir)
+	marker, err := Mark(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}

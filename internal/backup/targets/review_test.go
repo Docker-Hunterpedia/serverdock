@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,45 +130,136 @@ func TestSFTPOldMethodsRefused(t *testing.T) {
 	}
 }
 
-// A read of a hung disk cannot be interrupted: it is given up, and only so many may hang.
-func TestLocalHungRead(t *testing.T) {
-	_, l, _ := localSubject(t)
-	put(t, l, key, []byte("copy"))
-	release := make(chan struct{})
-	t.Cleanup(func() {
-		close(release)
-		for i := 0; stuck.Load() != 0 && i < 200; i++ {
+// hang makes the next call of one kind block until release, which waits until what was
+// left behind has returned.
+func hang(t *testing.T, kind string) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	var once atomic.Bool
+	diskCall = func(k string) {
+		if k == kind && once.CompareAndSwap(false, true) {
+			<-gate
+		}
+	}
+	return func() {
+		t.Helper()
+		close(gate)
+		for range 500 {
+			stuckMu.Lock()
+			n := stuck
+			stuckMu.Unlock()
+			if n == 0 {
+				diskCall = func(string) {}
+				return
+			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if n := stuck.Load(); n != 0 {
-			t.Error("still counted:", n)
+		t.Fatal(kind, ": still counted as stuck")
+	}
+}
+
+// A hung disk cannot be interrupted: every kind of call is given up at its bound, nothing
+// more is started there meanwhile, and what comes back late leaves no copy.
+func TestLocalHungDisk(t *testing.T) {
+	old := lookLimit
+	t.Cleanup(func() { lookLimit = old })
+	lookLimit = 100 * time.Millisecond
+	ctx := context.Background()
+	const short = 100 * time.Millisecond
+	other := strings.Replace(key, "0011", "0022", 1)
+	upload := func(l *Local) error {
+		up, err := l.NewUpload(ctx, other)
+		if err != nil {
+			return err
 		}
-	})
-	l.read = func(*os.File, []byte) (int, error) { <-release; return 0, io.EOF }
-	l.stall = time.Minute
-	open := func(ctx context.Context) io.ReadCloser {
+		if _, err = up.Write([]byte("new")); err == nil {
+			err = up.Close()
+		}
+		if err != nil {
+			up.Abort()
+		}
+		return err
+	}
+	read := func(l *Local) error {
 		r, _, err := l.GetObject(ctx, key)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		return r
+		_, err = io.ReadAll(r)
+		return errors.Join(err, r.Close())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	r := open(ctx)
-	if _, err := r.Read(make([]byte, 8)); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("cancel:", err)
+	for kind, call := range map[string]func(l *Local, dir string) error{
+		"stat":    func(l *Local, _ string) error { _, err := l.HeadObject(ctx, key); return err },
+		"open":    func(l *Local, _ string) error { return read(l) },
+		"read":    func(l *Local, _ string) error { return read(l) },
+		"remove":  func(l *Local, _ string) error { return l.DeleteObject(ctx, key) },
+		"create":  func(l *Local, _ string) error { return upload(l) },
+		"write":   func(l *Local, _ string) error { return upload(l) },
+		"sync":    func(l *Local, _ string) error { return upload(l) },
+		"rename":  func(l *Local, _ string) error { return upload(l) },
+		"dirsync": func(l *Local, _ string) error { return upload(l) },
+		"statfs":  func(_ *Local, dir string) error { _, err := FreeBytes(ctx, dir); return err },
+		"mark":    func(_ *Local, dir string) error { _, err := Mark(ctx, dir); return err },
+		"look":    func(_ *Local, dir string) error { _, err := Look(ctx, dir, dir, allowDir); return err },
+		"mkdir":   func(_ *Local, dir string) error { return Dirs{Data: dir}.Prepare(ctx, dir) },
+		"abort": func(l *Local, _ string) error {
+			up, err := l.NewUpload(ctx, other)
+			if err != nil {
+				return err
+			}
+			up.Abort()
+			_, err = l.HeadObject(ctx, key) // the folder is reported as not answering
+			return err
+		},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			_, l, dir := localSubject(t)
+			put(t, l, key, []byte("copy"))
+			l.stall, l.finish = short, short
+			release := hang(t, kind)
+			start := time.Now()
+			if err := call(l, dir); !errors.Is(err, errHung) {
+				t.Error("given up:", err)
+			}
+			if _, err := l.HeadObject(ctx, key); !errors.Is(err, errHung) {
+				t.Error("while one hangs:", err)
+			}
+			if _, err := FreeBytes(ctx, dir); !errors.Is(err, errHung) {
+				t.Error("while one hangs:", err)
+			}
+			if time.Since(start) > 3*time.Second {
+				t.Error("waited", time.Since(start))
+			}
+			release()
+			if _, err := os.Stat(filepath.Join(dir, other)); !errors.Is(err, fs.ErrNotExist) {
+				t.Error("a copy that was reported as failed is there")
+			}
+		})
 	}
-	_ = r.Close()
+}
+
+// What a late write cleans up is its own: a file of a newer attempt stays.
+func TestLocalLateWriteLeavesANewerFile(t *testing.T) {
+	_, l, dir := localSubject(t)
 	l.stall = 100 * time.Millisecond
-	for range maxStuck - 1 {
-		r = open(context.Background())
-		if _, err := r.Read(make([]byte, 8)); !errors.Is(err, errHung) {
-			t.Fatal("bound:", err)
-		}
-		_ = r.Close()
+	up, err := l.NewUpload(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, _, err := l.GetObject(context.Background(), key); !errors.Is(err, errHung) {
-		t.Fatal("more may hang:", err)
+	release := hang(t, "write")
+	if _, err := up.Write([]byte("old")); !errors.Is(err, errHung) {
+		t.Fatal(err)
+	}
+	partial := filepath.Join(dir, key+".partial")
+	if err := os.WriteFile(partial+".new", []byte("newer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(partial+".new", partial); err != nil {
+		t.Fatal(err)
+	}
+	up.Abort()
+	release()
+	if b, err := os.ReadFile(partial); err != nil || string(b) != "newer" {
+		t.Fatal(string(b), err)
 	}
 }

@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -89,6 +88,7 @@ type row struct {
 	Name, Kind, HostKey, Marker     string
 	Default, StateArchives, Removed bool
 	Set                             settings
+	SetJSON                         string // as stored
 	Secret                          []byte
 	PlaceSince, UpdatedAt           string
 }
@@ -113,6 +113,7 @@ func rows(ctx context.Context, q querier, where string, args ...any) ([]row, err
 		if err := rs.Scan(&r.ID, &r.Name, &r.Kind, &r.Default, &r.StateArchives, &js, &r.Secret, &r.HostKey, &r.Marker, &r.PlaceSince, &r.Removed, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
+		r.SetJSON = js
 		if err := json.Unmarshal([]byte(js), &r.Set); err != nil {
 			return nil, fmt.Errorf("backup target %d cannot be read", r.ID)
 		}
@@ -136,6 +137,8 @@ type target struct {
 	Args       agentops.TargetArgs
 	Prefix     string // S3: the folder in the bucket
 	PlaceSince string
+	// The row as read, so that a write after slow work changes only that.
+	setJSON, hostKey string
 }
 
 // secret is what must not appear in an error.
@@ -151,7 +154,7 @@ func (t target) secret() string {
 
 // open opens the secret of a row and makes the op's form of the target.
 func (d *Deps) open(r row) (target, error) {
-	t := target{ID: r.ID, Name: r.Name, PlaceSince: r.PlaceSince, Args: agentops.TargetArgs{Kind: r.Kind}}
+	t := target{ID: r.ID, Name: r.Name, PlaceSince: r.PlaceSince, setJSON: r.SetJSON, hostKey: r.HostKey, Args: agentops.TargetArgs{Kind: r.Kind}}
 	if r.Removed {
 		return t, actions.Conflict("the backup target %q was removed", r.Name)
 	}
@@ -346,10 +349,11 @@ func (d *Deps) view(ctx context.Context, r row) TargetOut {
 	switch {
 	case r.Kind == agentops.TargetLocal:
 		o.Warning = WarnThisServer
-		if otherDisk(s.Dir, d.Dirs.Data) {
+		other, err := targets.Look(ctx, s.Dir, d.Dirs.Data, d.Dirs.Check)
+		if other {
 			o.Warning = WarnOtherDisk
 		}
-		if err := d.Dirs.Check(s.Dir); err != nil {
+		if err != nil {
 			o.Problem = err.Error()
 		}
 	case s.ThisServer:
@@ -359,11 +363,6 @@ func (d *Deps) view(ctx context.Context, r row) TargetOut {
 		o.Problem = "Enter the credentials again."
 	}
 	return o
-}
-
-func otherDisk(a, b string) bool {
-	var x, y syscall.Stat_t
-	return syscall.Stat(a, &x) == nil && syscall.Stat(b, &y) == nil && x.Dev != y.Dev
 }
 
 func (d *Deps) targetList(ctx context.Context) (TargetsOut, error) {
@@ -705,10 +704,10 @@ func (d *Deps) targetSet(ctx context.Context, in TargetSetIn) (TargetOut, error)
 			marker = old.Marker
 			break
 		}
-		if err := d.Dirs.Prepare(set.Dir); err != nil {
+		if err := d.Dirs.Prepare(ctx, set.Dir); err != nil {
 			return TargetOut{}, actions.Conflict("%v", err)
 		}
-		if marker, err = targets.Mark(set.Dir); err != nil {
+		if marker, err = targets.Mark(ctx, set.Dir); err != nil {
 			return TargetOut{}, actions.Conflict("%v", err)
 		}
 	}
@@ -840,20 +839,68 @@ func (in TargetUseIn) Validate() error {
 	return nil
 }
 
-func (d *Deps) targetUse(ctx context.Context, in TargetUseIn) (TargetUseIn, error) {
+// LeftCopies is a target that keeps copies of a database whose new backups go elsewhere.
+type LeftCopies struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Place  string `json:"place"`
+	Copies int    `json:"copies"`
+}
+
+// TargetUseOut is the output of backups.target_use.
+type TargetUseOut struct {
+	Service string       `json:"service"`
+	ID      int64        `json:"id"`
+	Left    []LeftCopies `json:"left" doc:"copies that stay at other targets: they can be restored, and nothing removes them by itself"`
+}
+
+// leftCopies are the database's verified copies at targets other than the one its new
+// backups go to. Retention counts per target and runs only after a backup.
+func (d *Deps) leftCopies(ctx context.Context, service int64) ([]LeftCopies, error) {
+	l, err := rows(ctx, d.DB.R, `removed_at IS NULL AND id <> COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1), 0)`, service)
+	if err != nil {
+		return nil, err
+	}
+	out := []LeftCopies{}
+	for _, r := range l {
+		c := LeftCopies{ID: r.ID, Name: r.Name}
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM backups WHERE service_id = ? AND target_id = ? AND state = 'verified'`, service, r.ID).Scan(&c.Copies); err != nil {
+			return nil, err
+		}
+		if c.Copies == 0 {
+			continue
+		}
+		switch r.Kind {
+		case agentops.TargetLocal:
+			c.Place = "the folder " + r.Set.Dir + " on this server"
+		case agentops.TargetSFTP:
+			c.Place = r.info().Endpoint
+		default:
+			c.Place = "the bucket " + r.Set.Bucket + " at " + r.Set.Endpoint
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (d *Deps) targetUse(ctx context.Context, in TargetUseIn) (TargetUseOut, error) {
+	out := TargetUseOut{Service: in.Service, ID: in.ID, Left: []LeftCopies{}}
 	info, err := databases.LookupRef(ctx, d.DB.R, in.Service)
 	if err != nil {
-		return in, err
+		return out, err
 	}
 	var id any
 	if in.ID > 0 {
 		if _, ok, err := d.row(ctx, `id = ? AND removed_at IS NULL`, in.ID); err != nil || !ok {
-			return in, cmpErr(err, actions.NotFound("there is no backup target %d", in.ID))
+			return out, cmpErr(err, actions.NotFound("there is no backup target %d", in.ID))
 		}
 		id = in.ID
 	}
-	_, err = d.DB.W.ExecContext(ctx, `UPDATE databases SET target_id = ? WHERE service_id = ?`, id, info.ServiceID)
-	return in, err
+	if _, err = d.DB.W.ExecContext(ctx, `UPDATE databases SET target_id = ? WHERE service_id = ?`, id, info.ServiceID); err != nil {
+		return out, err
+	}
+	out.Left, err = d.leftCopies(ctx, info.ServiceID)
+	return out, err
 }
 
 func cmpErr(err, other error) error {
@@ -1109,10 +1156,10 @@ func registerTargets(r *actions.Registry, d *Deps) {
 			return d.targetDefault(ctx, in)
 		},
 	})
-	actions.Register(r, actions.Def[TargetUseIn, TargetUseIn]{
+	actions.Register(r, actions.Def[TargetUseIn, TargetUseOut]{
 		Name: "backups.target_use", Summary: "Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in TargetUseIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in TargetUseIn) (TargetUseIn, error) {
+		Execute: func(ctx context.Context, _ actions.Call, in TargetUseIn) (TargetUseOut, error) {
 			return d.targetUse(ctx, in)
 		},
 	})

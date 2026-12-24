@@ -1,12 +1,14 @@
 package targets
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -63,7 +65,15 @@ func (d Dirs) Check(dir string) error {
 }
 
 // Prepare makes the folder of a new target, never outside a backup root, and checks it.
-func (d Dirs) Prepare(dir string) error {
+func (d Dirs) Prepare(ctx context.Context, dir string) error {
+	_, err := onDisk(ctx, dir, lookLimit, func(*atomic.Bool) (struct{}, error) {
+		diskCall("mkdir")
+		return struct{}{}, d.prepare(dir)
+	}, nil)
+	return err
+}
+
+func (d Dirs) prepare(dir string) error {
 	if dir != d.Default() {
 		if path.Clean(dir) != dir || !path.IsAbs(dir) {
 			return errNotAllowed
