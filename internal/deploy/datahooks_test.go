@@ -18,18 +18,18 @@ import (
 
 const newPart = "aaaaaaaa"
 
-// switchRig is a service with a live version on the volume "data".
-type switchRig struct {
+// dataRig is a service with a live version on the volume "data".
+type dataRig struct {
 	*rrig
 	mu        sync.Mutex
 	committed int
 }
 
-func newSwitchRig(t *testing.T) *switchRig {
+func newDataRig(t *testing.T) *dataRig {
 	t.Helper()
 	g := newRRig(t)
 	g.start(false)
-	s := &switchRig{rrig: g}
+	s := &dataRig{rrig: g}
 	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, g.svc)
 	_, job := g.deploy(g.svc, withData(""))
 	if state := g.wait(job); state != jobs.StateSucceeded {
@@ -70,7 +70,7 @@ func switchSnap(reason string) Snapshot {
 	return s
 }
 
-func (s *switchRig) queueSwitch(reason string) jobs.Enqueued {
+func (s *dataRig) queueSwitch(reason string) jobs.Enqueued {
 	s.t.Helper()
 	snap := switchSnap(reason)
 	raw, err := snap.Marshal()
@@ -86,7 +86,7 @@ func (s *switchRig) queueSwitch(reason string) jobs.Enqueued {
 	return out
 }
 
-func (s *switchRig) part() string {
+func (s *dataRig) part() string {
 	var p string
 	if err := s.st.R.QueryRow(`SELECT part FROM service_volumes WHERE service_id = ?`, s.svc).Scan(&p); err != nil {
 		s.t.Fatal(err)
@@ -94,12 +94,12 @@ func (s *switchRig) part() string {
 	return p
 }
 
-func (s *switchRig) dockerName(part string) string { return volumeName(instance, s.svc, "data", part) }
+func (s *dataRig) dockerName(part string) string { return volumeName(instance, s.svc, "data", part) }
 
 // A data deploy mounts the new part without ever creating it, commits the switch in the
 // deploy's transaction and leaves a snapshot an ordinary deploy still matches.
 func TestDataDeploySwitchesTheVolume(t *testing.T) {
-	s := newSwitchRig(t)
+	s := newDataRig(t)
 	out := s.queueSwitch(SwitchRestore)
 	if state := s.wait(out.JobID); state != jobs.StateSucceeded {
 		t.Fatalf("%s: %+v", state, s.row(out.DeployID))
@@ -125,7 +125,7 @@ func TestDataDeploySwitchesTheVolume(t *testing.T) {
 // Without the functions that record it, a switch is refused before anything stops.
 func TestDataDeployNeedsItsHooks(t *testing.T) {
 	for name, reason := range map[string]string{"no hooks": SwitchRestore, "no convert": SwitchUpgrade} {
-		s := newSwitchRig(t)
+		s := newDataRig(t)
 		if reason == SwitchRestore {
 			s.runner.cfg.Hooks = nil
 		}
@@ -150,7 +150,7 @@ func countPrefix(calls []string, prefix string) (n int) {
 // The convert stage runs with the old version stopped; a failure starts it again.
 func TestUpgradeConvertsBetweenStopAndStart(t *testing.T) {
 	for _, fail := range []bool{false, true} {
-		s := newSwitchRig(t)
+		s := newDataRig(t)
 		var stopsAt, startsAt, upgrades int
 		s.runner.cfg.Hooks.Convert = func(ctx context.Context, d DataDeploy) error {
 			calls := s.ops.names()
@@ -186,7 +186,7 @@ func jobDeadline(ctx context.Context) bool {
 
 // A helper that is not confirmed gone: nothing is started, and the service is flagged.
 func TestNothingStartsWhileAHelperIsThere(t *testing.T) {
-	s := newSwitchRig(t)
+	s := newDataRig(t)
 	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return errors.New("no answer") }
 	starts := countPrefix(s.ops.names(), "start:")
 	out := s.queueSwitch(SwitchRestore)
@@ -203,7 +203,7 @@ func TestNothingStartsWhileAHelperIsThere(t *testing.T) {
 // ServerDock is killed just after the commit of a switch: the boot pass ends the job
 // succeeded, and the records stay on the new part.
 func TestBootPassAfterACommittedDataDeploy(t *testing.T) {
-	s := newSwitchRig(t)
+	s := newDataRig(t)
 	out := s.queueSwitch(SwitchRestore)
 	s.wait(out.JobID)
 	mustExec(t, s.st, `UPDATE jobs SET state = 'running', finished_at = NULL, boot_id = 'old' WHERE id = ?`, out.JobID)
@@ -249,7 +249,7 @@ func TestMembersCannotRepeatOrCancelASwitch(t *testing.T) {
 
 // A found volume stops every deploy, at the queue and at the run.
 func TestFoundVolumeRefusesDeploys(t *testing.T) {
-	s := newSwitchRig(t)
+	s := newDataRig(t)
 	found := func() {
 		mustExec(t, s.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, 'data', 'bbbbbbbb', 'found', 'found', '/data', 'x', 'x')`, s.svc)
 	}
