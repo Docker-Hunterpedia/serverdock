@@ -1,0 +1,24 @@
+name     = "Uptime Kuma"
+version  = "1"
+summary  = "Checks that your sites answer, and tells you when they do not"
+homepage = "https://uptime.kuma.pet"
+source   = "https://github.com/louislam/uptime-kuma"
+licence  = "MIT"
+docs = [
+  "https://github.com/louislam/uptime-kuma/blob/2.5.13/README.md",
+  "https://github.com/louislam/uptime-kuma/blob/2.5.13/compose.yaml",
+  "https://github.com/louislam/uptime-kuma/blob/2.5.13/server/setup-database.js",
+  "https://github.com/louislam/uptime-kuma/blob/2.5.13/LICENSE",
+]
+web = { service = "uptime-kuma", port = 3001 }
+
+[first_account]
+kind = "setup"
+note = "The first visitor makes the administrator's account."
+
+[check]
+path   = "/setup-database-info"
+status = 200
+
+[test]
+from = { uptime-kuma = "2.5.12" }

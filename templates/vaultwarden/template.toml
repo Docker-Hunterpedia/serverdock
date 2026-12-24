@@ -1,0 +1,37 @@
+name     = "Vaultwarden"
+version  = "1"
+summary  = "A password manager for the Bitwarden apps"
+homepage = "https://github.com/dani-garcia/vaultwarden"
+source   = "https://github.com/dani-garcia/vaultwarden"
+licence  = "AGPL-3.0"
+docs = [
+  "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/README.md",
+  "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/.env.template",
+  "https://github.com/dani-garcia/vaultwarden/blob/1.38.0/LICENSE.txt",
+]
+web = { service = "vaultwarden", port = 80 }
+needs = { https = true }
+
+[first_account]
+kind = "setup"
+note = "Make your account in the web vault. When you press \"The account is claimed\", nobody else can sign up."
+
+[[first_account.then]]
+service = "vaultwarden"
+name    = "SIGNUPS_ALLOWED"
+value   = "false"
+
+[[variable]]
+name = "DOMAIN"
+from = "domain"
+
+[[variable]]
+name    = "SIGNUPS_ALLOWED"
+default = "true"
+
+[check]
+path   = "/alive"
+status = 200
+
+[test]
+from = { vaultwarden = "1.37.5" }
