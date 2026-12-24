@@ -311,7 +311,9 @@ func (rn *run) restoreOld(f *failure) *failure {
 	case rn.stopSent:
 		f.appSafe = AppSafeYes
 		f.msg += "; the previous version is serving again (it passed its health check)"
-		rn.setAttention("")
+		if wanted, err := wantedContainers(ctx, rn.r.cfg.DB.R, rn.svc.activeDeploy); err == nil && len(rn.old.ids) >= wanted {
+			rn.setAttention("")
+		}
 	default:
 		// Never stopped: it kept serving behind the page.
 		if f.appSafe == "" || f.appSafe == AppSafeUnknown {

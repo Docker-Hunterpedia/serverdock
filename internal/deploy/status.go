@@ -1,0 +1,106 @@
+package deploy
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The status of a service whose live version has several containers (plan 0043): it is
+// running only when all of them run.
+
+// wantedInstance is one container the live version should have.
+type wantedInstance struct {
+	slot
+	ip string
+}
+
+// instancesColumn is the live version's rows of deploy_instances in one column, so that a list
+// of services needs no query per service. The process comes last: it is empty for web.
+const instancesColumn = `(SELECT group_concat(i.k || ' ' || i.replica || ' ' || i.ip || ' ' || i.process, ';')
+	FROM deploy_instances i WHERE i.deploy_id = s.active_deploy_id)`
+
+// parseInstances reads instancesColumn, in the order of k. A row that cannot be read is left out.
+func parseInstances(column string) []wantedInstance {
+	var out []wantedInstance
+	for row := range strings.SplitSeq(column, ";") {
+		f := strings.SplitN(row, " ", 4)
+		if len(f) != 4 {
+			continue
+		}
+		k, kerr := strconv.Atoi(f[0])
+		replica, rerr := strconv.Atoi(f[1])
+		if kerr != nil || rerr != nil {
+			continue
+		}
+		out = append(out, wantedInstance{slot{k: k, process: f[3], replica: replica}, f[2]})
+	}
+	slices.SortFunc(out, func(a, b wantedInstance) int { return cmp.Compare(a.k, b.k) })
+	return out
+}
+
+// InstanceStatus is one container of the live version of a service that has several.
+type InstanceStatus struct {
+	Name    string `json:"name" doc:"web.2, worker.1"`
+	Process string `json:"process" doc:"web, or the extra process's name"`
+	Number  int    `json:"number" doc:"the copy of that process, from 1"`
+	State   string `json:"state" doc:"running, restarting, exited (it is there and does not run) or missing (the container is gone)"`
+}
+
+// instanceStatuses looks up each wanted container of the deploy in the state map.
+func instanceStatuses(containers []Container, service, deploy int64, wanted []wantedInstance) []InstanceStatus {
+	states := map[string]string{}
+	for _, c := range containers {
+		if c.Service != service || c.Deploy != deploy || c.IP == "" {
+			continue
+		}
+		// Two containers at one address: the running one is the one that counts.
+		if states[c.IP] != ServiceRunning {
+			switch c.State {
+			case StateRunning:
+				states[c.IP] = ServiceRunning
+			case StateRestarting:
+				states[c.IP] = ServiceRestarting
+			default:
+				states[c.IP] = ServiceExited
+			}
+		}
+	}
+	out := make([]InstanceStatus, len(wanted))
+	for i, w := range wanted {
+		process := cmp.Or(w.process, mainProcess)
+		out[i] = InstanceStatus{Name: w.label(), Process: process, Number: w.replica, State: cmp.Or(states[w.ip], ServiceMissing)}
+	}
+	return out
+}
+
+// overallState is the state of the service: running only when all run, otherwise the worst
+// of restarting, exited and missing, in that order.
+func overallState(list []InstanceStatus) string {
+	for _, state := range []string{ServiceRestarting, ServiceExited, ServiceMissing} {
+		if slices.ContainsFunc(list, func(i InstanceStatus) bool { return i.State == state }) {
+			return state
+		}
+	}
+	return ServiceRunning
+}
+
+func runningCount(list []InstanceStatus) int {
+	n := 0
+	for _, i := range list {
+		if i.State == ServiceRunning {
+			n++
+		}
+	}
+	return n
+}
+
+// wantedContainers is how many containers a deploy's version has: its rows, or 1 for a
+// version made before there were rows.
+func wantedContainers(ctx context.Context, q rowQuerier, deploy int64) (int, error) {
+	var n int
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM deploy_instances WHERE deploy_id = ?`, deploy).Scan(&n)
+	return max(n, 1), err
+}

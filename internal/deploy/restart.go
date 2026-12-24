@@ -223,6 +223,10 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 			return out, context.Cause(ctx)
 		}
 	}
+	if wanted, err := wantedContainers(ctx, r.cfg.DB.R, active); err != nil || len(o.ids) < wanted {
+		// The ones that are there were restarted; a restart does not make a missing one.
+		return out, fmt.Errorf("the app's %d containers that are there were restarted, but others are missing; use Redeploy to create them again", len(o.ids))
+	}
 	rn.soft("the service's attention flag", func(ctx context.Context, tx *sql.Tx) error {
 		// The previous version is serving again: a flag that said it was down is stale.
 		_, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, p.Service, AttentionPreviousDown)

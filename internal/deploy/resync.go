@@ -683,10 +683,22 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	// up: the app is serving (one is enough for the flags); down: one still has to start.
 	up := func() bool { return slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && isUp(it) }) }
 	down := slices.ContainsFunc(act, func(it *rcItem) bool { return !it.gone && !isUp(it) })
+	// all: every container the version should have is there and up. Only then is a flag
+	// stale; a count that cannot be read leaves it.
+	all := func() bool {
+		wanted, err := wantedContainers(p.ctx, p.rc.cfg.DB.R, sv.active)
+		n := 0
+		for _, it := range act {
+			if !it.gone && isUp(it) {
+				n++
+			}
+		}
+		return err == nil && n >= wanted
+	}
 	if up() {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
 		if !down {
-			if flagged {
+			if flagged && all() {
 				p.setAttention(sv, "") // it is up and nothing else runs: the flag is stale
 			}
 			return
@@ -699,7 +711,7 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	}
 	p.refresh(act)
 	if up() {
-		if flagged {
+		if flagged && all() {
 			p.setAttention(sv, "")
 		}
 		for _, it := range act {
