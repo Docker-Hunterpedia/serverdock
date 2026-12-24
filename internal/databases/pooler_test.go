@@ -252,6 +252,27 @@ func TestPoolerRefusals(t *testing.T) {
 	}
 }
 
+// A service reachable from outside is not one of ours: its port could not be closed once it is a pooler.
+func TestPoolerDoesNotAdoptAServiceWithAPortOfItsOwn(t *testing.T) {
+	for what, set := range map[string]string{
+		"container port": `UPDATE services SET container_port = 6432 WHERE name = 'db-pool'`,
+		"public port":    `UPDATE services SET public_port = 18080 WHERE name = 'db-pool'`,
+		"domain": `INSERT INTO domains(service_id, name, kind, created_at)
+			SELECT id, 'pool.example.com', 'app', 'x' FROM services WHERE name = 'db-pool'`,
+	} {
+		t.Run(what, func(t *testing.T) {
+			g := newPoolRig(t)
+			if _, err := g.call(admin(), "services.create", map[string]any{"project": "shop", "name": "db-pool", "image_ref": PoolerImage}); err != nil {
+				t.Fatal(err)
+			}
+			g.exec(t, set)
+			if _, err := g.call(admin(), "databases.pooler_set", map[string]any{"service": "shop/db"}); err == nil || !strings.Contains(err.Error(), "already exists") {
+				t.Fatalf("adopted: %v", err)
+			}
+		})
+	}
+}
+
 // A call that was cut off between the service and its row is finished by the next one.
 func TestPoolerAdoptsItsOwnHalfMadeService(t *testing.T) {
 	g := newPoolRig(t)

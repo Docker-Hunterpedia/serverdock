@@ -496,6 +496,7 @@ func (p *Pooler) ensureService(ctx context.Context, c actions.Call, x pooled, se
 		find := func() error {
 			return p.d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.image_ref, s.env_version_id IS NOT NULL OR s.file_version_id IS NOT NULL OR s.command_json IS NOT NULL
 				OR s.before_deploy_json IS NOT NULL OR s.after_deploy_json IS NOT NULL
+				OR s.container_port IS NOT NULL OR s.public_port IS NOT NULL OR EXISTS(SELECT 1 FROM domains m WHERE m.service_id = s.id)
 				OR EXISTS(SELECT 1 FROM deploys d WHERE d.service_id = s.id) OR EXISTS(SELECT 1 FROM git_sources g WHERE g.service_id = s.id)
 				OR EXISTS(SELECT 1 FROM service_volumes v WHERE v.service_id = s.id)
 				FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, x.project, x.poolerName()).Scan(&id, &image, &used)
