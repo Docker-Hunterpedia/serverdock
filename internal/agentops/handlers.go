@@ -335,6 +335,20 @@ func (h *handlers) fail(ctx context.Context, op string, err error) error {
 	return opErr(agent.CodeDocker, "the Docker request failed")
 }
 
+// noRawHint is added when a program cannot start because of the dropped capability: the
+// kernel refuses to run a file that asks for one the container does not have.
+const noRawHint = " (ServerDock makes containers without the NET_RAW capability: a program file that asks for it, as some ping builds do, cannot start)"
+
+// startFail is fail for a start or a restart of a container made without capDrop.
+func (h *handlers) startFail(ctx context.Context, op string, capDrop []string, err error) error {
+	out := h.fail(ctx, op, err)
+	var oe *agent.OpError
+	if len(capDrop) != 0 && strings.Contains(err.Error(), "operation not permitted") && errors.As(out, &oe) {
+		return opErr(oe.Code, "%s%s", oe.Msg, noRawHint)
+	}
+	return out
+}
+
 func decode(raw json.RawMessage, dst any) error {
 	if err := agent.DecodeArgs(raw, dst); err != nil {
 		return opErr(agent.CodeInvalid, "%v", err)
@@ -759,9 +773,12 @@ func (h *handlers) start(ctx context.Context, raw json.RawMessage, _ *agent.Out)
 	if err := h.noHelper(ctx, agent.OpContainerStart, info); err != nil {
 		return nil, err
 	}
+	if err := h.portsMayStart(ctx, info); err != nil {
+		return nil, err
+	}
 	// Already running (304) is the state the caller wanted.
 	if err := h.Docker.ContainerStart(ctx, info.ID); err != nil && !errors.Is(err, dockerapi.ErrNotModified) {
-		return nil, h.fail(ctx, agent.OpContainerStart, err)
+		return nil, h.startFail(ctx, agent.OpContainerStart, info.CapDrop, err)
 	}
 	return Empty{}, nil
 }
@@ -788,8 +805,11 @@ func (h *handlers) restart(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if err := h.noHelper(ctx, agent.OpContainerRestart, info); err != nil {
 		return nil, err
 	}
+	if err := h.portsMayStart(ctx, info); err != nil {
+		return nil, err
+	}
 	if err := h.Docker.ContainerRestart(ctx, info.ID, a.Grace); err != nil {
-		return nil, h.fail(ctx, agent.OpContainerRestart, err)
+		return nil, h.startFail(ctx, agent.OpContainerRestart, info.CapDrop, err)
 	}
 	return Empty{}, nil
 }

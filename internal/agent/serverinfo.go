@@ -42,6 +42,8 @@ const (
 	// CapInstances (plan 0043): several containers of one deploy (names that end in -i<k>)
 	// and pools in proxy_apply.
 	CapInstances = "instances/1"
+	// CapNoRaw (plan 0043): a create or task request may drop NET_RAW.
+	CapNoRaw = "noraw/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32
