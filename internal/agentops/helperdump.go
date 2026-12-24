@@ -17,6 +17,9 @@ func NewDumps(d Deps) Dumps {
 	if d.freeBytes == nil {
 		d.freeBytes = freeBytes
 	}
+	if d.freeInodes == nil {
+		d.freeInodes = freeInodes
+	}
 	if d.diskEvery <= 0 {
 		d.diskEvery = restoreTestDiskEvery
 	}
@@ -58,12 +61,12 @@ func (d Dumps) Load(ctx context.Context, a BackupArgs) error {
 	if a.Dump.Engine == "postgres" {
 		factor = RestoreTestDiskFactorPostgres
 	}
-	if err := d.h.checkRestoreDisk(ctx, a.RawBytes*factor); err != nil {
+	if err := d.h.checkRestoreDisk(ctx, a.RawBytes*factor, 0); err != nil {
 		return err
 	}
 	// When the disk gets low the load is cancelled; the caller removes the container, inside
 	// which the restore command would go on.
-	full, err := d.h.watchTestDisk(ctx, func(ctx context.Context) error {
+	full, err := d.h.watchDisk(ctx, func(ctx context.Context) error {
 		_, err := d.h.restoreInto(ctx, a, key, false)
 		return err
 	})
