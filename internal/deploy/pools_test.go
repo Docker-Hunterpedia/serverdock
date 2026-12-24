@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -174,5 +175,32 @@ func TestAListWithACopyLeftOutIsSentAgain(t *testing.T) {
 	a := apply()
 	if b := apply(); b != a+1 {
 		t.Error("not sent again after a copy was left out", a, b)
+	}
+}
+
+// A copy is put back even when the route lock cannot be had: the mark goes first, and the next
+// apply has the copy again.
+func TestARestedCopyIsNeverLeftOut(t *testing.T) {
+	g, p := newPoolRig(t)
+	g.liveFour(g.svc)
+	g.expose(g.svc, 9000)
+	ctx := context.Background()
+	if err := g.routes.Rest(ctx, g.svc, "10.250.0.3"); err != nil || strings.Contains(p.newest(), "10.250.0.3") {
+		t.Fatal(err, p.newest())
+	}
+	if err := g.routes.acquire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	if err := g.routes.Rest(short, g.svc, ""); err == nil {
+		t.Fatal("applied without the route lock")
+	}
+	g.routes.release()
+	if err := g.routes.ApplyRoutes(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.newest(), "10.250.0.3") {
+		t.Fatal("still left out:", p.newest())
 	}
 }

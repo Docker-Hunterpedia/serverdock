@@ -351,8 +351,10 @@ type Routes struct {
 	// several copies, and the pools of the list being built.
 	replicas map[int64][]string
 	pools    poolList
-	// resting is, per service, the address of a copy a restart has taken out of the pool (route
-	// lock). In memory only: after a crash nothing rests.
+	// resting is, per service, the address of a copy a restart has taken out of the pool. It has
+	// a lock of its own, so that putting one back never waits for the route lock. In memory only:
+	// after a crash nothing rests.
+	restMu  sync.Mutex
 	resting map[int64]string
 	// Plan 0040, under the route lock: the protection of the list being built, what the agent
 	// is known to hold, whether that has to be read again and whether it can protect at all.
@@ -927,19 +929,26 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 }
 
 // Rest takes the copy at ip out of its service's pool and sends the new list; the copy rested
-// before is back in the same apply. ip "" puts it back.
+// before is back in the same apply. ip "" puts it back. As with ClearOverride, the mark is
+// changed first: when the send fails, the next apply still leaves out the right copy.
 func (r *Routes) Rest(ctx context.Context, service int64, ip string) error {
-	return r.apply(ctx, func() error {
-		if ip == "" {
-			delete(r.resting, service)
-			return nil
-		}
+	r.restMu.Lock()
+	if ip == "" {
+		delete(r.resting, service)
+	} else {
 		if r.resting == nil {
 			r.resting = map[int64]string{}
 		}
 		r.resting[service] = ip
-		return nil
-	}, false, false)
+	}
+	r.restMu.Unlock()
+	return r.apply(ctx, nil, false, false)
+}
+
+func (r *Routes) restingOf(service int64) string {
+	r.restMu.Lock()
+	defer r.restMu.Unlock()
+	return r.resting[service]
 }
 
 type restartAt struct {
@@ -987,7 +996,7 @@ func (r *Routes) upstreamOf(containers []Container, service, deploy int64, ip st
 	fallback, resting := "", ""
 	for _, a := range ips {
 		switch {
-		case a == r.resting[service]:
+		case a == r.restingOf(service):
 			// Only when nothing else can take a visitor.
 			if ownRunningContainer(containers, service, deploy, a) {
 				resting = a + ":" + strconv.Itoa(port)
