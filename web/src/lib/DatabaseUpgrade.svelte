@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Upgrading a database to the next major version, and going back (plan 0042, D). Nothing is assumed: the check is asked
 	// for, a change is said as queued, and the deploy it queues tells how it went.
+	import { tick } from 'svelte';
 	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp } from './api';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
@@ -30,9 +31,12 @@
 	let skipTry = $state(false);
 	let errors: { losses?: string; skip?: string } = $state({});
 	let queued: number | undefined = $state();
-	/** What the last answer said beside its result: lines of the server, any number of them. */
+	/** What the last answer said beside its result: lines of the server, any number of them, shown by the action they belong to. */
 	let notes: string[] = $state([]);
+	let notesOf: 'try' | 'change' = $state('try');
 	const read = () => (notes.length ? ' Read the notes below.' : '');
+	/** The result of a check, which takes the focus. */
+	let result: HTMLHeadingElement | undefined = $state();
 	let busy = $state(false);
 	let dialog: FormDialog | undefined = $state();
 
@@ -41,15 +45,15 @@
 	const since = $derived(db.undo_since ? absolute(db.undo_since) : 'the version last changed');
 	const undoSays = $derived(`Everything written since ${since} stays in the volume of ${from}, not in that of version ${db.undo_to}.`);
 
-	/** One action at a time; what was typed or ticked stays when it fails. */
-	async function act(label: string, run: () => Promise<string>, unknown: string) {
+	/** One action at a time; what was typed or ticked stays when it fails. The status is said; `to` takes the focus. */
+	async function act(label: string, run: () => Promise<string>, unknown: string, to: () => Promise<unknown> = focusStatus) {
 		if (busy) return onstatus('Another upgrade action is running. Try again when it ends.');
 		busy = true;
 		notes = [];
 		onstatus(label);
 		try {
 			onstatus(await run());
-			await focusStatus();
+			await to();
 		} catch (e) {
 			if (e instanceof Cancelled) return onstatus('Cancelled. Nothing was changed.');
 			if (!(e instanceof ApiError)) throw e;
@@ -72,7 +76,12 @@
 				if (out.problems.length) return `Checked: an upgrade is not possible yet, for ${out.problems.length === 1 ? '1 reason' : `${out.problems.length} reasons`} listed below.`;
 				return `Checked: an upgrade is possible. ${out.losses.length ? `${out.losses.length === 1 ? '1 thing' : `${out.losses.length} things`} will not come along.` : 'Nothing is listed as left behind.'}`;
 			},
-			'run the check again'
+			'run the check again',
+			async () => {
+				await tick();
+				result?.focus();
+				result?.scrollIntoView({ block: 'nearest' });
+			}
 		);
 
 	const runTry = () =>
@@ -80,6 +89,7 @@
 			'Queuing the try…',
 			async () => {
 				const out = await runAction<components['schemas']['DatabasesUpgradeTryOutput']>('databases.upgrade_try', { service: ref }, giveUpAfter(30_000));
+				notesOf = 'try';
 				notes = noteLines(out.note);
 				return `Try queued (job ${out.job}). The live database is not touched. Choose Refresh to follow the restore test, then check again to see whether the try passed.${read()}`;
 			},
@@ -103,7 +113,7 @@
 			title: `Upgrade ${ref} to version ${c.to}?`,
 			lines: [
 				`The database is down from the start to the end. How long that takes is not known: a new backup is made first, so it is longer than a try.`,
-				c.tried_at ? `A try of version ${c.to} passed on ${absolute(c.tried_at)}.` : `No try was made: whether it works, and how long it takes, is not known.`,
+				c.tried_at ? `A try of version ${c.to} passed on ${absolute(c.tried_at)}.` : `No try of version ${c.to} has passed in the last 7 days. Whether it works, and how long it takes, is not known.`,
 				`The volume of ${from} is kept. If the upgrade fails, ${from} keeps running on it, untouched.`,
 				...(c.losses.length ? [`${c.losses.length === 1 ? 'The 1 thing' : `The ${c.losses.length} things`} you ticked will not come along.`] : []),
 				'Your next step is a fresh authenticator code.'
@@ -123,6 +133,7 @@
 				const out = await withStepUp(() => runAction<Queued>('databases.upgrade', { service: ref, skip_try: !c.tried_at && skipTry, accept: c.losses }, giveUpAfter(30_000), ref));
 				queued = out.deploy;
 				check = undefined;
+				notesOf = 'change';
 				notes = noteLines(out.note);
 				return `The upgrade is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy. The database is down while it runs.${read()}`;
 			},
@@ -132,6 +143,7 @@
 
 	async function undo() {
 		if (busy) return onstatus('Another upgrade action is running. Try again when it ends.');
+		if (queued) return onstatus(`Deploy #${queued} is queued already: follow that deploy.`);
 		const r = await dialog?.ask({
 			title: `Go to version ${db.undo_to} of ${ref}?`,
 			lines: [
@@ -154,6 +166,7 @@
 				const out = await withStepUp(() => runAction<components['schemas']['DatabasesUpgradeUndoOutput']>('databases.upgrade_undo', { service: ref }, giveUpAfter(30_000), ref));
 				queued = out.deploy;
 				check = undefined;
+				notesOf = 'change';
 				notes = noteLines(out.note);
 				return `The change to version ${out.to} is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.${read()}`;
 			},
@@ -161,6 +174,13 @@
 		);
 	}
 </script>
+
+{#snippet said(title: string)}
+	{#if notes.length}
+		<h3>{title}</h3>
+		<ul role="list" aria-label={title}>{#each notes as n, i (i)}<li><bdi>{n}</bdi></li>{/each}</ul>
+	{/if}
+{/snippet}
 
 <Card id="upgrade" title="Version" testid="upgrade">
 	<div class="upgrade">
@@ -175,15 +195,17 @@
 				</div>
 
 				{#if check?.problems.length}
-					<h3>An upgrade is not possible yet</h3>
+					<h3 bind:this={result} tabindex="-1">An upgrade is not possible yet</h3>
 					<ul role="list">
 						{#each check.problems as p, i (i)}
 							<li><StatusIcon name="error" /> <bdi>{p}</bdi></li>
 						{/each}
 					</ul>
 				{:else if check}
+					<h3 bind:this={result} tabindex="-1">An upgrade is possible</h3>
 					<p>{check.tried_at ? `A try of version ${check.to} passed on ${absolute(check.tried_at)}.` : `No try of version ${check.to} has passed in the last 7 days.`} A try restores the newest backup into version {check.to} beside the live database, with no downtime.</p>
 					<div class="actions"><button type="button" onclick={runTry} aria-disabled={busy ? 'true' : undefined}>{check.tried_at ? 'Try it again' : 'Try it (no downtime)'}</button></div>
+					{#if notesOf === 'try'}{@render said('Notes on the try')}{/if}
 
 					<form onsubmit={upgrade} novalidate>
 						{#if check.losses.length}
@@ -208,14 +230,14 @@
 
 			{#if db.undo_to}
 				<h3>The way back</h3>
-				<p>The volume of version {db.undo_to} is kept. {undoSays}</p>
-				<p class="hint">No backup is made first. {OLD_PASSWORDS}</p>
-				<div class="actions"><button type="button" onclick={undo} aria-disabled={busy ? 'true' : undefined}>Go to version {db.undo_to}</button></div>
+				<p id="up-since">The volume of version {db.undo_to} is kept. {undoSays}</p>
+				<p id="up-first" class="hint">No backup is made first. {OLD_PASSWORDS}</p>
+				<div class="actions"><button type="button" onclick={undo} aria-describedby="up-since up-first" aria-disabled={busy || queued ? 'true' : undefined}>Go to version {db.undo_to}</button></div>
 			{/if}
 		{/if}
 
 		{#if queued}<p><a href="/services/{ref}/deploys/{queued}">Follow deploy #{queued}</a></p>{/if}
-		{#if notes.length}<ul role="list" aria-label="Notes">{#each notes as n, i (i)}<li><bdi>{n}</bdi></li>{/each}</ul>{/if}
+		{#if notesOf === 'change'}{@render said('Notes on the change of version')}{/if}
 	</div>
 </Card>
 
@@ -248,17 +270,22 @@
 		font-weight: 600;
 		padding: 0;
 	}
+	/* a long line of the server wraps: the box stays beside its first line */
 	.opt {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		gap: 0.5rem;
 		min-height: var(--target);
+		padding: 0.625rem 0;
 	}
 	.opt input {
 		flex: none;
 		width: 1.25rem;
 		height: 1.25rem;
-		margin: 0;
+		margin: 0.125rem 0 0;
+	}
+	h3:focus {
+		outline: none;
 	}
 	.opt span {
 		min-width: 0;

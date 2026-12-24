@@ -41,6 +41,7 @@
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	let cancelButton: HTMLButtonElement | undefined = $state();
+	let heading: HTMLHeadingElement | undefined = $state();
 	let field: HTMLInputElement | undefined = $state();
 	let spec: FormSpec = $state({ title: '', lines: [], label: '', value: '', confirm: '' });
 	let value = $state('');
@@ -78,7 +79,12 @@
 		await tick();
 		const answer = new Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }>((r) => (resolve = r));
 		dialog?.showModal();
-		cancelButton?.focus();
+		// Cancel is at the end: in a dialog taller than the screen, focusing it would open at the bottom, past what is to be
+		// read. Then the heading takes the focus and the dialog starts at the top.
+		if (dialog && dialog.scrollHeight > dialog.clientHeight) {
+			heading?.focus();
+			dialog.scrollTop = 0;
+		} else cancelButton?.focus();
 		return answer;
 	}
 	function finish(ok: boolean) {
@@ -127,7 +133,7 @@
 
 <dialog bind:this={dialog} aria-labelledby="form-title-{uid}" aria-describedby="form-body-{uid}" oncancel={(e) => { e.preventDefault(); if (!busy) finish(false); }} onclose={() => (busy && !forced ? dialog?.showModal() : finish(false))}>
 	<form onsubmit={submit} novalidate aria-busy={busy}>
-		<h2 id="form-title-{uid}">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
+		<h2 id="form-title-{uid}" bind:this={heading} tabindex="-1">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
 		<div id="form-body-{uid}">
 			{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
 			{#if spec.list}
@@ -172,6 +178,9 @@
 	}
 	h2 {
 		margin-top: 0;
+	}
+	h2:focus {
+		outline: none;
 	}
 	.vols {
 		margin: 0 0 0.75rem;

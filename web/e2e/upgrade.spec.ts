@@ -53,7 +53,9 @@ test('the check comes first: problems say why not, and offer nothing to start', 
 	await mockAction(page, 'databases.upgrade_check', { ...checked, problems: ['the database is not running', 'not enough free disk space'], losses: [] });
 	await page.getByRole('button', { name: 'Check what an upgrade would do' }).click();
 	await expect(status(page)).toContainText('not possible yet, for 2 reasons');
-	await expect(status(page)).toBeFocused();
+	const result = card(page).getByRole('heading', { name: 'An upgrade is not possible yet' });
+	await expect(result).toBeFocused();
+	await expect(result).toBeInViewport();
 	await expect(card(page)).toContainText('not enough free disk space');
 	await expect(page.getByRole('button', { name: /Upgrade to|Try it/ })).toHaveCount(0);
 	await mockActionError(page, 'databases.upgrade_check', 409, 'conflict', 'the version of this database is not known');
@@ -70,6 +72,8 @@ test('nothing is ticked, the try comes first, and the confirmation says what hap
 	for (const l of LOSSES) await expect(page.getByRole('checkbox', { name: l })).not.toBeChecked();
 	await expect(page.getByRole('checkbox', { name: 'Upgrade without a try' })).not.toBeChecked();
 	await expect(card(page)).toContainText('No try of version 18 has passed');
+	await expect(card(page).getByRole('heading', { name: 'An upgrade is possible' })).toBeFocused();
+	await expect(card(page).getByRole('heading', { name: 'An upgrade is possible' })).toBeInViewport();
 
 	await mockAction(page, 'databases.upgrade_try', { service: 'shop/db', job: 4, status: 'queued' });
 	await page.getByRole('button', { name: 'Try it (no downtime)' }).click();
@@ -93,7 +97,7 @@ test('nothing is ticked, the try comes first, and the confirmation says what hap
 	await go.click();
 	const ask = page.getByRole('dialog', { name: 'Upgrade shop/db to version 18?' });
 	await expect(ask).toContainText('down from the start to the end. How long that takes is not known');
-	await expect(ask).toContainText('No try was made');
+	await expect(ask).toContainText('No try of version 18 has passed in the last 7 days.');
 	await expect(ask).toContainText('version 17 keeps running');
 	expect(await ask.evaluate((e) => e.scrollWidth - e.clientWidth), 'the dialog').toBeLessThanOrEqual(0);
 	await ask.getByRole('button', { name: 'Cancel' }).click();
@@ -108,7 +112,7 @@ test('nothing is ticked, the try comes first, and the confirmation says what hap
 	await ask.getByRole('button', { name: 'Upgrade to version 18' }).click();
 	await expect(status(page)).toContainText('queued as deploy #6. It has not happened yet');
 	await expect(status(page)).toBeFocused();
-	const notes = card(page).getByRole('list', { name: 'Notes' }).getByRole('listitem');
+	const notes = card(page).getByRole('list', { name: 'Notes on the change of version' }).getByRole('listitem');
 	await expect(notes).toHaveText(['The old volume is kept.', 'On a small server this takes long.']);
 	await expect(page.getByRole('link', { name: 'Follow deploy #6' })).toHaveAttribute('href', '/services/shop/db/deploys/6');
 	expect(sent[0].body).toEqual({ service: 'shop/db', skip_try: true, accept: LOSSES });
@@ -128,9 +132,31 @@ test('the way back says what stays behind before it asks', async ({ page, server
 	await ask.getByRole('textbox').fill('shop/db');
 	await ask.getByRole('button', { name: 'Go to version 17' }).click();
 	await expect(status(page)).toContainText('queued as deploy #7. It has not happened yet: follow that deploy. Read the notes below.');
-	await expect(card(page).getByRole('list', { name: 'Notes' })).toContainText('Data written since is in the other volume.');
+	await expect(card(page).getByRole('list', { name: 'Notes on the change of version' })).toContainText('Data written since is in the other volume.');
 	expect(sent).toHaveLength(1);
+	const again = page.getByRole('button', { name: 'Go to version 17' });
+	await expect(again).toHaveAccessibleDescription(/Everything written since [^]*No backup is made first\./);
+	await expect(again).toHaveAttribute('aria-disabled', 'true');
 	await sound(page, 'the way back');
+});
+
+test('a confirmation taller than the screen opens at its top; Refresh says how the restore test is', async ({ page, server, admin }) => {
+	await open(page, server, admin, after);
+	const size = page.viewportSize()!;
+	await page.setViewportSize({ width: 320, height: 400 });
+	await page.getByRole('button', { name: 'Go to version 17' }).click();
+	const ask = page.getByRole('dialog');
+	await expect(ask.getByRole('heading')).toBeFocused();
+	await expect(ask.getByRole('heading')).toBeInViewport();
+	expect(await ask.evaluate((e) => e.scrollTop)).toBe(0);
+	await page.keyboard.press('Escape');
+	await page.setViewportSize({ width: 1280, height: 1600 });
+	await page.getByRole('button', { name: 'Go to version 17' }).click();
+	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await page.keyboard.press('Escape');
+	await page.setViewportSize(size);
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(status(page)).toContainText('Updated. 0 backups. Restore never tested.');
 });
 
 test('a member is told who can do it, and is offered nothing', async ({ page, server, admin }) => {

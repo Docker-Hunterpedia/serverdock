@@ -77,7 +77,7 @@
 			// only an administrator may read them; without them the choice is simply not offered
 			if (may) targets = await runAction<Targets>('backups.targets', {}, c.signal).then((t) => t.targets, () => []);
 			if (c !== ctrl) return;
-			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}.`;
+			if (announce) status = `Updated. ${l.backups.length} ${l.backups.length === 1 ? 'backup' : 'backups'}. ${testWords(l.restore_test, loadedAt)}`;
 			return true;
 		} catch (e) {
 			if (c !== ctrl) return;

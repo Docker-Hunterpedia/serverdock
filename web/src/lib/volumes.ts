@@ -26,6 +26,18 @@ export function copyWords(b: Copy): string {
 	return `Copy ${b.id} of ${absolute(b.started_at)}: ${state}${facts ? ` (${facts})` : ''}`;
 }
 
+/** What became of a restore between two reads of the list: the newest restore of each volume that moved on. */
+export function restoreNews(before: Volumes | undefined, now: Volumes): string {
+	if (!before) return '';
+	return now.volumes
+		.flatMap((v) => {
+			const was = before.volumes.find((x) => x.name === v.name)?.last_restore;
+			const is = v.last_restore;
+			return is && (was?.state !== is.state || was.queued_at !== is.queued_at) ? [`${v.name}: ${restoreWords(is)}`] : [];
+		})
+		.join(' ');
+}
+
 /** The newest restore of a volume, in words that stay true after a reload. */
 export function restoreWords(r: Restore): string {
 	const what = r.backup ? `of copy ${r.backup}` : 'of a copy';

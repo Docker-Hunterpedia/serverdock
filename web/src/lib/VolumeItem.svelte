@@ -24,7 +24,12 @@
 		say: (s: string) => void;
 		fail: (e: unknown) => Promise<void>;
 	};
-	let { service, v, targets, hasTarget, busy, act, say, fail }: Props = $props();
+	let { service, v, targets, hasTarget, busy, act: run, say, fail }: Props = $props();
+	/** An action of this volume: the notes of an earlier one no longer belong to what is shown. */
+	const act: Props['act'] = (why, label, work) => {
+		notes = [];
+		return run(why, label, work);
+	};
 
 	const uid = $derived(`vol-${v.name}`);
 	const found = $derived((v.spares ?? []).some((s) => s.state === 'found'));
