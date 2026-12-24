@@ -412,6 +412,11 @@ func TestCleanSparesKeepsRatherThanDeletes(t *testing.T) {
 	if err := markStateRestored(g.st); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := g.st.W.Exec(`UPDATE spare_volumes SET state = 'failed'`); err == nil {
+		t.Fatal("a found volume became a failed one")
+	}
+	// The clean-up does not rely on that alone: here is a failed row from before.
+	mustExec(t, g.st, `DROP TRIGGER spare_volumes_no_silent_removal`)
 	mustExec(t, g.st, `UPDATE spare_volumes SET state = 'failed'`) // from before the archive was put back
 	clean(nil)
 	if len(g.ops.volRemoveSeq) != 0 {
