@@ -205,6 +205,7 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	}
 	// The key without the target's prefix, which is added once the target is known.
 	key := objectKey(prepared{info: databases.Info{Ref: ref}}, kind, now)
+	r.sweepPartials(ctx, service)
 	// Rows of failed and retention-deleted backups have no object; they are kept 90 days
 	// as history (a schedule that keeps failing must not grow the table without end).
 	// A row a restore points at is kept.

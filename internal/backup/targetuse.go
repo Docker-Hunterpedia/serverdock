@@ -90,6 +90,63 @@ func (d *Deps) dropUpload(ctx context.Context, backup int64, key string) {
 	}
 }
 
+// sweepPartials removes what the uploads of failed and interrupted backups left at folder
+// and SFTP targets (S3 parts are aborted when the upload ends or at the next start). The
+// keys are unique, so never another backup's, and the target's marker is checked. A target
+// that does not answer is left for the next backup.
+func (r *Runner) sweepPartials(ctx context.Context, service int64) {
+	d := r.d
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT b.object_key, b.target_id FROM backups b JOIN backup_targets t ON t.id = b.target_id
+		WHERE b.service_id = ? AND b.state = 'failed' AND t.removed_at IS NULL AND t.kind <> 's3' ORDER BY b.target_id, b.id DESC LIMIT 100`, service)
+	if err != nil {
+		return
+	}
+	type left struct {
+		key    string
+		target int64
+	}
+	var list []left
+	for rows.Next() {
+		var l left
+		if rows.Scan(&l.key, &l.target) == nil {
+			list = append(list, l)
+		}
+	}
+	_ = rows.Close()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var s stream.Target
+	var open, broken int64
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
+	for _, l := range list {
+		if l.target == broken {
+			continue
+		}
+		if l.target != open {
+			if s != nil {
+				s.Close()
+				s = nil
+			}
+			open = l.target
+			t, err := d.targetByID(ctx, l.target)
+			if err == nil && (t.Args.SFTP == nil || t.Args.SFTP.Marker != "") {
+				s, err = d.openTarget(t)
+			}
+			if err != nil || s == nil {
+				broken, s = l.target, nil
+				continue
+			}
+		}
+		if _, err := s.AbortIncomplete(ctx, l.key); err != nil {
+			broken = l.target
+		}
+	}
+}
+
 // needTarget refuses a backup of the database while it has nowhere to go.
 func (d *Deps) needTarget(ctx context.Context, service int64) error {
 	_, err := d.targetFor(ctx, service)
