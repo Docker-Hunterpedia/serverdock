@@ -52,6 +52,7 @@ type dns01Asks struct {
 	stopped map[string]uint64      // the session the hub stopped asking
 	calls   map[string][]dns01Cost // Cloudflare calls of the last window, across sessions
 	swept   map[string]time.Time   // the last sweep at a server's limit
+	running sync.WaitGroup         // the loops, ended ones too until they have returned (tests wait for them)
 }
 
 // maySweep lets a server's limit sweep its left-over rows once a window: rows that cannot
@@ -195,7 +196,7 @@ func (ss *ServerSync) DNS01Changed(server string) {
 		a.loops = map[string]*dns01Loop{}
 	}
 	a.loops[k] = l
-	go ss.askDNS01(ctx, server, l)
+	a.running.Go(func() { ss.askDNS01(ctx, server, l) })
 }
 
 // endDNS01 drops the loop unless it was asked to look once more.
