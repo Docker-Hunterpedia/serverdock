@@ -30,7 +30,12 @@ test('Add zone: the permissions word for word, the token is a secret, a refusal 
 		await expect(dialog.getByRole('row', { name: row })).toBeVisible();
 	await expect(dialog.getByRole('link', { name: /token page/ })).toHaveAttribute('href', 'https://dash.cloudflare.com/profile/api-tokens');
 	await expect(dialog.getByLabel('API token')).toHaveAttribute('type', 'password');
-	await expect(dialog.getByLabel('API token')).toHaveAttribute('autocomplete', 'new-password');
+	await expect(dialog.getByLabel('API token')).toHaveAttribute('autocomplete', 'off');
+	await expect(dialog.getByLabel('API token')).toHaveAttribute('data-lpignore', 'true');
+	await dialog.getByRole('button', { name: 'Add zone' }).click();
+	await expect(dialog.getByLabel('Zone')).toBeFocused();
+	await expect(dialog.getByLabel('Zone')).toHaveAccessibleDescription(/Enter the zone\./);
+	await expect(dialog.getByLabel('API token')).toHaveAttribute('aria-invalid', 'true');
 	await sound(page, 'Add zone dialog');
 
 	await mockAction(page, 'dns.zone_set', refusal('invalid_input', 'Cloudflare refuses this token.'), 400);
@@ -60,12 +65,19 @@ test('Add zone: the permissions word for word, the token is a secret, a refusal 
 
 test('A lost answer to Add zone never says nothing changed', async ({ page, server, admin }) => {
 	await open(page, server, admin, zones({ zones: [] }));
-	await page.route('**/api/v1/actions/dns.zone_set', (r) => r.abort());
+	let answer = () => {};
+	const held = new Promise<void>((done) => (answer = done));
+	await page.route('**/api/v1/actions/dns.zone_set', async (r) => {
+		await held;
+		await r.abort();
+	});
 	await page.getByRole('button', { name: 'Add zone' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Add a zone' });
 	await dialog.getByLabel('Zone').fill('example.com');
 	await dialog.getByLabel('API token').fill(TOKEN);
 	await dialog.getByRole('button', { name: 'Add zone' }).click();
+	await expect(dialog.getByRole('status')).toHaveText('Asking Cloudflare…');
+	answer();
 	await expect(dialog.getByRole('alert')).toContainText('may or may not have gone through');
 	await expect(dialog.getByRole('alert')).not.toContainText('Nothing was');
 });

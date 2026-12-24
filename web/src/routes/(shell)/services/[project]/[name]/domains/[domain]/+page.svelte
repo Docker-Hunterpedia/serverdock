@@ -193,6 +193,13 @@
 	const dnsCode = $derived(checked?.code ?? d?.dns?.code ?? '');
 	const fixable = $derived(!!d?.zone && (FIXABLE.includes(dnsCode) || (d.records ?? []).some((r) => r.state === 'missing' || r.state === 'creating')));
 
+	/** A result, said and focused: the button that asked may be gone. */
+	async function done(t: string) {
+		await say(t);
+		await tick();
+		alerts?.focusStatus();
+	}
+
 	async function fixRecords() {
 		if (!d?.zone || busy) return;
 		const { name, zone } = d;
@@ -212,7 +219,7 @@
 			result = out.record_result;
 			if (out.check) checked = out.check;
 			await watch.changed();
-			await say(out.record_result.done ? `The DNS records of ${name} are right.` : `The DNS records of ${name} were not all changed: see below.`);
+			await done(out.record_result.done ? `The DNS records of ${name} are right.` : `The DNS records of ${name} were not all changed: see below.`);
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'network') await watch.changed();
 			await fail(e);
@@ -252,7 +259,8 @@
 			result = out.record_result ?? undefined;
 			warnings = [...(out.warnings ?? []), ...(!out.applied && out.notice ? [out.notice] : [])];
 			await watch.changed();
-			await say(on ? `${name} is marked as proxied.` : `${name} is no longer marked as proxied.`);
+			const rest = result && !result.done ? ' Not everything changed: see below.' : '';
+			await done((on ? `${name} is marked as proxied.` : `${name} is no longer marked as proxied.`) + rest);
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'network') await watch.changed();
 			await fail(e);

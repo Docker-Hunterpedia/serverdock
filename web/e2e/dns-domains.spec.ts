@@ -65,6 +65,7 @@ test("A domain's page: the record as last seen, Fix it, and what stayed", async 
 	await expect(page.getByTestId('record-result')).toContainText("won't change it");
 	await expect(page.getByTestId('record-result')).toContainText(`A ${NAME} to 203.0.113.9`);
 	await expect(status(page)).toContainText('not all changed');
+	await expect(status(page)).toBeFocused();
 
 	await page.unroute('**/api/v1/actions/domains.dns_fix');
 	await page.route('**/api/v1/actions/domains.dns_fix', (r) => r.abort());
@@ -93,6 +94,15 @@ test('The proxy switch: warnings first, a fresh code, the server’s own reason 
 	await dialog.getByRole('button', { name: "Turn on Cloudflare's proxy" }).click();
 	await expect(page.getByTestId('record-result')).toContainText('proxied now');
 	await expect(page.getByTestId('dns-warnings')).toContainText('Full (strict) is safer');
+	await expect(status(page)).toBeFocused();
+	await expect(status(page)).not.toContainText('Not everything changed');
+
+	await page.unroute('**/api/v1/actions/domains.dns_set');
+	await mockAction(page, 'domains.dns_set', { applied: true, domain: dom(SECURE), record_result: { done: false, message: 'Cloudflare has not confirmed the record.' }, warnings: [] });
+	await on.click();
+	await dialog.getByRole('button', { name: "Turn on Cloudflare's proxy" }).click();
+	await expect(status(page)).toContainText('is marked as proxied. Not everything changed: see below.');
+	await expect(status(page)).toBeFocused();
 });
 
 test('Without a zone: marking is offered only once DNS answers Cloudflare', async ({ page, server, admin }) => {

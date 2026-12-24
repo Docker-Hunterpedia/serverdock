@@ -35,6 +35,11 @@
 	let zone = $state('');
 	let token = $state('');
 	let dlgError = $state('');
+	/** An empty field of the token dialog, tied to that field. */
+	let zoneErr = $state('');
+	let tokenErr = $state('');
+	let zoneEl: HTMLInputElement | undefined = $state();
+	let tokenEl: HTMLInputElement | undefined = $state();
 	let busy = $state(false);
 	/** What the last save said beyond "saved": warnings and the resumed names. */
 	let notes: string[] = $state([]);
@@ -107,7 +112,7 @@
 		replacing = z;
 		zone = z ?? '';
 		token = '';
-		dlgError = '';
+		dlgError = zoneErr = tokenErr = '';
 		tokenDialog?.open();
 	}
 
@@ -115,8 +120,12 @@
 		e.preventDefault();
 		if (busy) return;
 		const name = zone.trim().toLowerCase();
-		if (!name || !token.trim()) {
-			dlgError = 'Enter the zone and its token.';
+		dlgError = '';
+		zoneErr = name ? '' : 'Enter the zone.';
+		tokenErr = token.trim() ? '' : 'Enter its token.';
+		if (zoneErr || tokenErr) {
+			await tick();
+			(zoneErr ? zoneEl : tokenEl)?.focus();
 			return;
 		}
 		busy = true;
@@ -222,6 +231,7 @@
 <Alerts {error} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirm} />
 
+<p>A zone is a domain you keep at Cloudflare, such as example.com. A record is one entry in its DNS that says which address a name goes to. A proxied record sends visitors through Cloudflare first, so they do not see the server's address.</p>
 
 {#if !data}
 	{#if error}<p><button type="button" onclick={() => load(true)}>Try again</button></p>{:else}<p class="note">Loading the zones…</p>{/if}
@@ -311,9 +321,10 @@
 			<tbody>{#each TOKEN_PERMISSIONS as p (p.permission)}<tr><th scope="row">{p.permission}</th><td>{p.use}</td></tr>{/each}</tbody>
 		</table>
 		<p>Limit the token to this one zone, to this server's address and to an end date (<a href={RESTRICT_PAGE} target="_blank" rel="noreferrer">restrict tokens (opens in a new tab)</a>). ServerDock warns when there is no end date; it cannot read back whether the address limit is set.</p>
-		<Field id="zone-name" label="Zone" bind:value={zone} autocomplete="off" readonly={!!replacing} hint="For example example.com" />
-		<Field id="zone-token" label="API token" type="password" bind:value={token} autocomplete="new-password" hint="Stored encrypted and never shown again. ServerDock checks it by creating a test record and deleting it." />
+		<Field id="zone-name" label="Zone" bind:value={zone} bind:el={zoneEl} error={zoneErr} autocomplete="off" readonly={!!replacing} hint="For example example.com" />
+		<Field id="zone-token" label="API token" type="password" bind:value={token} bind:el={tokenEl} error={tokenErr} noManager hint="Stored encrypted and never shown again. ServerDock checks it by creating a test record and deleting it." />
 		<p role="alert" class="error">{dlgError}</p>
+		<p role="status" class="sr">{busy ? 'Asking Cloudflare…' : ''}</p>
 		<div class="actions">
 			<button type="button" onclick={() => tokenDialog?.close()} disabled={busy}>Cancel</button>
 			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Checking the token…' : replacing ? 'Replace token' : 'Add zone'}</button>
@@ -334,6 +345,7 @@
 		<Field id="hold-v4" label="Public IPv4 address" bind:value={v4} autocomplete="off" />
 		<Field id="hold-v6" label="Public IPv6 address" bind:value={v6} autocomplete="off" />
 		<p role="alert" class="error">{dlgError}</p>
+		<p role="status" class="sr">{busy ? 'Asking Cloudflare…' : ''}</p>
 		<div class="actions">
 			<button type="button" onclick={() => holdDialog?.close()} disabled={busy}>Cancel</button>
 			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Confirming…' : 'This machine replaces the old one'}</button>

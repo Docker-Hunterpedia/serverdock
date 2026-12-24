@@ -298,6 +298,15 @@
 		}
 	}
 
+	/** What the address form says: focus goes to it, because the button that asked may be gone. */
+	async function said(t: string) {
+		status = '';
+		await tick();
+		status = t;
+		await tick();
+		alerts?.focusStatus();
+	}
+
 	const unknown = (why: string) => `Unknown: ${why}`;
 	const offlineWhy = 'not connected, so nothing was read just now';
 </script>
@@ -422,10 +431,10 @@
 			<Card id="address" title="Public address" landmark={false}>
 				<p class="hint">What ServerDock's DNS records of this server's domains point at.</p>
 				{#if local}
-					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} onsay={(t) => (status = t)} onsaved={() => load(false, true)} />
+					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{:else}
 					{@const a = zones.server_addresses.find((x) => x.server === s?.name)}
-					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} onsay={(t) => (status = t)} onsaved={() => load(false, true)} />
+					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{/if}
 			</Card>
 		{/if}

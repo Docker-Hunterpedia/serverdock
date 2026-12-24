@@ -110,6 +110,7 @@
 			{#if dels.length}
 				<p><StatusIcon name="warn" /> No new address of their kind is entered, so these records are deleted, and their names stop pointing at {where}: {dels.map(recordText).join('; ')}.</p>
 			{/if}
+			<p role="status" class="sr">{busy ? 'Asking Cloudflare…' : ''}</p>
 			<div class="actions">
 				<!-- The address as the save answered it: the page's own may not have been read again yet. -->
 				<button type="button" onclick={() => run(change?.ipv4 ?? '', change?.ipv6 ?? '', true)} aria-disabled={busy ? 'true' : undefined}>{action}</button>
@@ -124,6 +125,7 @@
 		<Field id="addr-v4-{server ?? ''}" label="Public IPv4 address" bind:value={v4} autocomplete="off" />
 		<Field id="addr-v6-{server ?? ''}" label="Public IPv6 address" bind:value={v6} autocomplete="off" />
 		<p role="alert" class="error">{error}</p>
+		<p role="status" class="sr">{busy ? 'Saving the address…' : ''}</p>
 		<div class="actions">
 			<button type="button" onclick={() => dialog?.close()} aria-disabled={busy ? 'true' : undefined} disabled={busy}>Cancel</button>
 			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save address'}</button>
