@@ -206,6 +206,11 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 	}
 	if h != nil && h.CheckRun != nil {
 		if err := h.CheckRun(ctx, rn.svc.id, rn.snap, img); err != nil {
+			// A refusal says why: the person cannot act on "refused".
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				return &failure{code: CodePolicy, msg: ue.Msg}
+			}
 			return &failure{code: CodePolicy, msg: rn.opText(err, "refused")}
 		}
 	}

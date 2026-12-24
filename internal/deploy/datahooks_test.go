@@ -689,3 +689,17 @@ func TestCheckOpenFlagsADatabaseThatTakesAnyPassword(t *testing.T) {
 		t.Fatal("an ordinary deploy of an unflagged database asked")
 	}
 }
+
+// What CheckRun refuses is in the deploy's reason.
+func TestCheckRunRefusalSaysWhy(t *testing.T) {
+	s := newDataRig(t)
+	s.runner.cfg.Hooks.CheckRun = func(context.Context, int64, Snapshot, RunImage) error {
+		return actions.Conflict("the data is of another version")
+	}
+	out := s.queueSwitch(SwitchRestore)
+	s.wait(out.JobID)
+	var reason string
+	if err := s.st.R.QueryRow(`SELECT COALESCE(reason, '') FROM deploys WHERE id = ?`, out.DeployID).Scan(&reason); err != nil || !strings.Contains(reason, "another version") {
+		t.Fatal(reason, err)
+	}
+}
