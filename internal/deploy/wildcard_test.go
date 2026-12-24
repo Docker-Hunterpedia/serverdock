@@ -293,3 +293,25 @@ func TestGuardIsInTheSendHash(t *testing.T) {
 		t.Errorf("%d different hashes of 4 guards", len(seen))
 	}
 }
+
+// Plan 0041 41-F: domains.list says how an automatic certificate is proved, for the pages.
+func TestDomainsListSaysHowACertificateIsProved(t *testing.T) {
+	g := newDomRig(t)
+	g.add("shop.example.org")
+	wildcardRow(t, g, "*.example.com") // uploaded: nothing is proved
+	list := func() map[string]string {
+		got := map[string]string{}
+		for _, d := range g.must(domAdmin, "domains.list", DomainListIn{}).(DomainsOut).Domains {
+			got[d.Name] = d.Challenge
+		}
+		return got
+	}
+	if got := list(); got["shop.example.org"] != "http" || got["*.example.com"] != "" {
+		t.Errorf("%v", got)
+	}
+	mustExec(t, g.st, `INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES ('example.com', 'z', 'a', 'refused', 'x', 'x')`)
+	mustExec(t, g.st, `UPDATE domains SET cert_source = 'acme', challenge = 'dns', zone_id = (SELECT id FROM dns_zones) WHERE name = '*.example.com'`)
+	if got := list(); got["*.example.com"] != "dns" {
+		t.Errorf("%v", got)
+	}
+}

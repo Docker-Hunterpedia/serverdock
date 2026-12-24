@@ -4,12 +4,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export RUNNER_TEMP=$tmp GOFLAGS=-mod=mod GOWORK=off
+export RUNNER_TEMP=$tmp GOFLAGS=-mod=mod GOWORK=off MARK=$tmp/mark
 fails=0
 bad() { echo "FAIL: $1"; cat "$tmp/out"; fails=$((fails + 1)); }
 
 mkdir "$tmp/m" && cd "$tmp/m"
-printf 'module m\n\ngo 1.21\n' >go.mod
+printf 'module m\n\ngo 1.22\n' >go.mod
 cat >a_test.go <<'G'
 package m
 
@@ -17,9 +17,17 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 )
 
-func TestA(t *testing.T)    {}
+func TestA(t *testing.T) {
+	for range 10 {
+		if _, err := os.Stat(os.Getenv("MARK")); err == nil {
+			t.Fatal("runs beside a tagged test")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 func TestAB(t *testing.T)   { t.Run("sub", func(*testing.T) {}) }
 func TestSkip(t *testing.T) { t.Skip("no") }
 func TestNoNewline(t *testing.T) { fmt.Print("x") }
@@ -38,10 +46,17 @@ cat >b_test.go <<'G'
 
 package m
 
-import "testing"
+import (
+	"os"
+	"testing"
+	"time"
+)
 
-func TestDockerOne(t *testing.T) {}
-func TestDockerTwo(t *testing.T) {}
+func TestDockerOne(t *testing.T) {
+	os.WriteFile(os.Getenv("MARK"), nil, 0o600)
+	time.Sleep(time.Second)
+}
+func TestDockerTwo(t *testing.T) { os.Remove(os.Getenv("MARK")) }
 G
 cat >c_test.go <<'G'
 //go:build !docker
@@ -58,7 +73,7 @@ run . 3 || bad "a green package must pass"
 [ "$(grep -c '^== part' "$tmp/out")" = 3 ] || bad "three parts"
 [ "$(sed -nE 's/^== part .: ([0-9]+) of .*/\1/p' "$tmp/out" | paste -sd+ | bc)" = 7 ] || bad "all seven tests ran"
 run . 3 docker || bad "a green package with the tag must pass"
-grep -q '^== part 0: 2 of 2 tests' "$tmp/out" || bad "the tagged tests are one part"
+grep -q '^== part 0: 2 of 2 tests' "$tmp/out" || bad "the tagged tests are one part, which runs alone"
 [ "$(sed -nE 's/^== part .: ([0-9]+) of .*/\1/p' "$tmp/out" | paste -sd+ | bc)" = 8 ] || bad "all eight tests ran"
 if DO=fail run . 3; then bad "a red test must fail the run"; fi
 grep -q 'this one is red' "$tmp/out" || bad "the red test's output is shown"

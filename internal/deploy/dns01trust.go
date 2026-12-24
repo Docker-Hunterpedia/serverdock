@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -106,7 +107,8 @@ func checkTrustTx(ctx context.Context, tx *sql.Tx, name, server string, dns bool
 	sent := slices.Clone(accepted)
 	slices.Sort(sent)
 	if !slices.Equal(list, slices.Compact(sent)) {
-		return actions.ConflictCode("names_covered", "%s: %s. Confirm by sending exactly this list in accept_names", NamesCoveredMessage, agent.CleanText(strings.Join(list, ", "), 4000))
+		return &actions.UserError{Kind: actions.ErrConflict, Code: "names_covered", Names: list,
+			Msg: fmt.Sprintf("%s: %s. Confirm by sending exactly this list in accept_names", NamesCoveredMessage, agent.CleanText(strings.Join(list, ", "), 4000))}
 	}
 	return nil
 }

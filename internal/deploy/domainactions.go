@@ -34,9 +34,11 @@ type DomainOut struct {
 	Service string `json:"service" doc:"<project>/<service> the domain belongs to"`
 	Primary bool   `json:"primary,omitempty" doc:"the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is"`
 	Source  string `json:"source" doc:"automatic or upload"`
-	Test    bool   `json:"test_certs,omitempty" doc:"uses Let's Encrypt's test service"`
-	State   string `json:"state" doc:"secure, setting_up, test, not_public, paused, needs_action, expired or unknown"`
-	Code    string `json:"code,omitempty" doc:"the row of the diagnostics table that explains the state"`
+	// Challenge is set for an automatic certificate only.
+	Challenge string `json:"challenge,omitempty" doc:"how an automatic certificate is proved: http or dns (a DNS check)"`
+	Test      bool   `json:"test_certs,omitempty" doc:"uses Let's Encrypt's test service"`
+	State     string `json:"state" doc:"secure, setting_up, test, not_public, paused, needs_action, expired or unknown"`
+	Code      string `json:"code,omitempty" doc:"the row of the diagnostics table that explains the state"`
 	// DaysLeft is set for an upload with 30 days or fewer left.
 	DaysLeft         int    `json:"days_left,omitempty"`
 	Detail           string `json:"detail,omitempty" doc:"the CA's cleaned problem text for the last failure"`
@@ -509,6 +511,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			f.AgentKnown = false
 		}
 		f.Tunnel = !proxyspec.NeedsCertificate(r.Via)
+		if !f.Upload && !f.Tunnel {
+			o.Challenge = r.Challenge
+		}
 		s := domains.Derive(f)
 		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}

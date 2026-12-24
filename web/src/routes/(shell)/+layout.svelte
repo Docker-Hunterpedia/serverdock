@@ -92,6 +92,7 @@
 			{ href: '/settings/panel', label: 'Panel address', icon: 'globe' },
 			{ href: '/settings/security', label: 'Security', icon: 'lockshield' },
 			{ href: '/settings/https', label: 'HTTPS', icon: 'lock' },
+			{ href: '/settings/dns', label: 'DNS', icon: 'globe' },
 			{ href: '/settings/certificates', label: 'Certificates', icon: 'cert' },
 			{ href: '/settings/notifications', label: 'Notifications', icon: 'bell' },
 			{ href: '/settings/registries', label: 'Registries', icon: 'pkg' },

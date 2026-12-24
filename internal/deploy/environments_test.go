@@ -499,3 +499,19 @@ func TestEnvironmentDeleteSaysWhatWasQueuedBeforeTheServerWasRevoked(t *testing.
 	refusedWith(t, "revoked", err, "forget")
 	refusedWith(t, "what was queued is said", err, "shop-staging/web")
 }
+
+// Plan 0041 41-F: keep_dns reaches every service's delete, as services.delete stores it.
+func TestEnvironmentDeleteKeepsDNSWhenAsked(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		c := threeEnvironments(t)
+		raw, _ := json.Marshal(EnvironmentDeleteIn{Project: "p-staging", Services: []string{"web"}, KeepDNS: keep})
+		if _, err := c.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "p-staging"}); err != nil {
+			t.Fatal(err)
+		}
+		var kept int
+		c.st.R.QueryRow(`SELECT COUNT(*) FROM meta WHERE key LIKE 'dns_keep%' AND value = '1'`).Scan(&kept)
+		if want := map[bool]int{false: 0, true: 1}[keep]; countRows(t, c.st, "jobs") == 0 || kept != want {
+			t.Errorf("keep %t: %d keep their records", keep, kept)
+		}
+	}
+}

@@ -1475,7 +1475,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted. */
+        /** Create the missing DNS record of a domain, or correct ServerDock's own one, with the address entered for its server; then check DNS again. A record ServerDock did not make is never changed. For a removed domain it deletes the records that are still waiting to be deleted; delete_only does nothing but that. */
         post: operations["domains.dns_fix"];
         delete?: never;
         options?: never;
@@ -5241,6 +5241,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -6338,6 +6340,21 @@ export interface components {
                 /** @description when the restore was */
                 since: string;
             } | null;
+            /** @description records that are still at Cloudflare and wait to be deleted (domains.dns_fix on the name deletes them now) */
+            pending_deletions: {
+                content: string;
+                name: string;
+                /** @description the server the record points at; absent: this one */
+                server?: string;
+                type: string;
+                zone: string;
+            }[];
+            /** @description the entered public addresses of enrolled servers */
+            server_addresses: {
+                ipv4?: string;
+                ipv6?: string;
+                server: string;
+            }[];
             zones: {
                 checked_at?: string;
                 /** @description domains that get their certificate by a DNS check in this zone */
@@ -6616,6 +6633,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -6781,6 +6800,8 @@ export interface components {
             stored: boolean;
         };
         DomainsDnsFixInput: {
+            /** @description only delete the records of a removed name that wait to be deleted; refused when a domain has the name again, so nothing is ever created */
+            delete_only?: boolean;
             name: string;
         };
         DomainsDnsFixOutput: {
@@ -6887,6 +6908,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7013,6 +7036,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7103,6 +7128,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7228,6 +7255,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7351,6 +7380,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7479,6 +7510,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7603,6 +7636,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7734,6 +7769,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7857,6 +7894,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -7982,6 +8021,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -8125,6 +8166,8 @@ export interface components {
         EnvironmentsDeleteInput: {
             /** @description also delete the services' named volumes and their data (default false: they are kept) */
             delete_volumes?: boolean;
+            /** @description keep ServerDock's DNS records of the services' domains at Cloudflare; they stop being ServerDock's (default false: they are deleted) */
+            keep_dns?: boolean;
             /** @description the environment's project; not a production project */
             project: string;
             /** @description the names of its services that you saw; with one more in the project nothing is deleted */
@@ -10410,6 +10453,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -10870,6 +10915,8 @@ export interface components {
                 /** @description upload: the stored certificate the domain uses */
                 certificate_id?: number;
                 certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
                 cloudflare_origin?: boolean;
                 /** @description the row of the diagnostics table that explains the state */
                 code?: string;
@@ -11161,6 +11208,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -11578,6 +11627,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -11981,6 +12032,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -12312,6 +12365,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -12649,6 +12704,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -13044,6 +13101,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -13408,6 +13467,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -13727,6 +13788,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -14056,6 +14119,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
@@ -14418,6 +14483,8 @@ export interface components {
                     /** @description upload: the stored certificate the domain uses */
                     certificate_id?: number;
                     certificate_name?: string;
+                    /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                    challenge?: string;
                     cloudflare_origin?: boolean;
                     /** @description the row of the diagnostics table that explains the state */
                     code?: string;
