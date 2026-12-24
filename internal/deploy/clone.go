@@ -73,6 +73,10 @@ func DatabasePasswords(engine string) []string {
 		return []string{"MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD"}
 	case "redis":
 		return []string{"REDIS_PASSWORD"}
+	case "mongodb":
+		return []string{"MONGO_INITDB_ROOT_PASSWORD"}
+	case "clickhouse":
+		return []string{"CLICKHOUSE_PASSWORD"}
 	}
 	return nil
 }
@@ -436,8 +440,8 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 			SELECT ?, name, schedule, timezone, command_json, timeout_s, 0, NULL, ?, ? FROM cron_jobs WHERE service_id = ? ORDER BY id`, []any{id, unix, unix, s.id}},
 		{`INSERT INTO path_redirects(service_id, path, target, permanent, created_at)
 			SELECT ?, path, target, permanent, ? FROM path_redirects WHERE service_id = ? ORDER BY id`, []any{id, unix, s.id}},
-		{`INSERT INTO databases(service_id, engine, db_name, db_user, keep, created_at)
-			SELECT ?, engine, db_name, db_user, keep, ? FROM databases WHERE service_id = ?`, []any{id, now, s.id}},
+		{`INSERT INTO databases(service_id, engine, db_name, db_user, keep, engine_version, created_at)
+			SELECT ?, engine, db_name, db_user, keep, engine_version, ? FROM databases WHERE service_id = ?`, []any{id, now, s.id}},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
 			return err
@@ -448,6 +452,11 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	}
 	if err := d.cloneNotes(ctx, tx, s, id, note); err != nil {
 		return err
+	}
+	if d.Hooks != nil && d.Hooks.Cloned != nil {
+		if err := d.Hooks.Cloned(ctx, tx, s.id, id, note); err != nil {
+			return err
+		}
 	}
 	vars, err := cloneVars(in, s, swaps, note)
 	if err != nil {
@@ -533,6 +542,8 @@ func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clo
 		{`SELECT host_path || ' at ' || target FROM service_volumes WHERE service_id = ?1 AND kind = 'bind' AND detached_at IS NULL ORDER BY id`, "host folder %s is not mounted: it would write to the original's files"},
 		{`SELECT name FROM domains WHERE service_id = ?1 ORDER BY name`, "domain %s is not copied"},
 		{`SELECT name FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, "volume %s starts empty"},
+		{`SELECT volume FROM volume_schedules WHERE service_id = ?1 AND schedule_cron IS NOT NULL ORDER BY volume`, "the copy schedule of volume %s is not copied"},
+		{`SELECT volume FROM spare_volumes WHERE service_id = ?1 AND state IN ('kept', 'found') ORDER BY id`, "the kept data of volume %s is not copied"},
 		{`SELECT name FROM cron_jobs WHERE service_id = ?2 ORDER BY name`, "job %s is switched off"},
 		{`SELECT COUNT(*) FROM site_logins WHERE service_id = ?1 HAVING COUNT(*) > 0`, "logins (%s) are not copied: the app is open to everyone once it has a domain"},
 		{`SELECT 'protection' FROM app_guard WHERE service_id = ?1 UNION SELECT 'protection' FROM guard_rules WHERE service_id = ?1`, "%s (limits, blocks, rules, bans, browser check) is not copied: set it up again"},

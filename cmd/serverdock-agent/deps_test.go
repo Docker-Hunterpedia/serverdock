@@ -28,6 +28,8 @@ func TestSlimAgentDeps(t *testing.T) {
 		// Plan 0040: the guard is for the edge proxy.
 		mod + "internal/guardops", mod + "internal/guard", mod + "internal/reqlog", mod + "internal/netdata",
 		mod + "internal/cfanalytics",
+		// Plan 0042: the database helpers and the other target kinds are the server's own.
+		mod + "internal/localops", mod + "internal/backup/targets", "github.com/pkg/sftp", "golang.org/x/crypto/ssh",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		for _, p := range prefixes {

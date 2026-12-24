@@ -76,7 +76,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 				continue
 			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
-			if j.kind == jobs.KindDeploy {
+			if j.kind == jobs.KindDeploy || j.kind == jobs.KindDataDeploy {
 				var dep int64
 				err := tx.QueryRowContext(ctx, `SELECT id FROM deploys WHERE job_id = ?`, j.id).Scan(&dep)
 				switch {
@@ -99,7 +99,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 							AND active_deploy_id IS NOT NULL -- a first deploy has no previous version to start, so nothing would ever clear the flag
 							AND (needs_attention IS NULL OR needs_attention IN (?, ?))
 							AND EXISTS (SELECT 1 FROM deploys d WHERE d.id = ? AND json_valid(d.snapshot_json) AND json_extract(d.snapshot_json, '$.strategy') = 'stop_first')
-							AND EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage = 'start' AND state IN ('running', 'ok'))`,
+							AND EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage IN ('start', 'convert') AND state IN ('running', 'ok'))`,
 							AttentionVersionsKept, dep, AttentionPreviousDown, AttentionDeleteConfirmAgain, dep, dep); err != nil {
 							return err
 						}
@@ -184,7 +184,7 @@ func resolveIntent(ctx context.Context, st *store.Store, aud audit.Appender, j s
 	var id int64
 	var executor string
 	err := st.R.QueryRowContext(ctx, `SELECT id, actor_kind, actor_id, COALESCE(executor, ''), action, target, risk, args_json FROM audit_log
-		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete')
+		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete')
 		AND NOT EXISTS (SELECT 1 FROM audit_log o WHERE o.phase = ? AND o.intent_id = audit_log.id)
 		ORDER BY id DESC LIMIT 1`, audit.PhaseIntent, j.reqID, audit.PhaseOutcome).
 		Scan(&id, &intent.ActorKind, &intent.ActorID, &executor, &intent.Action, &intent.Target, &intent.Risk, &intent.ArgsJSON)
@@ -210,7 +210,7 @@ func correctIntent(ctx context.Context, st *store.Store, aud audit.Appender, log
 	var e audit.Entry
 	err := st.R.QueryRowContext(ctx, `SELECT a.id, a.actor_kind, a.actor_id, a.action, a.target, a.risk, a.args_json, a.request_id
 		FROM audit_log a JOIN jobs j ON a.request_id = j.request_id JOIN deploys d ON d.job_id = j.id
-		WHERE d.id = ? AND a.phase = ? AND a.action IN ('jobs.run_deploy', 'jobs.run_auto_update') AND
+		WHERE d.id = ? AND a.phase = ? AND a.action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update') AND
 		COALESCE((SELECT o.result FROM audit_log o WHERE o.phase = ? AND o.intent_id = a.id ORDER BY o.id DESC LIMIT 1), '') = ?
 		ORDER BY a.id DESC LIMIT 1`, deploy, audit.PhaseIntent, audit.PhaseOutcome, audit.ResultError).
 		Scan(&id, &e.ActorKind, &e.ActorID, &e.Action, &e.Target, &e.Risk, &e.ArgsJSON, &e.RequestID)

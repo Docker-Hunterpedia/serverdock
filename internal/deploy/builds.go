@@ -606,6 +606,8 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 	}
 	q, err := e.Jobs.EnqueueBuild(ctx, nb)
 	switch {
+	case errors.Is(err, jobs.ErrDataSwitching):
+		return BuildStartOut{}, actions.Conflict("%s", dataSwitchingMessage)
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return BuildStartOut{}, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrActorSessionGone):

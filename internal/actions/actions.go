@@ -376,6 +376,9 @@ func register(r *Registry, d *erased) {
 	case d.jobOnly && d.consoleOnly:
 		mustf("JobOnly and ConsoleOnly exclude each other")
 	}
+	if want, ok := pinnedReads[d.name]; ok && (d.risk != RiskRead || d.scope != want || d.sensitive) {
+		mustf("its risk and scope are pinned (pinned.go)")
+	}
 	switch d.risk {
 	case RiskRead:
 	case RiskMutate:

@@ -423,7 +423,7 @@ func TestOffsiteFailureIsFailedWithTheHonestMessage(t *testing.T) {
 
 type slowS3 struct{ offsiteS3 }
 
-func (s slowS3) NewUpload(ctx context.Context, key string) (*stream.Upload, error) {
+func (s slowS3) NewUpload(ctx context.Context, key string) (stream.ObjectWriter, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

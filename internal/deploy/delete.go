@@ -18,7 +18,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
-	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // This file is services.delete (queuing) and jobs.run_service_delete (running),
@@ -340,6 +339,18 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return fail("a command of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, agent.CleanText(err.Error(), 160)))
 	}
 
+	// A database's pooler and upgrade helper go first (plan 0042): they hold the data.
+	if h := r.cfg.Hooks; h != nil {
+		if h.BeforeDelete != nil {
+			if err := h.BeforeDelete(ctx, p.Service); err != nil {
+				return fail("what belongs to the service could not be removed: " + agent.CleanText(err.Error(), 160))
+			}
+		}
+		if err := h.helpersGone(ctx, p.Service); err != nil {
+			return fail("an upgrade's helper could not be stopped: " + agent.CleanText(err.Error(), 160))
+		}
+	}
+
 	// 1. Containers: labelled with this service and owned by this install (the list
 	// marks anything else unowned, and the agent refuses it again on stop and remove).
 	lctx, lcancel := step(RemoveBound)
@@ -537,30 +548,29 @@ const VolumeRemoveBound = 6 * time.Minute
 // are never touched: they have no row here.
 func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) ([]string, error) {
 	qctx, cancel := context.WithTimeout(ctx, recordBound)
-	rows, err := r.cfg.DB.R.QueryContext(qctx, `SELECT name FROM service_volumes WHERE service_id = ? AND kind = 'volume' ORDER BY name`, service)
+	defer cancel()
+	// Every Docker volume the records name: the mounted ones (part and all) and the spare ones
+	// a restore or an upgrade left (plan 0042).
+	rows, err := r.cfg.DB.R.QueryContext(qctx, `SELECT name, part FROM service_volumes WHERE service_id = ?1 AND kind = 'volume'
+		UNION SELECT volume, part FROM spare_volumes WHERE service_id = ?1 ORDER BY 1, 2`, service)
 	if err != nil {
-		cancel()
 		return nil, errors.New("the service's volumes could not be read")
 	}
-	var shorts []string
+	defer rows.Close()
+	var names []string
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			cancel()
+		var short, part string
+		if err := rows.Scan(&short, &part); err != nil {
 			return nil, errors.New("the service's volumes could not be read")
 		}
-		shorts = append(shorts, n)
+		names = append(names, volumeName(r.cfg.Instance, service, short, part))
 	}
-	err = rows.Err()
-	rows.Close()
-	cancel()
-	if err != nil {
+	if rows.Err() != nil || rows.Close() != nil {
 		return nil, errors.New("the service's volumes could not be read")
 	}
+	cancel()
 	var notes []string
-	for _, short := range shorts {
-		name := policy.VolumeDockerName(r.cfg.Instance, service, short)
+	for _, name := range names {
 		if !remove {
 			notes = append(notes, "volume "+name+" kept: delete_volumes off")
 			continue

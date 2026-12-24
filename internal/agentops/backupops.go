@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -40,6 +41,14 @@ type S3Target struct {
 	AllowPrivate bool   `json:"allow_private"`
 }
 
+// String, GoString, Format and LogValue keep the secret key out of logs and errors.
+func (t S3Target) String() string {
+	return fmt.Sprintf("s3{%s, %s}", t.Endpoint, t.Bucket)
+}
+func (t S3Target) GoString() string           { return t.String() }
+func (t S3Target) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, t.String()) }
+func (t S3Target) LogValue() slog.Value       { return slog.StringValue(t.String()) }
+
 func (t S3Target) config() stream.S3Config {
 	return stream.S3Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle, AllowHTTP: t.AllowHTTP}
 }
@@ -50,6 +59,12 @@ type DumpSpec struct {
 	Cmd    []string `json:"cmd"`    // the dump argv (backup_run), or the restore argv (backup_restore; empty for redis)
 	Env    []string `json:"env"`    // NAME=value for the exec; may hold a secret
 }
+
+// String, GoString, Format and LogValue keep the exec environment out of logs and errors.
+func (d DumpSpec) String() string             { return "dump{" + d.Engine + "}" }
+func (d DumpSpec) GoString() string           { return d.String() }
+func (d DumpSpec) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, d.String()) }
+func (d DumpSpec) LogValue() slog.Value       { return slog.StringValue(d.String()) }
 
 // BackupArgs are the args of backup_run, backup_verify and backup_restore.
 type BackupArgs struct {
@@ -73,6 +88,7 @@ func (a BackupArgs) String() string {
 }
 func (a BackupArgs) GoString() string           { return a.String() }
 func (a BackupArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+func (a BackupArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
 
 // BackupResult is what backup_run and backup_verify return.
 type BackupResult struct {
@@ -124,7 +140,7 @@ func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (
 	return info, nil
 }
 
-func (h *handlers) s3(t S3Target) (*stream.S3, error) {
+func (h *handlers) s3(t S3Target) (stream.Target, error) {
 	if h.S3Dial == nil {
 		return nil, opErr(agent.CodePolicy, "backups to S3 are not available on this agent")
 	}

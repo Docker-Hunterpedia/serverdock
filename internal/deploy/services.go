@@ -93,6 +93,8 @@ type ServiceDeps struct {
 	// refuses a memory or CPU limit above them. Nil: a limit cannot be saved (503); a
 	// request that clears the limits needs nothing.
 	Host HostFactsSource
+	// Hooks are plan 0042's data hooks (nil: none).
+	Hooks *DataHooks
 	// Jobs queues deploys (services.deploy, services.create with deploy:true) and
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
