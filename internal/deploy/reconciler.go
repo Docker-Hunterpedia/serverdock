@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -107,7 +109,7 @@ type ReconcilerConfig struct {
 	// OnContainer, if set, is told each container the event handler put in the state
 	// map: its service, deploy and Docker state (plan 0011, M8: the "service stopped
 	// outside a deploy" alert). It runs on the reconciler's goroutine and must not block.
-	OnContainer func(service, deploy int64, state string)
+	OnContainer func(service, deploy int64, state string, live ...alerts.Live)
 	// OnConnected, if set, is called once per successful events connection, right after
 	// Engine.Observe, on the reconciler's goroutine under a 5 s context (plan 0023 D6). first
 	// is true on the first connection of this process. dockerEnded is true when, since the
@@ -606,10 +608,42 @@ func (rc *Reconciler) handle(ctx context.Context, e queued) error {
 	}
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 	rc.cfg.Routes.State().ClearUnknown(c.Service)
-	if rc.cfg.OnContainer != nil {
-		rc.cfg.OnContainer(c.Service, c.Deploy, c.State)
-	}
+	rc.tellContainer(ctx, c)
 	return nil
+}
+
+// tellContainer hands a container event to OnContainer; for a version with several containers
+// also how all of them are, from the state map. Nothing is told when that cannot be read: one
+// container's word must not stand for all.
+func (rc *Reconciler) tellContainer(ctx context.Context, c Container) {
+	if rc.cfg.OnContainer == nil {
+		return
+	}
+	var column sql.NullString
+	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT group_concat(i.k || ' ' || i.replica || ' ' || i.ip || ' ' || i.process, ';')
+		FROM deploy_instances i WHERE i.deploy_id = ?`, c.Deploy).Scan(&column); err != nil {
+		rc.cfg.Log.Warn("the containers of a version could not be read; no alert is decided for this event", "deploy", c.Deploy, "err", err.Error())
+		return
+	}
+	wanted := parseInstances(column.String)
+	if len(wanted) < 2 {
+		rc.cfg.OnContainer(c.Service, c.Deploy, c.State)
+		return
+	}
+	live := alerts.Live{Wanted: len(wanted)}
+	for _, i := range instanceStatuses(rc.cfg.Routes.State().snapshot(), c.Service, c.Deploy, wanted) {
+		switch i.State {
+		case ServiceRunning:
+			if i.Process == mainProcess {
+				live.MainRunning++
+			}
+			continue
+		case ServiceRestarting:
+			live.Restarting++
+		}
+		live.Down = append(live.Down, i.Name)
+	}
+	rc.cfg.OnContainer(c.Service, c.Deploy, c.State, live)
 }
 
 // routeErr logs a route apply error that is not "not yet": Routes marks itself stale
