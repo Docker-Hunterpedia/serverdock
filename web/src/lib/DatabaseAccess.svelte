@@ -23,6 +23,8 @@
 	};
 	let { database, engine, onstatus, onalert, onstep }: Props = $props();
 	const ref = untrack(() => database);
+	/** MySQL brings its own certificate authority, and its clients check that, not the server's name. */
+	const own = $derived(engine === 'mysql');
 
 	/** null: off. undefined: not read. */
 	let port: Port | null | undefined = $state();
@@ -170,11 +172,13 @@
 
 	async function ca() {
 		try {
-			const { pem } = await runAction<{ pem: string }>('databases.access_ca', {});
+			// MySQL has its own authority, read from that database; the others share the server's.
+			const { pem } = await runAction<{ pem: string }>('databases.access_ca', { service: ref });
 			const url = URL.createObjectURL(new Blob([pem], { type: 'application/x-pem-file' }));
 			const a = document.createElement('a');
 			a.href = url;
-			a.download = 'serverdock-ca.pem';
+			// The name the connection string expects.
+			a.download = own ? 'serverdock-mysql-ca.pem' : 'serverdock-ca.pem';
 			a.click();
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 			onstatus('Download started.');
@@ -189,9 +193,7 @@
 <ConfirmDialog bind:this={confirm} />
 <Card id="access" title="Access from outside" testid="access">
 	<p class="note">For a program that runs somewhere else. It connects with TLS, from the addresses you list. Apps on this server do not need this.</p>
-	{#if engine === 'mysql'}
-		<p>MySQL cannot be opened from outside yet.</p>
-	{:else if failed}
+	{#if failed}
 		<p><span aria-hidden="true">◌</span> Whether it is open could not be read. Choose Refresh to try again.</p>
 	{:else if port === undefined}
 		<p class="note">Reading…</p>
@@ -204,7 +206,7 @@
 			{#if detail}
 				<p class="wrap">Connection string (the password is in the variable <code>{detail.password_variable}</code>, on the service’s Environment tab):<br /><code><bdi>{detail.url}</bdi></code></p>
 				<p class="wrap">{detail.ca_usage}</p>
-				<p class="wrap">The certificate is made for: <bdi>{detail.names.join(', ')}</bdi></p>
+				<p class="wrap">{own ? 'Names to connect to:' : 'The certificate is made for:'} <bdi>{detail.names.join(', ')}</bdi></p>
 			{/if}
 			<p class="hint">Give the certificate authority to your program only; do not install it system-wide.</p>
 			<div class="actions">
@@ -221,7 +223,7 @@
 		{:else if editing}
 			<form novalidate onsubmit={check} oninput={() => (steps = undefined)}>
 				<Field id="access-port" label="Port on this server" bind:value={outside} inputmode="numeric" error={errors['access-port']} hint="1024 to 65535. 20 connections at once, 10 from one address." />
-				{#each [{ id: 'access-ranges', label: 'Addresses that may connect', hint: 'One per line, none wider than /16 (IPv6: /32). At most 50.' }, { id: 'access-names', label: 'Names your program connects to', hint: 'Host names or IP addresses of this server, one per line. The certificate is made for them.' }] as f (f.id)}
+				{#each [{ id: 'access-ranges', label: 'Addresses that may connect', hint: 'One per line, none wider than /16 (IPv6: /32). At most 50.' }, { id: 'access-names', label: 'Names your program connects to', hint: `Host names or IP addresses of this server, one per line. ${own ? 'The first one goes into the connection string.' : 'The certificate is made for them.'}` }] as f (f.id)}
 					<div class="field">
 						<label for={f.id}>{f.label}</label>
 						{#if f.id === 'access-ranges'}

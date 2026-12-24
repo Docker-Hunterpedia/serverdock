@@ -201,6 +201,33 @@ test('an open database shows the string without a password and the CA, and is cl
 	await expect(card.getByRole('heading', { name: 'Access from outside' })).toBeFocused();
 });
 
+test('a MySQL database is opened like the others, with its own certificate authority', async ({ page, server, admin }) => {
+	const url = 'mysql://app:<password>@db.example.com:15432/app?ssl-mode=VERIFY_CA&ssl-ca=serverdock-mysql-ca.pem';
+	const mysql = { ...opened, container_port: 3306, database: { ...opened.database, engine: 'mysql', ca_usage: 'MySQL has its own certificate authority: take the file of this database.', url } };
+	await mockAction(page, 'databases.list', { databases: [{ ...db, engine: 'mysql', version: '8.4', password_variable: 'MYSQL_PASSWORD' }], engines: [] });
+	await mockAction(page, 'backups.list', { engine: 'mysql', keep: 7, backups: [], restores: [], restore_test_days: 0, target: false });
+	await mockAction(page, 'ports.list', { ports: [mysql] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/databases/shop/db`);
+	const card = page.getByTestId('access');
+	await expect(card).toContainText('serverdock-mysql-ca.pem');
+	await expect(card).toContainText('MySQL has its own certificate authority');
+	await expect(card).toContainText('Names to connect to: db.example.com');
+	await expect(card).not.toContainText('cannot be opened');
+	let asked: unknown;
+	await page.route('**/api/v1/actions/databases.access_ca', (route) => {
+		asked = route.request().postDataJSON();
+		return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { pem: 'x' } }) });
+	});
+	const download = page.waitForEvent('download');
+	await card.getByRole('button', { name: 'Download certificate authority' }).click();
+	expect((await download).suggestedFilename()).toBe('serverdock-mysql-ca.pem');
+	expect(asked).toEqual({ service: 'shop/db' });
+	await card.getByRole('button', { name: 'Change access' }).click();
+	await expect(card.getByLabel('Names your program connects to')).toHaveAccessibleDescription(/goes into the connection string/);
+	await sound(page, 'an open MySQL database');
+});
+
 test('the end of checking is said even when the first read already shows it, and so is a read that fails', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	const card = await database(page, server, admin, []);

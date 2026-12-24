@@ -21,8 +21,7 @@ export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restartin
 // state word is narrowed to the words the API documents.
 type Schemas = components['schemas'];
 type ServiceSchema = Schemas['ServicesListOutput']['services'][number];
-// `static` is set for a static site (contract c3-api.md): files served by the proxy, no container.
-export type Service = Omit<ServiceSchema, 'state'> & { state: ServiceState; static?: { dir: string; spa: boolean } };
+export type Service = Omit<ServiceSchema, 'state'> & { state: ServiceState };
 export type LastDeploy = NonNullable<ServiceSchema['last_deploy']>;
 export type Warning = ServiceSchema['warnings'][number];
 export type Exposure = Schemas['SystemExposureOutput'];

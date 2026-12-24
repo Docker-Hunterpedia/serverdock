@@ -190,7 +190,7 @@
 			// No container: no health check, strategy or timings.
 			delete (input as Partial<CreateInput>).strategy;
 			delete (input as Partial<CreateInput>).health;
-			(input as CreateInput & { static: object }).static = { dir: dir.trim(), spa };
+			input.static = { dir: dir.trim(), spa };
 		}
 		if (typeof cp === 'number') input.container_port = cp;
 		if (typeof pp === 'number') input.public_port = pp;

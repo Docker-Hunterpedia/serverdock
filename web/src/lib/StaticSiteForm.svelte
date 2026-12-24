@@ -23,8 +23,8 @@
 		status = 'Saving…';
 		const ref = ctx.ref;
 		try {
-			const out = await (runAction as (name: string, input: object) => Promise<{ notice: string }>)('services.set_static', { service: ref, dir: dir.trim(), spa });
-			status = out.notice;
+			const out = await runAction<{ notice?: string }>('services.set_static', { service: ref, dir: dir.trim(), spa });
+			status = out.notice ?? 'Saved.';
 			await ctx.load(false);
 		} catch (err) {
 			if (!(err instanceof ApiError)) throw err;
