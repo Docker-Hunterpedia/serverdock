@@ -22,22 +22,13 @@ func (c *Client) ImageImportEmpty(ctx context.Context, repo, tag string) error {
 	if !validRef(repo+":"+tag) || strings.Contains(tag, "/") {
 		return errors.New("dockerapi: invalid image reference")
 	}
-	prefix, err := c.negotiate(ctx)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.short)
 	defer cancel()
 	// Two zero blocks are a complete, empty tar.
 	q := url.Values{"fromSrc": {"-"}, "repo": {repo}, "tag": {tag}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker"+prefix+"/images/create?"+q.Encode(), bytes.NewReader(make([]byte, 1024)))
+	resp, err := c.upload(ctx, http.MethodPost, "/images/create?"+q.Encode(), "application/x-tar", bytes.NewReader(make([]byte, 1024)))
 	if err != nil {
 		return err
-	}
-	req.Header.Set("Content-Type", "application/x-tar")
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("dockerapi: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))

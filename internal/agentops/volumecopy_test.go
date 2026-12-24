@@ -229,7 +229,7 @@ func TestVolumeOutFailuresStartTheAppAgain(t *testing.T) {
 	wantStarted(f, "cut")
 
 	// The reader of the copy gives up.
-	f = &volDocker{running: true, archive: whole}
+	f = &volDocker{running: true, archive: volumeTarBytes(t, 4<<20)} // more than the stream holds unread
 	boom := errors.New("the upload failed")
 	if _, err = volumeRig(t, f).VolumeOut(context.Background(), args, func(io.Reader) error { return boom }); !errors.Is(err, boom) {
 		t.Fatal(err)
@@ -274,21 +274,17 @@ func TestVolumeOutRefusals(t *testing.T) {
 	}
 }
 
-// An agent that ended during a copy starts the app it had stopped, and removes the helper.
+// An agent that ended during a copy starts the app it had stopped, and removes the helper,
+// once: at the resync's first list.
 func TestRecoverVolumeCopies(t *testing.T) {
 	f := &volDocker{left: []any{map[string]any{"Id": vcHelper, "State": "created",
 		"Labels": map[string]string{agentops.LabelInstance: vcInstance, policy.LabelVolumeCopy: vcApp}}}}
-	sock := filepath.Join(t.TempDir(), "d.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
+	c := volumeRig(t, f)
+	for range 2 {
+		if _, err := c.ContainerList(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	srv := &http.Server{Handler: f}
-	go func() { _ = srv.Serve(ln) }()
-	defer srv.Close()
-	docker := dockerapi.New(sock)
-	defer docker.Close()
-	agentops.RecoverVolumeCopies(context.Background(), agentops.Deps{Docker: docker, Instance: vcInstance, Log: slog.New(slog.DiscardHandler)})
 	if got := f.seen(); !slices.Equal(got, []string{"start", "remove"}) {
 		t.Fatal(got)
 	}

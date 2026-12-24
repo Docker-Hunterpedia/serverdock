@@ -134,12 +134,13 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	if err := h.checkOurVolume(v, a.Service); err != nil {
 		return nil, err
 	}
-	data, err := out.Data()
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.MaxS)*time.Second)
+	defer cancel()
+	data, release, err := out.Data(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(a.MaxS)*time.Second)
-	defer cancel()
+	defer release()
 	var hold *dockerapi.ContainerInfo
 	if a.Hold != "" {
 		if hold, err = h.holdTarget(ctx, agent.OpVolumeOut, a.Hold, a.Service, a.Volume); err != nil {
@@ -150,6 +151,7 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 	if hold != nil {
 		held = hold.ID
 	}
+	h.recoverCopies(ctx, true)
 	helper, target, err := h.volumeHelper(ctx, a.Service, a.Volume, a.Image, held, true)
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpVolumeOut, err)
@@ -192,8 +194,8 @@ func (h *handlers) volumeOut(ctx context.Context, raw json.RawMessage, out *agen
 		if err := h.Docker.Stop(ctx, hold.ID, a.Grace); err != nil {
 			return nil, h.fail(ctx, agent.OpVolumeOut, err)
 		}
-		release := context.AfterFunc(ctx, restart)
-		defer release()
+		unwatch := context.AfterFunc(ctx, restart)
+		defer unwatch()
 	}
 
 	fw := NewFrameWriter(data)
@@ -262,17 +264,25 @@ func (h *handlers) copyOut(ctx context.Context, helper, target string, w io.Writ
 	return res, nil
 }
 
-// RecoverVolumeCopies runs once when the agent starts: a copy that was cut off by the agent's
-// end left its helper, which names the container it had stopped. That container is started,
-// unless another running container mounts the volume or a database helper of the service
-// exists (the resync settles it then, so that an old version never starts beside a newer one).
-func RecoverVolumeCopies(ctx context.Context, d Deps) {
-	h := &handlers{Deps: d, labels: []string{LabelInstance + "=" + d.Instance}}
+// recoverCopies runs once per process, at the first container list (the resync's, as it
+// starts) or before the first copy: a copy that was cut off by the agent's end left its
+// helper, which names the container it had stopped. That container is started, unless another
+// running container mounts the volume or a database helper of the service exists (the resync
+// settles it then, so that an old version never starts beside a newer one). starting says that
+// a copy is about to make a helper, after which this must never run again.
+func (h *handlers) recoverCopies(ctx context.Context, starting bool) {
+	h.recoverMu.Lock()
+	defer h.recoverMu.Unlock()
+	if h.recovered {
+		return
+	}
+	h.recovered = starting
 	all, err := h.Docker.ContainerList(ctx, dockerapi.ListOptions{All: true, Labels: []string{h.labels[0], policy.LabelVolumeCopy}})
 	if err != nil {
 		h.Log.Warn("the helpers of volume copies could not be listed", "err", opLogText(ctx, err))
 		return
 	}
+	h.recovered = true
 	for _, c := range all {
 		held := c.Labels[policy.LabelVolumeCopy]
 		if c.Labels[LabelInstance] != h.Instance || held == "" { // the filter is Docker's; check anyway

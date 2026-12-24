@@ -148,6 +148,9 @@ type handlers struct {
 	acmeExtra string
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
 	applyMu sync.Mutex
+	// recovered: the helpers a cut-off volume copy left were dealt with (recoverCopies).
+	recoverMu sync.Mutex
+	recovered bool
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in
@@ -862,6 +865,9 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 }
 
 func (h *handlers) list(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	if !h.Remote { // an enrolled server copies no volume yet (B7)
+		h.recoverCopies(ctx, false)
+	}
 	if err := decode(raw, &Empty{}); err != nil {
 		return nil, err
 	}

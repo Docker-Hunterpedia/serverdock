@@ -366,18 +366,26 @@ var ErrOutLimit = errors.New("agent: progress line over the op's limits")
 const DataWriteTimeout = 6 * time.Minute
 
 // Data is where the handler of a data op writes its frames; no progress line may be sent
-// between them.
-func (o *Out) Data() (io.Writer, error) {
+// between them. Once ctx is done a write that hangs returns at once; release ends that watch.
+func (o *Out) Data(ctx context.Context) (w io.Writer, release func(), err error) {
 	if !o.spec.Data {
-		return nil, ErrOutLimit
+		return nil, nil, ErrOutLimit
 	}
-	return dataWriter{o}, nil
+	stop := context.AfterFunc(ctx, func() { _ = o.st.SetWriteDeadline(time.Unix(1, 0)) })
+	return dataWriter{o, ctx}, func() { stop() }, nil
 }
 
-type dataWriter struct{ o *Out }
+type dataWriter struct {
+	o   *Out
+	ctx context.Context
+}
 
 func (d dataWriter) Write(p []byte) (int, error) {
 	_ = d.o.st.SetWriteDeadline(time.Now().Add(DataWriteTimeout))
+	if d.ctx.Err() != nil { // checked after the deadline was set, so the watch is never undone
+		// What is left to say (the abort mark) gets a short limit, not the data's.
+		_ = d.o.st.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	}
 	n, err := d.o.st.Write(p)
 	if err != nil {
 		d.o.cancel()
