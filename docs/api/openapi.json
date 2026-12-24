@@ -34767,6 +34767,10 @@
       "VolumesKeepCurrentOutput": {
         "additionalProperties": false,
         "properties": {
+          "app_down": {
+            "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+            "type": "string"
+          },
           "database": {
             "description": "set for the data volume of a database: it is copied with stop only",
             "type": "string"
@@ -34855,6 +34859,44 @@
               "mode",
               "state",
               "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_restore": {
+            "additionalProperties": false,
+            "properties": {
+              "backup": {
+                "description": "the copy it restores",
+                "type": "integer"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "queued_at": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it failed; ServerDock's own words, with no name of a file",
+                "type": "string"
+              },
+              "spare": {
+                "description": "the volume it made and kept: what volumes.switch takes",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "waiting, running, done or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "queued_at"
             ],
             "type": [
               "object",
@@ -34970,6 +35012,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "app_down": {
+                  "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+                  "type": "string"
+                },
                 "database": {
                   "description": "set for the data volume of a database: it is copied with stop only",
                   "type": "string"
@@ -35058,6 +35104,44 @@
                     "mode",
                     "state",
                     "started_at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "last_restore": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "backup": {
+                      "description": "the copy it restores",
+                      "type": "integer"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "queued_at": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "why it failed; ServerDock's own words, with no name of a file",
+                      "type": "string"
+                    },
+                    "spare": {
+                      "description": "the volume it made and kept: what volumes.switch takes",
+                      "type": "integer"
+                    },
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "waiting, running, done or failed",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "queued_at"
                   ],
                   "type": [
                     "object",
@@ -35271,6 +35355,10 @@
       "VolumesScheduleSetOutput": {
         "additionalProperties": false,
         "properties": {
+          "app_down": {
+            "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+            "type": "string"
+          },
           "database": {
             "description": "set for the data volume of a database: it is copied with stop only",
             "type": "string"
@@ -35359,6 +35447,44 @@
               "mode",
               "state",
               "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_restore": {
+            "additionalProperties": false,
+            "properties": {
+              "backup": {
+                "description": "the copy it restores",
+                "type": "integer"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "queued_at": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it failed; ServerDock's own words, with no name of a file",
+                "type": "string"
+              },
+              "spare": {
+                "description": "the volume it made and kept: what volumes.switch takes",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "waiting, running, done or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "queued_at"
             ],
             "type": [
               "object",
