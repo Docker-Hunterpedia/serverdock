@@ -15,11 +15,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream/s3test"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
@@ -79,6 +84,8 @@ type volRig struct {
 	counter  int64
 	bucket   *s3test.Fake
 	endpoint string
+	// front, when set, sees each request to the bucket before the bucket does.
+	front atomic.Value
 }
 
 func TestKillNineVolumeRestoreAndSwitch(t *testing.T) {
@@ -228,7 +235,13 @@ func newVolRig(t *testing.T, image string) *volRig {
 		t.Skip("the Docker bridge address cannot be listened on: ", err)
 	}
 	bucket := s3test.New()
-	srv := httptest.NewUnstartedServer(bucket)
+	g := &volRig{bucket: bucket}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f, ok := g.front.Load().(func(*http.Request)); ok {
+			f(r)
+		}
+		bucket.ServeHTTP(w, r)
+	}))
 	_ = srv.Listener.Close()
 	srv.Listener = ln
 	srv.Start()
@@ -247,7 +260,8 @@ func newVolRig(t *testing.T, image string) *volRig {
 	k.args = []string{"server", "--data", k.data, "--control-socket", k.sock, "--listen", k.listen, "--https-listen", k.https,
 		"--docker-socket", "/var/run/docker.sock", "--allow-loopback-registry", "--app-subnet", "10.233.1.0/24", "--project-pool", "10.234.1.0/24"}
 	t.Cleanup(k.cleanup)
-	return &volRig{killRig: k, bucket: bucket, endpoint: srv.URL}
+	g.killRig, g.endpoint = k, srv.URL
+	return g
 }
 
 func (g *volRig) name() string { return g.project + "/web" }
@@ -452,4 +466,163 @@ func (g *volRig) sh(volume, script string) {
 func (g *volRig) manifest(volume string) string {
 	g.t.Helper()
 	return g.alpine("-v", volume+":/v:ro", "alpine", "sh", "-c", volumeManifest, "sh", "/v")
+}
+
+// Plans 0042 and 0043: ServerDock is killed while the helper copies the volume of an app of
+// several containers. The two web copies and the three workers had been stopped for the copy
+// and run again after the start (five: more ids than a label of 256 bytes holds). A process
+// that somebody had stopped before is not part of the copy: the helper does not name it. A
+// start of ServerDock does start it, because the resync starts every stopped container of the
+// live deploy (plan 0043).
+func TestKillNineVolumeCopyOfSeveralContainers(t *testing.T) {
+	image := os.Getenv("SD_TEST_APP_IMAGE")
+	if image == "" {
+		t.Skip("SD_TEST_APP_IMAGE is not set")
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("no docker CLI")
+	}
+	g := newVolRig(t, image)
+	g.project = "sd-43a-copy"
+	g.args[len(g.args)-3], g.args[len(g.args)-1] = "10.233.2.0/24", "10.234.2.0/24"
+	// While stall is set an upload is not read, so the copy stands still with the app stopped.
+	var stall atomic.Bool
+	release := make(chan struct{})
+	g.front.Store(func(r *http.Request) {
+		if r.Method == http.MethodPut && stall.Load() {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+	})
+
+	p := g.start()
+	g.setup()
+	p.Stop()
+	g.seedShapedService()
+	p = g.start()
+	g.waitFor("deploy 1", 3*time.Minute, func() bool {
+		st := g.deployStatus(1)
+		if st == "failed" {
+			code, reason := g.deployReason(1)
+			t.Fatalf("deploy 1 failed: %s: %s", code, reason)
+		}
+		return st == "succeeded"
+	})
+	g.waitFor("the app", time.Minute, func() bool { return g.answer(time.Second) != "" && strings.HasPrefix(g.answer(time.Second), "app-") })
+	// More than what waits in buffers between Docker and the bucket.
+	g.sh("sd-"+g.instance[:8]+"-s1-data", "head -c 100000000 /dev/urandom > /v/big")
+
+	of := map[string][]string{} // the containers by process, "" the web ones
+	for _, id := range strings.Fields(g.docker("ps", "-aq", "--no-trunc", "--filter", "label=serverdock.instance="+g.instance)) {
+		name := g.docker("inspect", "-f", `{{index .Config.Labels "`+policy.LabelProcess+`"}}`, id)
+		if name == "<no value>" {
+			name = ""
+		}
+		of[name] = append(of[name], id)
+	}
+	if len(of[""]) != 2 || len(of["worker"]) != 3 || len(of["other"]) != 1 {
+		t.Fatalf("containers: %v", of)
+	}
+	held := append(append([]string(nil), of[""]...), of["worker"]...)
+	other := of["other"][0]
+	g.docker("stop", "-t", "1", other)
+
+	g.do("backups.target_set", map[string]any{"endpoint": g.endpoint, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": "S3-SECRET-value", "path_style": true, "allow_http": true, "allow_private": true})
+	stall.Store(true)
+	g.do("volumes.backup", map[string]any{"service": g.name(), "volume": "data", "mode": "stop"})
+	helpers := func() []string {
+		return strings.Fields(g.docker("ps", "-aq", "--filter", "label="+policy.LabelVolumeCopy, "--filter", "label=serverdock.instance="+g.instance))
+	}
+	g.waitFor("the five stopped for the copy", 2*time.Minute, func() bool {
+		for _, id := range held {
+			if g.state(id) != "exited" {
+				return false
+			}
+		}
+		return len(helpers()) == 1
+	})
+	// Not a passing moment: nothing is started while the upload stands still.
+	time.Sleep(3 * time.Second)
+	for _, id := range held {
+		if s := g.state(id); s != "exited" {
+			t.Fatalf("a held container is %q while the copy stands still", s)
+		}
+	}
+	if s := g.state(other); s != "exited" {
+		t.Fatalf("the stopped process is %q during the copy", s)
+	}
+	named := strings.Split(g.docker("inspect", "-f", `{{index .Config.Labels "`+policy.LabelVolumeCopy+`"}}`, helpers()[0]), ",")
+	want := append([]string(nil), held...)
+	sort.Strings(named)
+	sort.Strings(want)
+	if strings.Join(named, " ") != strings.Join(want, " ") {
+		t.Fatalf("the helper names %v, want the five that ran: %v", named, want)
+	}
+	g.kill(p)
+	stall.Store(false)
+	close(release)
+	g.start()
+	g.waitFor("the five running again and the helper gone", 2*time.Minute, func() bool {
+		for _, id := range held {
+			if g.state(id) != "running" {
+				return false
+			}
+		}
+		return len(helpers()) == 0
+	})
+	g.waitFor("the app", time.Minute, func() bool { return strings.HasPrefix(g.answer(time.Second), "app-") })
+	g.waitFor("the resync's start of the other", time.Minute, func() bool { return g.state(other) == "running" })
+}
+
+// seedShapedService is seedService for two web copies, three workers and another process, on a
+// volume that is read-only (a writable one allows one copy).
+func (g *volRig) seedShapedService() {
+	t := g.t
+	t.Helper()
+	ctx := context.Background()
+	time.Sleep(1100 * time.Millisecond) // a job queued in the second its user's password was set is refused
+	s, err := store.Open(ctx, g.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var session string
+	var user int64
+	if err := s.R.QueryRowContext(ctx, `SELECT public_id, user_id FROM sessions`).Scan(&session, &user); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO projects(id, name, created_at) VALUES (1, ?, 'x')`, []any{g.project}},
+		{`INSERT INTO services(id, project_id, name, image_ref, container_port, public_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (1, 1, 'web', ?, 8080, ?, 'tcp', 60, 1, 'stop_first', 10, 2, 'x', 'x')`, []any{g.image, g.port}},
+		{`INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) VALUES (1, 'volume', 'data', '/data', 1, 'x')`, nil},
+	} {
+		if _, err := s.W.ExecContext(ctx, q.sql, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+	}
+	g.svc = 1
+	if err := s.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'install_id'`).Scan(&g.instance); err != nil {
+		t.Fatal(err)
+	}
+	worker := func(name string, n int) deploy.Process {
+		return deploy.Process{Name: name, Command: []string{"sleep", "3600"}, Replicas: n, Health: deploy.ProcessHealth{Kind: "running", TimeoutS: 30, Passes: 1}}
+	}
+	snap := deploy.Snapshot{V: deploy.SnapshotVersion, ImageRef: g.image, ContainerPort: 8080, Health: deploy.SnapHealth{Kind: "tcp", TimeoutS: 60, Passes: 1},
+		Strategy: "stop_first", DrainS: 10, StopGraceS: 2, Replicas: 2, Processes: []deploy.Process{worker("worker", 3), worker("other", 1)},
+		Mounts: []deploy.SnapMount{{Kind: "volume", Source: "data", Target: "/data", ReadOnly: true}}}
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := actions.UserSessionActor(strconv.FormatInt(user, 10), session, actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	if _, err := jobs.NewStore(s, nil).EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: g.svc, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(actor)}); err != nil {
+		t.Fatal(err)
+	}
 }
