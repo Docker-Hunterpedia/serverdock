@@ -168,14 +168,14 @@ func TestAFinishedConnectionIsCountedUntilDrained(t *testing.T) {
 	m.t.drain = 5 * time.Second
 	apply(t, m, Config{Forwards: []Forward{plain(port, g.addr, local)}})
 
-	c := deaf(t, port)
+	// Not deaf: a window that was offered small stays slow, and this one reads after all.
+	c := open(t, port)
 	_ = c.CloseWrite() // both sides have ended
 	time.Sleep(time.Second)
 	if s, _ := unsent(t, port); s == 0 || active(m) != 1 {
 		t.Fatalf("%d sockets with queued data, %d counted", s, active(m))
 	}
 	// A client that reads after all gets everything.
-	_ = c.SetReadBuffer(1 << 20)
 	if got, err := io.ReadAll(c); err != nil || !bytes.Equal(got, msg) {
 		t.Fatal(len(got), err)
 	}
