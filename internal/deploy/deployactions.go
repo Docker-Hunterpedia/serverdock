@@ -171,7 +171,7 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	// request read (an admin's services.set_source in between wins: a write token
 	// cannot undo it), and a new tag becomes the service's desired image.
 	setImage := func(ctx context.Context, tx *sql.Tx) error {
-		if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
+		if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
 			return err
 		}
 		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
@@ -214,6 +214,8 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
+	case errors.Is(err, jobs.ErrDataSwitching):
+		return DeployOut{}, actions.Conflict("%s", dataSwitchingMessage)
 	case errors.Is(err, jobs.ErrActorSessionGone):
 		return DeployOut{}, &actions.DeniedError{Reason: SessionGoneMessage}
 	case errors.Is(err, jobs.ErrInvalid):
@@ -304,6 +306,8 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 	// service's image reference) is for that one deploy: a redeploy or a rollback to it
 	// runs the image id and digest it recorded instead, and never changes the image.
 	snap.PinDigest, snap.FromRef = "", ""
+	// A copy of a data deploy's snapshot never switches again (plan 0042).
+	snap.Switch = nil
 	snap.ImageID = imageID.String
 	if digest.Valid && digest.String != "" {
 		with := snap
@@ -335,7 +339,7 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{
 		ServiceID: r.id, Kind: kind, SourceDeployID: source, Snapshot: raw, Settings: snap.Settings(),
 		Actor: jobs.ActorOf(c.Actor), InTx: func(ctx context.Context, tx *sql.Tx) error {
-			if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
+			if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
 				return err
 			}
 			cur, err := checkFrozen(ctx, tx, r.id, was, withEnv)
@@ -351,6 +355,8 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
+	case errors.Is(err, jobs.ErrDataSwitching):
+		return DeployOut{}, actions.Conflict("%s", dataSwitchingMessage)
 	case errors.Is(err, jobs.ErrActorSessionGone):
 		return DeployOut{}, &actions.DeniedError{Reason: SessionGoneMessage}
 	case errors.Is(err, jobs.ErrInvalid):
@@ -571,7 +577,7 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 // cancel ends a queued deploy at once and flags a running one. A deploy that is
 // already finished is a conflict; one inside switch or commit cannot be cancelled
 // (409 not_cancellable: the runner writes the stage in the same transaction that checks the cancel flag, see enterSwitch).
-func (d *svcDeps) cancel(ctx context.Context, in CancelIn) (CancelOut, error) {
+func (d *svcDeps) cancel(ctx context.Context, c actions.Call, in CancelIn) (CancelOut, error) {
 	project, name, err := splitRef(in.Service)
 	if err != nil {
 		return CancelOut{}, actions.InvalidInput("%v", err)
@@ -596,6 +602,15 @@ func (d *svcDeps) cancel(ctx context.Context, in CancelIn) (CancelOut, error) {
 	}
 	if d.Jobs == nil {
 		return CancelOut{}, actions.Unavailable("deploys are not available on this server")
+	}
+	if c.Actor.Role() == actions.RoleMember {
+		var kind string
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT kind FROM jobs WHERE id = ?`, jobID.Int64).Scan(&kind); err != nil {
+			return CancelOut{}, err
+		}
+		if kind == jobs.KindDataDeploy {
+			return CancelOut{}, &actions.DeniedError{Reason: "only an admin can cancel a switch of a service's data"}
+		}
 	}
 	// The stage check is made again, atomically with the flag, by the store.
 	state, err := d.Jobs.CancelDeploy(ctx, jobID.Int64, "cancelled", nonCancellableStages)
@@ -664,6 +679,6 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[CancelIn, CancelOut]{
 		Name: "deploys.cancel", Summary: "Cancel a queued deploy, or ask a running one to stop at its next safe point (not while it is switching traffic).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in CancelIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in CancelIn) (CancelOut, error) { return d.cancel(ctx, in) },
+		Execute: func(ctx context.Context, c actions.Call, in CancelIn) (CancelOut, error) { return d.cancel(ctx, c, in) },
 	})
 }

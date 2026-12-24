@@ -743,6 +743,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
 	var backupRunner *backup.Runner // set below, before the scheduler runs (plan 0008)
+	tr := newTracks()               // plan 0042; wired below, before the scheduler runs
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
 	s3Dial := s3Dialer(st, docker)
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
@@ -766,6 +767,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return builds.engine.Run(ctx, j)
 		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
 			return backupRunner.Run(ctx, j)
+		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
+			return tr.VolumeJobs(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -928,7 +931,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := dnsSide.AtStart(ctx); err != nil {
 		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
 	}
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	tr.wire(trackDeps{DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log})
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1016,7 +1020,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
+		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {
@@ -1046,7 +1050,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
 		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold})
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
@@ -1061,7 +1065,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return deploy.Gated(ctx, dfGate, opsClient.DiskUsage)
 		}})
 	builds.engine.Disk = diskUse
-	dailyHK := &deploy.Housekeeping{DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
+	dailyHK := &deploy.Housekeeping{Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, log), dnsSide, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts

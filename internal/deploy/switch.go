@@ -356,6 +356,17 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
 		}
+		if rn.snap.Switch != nil { // checkData refused a data deploy without this hook
+			h := rn.r.cfg.Hooks
+			if err := h.CommitSwitch(ctx, tx, rn.dataDeploy()); err != nil {
+				return err
+			}
+			if rn.snap.Switch.Reason == SwitchUpgrade {
+				if err := h.CommitUpgrade(ctx, tx, rn.dataDeploy()); err != nil {
+					return err
+				}
+			}
+		}
 		if rn.snap.PinDigest != "" {
 			// An automatic update changes the service's desired image only now, and only
 			// while it is still the one the update was queued from (a person's
@@ -401,6 +412,9 @@ func (rn *run) commitTx(ctx context.Context) error {
 	if err == nil {
 		rn.committed = true
 		rn.trace("commit")
+	}
+	if h := rn.r.cfg.Hooks; err == nil && rn.snap.Switch != nil && h.Committed != nil {
+		h.Committed(ctx, rn.dataDeploy())
 	}
 	return err
 }

@@ -30,6 +30,9 @@ type SnapMount struct {
 	Source   string `json:"source"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// Part is the hidden part of the Docker name a restore or an upgrade put after a named
+	// volume (service_volumes.part, plan 0042).
+	Part string `json:"part,omitempty"`
 }
 
 // Snapshot is the immutable record of what one deploy runs (data model, schema
@@ -252,6 +255,9 @@ func (s Snapshot) validateV2() error {
 		}
 		if err != nil {
 			return fmt.Errorf("mounts[%d]: %w", i, err)
+		}
+		if m.Part != "" && (m.Kind != policy.MountVolume || !policy.ValidVolumePart(m.Part)) {
+			return fmt.Errorf("mounts[%d]: not a volume part", i)
 		}
 		if err := policy.ValidateMountTarget(m.Target); err != nil {
 			return fmt.Errorf("mounts[%d].target: %w", i, err)

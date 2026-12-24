@@ -451,6 +451,9 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	}
 	for _, m := range rn.snap.Mounts {
 		me := policy.MountExpect{Type: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly}
+		if m.Part != "" {
+			me.Source += "." + m.Part // the Docker name's hidden part (plan 0042)
+		}
 		if m.Kind == policy.MountBind {
 			// The live version has this very bind: only that it is still allowed is checked again.
 			b := r.cfg.Binds

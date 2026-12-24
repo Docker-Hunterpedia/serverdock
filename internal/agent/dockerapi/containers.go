@@ -289,6 +289,8 @@ type ContainerInfo struct {
 // ContainerMount is one mount of a container.
 type ContainerMount struct {
 	Target string
+	// Name is the volume's name ("" for a bind mount).
+	Name string
 	// Anonymous: a volume Docker made for this container alone, from the image's VOLUME.
 	Anonymous bool
 }
@@ -348,7 +350,11 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		User:     r.Config.User,
 	}
 	for _, m := range r.Mounts {
-		info.Mounts = append(info.Mounts, ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name)})
+		cm := ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name)}
+		if m.Type == "volume" {
+			cm.Name = m.Name
+		}
+		info.Mounts = append(info.Mounts, cm)
 	}
 	if t, err := time.Parse(time.RFC3339Nano, r.State.StartedAt); err == nil && t.Year() > 1 {
 		info.State.StartedAt = t

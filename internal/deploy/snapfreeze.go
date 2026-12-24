@@ -82,7 +82,7 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 // loadMounts reads a service's mounts (the non-detached rows). The cursor is closed
 // before it returns, so the caller holds one reader connection at a time.
 func loadMounts(ctx context.Context, q queryer, service int64) ([]SnapMount, error) {
-	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only FROM service_volumes WHERE service_id = ? AND detached_at IS NULL ORDER BY id`, service)
+	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only, part FROM service_volumes WHERE service_id = ? AND detached_at IS NULL ORDER BY id`, service)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func loadMounts(ctx context.Context, q queryer, service int64) ([]SnapMount, err
 
 // loadAllMounts reads the mounts of every service in ONE query, grouped by service.
 func loadAllMounts(ctx context.Context, q queryer) (map[int64][]SnapMount, error) {
-	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only, service_id FROM service_volumes WHERE detached_at IS NULL ORDER BY service_id, id`)
+	rows, err := q.QueryContext(ctx, `SELECT kind, name, host_path, target, read_only, part, service_id FROM service_volumes WHERE detached_at IS NULL ORDER BY service_id, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func loadAllMounts(ctx context.Context, q queryer) (map[int64][]SnapMount, error
 		var name, path sql.NullString
 		var ro int
 		var svc int64
-		if err := rows.Scan(&m.Kind, &name, &path, &m.Target, &ro, &svc); err != nil {
+		if err := rows.Scan(&m.Kind, &name, &path, &m.Target, &ro, &m.Part, &svc); err != nil {
 			return nil, err
 		}
 		m.Source, m.ReadOnly = name.String, ro == 1
@@ -127,7 +127,7 @@ func scanMount(rows *sql.Rows) (SnapMount, error) {
 	var m SnapMount
 	var name, path sql.NullString
 	var ro int
-	if err := rows.Scan(&m.Kind, &name, &path, &m.Target, &ro); err != nil {
+	if err := rows.Scan(&m.Kind, &name, &path, &m.Target, &ro, &m.Part); err != nil {
 		return m, err
 	}
 	m.Source, m.ReadOnly = name.String, ro == 1

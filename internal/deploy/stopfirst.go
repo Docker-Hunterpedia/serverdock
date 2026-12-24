@@ -338,6 +338,10 @@ func (rn *run) startOld(ctx context.Context) (reason string, unverified bool) {
 		// Whatever happened, the state map shows what Docker says now.
 		rn.trackOld(ctx)
 	}()
+	if err := rn.r.cfg.Hooks.helpersGone(ctx, rn.svc.id); err != nil {
+		rn.setAttention(AttentionVersionsKept)
+		return "an upgrade's helper could not be stopped: " + rn.opText(err, "no answer"), false
+	}
 	for _, id := range o.ids {
 		st, err := ops.ContainerInspect(ctx, id)
 		rn.op(ctx, err)

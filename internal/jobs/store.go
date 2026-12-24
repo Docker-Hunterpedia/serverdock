@@ -196,12 +196,8 @@ func (s *Store) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	var id int64
 	now := s.now()
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if n.Kind != KindServiceDelete {
-			if pending, err := deletePending(ctx, tx, n.LockKey); err != nil {
-				return err
-			} else if pending {
-				return ErrServiceDeleting
-			}
+		if err := refusePending(ctx, tx, n.Kind, n.LockKey); err != nil {
+			return err
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err
@@ -272,10 +268,8 @@ func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error
 	var out Enqueued
 	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = Enqueued{}
-		if pending, err := deletePending(ctx, tx, lock); err != nil {
+		if err := refusePending(ctx, tx, KindDeploy, lock); err != nil {
 			return err
-		} else if pending {
-			return ErrServiceDeleting
 		}
 		if n.InTx != nil {
 			if err := n.InTx(ctx, tx); err != nil {

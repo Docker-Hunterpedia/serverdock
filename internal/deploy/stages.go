@@ -19,6 +19,8 @@ const (
 	// the previous container is stopped (kept, not removed) before the new one starts.
 	StageMaintenance  = "maintenance"
 	StageStopOldFirst = "stop_old_first"
+	// StageConvert is an upgrade's: the data is converted while the old version is stopped.
+	StageConvert = "convert"
 
 	// Only in a deploy that has the command (plan 0037, deploycommands.go).
 	StageBefore = "before_deploy" // after check: nothing was started, stopped or routed yet
@@ -44,6 +46,9 @@ func stagesFor(snap Snapshot) []string {
 		out = append(out, s)
 		if s == StageCheck && snap.Before != nil {
 			out = append(out, StageBefore)
+		}
+		if s == StageStopOldFirst && snap.Switch != nil && snap.Switch.Reason == SwitchUpgrade {
+			out = append(out, StageConvert)
 		}
 	}
 	if snap.After != nil {

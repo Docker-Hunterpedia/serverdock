@@ -20,7 +20,7 @@ func (h *handlers) checkVolumeName(a VolumeArgs) error {
 	if !policy.ValidObjectID(a.Service) {
 		return opErr(agent.CodeInvalid, "service must be a positive id")
 	}
-	if err := policy.CheckVolumeDockerName(h.Instance, a.Service, a.Name); err != nil {
+	if err := policy.CheckDataVolumeName(h.Instance, a.Service, a.Name); err != nil {
 		return opErr(agent.CodePolicy, "%v", err)
 	}
 	return nil
@@ -57,6 +57,9 @@ func (h *handlers) volumeEnsure(ctx context.Context, raw json.RawMessage, _ *age
 	}
 	if a.MustExist && a.MustBeNew {
 		return nil, opErr(agent.CodeInvalid, "must_exist and must_be_new exclude each other")
+	}
+	if strings.Contains(a.Name, ".") && !a.MustExist && !a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "a volume with a part is checked or made new, never ensured")
 	}
 	v, err := h.Docker.VolumeInspect(ctx, a.Name)
 	created := false
@@ -194,7 +197,7 @@ func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateS
 			}
 			service = n
 		}
-		if err := policy.CheckVolumeDockerName(h.Instance, service, m.Source); err != nil {
+		if err := policy.CheckDataVolumeName(h.Instance, service, m.Source); err != nil {
 			return opErr(agent.CodePolicy, "volume mount refused: %v", err)
 		}
 		v, err := h.Docker.VolumeInspect(ctx, m.Source)

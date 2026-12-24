@@ -97,6 +97,7 @@ type fakeOps struct {
 	vols         map[string]int64
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
+	gone         map[string]bool // volumes that do not exist
 	volRemoveFn  func(name string) error
 	volRemoveSeq []string // the volume_remove calls, in order
 
@@ -426,6 +427,17 @@ func (f *fakeOps) ContainerList(ctx context.Context) (agentops.ListResult, error
 				Deploy: c.labels[agentops.LabelDeploy], Attempt: c.labels[agentops.LabelAttempt]}})
 	}
 	return agentops.ListResult{Containers: out}, nil
+}
+
+// VolumeMustExist is volume_ensure with must_exist.
+func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) error {
+	f.rec(ctx, "volume_must_exist", name)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gone[name] {
+		return &agent.OpError{Code: agent.CodeNotFound, Msg: "the volume does not exist"}
+	}
+	return nil
 }
 
 // VolumeEnsure is volume_ensure: the volume comes into being (owned by service) unless a hook says no.

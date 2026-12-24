@@ -446,7 +446,7 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 // the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.
 func (e *BuildEngine) DeployDone(j jobs.Job) {
-	if j.Kind != jobs.KindDeploy {
+	if j.Kind != jobs.KindDeploy && j.Kind != jobs.KindDataDeploy {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -524,7 +524,7 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		if err := bindBuild(ctx, tx, c, r.id); err != nil {
 			return err
 		}
-		if err := keptCheck(ctx, tx, r.id, snap.Strategy); err != nil {
+		if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
 			return err
 		}
 		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
@@ -540,6 +540,8 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 	}
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(c.Actor), InTx: inTx})
 	switch {
+	case errors.Is(err, jobs.ErrDataSwitching):
+		return DeployOut{}, 0, actions.Conflict("%s", dataSwitchingMessage)
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, 0, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrInvalid):

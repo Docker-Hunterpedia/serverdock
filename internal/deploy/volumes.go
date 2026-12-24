@@ -373,6 +373,11 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 			return err
 		}
 		id = cur.id
+		if err := jobs.RefuseSwitching(ctx, tx, id); errors.Is(err, jobs.ErrDataSwitching) {
+			return actions.Conflict("%s", dataSwitchingMessage)
+		} else if err != nil {
+			return err
+		}
 		if len(real) > 0 {
 			// Judged on what the transaction sees: the recorded sources must be the ones the
 			// check above resolved, or another save or deploy slipped in between.

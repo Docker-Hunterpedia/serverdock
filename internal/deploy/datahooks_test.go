@@ -1,0 +1,332 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+const newPart = "aaaaaaaa"
+
+// switchRig is a service with a live version on the volume "data".
+type switchRig struct {
+	*rrig
+	mu        sync.Mutex
+	committed int
+}
+
+func newSwitchRig(t *testing.T) *switchRig {
+	t.Helper()
+	g := newRRig(t)
+	g.start(false)
+	s := &switchRig{rrig: g}
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, g.svc)
+	_, job := g.deploy(g.svc, withData(""))
+	if state := g.wait(job); state != jobs.StateSucceeded {
+		t.Fatal("the first deploy:", state)
+	}
+	g.runner.cfg.Hooks = &DataHooks{
+		CommitSwitch: func(ctx context.Context, tx *sql.Tx, d DataDeploy) error {
+			sw := d.Snapshot.Switch
+			if _, err := tx.ExecContext(ctx, `UPDATE service_volumes SET part = ? WHERE service_id = ? AND name = ?`, sw.ToPart, d.Service, sw.Volume); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM spare_volumes WHERE service_id = ? AND part = ?`, d.Service, sw.ToPart); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, ?, ?, 'kept', ?, '/data', 'x', 'x')`,
+				d.Service, sw.Volume, sw.FromPart, sw.Reason)
+			return err
+		},
+		Committed: func(context.Context, DataDeploy) { s.mu.Lock(); s.committed++; s.mu.Unlock() },
+	}
+	return s
+}
+
+func withData(part string) snapMod {
+	return func(s *Snapshot) {
+		s.Strategy = jobs.StrategyStopFirst
+		s.Mounts = []SnapMount{{Kind: policy.MountVolume, Source: "data", Target: "/data", Part: part}}
+	}
+}
+
+func switchSnap(reason string) Snapshot {
+	s := baseSnap()
+	withData(newPart)(&s)
+	s.Switch = &DataSwitch{Reason: reason, Volume: "data", ToPart: newPart}
+	if reason == SwitchUpgrade {
+		s.Switch.FromVersion, s.Switch.ToVersion = "17", "18"
+	}
+	return s
+}
+
+func (s *switchRig) queueSwitch(reason string) jobs.Enqueued {
+	s.t.Helper()
+	snap := switchSnap(reason)
+	raw, err := snap.Marshal()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	mustExec(s.t, s.st, `INSERT OR IGNORE INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, 'data', ?, 'ready', ?, '/data', 'x', 'x')`, s.svc, newPart, reason)
+	out, err := s.sched.EnqueueDataDeploy(context.Background(), jobs.NewDataDeploy{ServiceID: s.svc, Snapshot: raw,
+		Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin))})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return out
+}
+
+func (s *switchRig) part() string {
+	var p string
+	if err := s.st.R.QueryRow(`SELECT part FROM service_volumes WHERE service_id = ?`, s.svc).Scan(&p); err != nil {
+		s.t.Fatal(err)
+	}
+	return p
+}
+
+func (s *switchRig) dockerName(part string) string { return volumeName(instance, s.svc, "data", part) }
+
+// A data deploy mounts the new part without ever creating it, commits the switch in the
+// deploy's transaction and leaves a snapshot an ordinary deploy still matches.
+func TestDataDeploySwitchesTheVolume(t *testing.T) {
+	s := newSwitchRig(t)
+	out := s.queueSwitch(SwitchRestore)
+	if state := s.wait(out.JobID); state != jobs.StateSucceeded {
+		t.Fatalf("%s: %+v", state, s.row(out.DeployID))
+	}
+	calls := s.ops.names()
+	if indexOf(calls, "volume_must_exist:"+s.dockerName(newPart)) < 0 || indexOf(calls, "volume_ensure:"+s.dockerName(newPart)) >= 0 {
+		t.Fatal(calls)
+	}
+	if s.part() != newPart || s.committed != 1 {
+		t.Fatal(s.part(), s.committed)
+	}
+	// An ordinary deploy frozen before the switch does not bring the old data back.
+	d, job := s.deploy(s.svc, withData(""))
+	s.wait(job)
+	if r := s.row(d); r.status != StatusFailed || r.reason != staleDataMessage {
+		t.Fatalf("%+v", r)
+	}
+	if _, job = s.deploy(s.svc, withData(newPart)); s.wait(job) != jobs.StateSucceeded {
+		t.Fatal("a deploy with the new part")
+	}
+}
+
+// Without the functions that record it, a switch is refused before anything stops.
+func TestDataDeployNeedsItsHooks(t *testing.T) {
+	for name, reason := range map[string]string{"no hooks": SwitchRestore, "no convert": SwitchUpgrade} {
+		s := newSwitchRig(t)
+		if reason == SwitchRestore {
+			s.runner.cfg.Hooks = nil
+		}
+		stops := countPrefix(s.ops.names(), "stop:")
+		out := s.queueSwitch(reason)
+		s.wait(out.JobID)
+		if r := s.row(out.DeployID); r.status != StatusFailed || r.code != CodePolicy || countPrefix(s.ops.names(), "stop:") != stops || s.part() != "" {
+			t.Fatalf("%s: %+v", name, r)
+		}
+	}
+}
+
+func countPrefix(calls []string, prefix string) (n int) {
+	for _, c := range calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// The convert stage runs with the old version stopped; a failure starts it again.
+func TestUpgradeConvertsBetweenStopAndStart(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		s := newSwitchRig(t)
+		var stopsAt, startsAt, upgrades int
+		s.runner.cfg.Hooks.Convert = func(ctx context.Context, d DataDeploy) error {
+			calls := s.ops.names()
+			stopsAt, startsAt = countPrefix(calls, "stop:"), countPrefix(calls, "start:")
+			if _, ok := ctx.Deadline(); ok && !jobDeadline(ctx) {
+				t.Error("convert runs under the limit of the steps before a switch")
+			}
+			if fail {
+				return errors.New("the load failed")
+			}
+			return nil
+		}
+		s.runner.cfg.Hooks.CommitUpgrade = func(context.Context, *sql.Tx, DataDeploy) error { upgrades++; return nil }
+		out := s.queueSwitch(SwitchUpgrade)
+		s.wait(out.JobID)
+		r := s.row(out.DeployID)
+		if stopsAt != 1 || startsAt != 1 {
+			t.Fatal("stops, starts at convert:", stopsAt, startsAt)
+		}
+		if fail && (r.status != StatusFailed || r.appSafe != AppSafeYes || s.part() != "" || upgrades != 0) {
+			t.Fatalf("%+v", r)
+		}
+		if !fail && (r.status != StatusSucceeded || s.part() != newPart || upgrades != 1) {
+			t.Fatalf("%+v", r)
+		}
+	}
+}
+
+func jobDeadline(ctx context.Context) bool {
+	d, ok := ctx.Deadline()
+	return ok && time.Until(d) > time.Hour
+}
+
+// A helper that is not confirmed gone: nothing is started, and the service is flagged.
+func TestNothingStartsWhileAHelperIsThere(t *testing.T) {
+	s := newSwitchRig(t)
+	s.runner.cfg.Hooks.HelpersGone = func(context.Context, int64) error { return errors.New("no answer") }
+	starts := countPrefix(s.ops.names(), "start:")
+	out := s.queueSwitch(SwitchRestore)
+	s.wait(out.JobID)
+	var attention string
+	if err := s.st.R.QueryRow(`SELECT COALESCE(needs_attention, '') FROM services WHERE id = ?`, s.svc).Scan(&attention); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.row(out.DeployID); r.status != StatusFailed || countPrefix(s.ops.names(), "start:") != starts || attention != AttentionVersionsKept {
+		t.Fatal(r, attention, s.ops.names())
+	}
+}
+
+// ServerDock is killed just after the commit of a switch: the boot pass ends the job
+// succeeded, and the records stay on the new part.
+func TestBootPassAfterACommittedDataDeploy(t *testing.T) {
+	s := newSwitchRig(t)
+	out := s.queueSwitch(SwitchRestore)
+	s.wait(out.JobID)
+	mustExec(t, s.st, `UPDATE jobs SET state = 'running', finished_at = NULL, boot_id = 'old' WHERE id = ?`, out.JobID)
+	mustExec(t, s.st, `UPDATE deploys SET status = 'running', finished_at = NULL WHERE id = ?`, out.DeployID)
+	if _, err := ResolveInterrupted(context.Background(), s.st, "new", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.row(out.DeployID); r.status != StatusSucceeded || s.jobState(out.JobID) != jobs.StateSucceeded || s.part() != newPart {
+		t.Fatalf("%+v %s", r, s.jobState(out.JobID))
+	}
+}
+
+// A member can neither repeat a switch (a redeploy copies no switch) nor cancel one.
+func TestMembersCannotRepeatOrCancelASwitch(t *testing.T) {
+	c := newCfgRig(t)
+	snap := switchSnap(SwitchRestore)
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := sql.NullString{String: testImageID, Valid: true}
+	got, err := pinned(string(raw), image, sql.NullString{})
+	if err != nil || got.Switch != nil {
+		t.Fatal(got.Switch, err)
+	}
+	out, err := c.js.EnqueueDataDeploy(context.Background(), jobs.NewDataDeploy{ServiceID: c.svc, Snapshot: raw,
+		Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel := m{"service": "p/web", "number": out.Number}
+	_, err = c.invoke(actions.UserActor("1", actions.RoleMember, actions.ScopeWrite, time.Now().Add(time.Hour)), "deploys.cancel", cancel)
+	if err == nil || c.jobState(out.JobID) != jobs.StateQueued {
+		t.Fatal("a member cancelled a switch:", err)
+	}
+	if _, err = c.invoke(rigWrite, "services.deploy", m{"service": "p/web"}); err == nil || !strings.Contains(err.Error(), dataSwitchingMessage) {
+		t.Fatal("a deploy during a switch:", err)
+	}
+	if _, err := c.invoke(rigWrite, "services.set_volumes", m{"service": "p/web", "volumes": []any{}}); err == nil {
+		t.Fatal("volumes changed during a switch")
+	}
+}
+
+// A found volume stops every deploy, at the queue and at the run.
+func TestFoundVolumeRefusesDeploys(t *testing.T) {
+	s := newSwitchRig(t)
+	found := func() {
+		mustExec(t, s.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (?, 'data', 'bbbbbbbb', 'found', 'found', '/data', 'x', 'x')`, s.svc)
+	}
+	found()
+	d, job := s.deploy(s.svc, withData(""))
+	s.wait(job)
+	if r := s.row(d); r.reason != foundVolumeMessage {
+		t.Fatalf("%+v", r)
+	}
+	err := s.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		return queueCheck(context.Background(), tx, nil, s.svc, baseSnap())
+	})
+	if err == nil || !strings.Contains(err.Error(), "newer data") {
+		t.Fatal(err)
+	}
+}
+
+// The resync records a volume a container mounts that no record names, and removes the
+// volume of a failed restore, also one a crash left filling.
+func TestResyncRecordsFoundVolumesAndCleansFailedOnes(t *testing.T) {
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) {
+		c.Instance = instance
+		c.Hooks = &DataHooks{}
+	})
+	mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, g.svc)
+	_, id := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	other := volumeName(instance, g.svc, "data", "cccccccc")
+	g.ops.inspectFn = func(ctx context.Context, got string) (agentops.ContainerState, error, bool) {
+		if got != id {
+			return agentops.ContainerState{}, nil, false
+		}
+		c := g.ops.find(id)
+		return agentops.ContainerState{ID: id, State: "running", Running: true, IP: c.ip, ImageID: c.image, Owned: true, Labels: c.labels,
+			Volumes: []agentops.StateVolume{{Name: other, Target: "/data"}, {Name: "somebody-elses", Target: "/x"}}}, nil, true
+	}
+	// A restore that was filling when ServerDock was killed.
+	mustExec(t, g.st, `INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at, boot_id)
+		VALUES (99, 'volume_restore', ?, 'running', 'user', '1', '{}', 'x', '{}', 1, 1, 'x', 60, 'x', 'old')`, jobs.LockKey(g.svc))
+	mustExec(t, g.st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, job_id, created_at, since)
+		VALUES (?, 'data', 'dddddddd', 'filling', 'restore', '/data', 99, 'x', 'x')`, g.svc)
+	if _, err := ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	g.resync(true)
+	g.resync(false) // twice: one row
+	rows, err := g.st.R.Query(`SELECT part || ' ' || state FROM spare_volumes WHERE service_id = ? ORDER BY part`, g.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, v)
+	}
+	if !slices.Equal(got, []string{"cccccccc found"}) {
+		t.Fatal(got)
+	}
+	if removed := volumeName(instance, g.svc, "data", "dddddddd"); !slices.Contains(g.ops.volRemoveSeq, removed) || slices.Contains(g.ops.volRemoveSeq, other) {
+		t.Fatal(g.ops.volRemoveSeq)
+	}
+}
+
+// The image a kept volume's data was written by is kept.
+func TestKeepSetHoldsTheImageOfAKeptVolume(t *testing.T) {
+	st := openStore(t)
+	mustExec(t, st, `INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
+	mustExec(t, st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (1, 1, 's', 'i', 'tcp', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
+	mustExec(t, st, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', '', 'kept', 'upgrade', '/data', 'x', 'x')`)
+	mustExec(t, st, `INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, created_at)
+		VALUES (1, 'data', 'upgrade', '', 'aaaaaaaa', '/data', '/data', ?, 'sha256:new', 'x')`, testImageID)
+	ks, err := keepSet(context.Background(), st.R)
+	if err != nil || !ks.Kept(testImageID) || ks.Kept("sha256:new") {
+		t.Fatal(ks, err)
+	}
+}

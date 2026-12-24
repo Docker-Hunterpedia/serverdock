@@ -33,9 +33,8 @@ var copyColumns = map[string]map[string]string{
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
 		"keep": copied, "created_at": reset, "restore_test_days": noted,
-		// Plan 0042. A copy takes the default target. engine_version is to be copied: clone.go
-		// learns it in step 0b, until then a copy's version is unknown.
-		"target_id": reset, "engine_version": reset,
+		// Plan 0042. A copy takes the default target.
+		"target_id": reset, "engine_version": copied,
 	},
 	"cron_jobs": {
 		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,

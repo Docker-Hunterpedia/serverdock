@@ -166,6 +166,23 @@ type ContainerState struct {
 	// Owned is true when the container passes the ownership rule: exactly our
 	// six labels and nothing dropped.
 	Owned bool `json:"owned"`
+	// Volumes are the named volumes an owned container mounts (plan 0042), from the local
+	// agent only: ServerDock looks for data its records do not know.
+	Volumes []StateVolume `json:"volumes,omitempty"`
+}
+
+// LabelConvert (the deploy) and LabelConvertService (the service) mark a database helper of an
+// upgrade or a password reset (plan 0042). Neither is a service label, so nothing takes a helper
+// for the live database.
+const (
+	LabelConvert        = "serverdock.convert"
+	LabelConvertService = "serverdock.convert_service"
+)
+
+// StateVolume is one named volume of a container.
+type StateVolume struct {
+	Name   string `json:"name"`
+	Target string `json:"target"`
 }
 
 // ListedLabels are the four labels of a listed container that vary.

@@ -73,6 +73,8 @@ type Housekeeping struct {
 	Now        func() time.Time
 	// Run invokes an action as the system actor (the daily run): *actions.SystemInvoker.
 	Run ActionRunner
+	// Hooks are plan 0042's (the automatic updates queue deploys).
+	Hooks *DataHooks
 	// Daily, if set, is called by each daily run before the cleanup and the update check
 	// (the certificate check and the alert pruning, wired by the server).
 	Daily func(ctx context.Context)
