@@ -103,7 +103,7 @@ type fakeOps struct {
 	gone         map[string]bool // volumes that do not exist
 	dbOpen       bool            // the database takes any password
 	dbChecked    []agentops.DBCheckArgs
-	unmade       bool            // a volume with a part does not exist until it is named made
+	unmade       bool // a volume with a part does not exist until it is named made
 	made         string
 	volRemoveFn  func(name string) error
 	volRemoveSeq []string // the volume_remove calls, in order

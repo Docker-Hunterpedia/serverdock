@@ -5966,6 +5966,13 @@
             },
             "type": "array"
           },
+          "notes": {
+            "description": "what the check could not find out; nothing here stops the upgrade",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "problems": {
             "items": {
               "type": "string"

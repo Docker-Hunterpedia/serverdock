@@ -10,6 +10,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
@@ -236,6 +237,15 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	if info.Engine == databases.Postgres {
 		newSpec.Cmd = agentops.PostgresEmptyLoadCmd(info.User, info.DBName)
 	}
+	if info.Engine == databases.MySQL {
+		// The load is not replicated and is not written a second time, into the binary log.
+		newSpec.Cmd = []string{"mysql", "--init-command=SET SESSION sql_log_bin=0", "-uroot", info.DBName}
+	}
+	// With no earlier copy to tell the size, the parts are the largest there are.
+	estimate := d.lastSize(ctx, dd.Service)
+	if estimate == 0 {
+		estimate = stream.MaxCopy
+	}
 
 	// Nothing else may have either volume open.
 	if err := d.HelpersGone(ctx, dd.Service); err != nil {
@@ -320,8 +330,10 @@ func (r *Runner) Convert(ctx context.Context, dd deploy.DataDeploy) (err error) 
 	}
 	deploy.PausePoint("convert_dump:before")
 	old, err := ops.ConvertDump(ctx, agentops.ConvertDumpArgs{Deploy: dd.Deploy, Service: dd.Service, Target: p.target.Args, Key: key,
-		DataKey: agentops.Hide(dataKey), Wrapped: wrapped, Dump: agentops.Hide(oldSpec)})
+		DataKey: agentops.Hide(dataKey), Wrapped: wrapped, Dump: agentops.Hide(oldSpec), Estimate: estimate})
 	if err != nil {
+		// The object may be at the target without having passed its check.
+		r.deleteObject(context.WithoutCancel(ctx), p.target, key)
 		_, err = fail("the copy before the upgrade failed: " + r.clean(p, err))
 		return err
 	}

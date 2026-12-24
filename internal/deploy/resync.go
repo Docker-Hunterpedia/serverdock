@@ -715,6 +715,18 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	}
 }
 
+// helperRetryAfter is when a helper that could not be removed is tried once more (a variable
+// so a test can shorten it).
+var helperRetryAfter = time.Minute
+
+// retryLater asks for one more resync of a service whose helper is stuck: deploys and restarts
+// are refused meanwhile, so often no job would ask. Once, until a start gets past the helpers.
+func (rc *Reconciler) retryLater(service int64) {
+	if _, done := rc.retried.LoadOrStore(service, true); !done {
+		time.AfterFunc(helperRetryAfter, func() { rc.ResyncService(service) })
+	}
+}
+
 func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
 }
@@ -731,9 +743,11 @@ func (p *pass) start(sv *rsvc) bool {
 		}); err != nil {
 			p.rc.cfg.Log.Warn("the service's attention flag could not be written", "service", sv.id, "err", err.Error())
 		}
+		p.rc.retryLater(sv.id)
 		sv.attention = "" // the caller must not replace the flag just written
 		return false
 	}
+	p.rc.retried.Delete(sv.id)
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)

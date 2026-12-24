@@ -122,7 +122,7 @@ func checkFrozen(ctx context.Context, tx *sql.Tx, service int64, was frozen, wit
 // failed stop-first deploy left its candidate running next to a stopped previous
 // version (needs_attention = versions_kept): starting or replacing either one could
 // run two versions of a service that must never run twice.
-const versionsKeptMessage = "two versions of this service may be running (a stop-first deploy was left unfinished); ServerDock settles this by itself (it checks after each job and at every start); try again afterwards"
+const versionsKeptMessage = "two versions of this service may be running, or a database helper could not be removed (a deploy or an upgrade was left unfinished); ServerDock settles this by itself (it checks after each job and at every start); try again in a minute, and if it stays, restart ServerDock or Docker"
 
 // keptCheck refuses, in the transaction that would queue it, a stop-first deploy
 // while the service is flagged versions_kept. Blue-green may go on: it runs two

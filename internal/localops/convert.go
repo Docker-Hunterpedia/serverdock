@@ -411,7 +411,7 @@ func (h *handlers) convertDump(ctx context.Context, raw json.RawMessage, _ *agen
 		}
 	}
 	res.Backup, err = h.Helpers.Dumps.Run(ctx, agentops.BackupArgs{Container: id, Service: a.Service, Target: a.Target,
-		Key: a.Key, DataKey: a.DataKey.Get(), Wrapped: a.Wrapped, Dump: dump})
+		Key: a.Key, DataKey: a.DataKey.Get(), Wrapped: a.Wrapped, Dump: dump, Estimate: a.Estimate})
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +442,9 @@ func (h *handlers) convertLoad(ctx context.Context, raw json.RawMessage, _ *agen
 	err = h.Helpers.Dumps.Load(ctx, agentops.BackupArgs{Container: id, Service: a.Service, Target: a.Target, Key: a.Key,
 		DataKey: a.DataKey.Get(), DumpBytes: a.DumpBytes, DumpSHA256: a.DumpSHA256, RawBytes: a.RawBytes, Dump: dump})
 	if err != nil {
+		if info, ierr := h.Docker.ContainerInspect(ctx, id); ctx.Err() == nil && ierr == nil && info.State.OOMKilled {
+			err = opErr(agent.CodeOutOfMemory, "the new database ran out of memory under the service's memory limit: raise the limit and upgrade again")
+		}
 		h.drop(ctx, id) // a restore command goes on inside the container without its input
 		return nil, err
 	}

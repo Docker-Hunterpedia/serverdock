@@ -452,6 +452,8 @@ type ConvertDumpArgs struct {
 	DataKey Hidden[string]   `json:"data_key"`    // secret
 	Wrapped string           `json:"wrapped_key"` // the data key sealed by the master key
 	Dump    Hidden[DumpSpec] `json:"dump"`        // its environment is secret
+	// Estimate sizes the parts of an S3 upload.
+	Estimate int64 `json:"estimate,omitempty"`
 }
 
 func (a ConvertDumpArgs) wire() any {
@@ -466,7 +468,7 @@ func (a ConvertDumpArgs) wire() any {
 
 // Check validates the request.
 func (a ConvertDumpArgs) Check() error {
-	if !policy.ValidObjectID(a.Deploy) || a.Wrapped == "" || len(a.Wrapped) > 1024 {
+	if !policy.ValidObjectID(a.Deploy) || a.Wrapped == "" || len(a.Wrapped) > 1024 || a.Estimate < 0 {
 		return fmt.Errorf("%w: deploy or wrapped key", errArgs)
 	}
 	return errors.Join(checkService(a.Service), a.Target.Check(), checkObject(a.Key, a.DataKey.Get()), checkDump(a.Dump.Get()))

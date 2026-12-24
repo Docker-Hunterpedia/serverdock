@@ -53,6 +53,7 @@ type UpgradeCheckOut struct {
 	// Problems stop the upgrade; an empty list means it can be tried.
 	Problems []string        `json:"problems"`
 	Losses   []string        `json:"losses" doc:"what would not come along; databases.upgrade needs every line in acknowledged"`
+	Notes    []string        `json:"notes,omitempty" doc:"what the check could not find out; nothing here stops the upgrade"`
 	TriedAt  string          `json:"tried_at,omitempty" doc:"when a try of this version last passed, within the last 7 days"`
 	Try      *RestoreTestOut `json:"try,omitempty" doc:"the newest try of this version, whatever its state; absent: never tried"`
 }
@@ -183,10 +184,13 @@ func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeChec
 	if p := d.targetAnswers(ctx, info.ServiceID); p != "" {
 		problem("%s", p)
 	}
+	if size == 0 {
+		out.Notes = append(out.Notes, "the size of the data is not known, as there is no verified backup: whether the disk is large enough shows only during the upgrade")
+	}
 	// The dump is loaded into a second copy of the data, beside the old one.
 	if si, _, err := ops.ServerInfo(ctx); err != nil || si.DockerRootFreeBytes == agent.FreeUnknown {
 		problem("the free disk space of Docker cannot be read")
-	} else if need := size*agentops.RestoreTestDiskFactor + agentops.MinFreeBytes; si.DockerRootFreeBytes < need {
+	} else if need := size*agentops.DiskFactor(info.Engine) + agentops.MinFreeBytes; si.DockerRootFreeBytes < need {
 		problem("not enough disk space: about %d MB are needed for the new copy of the data and %d MB are free", need>>20, si.DockerRootFreeBytes>>20)
 	}
 	if out.TriedAt, err = d.triedAt(ctx, info.ServiceID, to.Version); err != nil {
@@ -272,7 +276,7 @@ func (d *Deps) queueTry(ctx context.Context, c actions.Call, in UpgradeCheckIn) 
 	}
 	payload, _ := json.Marshal(jobs.RestoreTestPayload{Service: info.ServiceID, Backup: backup, Version: to.Version})
 	job, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindRestoreTest, LockKey: jobs.RestoreTestLockKey, Actor: jobs.ActorOf(c.Actor),
-		Payload: payload, TimeoutS: jobs.RestoreTestJobTimeoutS})
+		Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {
 		return QueuedOut{}, err
 	}

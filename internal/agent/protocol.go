@@ -238,8 +238,9 @@ var opSpecs = []OpSpec{
 	{Name: OpBackupRestore, Timeout: BackupOpTimeout},
 	// Plan 0038 G. The hub ends a test after 30 minutes; each op's own bound is a little more.
 	{Name: OpRestoreTestStart, Timeout: restoreTestOpTimeout},
-	{Name: OpRestoreTestLoad, Timeout: restoreTestOpTimeout},
-	{Name: OpRestoreTestCheck, Timeout: restoreTestOpTimeout},
+	// The caller's own limit is shorter, except for a try of an upgrade, which has a backup's.
+	{Name: OpRestoreTestLoad, Timeout: BackupOpTimeout},
+	{Name: OpRestoreTestCheck, Timeout: BackupOpTimeout},
 	{Name: OpRestoreTestEnd, Timeout: 5 * time.Minute},
 	// Plan 0011 (M8). Local-only: removal changes Docker state, and the list and the
 	// digest check read it widely.
@@ -268,7 +269,8 @@ var opSpecs = []OpSpec{
 	{Name: OpConvertStart, Timeout: helperOpTimeout},
 	{Name: OpConvertDump, Timeout: BackupOpTimeout},
 	{Name: OpConvertLoad, Timeout: BackupOpTimeout},
-	{Name: OpConvertEnd, Timeout: 5 * time.Minute},
+	// A slow helper's stop grace is 5 minutes, and its removal comes after it.
+	{Name: OpConvertEnd, Timeout: 8 * time.Minute},
 	{Name: OpDBCheck, Timeout: shortOpTimeout},
 	{Name: OpVolumeVersion, Timeout: shortOpTimeout},
 	// Plan 0043. site_put reads up to 1 GiB out of an image; ports_apply runs under the
@@ -289,7 +291,7 @@ const (
 	// volumeStreamOpTimeout is above the longest copy (6 h) with the app's stop and start.
 	volumeStreamOpTimeout = 7 * time.Hour
 	// helperOpTimeout covers starting a database helper and waiting for it (plan 0042).
-	helperOpTimeout = 10 * time.Minute
+	helperOpTimeout = 20 * time.Minute
 	// MaxTaskWait is the longest one task_wait blocks.
 	MaxTaskWait = 10 * time.Minute
 	// ProxyApplyTimeout bounds proxy_apply.

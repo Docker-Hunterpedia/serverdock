@@ -1746,3 +1746,26 @@ func TestCorrectedOutcomeCarriesItsNoteInTheArgs(t *testing.T) {
 }
 
 func nil2log() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+// A helper that could not be removed is tried once more by itself: deploys are refused
+// meanwhile, so no job would ask.
+func TestAStuckHelperIsTriedAgainByItself(t *testing.T) {
+	old := helperRetryAfter
+	helperRetryAfter = 50 * time.Millisecond
+	t.Cleanup(func() { helperRetryAfter = old })
+	var calls atomic.Int32
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) {
+		c.Hooks = &DataHooks{HelpersGone: func(context.Context, int64) error {
+			if calls.Add(1) == 1 {
+				return errors.New("no answer")
+			}
+			return nil
+		}}
+	})
+	_, cid := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	g.run()
+	g.until("the stopped version is started", func() bool { return g.runningC(cid) && g.attention(g.svc) == "" })
+	if calls.Load() < 2 {
+		t.Fatal(calls.Load())
+	}
+}
