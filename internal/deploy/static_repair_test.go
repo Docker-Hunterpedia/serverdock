@@ -274,6 +274,23 @@ func TestStaticCommitNotConfirmedKeepsTheOldFolder(t *testing.T) {
 	if detail := g.stageText(d, StageStopOld); !strings.Contains(detail, "did not confirm") {
 		t.Fatalf("detail %q", detail)
 	}
+	// The look that follows leaves the folder the proxy may still serve.
+	rc := NewReconciler(ReconcilerConfig{DB: g.st, Ops: &recOps{fakeOps: g.ops}, Routes: g.routes, Locks: g.runner.cfg.Locks, Act: g.runner.cfg.Inv})
+	g.runner.trace = nil
+	if !g.routes.Stale() {
+		t.Fatal("the routes are not stale")
+	}
+	if rc.tendSite(context.Background(), g.ops, svc) != siteDone || !slices.Equal(g.ops.has(svc), []int64{old, d}) {
+		t.Fatalf("folders %v while the routes are stale", g.ops.has(svc))
+	}
+	// Once the proxy has the list, the older folder goes.
+	g.px.failIf = nil
+	if err := g.routes.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rc.tendSite(context.Background(), g.ops, svc) != siteDone || !slices.Equal(g.ops.has(svc), []int64{d}) {
+		t.Fatalf("folders %v after the routes were confirmed", g.ops.has(svc))
+	}
 }
 
 func (g *rrig) stageText(deploy int64, stage string) string {
@@ -431,5 +448,46 @@ func TestStaticRollbackByAWriteToken(t *testing.T) {
 				t.Fatalf("job %s", s)
 			}
 		})
+	}
+}
+
+// A Docker fault while the files are copied is tried again, and left-out links are said.
+func TestStaticPublishRetriesAndSaysWhatItLeftOut(t *testing.T) {
+	g := newRRig(t)
+	svc, _ := g.published()
+	g.ops.links = 2
+	var once atomic.Bool
+	g.ops.putFn = func(context.Context, agentops.SitePutArgs) (agentops.SitePutResult, error) {
+		if once.CompareAndSwap(false, true) {
+			return agentops.SitePutResult{}, opErr(agent.CodeDocker, "the Docker request failed")
+		}
+		return agentops.SitePutResult{}, nil
+	}
+	before := g.ops.count("site_put")
+	d := g.publishOK(svc)
+	if n := g.ops.count("site_put") - before; n != 2 {
+		t.Fatalf("%d puts", n)
+	}
+	const left = "2 links and 0 special files of the folder were left out"
+	if detail := g.stageText(d, StageExtract); !strings.Contains(detail, left) {
+		t.Fatalf("detail %q", detail)
+	}
+	if why := g.row(d).reason; !strings.Contains(why, left) {
+		t.Fatalf("warning %q", why)
+	}
+}
+
+// A deploy queued for a project that is on another server is refused before anything is made.
+func TestStaticDeployOnAnotherServerIsRefused(t *testing.T) {
+	g := newRRig(t)
+	svc := g.site("site")
+	g.runner.bundled, g.runner.server, g.runner.lease = true, RemoteServer("web1"), &Lease{}
+	g.start(false)
+	d, job := g.deploy(svc, staticSnap)
+	if s := g.wait(job); s != jobs.StateFailed || g.row(d).code != CodePolicy || g.row(d).reason != staticRemoteMessage {
+		t.Fatalf("job %s: %+v", s, g.row(d))
+	}
+	if n := g.ops.count("site_put"); n != 0 {
+		t.Fatalf("%d puts", n)
 	}
 }
