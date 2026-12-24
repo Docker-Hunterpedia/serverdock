@@ -35,9 +35,15 @@ func backupDirs(cfg serverConfig, docker *dockerapi.Client, binds *policy.BindRu
 		return policy.NewBindRules(bindConfigFor(roots, cfg.Data, cfg.DockerSocket, cfg.ControlSocket, cfg.DebugSocket, docker))
 	}
 	var good, all []string
-	for _, root := range cfg.BackupRoots {
+	for i, root := range cfg.BackupRoots {
+		root = filepath.Clean(root)
 		if _, err := judge(root); err != nil {
-			root = filepath.Clean(root)
+			// A nested pair is refused now, not at the first start that finds the disk.
+			for j, other := range cfg.BackupRoots {
+				if other = filepath.Clean(other); j != i && other != root && (inside(root, other) || inside(other, root)) {
+					return d, fmt.Errorf("--backup-root %s and %s are nested: use roots that do not contain each other", root, other)
+				}
+			}
 			reason := err.Error()
 			if inner := errors.Unwrap(err); inner != nil {
 				reason = inner.Error() // without the "bind root" in front
@@ -66,15 +72,19 @@ func backupDirs(cfg serverConfig, docker *dockerapi.Client, binds *policy.BindRu
 	return d, nil
 }
 
-// backupRootAttention is the Overview's line for each backup root that is left out.
+// backupRootAttention is the Overview's line for the backup roots that are left out: one for
+// all of them, because the panel keys a line by its code.
 func backupRootAttention(roots []targets.UnusableRoot) []housekeeping.AttentionOut {
-	var out []housekeeping.AttentionOut
-	for _, u := range roots {
-		text := agent.CleanText(u.Error(), 400)
-		out = append(out, housekeeping.AttentionOut{Code: "backup_root", Severity: "warning", Link: "/settings/backups/storage",
-			Text: "Backups to one folder do not work: " + text + ". Your apps are not affected."})
+	if len(roots) == 0 {
+		return nil
 	}
-	return out
+	var each []string
+	for _, u := range roots {
+		each = append(each, agent.CleanText(u.Root+" ("+u.Reason+")", 400))
+	}
+	return []housekeeping.AttentionOut{{Code: "backup_root", Severity: "warning", Link: "/settings/backups/storage",
+		Text: "Backups to these folders do not work, because they could not be used when ServerDock started: " + strings.Join(each, "; ") +
+			". Mount the disk or correct the folder, then restart ServerDock. Your apps are not affected."}}
 }
 
 func inside(p, dir string) bool {

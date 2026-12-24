@@ -4,11 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
+	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -82,8 +86,9 @@ func TestABackupRootThatCannotBeUsedDoesNotStopTheStart(t *testing.T) {
 		t.Fatalf("%+v", d.Unusable)
 	}
 	for _, root := range []string{gone, open} {
+		// Members and tokens read why a backup failed: no path and no reason in it.
 		err := d.Check(filepath.Join(root, "copies"))
-		if err == nil || !strings.Contains(err.Error(), "restart ServerDock") || !strings.Contains(err.Error(), root) {
+		if err == nil || !strings.Contains(err.Error(), "restart ServerDock") || strings.Contains(err.Error(), root) || strings.Contains(err.Error(), "users") {
 			t.Error(root, err)
 		}
 		if err := d.Prepare(context.Background(), filepath.Join(root, "copies")); err == nil || !strings.Contains(err.Error(), "restart ServerDock") {
@@ -105,9 +110,27 @@ func TestABackupRootThatCannotBeUsedDoesNotStopTheStart(t *testing.T) {
 	if d, err = backupDirs(cfg, docker, binds()); err != nil || len(d.Roots()) != 0 || len(d.Unusable) != 1 {
 		t.Fatal(d, err)
 	}
+	// A slash at the end is no mistake.
+	cfg.BackupRoots = []string{good + "/", gone + "/"}
+	if d, err = backupDirs(cfg, docker, binds()); err != nil || !slices.Equal(d.Roots(), []string{good, gone}) {
+		t.Fatal(d, err)
+	}
+	// A root above the data directory does not switch the default folder off.
+	cfg.BackupRoots = []string{filepath.Dir(cfg.Data)}
+	if d, err = backupDirs(cfg, docker, binds()); err != nil || len(d.Unusable) != 1 {
+		t.Fatal(d, err)
+	}
+	if err := d.Prepare(context.Background(), d.Default()); err != nil {
+		t.Error("the default folder:", err)
+	}
+	if err := d.Check(d.Default()); err != nil {
+		t.Error("the default folder:", err)
+	}
 	// Contradictions still refuse the start, a missing root's too.
 	for _, c := range []struct{ backup, bind []string }{
 		{[]string{good, filepath.Join(good, "copies")}, nil},
+		{[]string{good, filepath.Join(good, "away")}, nil},
+		{[]string{filepath.Join(base, "none"), filepath.Join(base, "none", "in")}, nil},
 		{[]string{filepath.Join(good, "away")}, []string{good}},
 		{[]string{good}, []string{good}},
 	} {
@@ -119,10 +142,21 @@ func TestABackupRootThatCannotBeUsedDoesNotStopTheStart(t *testing.T) {
 }
 
 func TestAnUnusableBackupRootNeedsAttention(t *testing.T) {
-	items := backupRootAttention([]targets.UnusableRoot{{Root: "/mnt/b\x1b[2J", Reason: "the path cannot be resolved"}})
-	if len(items) != 1 || items[0].Code != "backup_root" || items[0].Severity != "warning" || items[0].Link != "/settings/backups/storage" ||
+	items := backupRootAttention([]targets.UnusableRoot{{Root: "/mnt/b\x1b[2J", Reason: "the path cannot be resolved"}, {Root: "/mnt/c", Reason: "it is open"}})
+	// One line for all: the panel keys a line by its code, and two equal keys break the page.
+	if len(items) != 1 || !strings.Contains(items[0].Text, "/mnt/c (it is open)") || items[0].Code != "backup_root" || items[0].Severity != "warning" || items[0].Link != "/settings/backups/storage" ||
 		!strings.Contains(items[0].Text, "/mnt/b") || strings.Contains(items[0].Text, "\x1b") || !strings.Contains(items[0].Text, "restart ServerDock") {
 		t.Fatalf("%+v", items)
+	}
+	// A read token or an MCP client learns that it is so, not where or why.
+	out := housekeeping.MaintenanceOut{Attention: append([]housekeeping.AttentionOut{{Code: "other", Text: "kept"}}, items...)}
+	stripRemote(&out, actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}))
+	if out.Attention[1].Text != items[0].Text {
+		t.Error("an administrator does not see the folder")
+	}
+	stripRemote(&out, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
+	if a := out.Attention; a[0].Text != "kept" || strings.Contains(a[1].Text, "/mnt") || strings.Contains(a[1].Text, "resolved") || !strings.Contains(a[1].Text, "Settings › Backups") {
+		t.Errorf("%+v", a)
 	}
 	if got := backupRootAttention(nil); len(got) != 0 {
 		t.Fatal(got)

@@ -27,7 +27,11 @@ type Dirs struct {
 // UnusableRoot is a --backup-root nothing may be written to, and why.
 type UnusableRoot struct{ Root, Reason string }
 
-// Error says what to do about it.
+// errUnusable is what a backup says that fails for it: members, read tokens and MCP clients
+// read that text, so it names no path and no reason.
+var errUnusable = errors.New("its backup root could not be used when ServerDock started. Mount its disk, then restart ServerDock")
+
+// Error says what to do about it, for an administrator.
 func (u UnusableRoot) Error() string {
 	return "the backup root " + u.Root + " could not be used when ServerDock started: " + u.Reason + ". Mount its disk or correct the folder, then restart ServerDock"
 }
@@ -61,8 +65,8 @@ var errNotAllowed = errors.New("a local folder is the default one, or is below a
 // Check judges the folder before each use. A link on the way is refused: what was judged
 // when the target was made must be what is used now.
 func (d Dirs) Check(dir string) error {
-	if err := d.unusable(dir); err != nil {
-		return err
+	if dir != d.Default() && d.unusable(dir) != nil {
+		return errUnusable
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {

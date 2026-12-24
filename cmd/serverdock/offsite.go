@@ -431,6 +431,11 @@ func stripRemote(o *housekeeping.MaintenanceOut, who actions.Actor) {
 		return
 	}
 	o.Backup.KeyFP = ""
+	for i := range o.Attention {
+		if o.Attention[i].Code == "backup_root" { // its text names folders of the server
+			o.Attention[i].Text = "Backups to some folders do not work, because they could not be used when ServerDock started. See Settings › Backups."
+		}
+	}
 	// A second guard: whatever a task message says, a read token or an MCP client gets only the generic upload line.
 	// Records of an earlier version name S3.
 	if l := o.Backup.Last; l != nil && (strings.Contains(l.Message, "Off-site upload failed") || strings.Contains(l.Message, "Upload to S3 failed")) {
