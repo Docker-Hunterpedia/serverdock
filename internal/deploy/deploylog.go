@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -297,6 +298,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	if err != nil {
 		return errors.New("the deploy's stages could not be read")
 	}
+	instance := l.instanceOf(ctx, deploy, container)
 	buf := bufPool.Get().(*[]byte)
 	defer bufPool.Put(buf)
 	// Open the container's log before anything is created: a container that is gone
@@ -357,7 +359,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		gz.Reset(tmp)
 		cw := &countWriter{w: gz}
 		last := round == maxTailRounds || tail == 1
-		l.writeHead(ctx, cw, rd, h, stages, container, note)
+		l.writeHead(ctx, cw, rd, h, stages, container, instance, note)
 		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
@@ -519,7 +521,42 @@ func (l *DeployLogs) stageLines(ctx context.Context, deploy int64) ([]string, er
 	return out, rows.Err()
 }
 
-func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redactor, h deployHead, stages []string, container, note string) {
+// containerInspector is what of the log source can say which container an id is.
+type containerInspector interface {
+	ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error)
+}
+
+// instanceOf is which container of a version of several this one is ("web.2"), "" for a
+// version with one and whenever it cannot be told: the header then has the id alone.
+func (l *DeployLogs) instanceOf(ctx context.Context, deploy int64, container string) string {
+	wanted, err := versionInstances(ctx, l.DB.R, deploy)
+	if err != nil || len(wanted) < 2 {
+		return ""
+	}
+	var from containerInspector
+	if ls, ok := ctx.Value(leaseKey{}).(*Lease); ok && ls != nil && ls.caller != nil {
+		from = ls.Ops
+	} else if i, ok := l.Src.(containerInspector); ok {
+		from = i
+	}
+	if from == nil {
+		return ""
+	}
+	ictx, cancel := context.WithTimeout(ctx, runtimeInspectTimeout)
+	defer cancel()
+	st, err := from.ContainerInspect(ictx, container)
+	if err != nil {
+		return ""
+	}
+	for _, w := range wanted {
+		if w.ip == st.ConfiguredIP {
+			return w.label()
+		}
+	}
+	return ""
+}
+
+func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redactor, h deployHead, stages []string, container, instance, note string) {
 	// Clean first, then redact, then cut: a secret with a control character inside
 	// would otherwise be rebuilt by the clean, and a cut first could split one.
 	c := func(s string) string { return cleanRedactCut(rd, s, 300) }
@@ -535,7 +572,11 @@ func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redact
 	if h.reason.Valid {
 		fmt.Fprintf(w, "reason: %s %s\n", c(h.code.String), c(h.reason.String))
 	}
-	fmt.Fprintf(w, "container: %s\n", c(container[:min(len(container), 12)]))
+	who := c(container[:min(len(container), 12)])
+	if instance != "" {
+		who += " (" + c(instance) + ")"
+	}
+	fmt.Fprintf(w, "container: %s\n", who)
 	if note != "" {
 		fmt.Fprintf(w, "this attempt: %s\n", c(note))
 	}
