@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -704,5 +705,157 @@ func TestPreUpdateFailureIsReportedNotAlerted(t *testing.T) {
 	g.st.R.QueryRow(`SELECT state FROM backups WHERE id = ?`, id).Scan(&state)
 	if state != "failed" {
 		t.Fatalf("state %s", state)
+	}
+}
+
+// Plan 0042: pre_upgrade backups do not count in keep. The newest stays while the upgrade's
+// old volume is kept; older ones and, after that, the newest go like the other old copies.
+func TestPreUpgradeRetention(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := s3test.New()
+	srv := httptest.NewServer(bucket)
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	for i, days := range []int{40, 30} {
+		if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_upgrade', 'verified', ?, ?)`,
+			"up"+string(rune('a'+i)), g.now.Add(-time.Duration(days)*24*time.Hour).UTC().Format(timeLayout)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', '', 'kept', 'upgrade', '/var/lib/postgresql/data', 'x', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	states := func() (s string) {
+		g.seedBucket(bucket)
+		g.run.prune(context.Background(), 1)
+		if err := g.st.R.QueryRow(`SELECT group_concat(state, ',') FROM (SELECT state FROM backups WHERE kind = 'pre_upgrade' ORDER BY id)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := states(); got != "deleted,verified" {
+		t.Fatal("with the old volume kept:", got)
+	}
+	if _, err := g.st.W.Exec(`DELETE FROM spare_volumes`); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(); got != "deleted,deleted" {
+		t.Fatal("after it was removed:", got)
+	}
+}
+
+// A token's backups are kept apart, so they push out nobody else's; calls sent at once queue
+// one; and a CI job may back up again as soon as its last backup is done.
+func TestATokensBackups(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	srv := httptest.NewServer(s3test.New()) // retention deletes for real
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:9000", "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": "S3-SECRET-sentinel", "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": "shop/db"}
+	run := func(a actions.Actor) {
+		t.Helper()
+		out, err := g.call(a, "backups.run", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.runJob(out.(QueuedOut).Job); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+			t.Fatal(err)
+		}
+		g.now = g.now.Add(11 * time.Minute)
+	}
+	count := func(where string) (n int) {
+		t.Helper()
+		if err := g.st.R.QueryRow(`SELECT count(*) FROM backups WHERE state = 'verified' AND ` + where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := g.st.W.Exec(`UPDATE databases SET keep = 3`); err != nil {
+		t.Fatal(err)
+	}
+	run(admin())
+	run(admin())
+	if _, err := g.st.W.Exec(`UPDATE backups SET kind = 'scheduled' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for range 9 { // more than are kept
+		run(token)
+	}
+	if count(`kind IN ('scheduled', 'manual')`) != 2 || count(`kind = 'token'`) != 3 {
+		t.Fatal(count(`kind IN ('scheduled', 'manual')`), count(`kind = 'token'`))
+	}
+
+	for round := range 20 { // the window between the look and the queuing is short
+		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+			t.Fatal(err)
+		}
+		g.now = g.now.Add(11 * time.Minute)
+		var wg sync.WaitGroup
+		var accepted atomic.Int32
+		start := make(chan struct{})
+		for range 24 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if _, err := g.call(token, "backups.run", in); err == nil {
+					accepted.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if accepted.Load() != 1 {
+			t.Fatal(accepted.Load(), "backups were accepted at once in round", round)
+		}
+	}
+}
+
+// Ten minutes lie between two backups of tokens, a failed one counted.
+func TestATokensBackupsAreTenMinutesApart(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": "shop/db"}
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'failed'`); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(9 * time.Minute)
+	if _, err := g.call(token, "backups.run", in); err == nil || !strings.Contains(err.Error(), "once in 10 minutes") {
+		t.Fatal(err)
+	}
+	if _, err := g.call(admin(), "backups.run", in); err != nil {
+		t.Fatal("a person is held by a token's gap: ", err)
+	}
+	g.now = g.now.Add(2 * time.Minute)
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
 	}
 }

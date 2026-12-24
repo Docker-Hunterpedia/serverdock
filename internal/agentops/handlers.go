@@ -120,6 +120,7 @@ type Deps struct {
 
 	// Test hooks (zero in production).
 	freeBytes     func(path string) (uint64, error)
+	freeInodes    func(path string) (uint64, bool)
 	diskEvery     time.Duration // how often a restore test's load looks at the free space (0: restoreTestDiskEvery)
 	progressEvery time.Duration
 	lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -160,6 +161,13 @@ type handlers struct {
 	acmeExtra string
 	// applyMu serialises proxy_apply from the proxy's load to the saved file.
 	applyMu sync.Mutex
+	// recovered: the helpers a cut-off volume copy left were dealt with (recoverCopies).
+	recoverMu sync.Mutex
+	recovered bool
+	// leftHelpers are the ids of volume copy helpers whose removal failed; the next container
+	// list tries them again.
+	leftHelpers sync.Map
+
 	// ports and ipv6 are the state of plan 0043's tracks D (ports.go) and E (network6.go).
 	forwarder forwarderState
 	ipv6      ipv6State
@@ -184,6 +192,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.freeBytes == nil {
 		d.freeBytes = freeBytes
+	}
+	if d.freeInodes == nil {
+		d.freeInodes = freeInodes
 	}
 	if d.diskEvery <= 0 {
 		d.diskEvery = restoreTestDiskEvery
@@ -248,6 +259,8 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpTaskBegin:  h.taskBegin,
 
 		agent.OpVolumeEnsure:         h.volumeEnsure,
+		agent.OpVolumeOut:            h.volumeOut,
+		agent.OpVolumeIn:             h.volumeIn,
 		agent.OpVolumeRemove:         h.volumeRemove,
 		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,
 		agent.OpNetworkRemove:        h.networkRemove,
@@ -306,6 +319,13 @@ func opErr(code, format string, a ...any) *agent.OpError {
 	return &agent.OpError{Code: code, Msg: fmt.Sprintf(format, a...)}
 }
 
+// quietDocker in a context makes fail keep Docker's own words out of the answer: in a volume
+// copy they may name a file of the app, and the answer is stored and alerted.
+type quietDocker struct{}
+
+// msgDockerFailed is what is said instead.
+const msgDockerFailed = "Docker failed; see ServerDock's log"
+
 // fail maps an error from the Docker client or the context to a protocol error.
 // Docker's own message (already cleaned and capped) is kept for an API error;
 // anything else (a dial error naming the socket, say) is logged here and sent
@@ -315,6 +335,13 @@ func (h *handlers) fail(ctx context.Context, op string, err error) error {
 	switch {
 	case errors.As(err, &oe):
 		return oe
+	case ctx.Value(quietDocker{}) != nil && !errors.Is(err, dockerapi.ErrDiskFull) && !errors.Is(err, dockerapi.ErrNotFound) &&
+		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled):
+		h.Log.Warn("docker call failed", "op", op, "err", opLogText(ctx, err))
+		if errors.Is(err, dockerapi.ErrConflict) {
+			return opErr(agent.CodeConflict, msgDockerFailed)
+		}
+		return opErr(agent.CodeDocker, msgDockerFailed)
 	case errors.Is(err, dockerapi.ErrDiskFull):
 		return opErr(agent.CodeDiskFull, "no space left on device")
 	case errors.Is(err, dockerapi.ErrNotFound):
@@ -898,6 +925,9 @@ func (h *handlers) inspect(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 }
 
 func (h *handlers) list(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
+	if !h.Remote { // an enrolled server copies no volume yet (B7)
+		h.recoverCopies(ctx, false)
+	}
 	if err := decode(raw, &Empty{}); err != nil {
 		return nil, err
 	}

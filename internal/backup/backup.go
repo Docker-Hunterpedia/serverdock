@@ -56,6 +56,9 @@ type Queue interface {
 
 // Deps is what the package needs.
 type Deps struct {
+	// queueMu makes the look for a waiting backup and its queuing one step.
+	queueMu sync.Mutex
+
 	DB  *store.Store
 	Box *secretbox.Box
 	// OpenWrapped opens a backup's wrapped data key; nil: Box.Open. The server sets it so that a backup
@@ -217,7 +220,7 @@ func (in ListIn) Validate() error {
 // BackupOut is one backup.
 type BackupOut struct {
 	ID          int64  `json:"id"`
-	Kind        string `json:"kind" doc:"scheduled, manual, pre_restore or pre_update (taken before an automatic app update)"`
+	Kind        string `json:"kind" doc:"scheduled, manual (by a signed-in person), token (by an API token; retention counts these on their own), pre_restore, pre_update (taken before an automatic app update) or pre_upgrade"`
 	State       string `json:"state" doc:"running, verified, failed, deleted (by retention) or missing (no longer in the backup target: removed outside ServerDock, or the target changed)"`
 	DumpBytes   int64  `json:"dump_bytes,omitempty"`
 	StoredBytes int64  `json:"stored_bytes,omitempty"`
@@ -321,6 +324,9 @@ func (in restoreJobIn) Validate() error {
 	return nil
 }
 
+// tokenGap is the least time between two backups of a database that tokens ask for.
+const tokenGap = 10 * time.Minute
+
 type runOut struct {
 	Backup  int64  `json:"backup,omitempty"`
 	Restore int64  `json:"restore,omitempty"`
@@ -331,6 +337,7 @@ type runOut struct {
 type jobPayload struct {
 	Service int64 `json:"service"`
 	Backup  int64 `json:"backup,omitempty"`
+	Token   bool  `json:"token,omitempty"` // queued by an API token
 }
 
 // ---- actions ----
@@ -400,7 +407,31 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in RunIn) (Queue
 	if err := d.needTarget(ctx, info.ServiceID); err != nil {
 		return QueuedOut{}, err
 	}
-	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID})
+	token := c.Actor.Kind() == actions.KindToken
+	// The look for a waiting backup and the queuing are one step: calls sent at once would all
+	// pass the look.
+	d.queueMu.Lock()
+	defer d.queueMu.Unlock()
+	if token {
+		var waiting int
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind = ? AND lock_key = ? AND state IN ('queued', 'running') AND json_extract(payload_json, '$.token')`,
+			jobs.KindBackup, jobs.LockKey(info.ServiceID)).Scan(&waiting); err != nil {
+			return QueuedOut{}, err
+		}
+		if waiting > 0 {
+			return QueuedOut{}, actions.Conflict("a backup of this database that an API token asked for is waiting or running already")
+		}
+		// Counted by the jobs, so that a failed one counts, whenever it failed.
+		var recent int
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE kind = ? AND lock_key = ? AND json_extract(payload_json, '$.token') AND enqueued_at > ?`,
+			jobs.KindBackup, jobs.LockKey(info.ServiceID), jobs.FormatTime(d.Now().Add(-tokenGap))).Scan(&recent); err != nil {
+			return QueuedOut{}, err
+		}
+		if recent > 0 {
+			return QueuedOut{}, actions.Conflict("an API token may back up a database once in 10 minutes")
+		}
+	}
+	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID, Token: token})
 	id, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindBackup, LockKey: jobs.LockKey(info.ServiceID), Actor: jobs.ActorOf(c.Actor),
 		Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {

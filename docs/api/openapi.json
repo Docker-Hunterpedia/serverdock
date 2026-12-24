@@ -1211,7 +1211,7 @@
                   "type": "integer"
                 },
                 "kind": {
-                  "description": "scheduled, manual, pre_restore or pre_update (taken before an automatic app update)",
+                  "description": "scheduled, manual (by a signed-in person), token (by an API token; retention counts these on their own), pre_restore, pre_update (taken before an automatic app update) or pre_upgrade",
                   "type": "string"
                 },
                 "sha256": {
@@ -5468,7 +5468,7 @@
                 "type": "string"
               },
               "keep": {
-                "description": "how many scheduled and manual backups are kept",
+                "description": "how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number",
                 "type": "integer"
               },
               "last_backup_at": {
@@ -5569,7 +5569,7 @@
                   "type": "string"
                 },
                 "keep": {
-                  "description": "how many scheduled and manual backups are kept",
+                  "description": "how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number",
                   "type": "integer"
                 },
                 "last_backup_at": {
@@ -34300,6 +34300,1148 @@
         },
         "required": [
           "services"
+        ],
+        "type": "object"
+      },
+      "VolumesAcceptCopyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "description": "the copy whose new size is accepted",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "backup"
+        ],
+        "type": "object"
+      },
+      "VolumesAcceptCopyOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "app_down": {
+            "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
+            "type": "string"
+          },
+          "changed_files": {
+            "description": "how many files changed, or could not be read, while a live copy read them",
+            "type": "integer"
+          },
+          "changed_names": {
+            "description": "up to five of those files; only for a signed-in administrator",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "copy_ms": {
+            "type": "integer"
+          },
+          "entries": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": "string"
+          },
+          "hold_ms": {
+            "description": "how long the app was down",
+            "type": "integer"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
+            "type": "string"
+          },
+          "label": {
+            "description": "what a verified copy may claim",
+            "type": "string"
+          },
+          "mode": {
+            "description": "stop or live",
+            "type": "string"
+          },
+          "raw_bytes": {
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "devices left out",
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "description": "running, verified, failed or deleted",
+            "type": "string"
+          },
+          "stored_bytes": {
+            "type": "integer"
+          },
+          "target_id": {
+            "description": "where the copy lies",
+            "type": "integer"
+          },
+          "warning": {
+            "description": "much smaller than the copy before: no old copy is deleted until volumes.accept_copy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "mode",
+          "state",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "VolumesBackupInput": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "stop (the app is down until the copy is uploaded) or live (files that change may be missing or damaged)",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "volume": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "volume",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "VolumesBackupOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: poll volumes.backups",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "VolumesBackupsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "volume": {
+            "description": "the volume's name, as the service's mounts show it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "volume"
+        ],
+        "type": "object"
+      },
+      "VolumesBackupsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "backups": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "app_down": {
+                  "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
+                  "type": "string"
+                },
+                "changed_files": {
+                  "description": "how many files changed, or could not be read, while a live copy read them",
+                  "type": "integer"
+                },
+                "changed_names": {
+                  "description": "up to five of those files; only for a signed-in administrator",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "copy_ms": {
+                  "type": "integer"
+                },
+                "entries": {
+                  "type": "integer"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "finished_at": {
+                  "type": "string"
+                },
+                "hold_ms": {
+                  "description": "how long the app was down",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
+                  "type": "string"
+                },
+                "label": {
+                  "description": "what a verified copy may claim",
+                  "type": "string"
+                },
+                "mode": {
+                  "description": "stop or live",
+                  "type": "string"
+                },
+                "raw_bytes": {
+                  "type": "integer"
+                },
+                "skipped": {
+                  "description": "devices left out",
+                  "type": "integer"
+                },
+                "started_at": {
+                  "type": "string"
+                },
+                "state": {
+                  "description": "running, verified, failed or deleted",
+                  "type": "string"
+                },
+                "stored_bytes": {
+                  "type": "integer"
+                },
+                "target_id": {
+                  "description": "where the copy lies",
+                  "type": "integer"
+                },
+                "warning": {
+                  "description": "much smaller than the copy before: no old copy is deleted until volumes.accept_copy",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "mode",
+                "state",
+                "started_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "service": {
+            "type": "string"
+          },
+          "volume": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "volume",
+          "backups"
+        ],
+        "type": "object"
+      },
+      "VolumesKeepCurrentInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "volume": {
+            "description": "the volume's name, as the service's mounts show it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "volume"
+        ],
+        "type": "object"
+      },
+      "VolumesKeepCurrentOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "app_down": {
+            "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+            "type": "string"
+          },
+          "database": {
+            "description": "set for the data volume of a database: it is copied with stop only",
+            "type": "string"
+          },
+          "keep": {
+            "type": "integer"
+          },
+          "last_backup": {
+            "additionalProperties": false,
+            "properties": {
+              "app_down": {
+                "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
+                "type": "string"
+              },
+              "changed_files": {
+                "description": "how many files changed, or could not be read, while a live copy read them",
+                "type": "integer"
+              },
+              "changed_names": {
+                "description": "up to five of those files; only for a signed-in administrator",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "copy_ms": {
+                "type": "integer"
+              },
+              "entries": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "hold_ms": {
+                "description": "how long the app was down",
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "kind": {
+                "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
+                "type": "string"
+              },
+              "label": {
+                "description": "what a verified copy may claim",
+                "type": "string"
+              },
+              "mode": {
+                "description": "stop or live",
+                "type": "string"
+              },
+              "raw_bytes": {
+                "type": "integer"
+              },
+              "skipped": {
+                "description": "devices left out",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, verified, failed or deleted",
+                "type": "string"
+              },
+              "stored_bytes": {
+                "type": "integer"
+              },
+              "target_id": {
+                "description": "where the copy lies",
+                "type": "integer"
+              },
+              "warning": {
+                "description": "much smaller than the copy before: no old copy is deleted until volumes.accept_copy",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "mode",
+              "state",
+              "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_restore": {
+            "additionalProperties": false,
+            "properties": {
+              "backup": {
+                "description": "the copy it restores",
+                "type": "integer"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "queued_at": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it failed; ServerDock's own words, with no name of a file",
+                "type": "string"
+              },
+              "spare": {
+                "description": "the volume it made and kept: what volumes.switch takes",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "waiting, running, done or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "queued_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "max_minutes": {
+            "type": "integer"
+          },
+          "mode": {
+            "description": "empty: never set",
+            "type": "string"
+          },
+          "mount_path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_run": {
+            "type": "string"
+          },
+          "paused": {
+            "description": "why the schedule is paused; saving it again ends the pause",
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "size_warning": {
+            "type": "string"
+          },
+          "spares": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "backup": {
+                  "description": "the copy it was restored from",
+                  "type": "integer"
+                },
+                "id": {
+                  "description": "what volumes.switch and volumes.remove_kept take",
+                  "type": "integer"
+                },
+                "reason": {
+                  "description": "restore, upgrade, undo or found",
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                },
+                "size_at": {
+                  "description": "when it was measured",
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "description": "what its files took when last measured (what removing it frees, about); absent: unknown",
+                  "type": "integer"
+                },
+                "state": {
+                  "description": "filling, ready, kept, failed or found",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "reason",
+                "since"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "target_id": {
+            "description": "the target this volume names; 0: it follows the default",
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mount_path"
+        ],
+        "type": "object"
+      },
+      "VolumesListInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "VolumesListOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "target": {
+            "description": "whether a backup target is saved",
+            "type": "boolean"
+          },
+          "volumes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "app_down": {
+                  "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+                  "type": "string"
+                },
+                "database": {
+                  "description": "set for the data volume of a database: it is copied with stop only",
+                  "type": "string"
+                },
+                "keep": {
+                  "type": "integer"
+                },
+                "last_backup": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "app_down": {
+                      "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
+                      "type": "string"
+                    },
+                    "changed_files": {
+                      "description": "how many files changed, or could not be read, while a live copy read them",
+                      "type": "integer"
+                    },
+                    "changed_names": {
+                      "description": "up to five of those files; only for a signed-in administrator",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "copy_ms": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "integer"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "hold_ms": {
+                      "description": "how long the app was down",
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "what a verified copy may claim",
+                      "type": "string"
+                    },
+                    "mode": {
+                      "description": "stop or live",
+                      "type": "string"
+                    },
+                    "raw_bytes": {
+                      "type": "integer"
+                    },
+                    "skipped": {
+                      "description": "devices left out",
+                      "type": "integer"
+                    },
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "running, verified, failed or deleted",
+                      "type": "string"
+                    },
+                    "stored_bytes": {
+                      "type": "integer"
+                    },
+                    "target_id": {
+                      "description": "where the copy lies",
+                      "type": "integer"
+                    },
+                    "warning": {
+                      "description": "much smaller than the copy before: no old copy is deleted until volumes.accept_copy",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "mode",
+                    "state",
+                    "started_at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "last_restore": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "backup": {
+                      "description": "the copy it restores",
+                      "type": "integer"
+                    },
+                    "finished_at": {
+                      "type": "string"
+                    },
+                    "queued_at": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "why it failed; ServerDock's own words, with no name of a file",
+                      "type": "string"
+                    },
+                    "spare": {
+                      "description": "the volume it made and kept: what volumes.switch takes",
+                      "type": "integer"
+                    },
+                    "started_at": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "waiting, running, done or failed",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "queued_at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "mode": {
+                  "description": "empty: never set",
+                  "type": "string"
+                },
+                "mount_path": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "next_run": {
+                  "type": "string"
+                },
+                "paused": {
+                  "description": "why the schedule is paused; saving it again ends the pause",
+                  "type": "string"
+                },
+                "schedule": {
+                  "type": "string"
+                },
+                "size_warning": {
+                  "type": "string"
+                },
+                "spares": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "backup": {
+                        "description": "the copy it was restored from",
+                        "type": "integer"
+                      },
+                      "id": {
+                        "description": "what volumes.switch and volumes.remove_kept take",
+                        "type": "integer"
+                      },
+                      "reason": {
+                        "description": "restore, upgrade, undo or found",
+                        "type": "string"
+                      },
+                      "since": {
+                        "type": "string"
+                      },
+                      "size_at": {
+                        "description": "when it was measured",
+                        "type": "string"
+                      },
+                      "size_bytes": {
+                        "description": "what its files took when last measured (what removing it frees, about); absent: unknown",
+                        "type": "integer"
+                      },
+                      "state": {
+                        "description": "filling, ready, kept, failed or found",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "state",
+                      "reason",
+                      "since"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "target_id": {
+                  "description": "the target this volume names; 0: it follows the default",
+                  "type": "integer"
+                },
+                "timezone": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "mount_path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "service",
+          "target",
+          "volumes"
+        ],
+        "type": "object"
+      },
+      "VolumesRemoveKeptInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "spare": {
+            "description": "the id of a ready or kept volume, from volumes.list",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "spare"
+        ],
+        "type": "object"
+      },
+      "VolumesRemoveKeptOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
+      "VolumesRestoreInput": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "description": "the verified copy to fill a new volume from",
+            "type": "integer"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "backup"
+        ],
+        "type": "object"
+      },
+      "VolumesRestoreOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: poll volumes.backups",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "VolumesScheduleSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "description": "how many copies to keep, 1 to 90 (default 7)",
+            "type": "integer"
+          },
+          "max_minutes": {
+            "description": "the longest the app may be down for a copy with stop, 1 to 360 (default 30)",
+            "type": "integer"
+          },
+          "mode": {
+            "description": "stop or live; there is no default",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "5-field cron or @daily, @weekly...; empty: copies by hand only",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "target": {
+            "description": "the backup target of this volume's copies, from backups.targets; 0: follow the default",
+            "type": "integer"
+          },
+          "timezone": {
+            "description": "IANA timezone (default UTC)",
+            "type": "string"
+          },
+          "volume": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "volume",
+          "schedule",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "VolumesScheduleSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "app_down": {
+            "description": "set when a copy of this volume left the app down, until it is seen to answer again",
+            "type": "string"
+          },
+          "database": {
+            "description": "set for the data volume of a database: it is copied with stop only",
+            "type": "string"
+          },
+          "keep": {
+            "type": "integer"
+          },
+          "last_backup": {
+            "additionalProperties": false,
+            "properties": {
+              "app_down": {
+                "description": "set when the app did not answer after this copy stopped it, until it is seen to answer again; the copy's own outcome is state and error",
+                "type": "string"
+              },
+              "changed_files": {
+                "description": "how many files changed, or could not be read, while a live copy read them",
+                "type": "integer"
+              },
+              "changed_names": {
+                "description": "up to five of those files; only for a signed-in administrator",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "copy_ms": {
+                "type": "integer"
+              },
+              "entries": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "hold_ms": {
+                "description": "how long the app was down",
+                "type": "integer"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "kind": {
+                "description": "scheduled, manual (by a signed-in person) or token (by an API token; counted by the retention on its own)",
+                "type": "string"
+              },
+              "label": {
+                "description": "what a verified copy may claim",
+                "type": "string"
+              },
+              "mode": {
+                "description": "stop or live",
+                "type": "string"
+              },
+              "raw_bytes": {
+                "type": "integer"
+              },
+              "skipped": {
+                "description": "devices left out",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "running, verified, failed or deleted",
+                "type": "string"
+              },
+              "stored_bytes": {
+                "type": "integer"
+              },
+              "target_id": {
+                "description": "where the copy lies",
+                "type": "integer"
+              },
+              "warning": {
+                "description": "much smaller than the copy before: no old copy is deleted until volumes.accept_copy",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "mode",
+              "state",
+              "started_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "last_restore": {
+            "additionalProperties": false,
+            "properties": {
+              "backup": {
+                "description": "the copy it restores",
+                "type": "integer"
+              },
+              "finished_at": {
+                "type": "string"
+              },
+              "queued_at": {
+                "type": "string"
+              },
+              "reason": {
+                "description": "why it failed; ServerDock's own words, with no name of a file",
+                "type": "string"
+              },
+              "spare": {
+                "description": "the volume it made and kept: what volumes.switch takes",
+                "type": "integer"
+              },
+              "started_at": {
+                "type": "string"
+              },
+              "state": {
+                "description": "waiting, running, done or failed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "queued_at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "max_minutes": {
+            "type": "integer"
+          },
+          "mode": {
+            "description": "empty: never set",
+            "type": "string"
+          },
+          "mount_path": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_run": {
+            "type": "string"
+          },
+          "paused": {
+            "description": "why the schedule is paused; saving it again ends the pause",
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "size_warning": {
+            "type": "string"
+          },
+          "spares": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "backup": {
+                  "description": "the copy it was restored from",
+                  "type": "integer"
+                },
+                "id": {
+                  "description": "what volumes.switch and volumes.remove_kept take",
+                  "type": "integer"
+                },
+                "reason": {
+                  "description": "restore, upgrade, undo or found",
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                },
+                "size_at": {
+                  "description": "when it was measured",
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "description": "what its files took when last measured (what removing it frees, about); absent: unknown",
+                  "type": "integer"
+                },
+                "state": {
+                  "description": "filling, ready, kept, failed or found",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "reason",
+                "since"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "target_id": {
+            "description": "the target this volume names; 0: it follows the default",
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mount_path"
+        ],
+        "type": "object"
+      },
+      "VolumesSwitchInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "to": {
+            "description": "the id of a ready, kept or found volume, from volumes.list",
+            "type": "integer"
+          },
+          "volume": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "volume",
+          "to"
+        ],
+        "type": "object"
+      },
+      "VolumesSwitchOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "the deploy's number: follow it like any deploy",
+            "type": "integer"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "description": "queued",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "deploy",
+          "job",
+          "status"
         ],
         "type": "object"
       },
@@ -76667,6 +77809,1647 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.accept_copy": {
+      "post": {
+        "operationId": "volumes.accept_copy",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesAcceptCopyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesAcceptCopyOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Accept that a volume is now much smaller than before: old copies are deleted again by the retention rule.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/volumes.backup": {
+      "post": {
+        "operationId": "volumes.backup",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesBackupInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesBackupOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Queue a copy of a volume now. An API token may only copy a volume that has a schedule, in the schedule's mode, at most once in 10 minutes, and with stop at most once in 6 hours.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.backups": {
+      "post": {
+        "operationId": "volumes.backups",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesBackupsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesBackupsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The copies of one volume, newest first.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.keep_current": {
+      "post": {
+        "operationId": "volumes.keep_current",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesKeepCurrentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesKeepCurrentOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Where ServerDock found volumes its records did not know: keep using the present one. The found ones become kept volumes.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/volumes.list": {
+      "post": {
+        "operationId": "volumes.list",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesListInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesListOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A service's volumes: their copy schedules, the newest copy and the volumes kept beside them.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.remove_kept": {
+      "post": {
+        "operationId": "volumes.remove_kept",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesRemoveKeptInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesRemoveKeptOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Delete a restored or kept volume and what it holds. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.restore": {
+      "post": {
+        "operationId": "volumes.restore",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesRestoreInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesRestoreOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Fill a new volume from a verified copy, beside the one in use. The app keeps running; volumes.switch puts the new volume in use.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.schedule_set": {
+      "post": {
+        "operationId": "volumes.schedule_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesScheduleSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesScheduleSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/volumes.switch": {
+      "post": {
+        "operationId": "volumes.switch",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesSwitchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/VolumesSwitchOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "tags": [
+          "volumes"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

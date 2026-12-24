@@ -716,7 +716,7 @@ func (s *Session) HelloDone() <-chan struct{} { return s.helloDone }
 // is not a protocol violation.
 func (s *Session) hello(ctx context.Context) {
 	defer s.helloOnce.Do(func() { close(s.helloDone) })
-	raw, err := s.call(ctx, agent.OpHello, agent.HelloArgs{HubMaxV: agent.ProtocolVersion}, nil, true)
+	raw, err := s.call(ctx, agent.OpHello, agent.HelloArgs{HubMaxV: agent.ProtocolVersion}, nil, true, nil, nil)
 	if err != nil {
 		s.log.Debug("agent speaks protocol v0 (logs only)", "agent", s.ID, "err", err)
 		return

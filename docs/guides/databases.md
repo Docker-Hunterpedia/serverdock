@@ -35,3 +35,9 @@ Passwords are secret variables of the service. Someone with root on the server c
 - MongoDB's shell does not ask its maker for updates.
 
 These files cannot be changed. After a lost master key, save the service's config files with an empty list (`services.files_set`) and ServerDock writes them again. The variables were lost too: Postgres, MySQL and MongoDB keep their password in the data, so set the password variable to the one the database was made with. A restore of a ClickHouse needs free disk space of twice the backup's size.
+
+## Backups from CI (API tokens)
+
+`backups.run` with an API token queues a backup, so a job can back up before every deploy. A token is refused while a backup that a token asked for is already waiting or running for that database, and for 10 minutes after the last one it asked for, a failed one counted. These backups show the kind `token` and are kept apart from the scheduled and manual ones: the database's "keep" number applies to them on their own, so a job can never push out the others.
+
+Copies of a volume work the same way, 10 minutes apart, with two more limits. A token may only copy a volume that has a schedule, in the schedule's mode. A copy that stops the app is one attempt per volume in 6 hours, a failed one included, because each stops the app.
