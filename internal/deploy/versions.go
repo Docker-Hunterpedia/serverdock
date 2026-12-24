@@ -40,17 +40,18 @@ const versionsTruncatedNote = "Docker has more than 2,000 images; sizes may be m
 
 // VersionOut is one version (one image) of a service.
 type VersionOut struct {
-	ImageID    string   `json:"image_id"`
-	Refs       []string `json:"refs" doc:"the image's tags, else the reference it was deployed as"`
-	Deploys    []int    `json:"deploys" doc:"the numbers of the deploys that ran this image while live, newest first; the first names the version"`
-	LastLiveAt string   `json:"last_live_at,omitempty"`
-	Size       *int64   `json:"size,omitempty" doc:"bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0"`
-	State      string   `json:"state" doc:"live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)"`
-	SharedWith []string `json:"shared_with,omitempty" doc:"other services with a deploy of this image that was live"`
-	Deletable  bool     `json:"deletable"`
-	WhyNot     string   `json:"why_not,omitempty"`
-	Rollback   string   `json:"rollback,omitempty" doc:"the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target"`
-	IfDeleted  string   `json:"if_deleted" doc:"what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted)"`
+	ImageID     string   `json:"image_id"`
+	Refs        []string `json:"refs" doc:"the image's tags, else the reference it was deployed as"`
+	Deploys     []int    `json:"deploys" doc:"the numbers of the deploys that ran this image while live, newest first; the first names the version"`
+	LastLiveAt  string   `json:"last_live_at,omitempty"`
+	Size        *int64   `json:"size,omitempty" doc:"bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0"`
+	State       string   `json:"state" doc:"live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)"`
+	SharedWith  []string `json:"shared_with,omitempty" doc:"other services with a deploy of this image that was live"`
+	Deletable   bool     `json:"deletable"`
+	WhyNot      string   `json:"why_not,omitempty"`
+	SchemaAhead int      `json:"schema_ahead,omitempty" doc:"how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version"`
+	Rollback    string   `json:"rollback,omitempty" doc:"the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target"`
+	IfDeleted   string   `json:"if_deleted" doc:"what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted)"`
 }
 
 // VersionsOut is the output of services.versions.
@@ -277,6 +278,9 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 		// carries none. IfDeleted is the warning for deleting it.
 		if !isLive {
 			v.Rollback = RollbackReady
+			if v.SchemaAhead, err = releasesAfter(ctx, h.DB.R, svcID, g.numbers[0]); err != nil {
+				return sv, err
+			}
 		}
 		v.IfDeleted = RollbackUnavailable
 		if g.pullable {
