@@ -93,6 +93,7 @@ type portsState struct {
 	stopped      bool
 	alerted      bool
 	again        atomic.Bool // a resend was asked for; set without the route lock
+	queued       atomic.Bool // a sync waits for the route lock
 
 	db databasePorts
 
@@ -411,6 +412,7 @@ func (r *Routes) SyncPorts(ctx context.Context, retry bool) error {
 		return errNoPorts
 	}
 	if err := r.acquire(ctx); err != nil {
+		r.queueSync()
 		return err
 	}
 	defer r.release()
@@ -419,6 +421,41 @@ func (r *Routes) SyncPorts(ctx context.Context, retry bool) error {
 	ctx, cancel := context.WithTimeout(ctx, r.ports.bound)
 	defer cancel()
 	return r.syncForwards(ctx, retry)
+}
+
+// queueSync makes a sync that could not get the route lock once the lock is free: what
+// was saved, a close too, must not wait for the next change of some route. One waits at a
+// time, and Needs attention shows the change as unconfirmed meanwhile. It always binds the
+// failed ports again: that also serves a caller who asked for it while another waited, and
+// clears the line where nothing is left to send.
+func (r *Routes) queueSync() {
+	r.ports.mu.Lock()
+	if !slices.ContainsFunc(r.ports.problems, func(p PortProblem) bool { return p.Port == 0 }) {
+		r.ports.problems = append(r.ports.problems, PortProblem{Reason: "a change of the public ports is not confirmed by the server"})
+	}
+	r.ports.mu.Unlock()
+	if !r.ports.queued.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		if r.acquire(context.Background()) != nil {
+			return
+		}
+		defer r.release()
+		// From here a new failure to get the lock queues again.
+		r.ports.queued.Store(false)
+		if r.ports.stopped {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), r.ports.bound)
+		defer cancel()
+		if err := r.syncForwards(ctx, true); err != nil {
+			r.log.Warn("the public ports are still not confirmed", "err", err.Error())
+		}
+		if r.ports.unknown {
+			r.armPortRetry()
+		}
+	}()
 }
 
 var errNoPorts = errors.New("public ports are not available here")

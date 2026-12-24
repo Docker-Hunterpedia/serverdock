@@ -5,6 +5,7 @@ package deploy
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,5 +167,55 @@ func TestAnApplyTriesAFailingSendOnce(t *testing.T) {
 	}
 	if fw.calls != before+1 {
 		t.Fatal(fw.calls-before, "sends")
+	}
+}
+
+// A close that waited too long for the route lock is sent when the lock is free, and
+// Needs attention shows it until then.
+func TestACloseThatCannotGetTheLockIsSentLater(t *testing.T) {
+	g, fw, _, _ := liveRig(t)
+	g.r.lock <- struct{}{}
+	free := sync.OnceFunc(g.r.release)
+	defer free() // a failure must not leave the cleanup waiting for the lock
+	mustExec(t, g.st, `DELETE FROM port_forwards`)
+	before := len(fw.targets(5000))
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		if err := g.r.SyncPorts(ctx, true); err == nil {
+			t.Fatal("sent without the lock")
+		}
+		cancel()
+	}
+	if p := g.r.PortProblems(); len(p) != 1 || p[0].Port != 0 {
+		t.Fatalf("%+v", p)
+	}
+	free()
+	for end := time.Now().Add(10 * time.Second); len(g.r.PortProblems()) != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never sent")
+		}
+	}
+	got := fw.targets(5000)
+	if len(got) != before+1 || got[len(got)-1] != "-" {
+		t.Fatal(got)
+	}
+}
+
+// The "not confirmed" line goes also where the queued sync finds nothing left to send.
+func TestAQueuedSyncClearsItsLineWithNothingToSend(t *testing.T) {
+	g, _, _, _ := liveRig(t)
+	g.r.lock <- struct{}{}
+	free := sync.OnceFunc(g.r.release)
+	defer free()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := g.r.SyncPorts(ctx, false); err == nil {
+		t.Fatal("sent without the lock")
+	}
+	free()
+	for end := time.Now().Add(10 * time.Second); len(g.r.PortProblems()) != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%+v", g.r.PortProblems())
+		}
 	}
 }

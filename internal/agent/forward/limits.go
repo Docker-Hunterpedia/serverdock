@@ -228,10 +228,12 @@ func (m *Manager) give(t *ticket) {
 }
 
 // replace drops a UDP client to make a place for a new one of p: of p itself when p has
-// all it may or holds its share, else of a port that holds more than its share. While a
-// share's worth of them never answered back, as forged senders never do, the longest silent
-// of those goes; with fewer, the longest silent of all, or a trickle would remove every
-// newcomer before its first round trip. Manager.mu is held.
+// all it may or holds its share, else of a port that holds more than its share. A client
+// that answered back and sent something within the last second is never dropped: it would
+// come straight back, and a small flood would go on ending live sessions. The longest silent
+// goes; where that one is live, or a share's worth never answered back, as forged senders
+// never do, the longest silent of those. With none, the newcomer is refused. Manager.mu is
+// held.
 func (m *Manager) replace(p *port) {
 	from := []*port{p}
 	if len(p.clients) < udpShare {
@@ -263,10 +265,10 @@ func (m *Manager) replace(p *port) {
 			}
 		}
 	}
-	if forged >= udpShare {
+	if forged >= udpShare || unheard != nil && time.Since(oldest.last) < time.Second {
 		of, oldest = unheard, silent
 	}
-	if oldest != nil {
+	if oldest != nil && (!oldest.confirmed || time.Since(oldest.last) >= time.Second) {
 		m.dropClient(of, oldest)
 	}
 }
