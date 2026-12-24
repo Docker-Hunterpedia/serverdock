@@ -2,16 +2,33 @@ package agentops
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 // Public ports (plan 0043, D) are track 43-D's: everything here is its stub.
 
 // portsMayStart refuses to start a container made with NET_RAW while database access is
-// open on this server.
-func (h *handlers) portsMayStart(_ context.Context, _ dockerapi.ContainerInfo) error { return nil }
+// open on this server, and when that cannot be read. Deps.DatabaseAccess is nil only for
+// an agent with no server beside it (an enrolled one), which never has a port forward.
+func (h *handlers) portsMayStart(ctx context.Context, info dockerapi.ContainerInfo) error {
+	// Docker reports the capability as NET_RAW or CAP_NET_RAW.
+	if h.DatabaseAccess == nil || slices.ContainsFunc(info.CapDrop, func(c string) bool { return strings.HasSuffix(c, policy.NetRaw) }) {
+		return nil
+	}
+	open, err := h.DatabaseAccess(ctx)
+	switch {
+	case err != nil:
+		return opErr(agent.CodeConflict, "it cannot be read whether database access is open, so a container made with raw sockets is not started; try again")
+	case open:
+		return opErr(agent.CodeConflict, "database access is open on this server and this container was made with raw sockets: redeploy the app")
+	}
+	return nil
+}
 
 // portOps are ports_apply, ports_read and db_ca_read.
 func (h *handlers) portOps() map[string]agent.Handler {

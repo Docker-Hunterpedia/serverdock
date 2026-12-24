@@ -63,10 +63,12 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 // data is where this server's tunnel keeps its file (plan 0041) and, for plan 0043, the
 // sites and the ports CA; appIPv6 is --app-ipv6=on.
 //
+// databaseAccess is asked before a container made with raw sockets is started (plan 0043).
+//
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
-func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, guard agentops.Guard, log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6}
+func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, guard agentops.Guard, databaseAccess func(context.Context) (bool, error), log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, DatabaseAccess: databaseAccess}
 	if applier != nil { // never a typed nil in the interface
 		d.Proxy = applier
 		d.Tunnel = tunnel.New(docker, instance, data, log)

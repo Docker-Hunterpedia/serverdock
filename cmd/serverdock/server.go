@@ -1200,7 +1200,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			defer guard.Close()
 		}
 	}
-	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, guard, log)
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, guard, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, log)
 	if err != nil {
 		return err
 	}

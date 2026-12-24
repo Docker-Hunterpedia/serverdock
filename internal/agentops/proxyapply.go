@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -134,6 +135,11 @@ func (h *handlers) checkNewFields(d DomainSpec) error {
 // address, the dynamic range, or another network) is checked by proxyApply
 // against the recorded app subnet, when any route has an upstream.
 func (h *handlers) appRoutes(a ApplyArgs) ([]proxyspec.AppRoute, error) {
+	// Pools are track 43-A's: an agent that does not serve them must not drop them quietly.
+	if len(a.Pools) != 0 || slices.ContainsFunc(a.Routes, func(r Route) bool { return r.Pool != nil }) ||
+		slices.ContainsFunc(a.Domains, func(d DomainSpec) bool { return d.Pool != nil }) {
+		return nil, opErr(agent.CodeInvalid, "this agent cannot share requests between several containers")
+	}
 	if len(a.Routes) > MaxRoutes {
 		return nil, opErr(agent.CodeInvalid, "at most %d routes", MaxRoutes)
 	}

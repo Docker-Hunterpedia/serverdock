@@ -266,7 +266,8 @@ New ops, local-only: `site_put {service, deploy, image_id, dir}`, `site_remove`,
 
 All apps share one bridge. `enable_icc=false` filters IP, not ARP, and Docker gives containers `NET_RAW`, so a hostile app could pose as the database towards the agent. This follows from the design; nobody has tested it.
 
-- **Every app, task and database container is created with `CapDrop: ["NET_RAW"]`**, in 43-S, with or without the forwarder. Both policy checks accept exactly that list. It is sent only to agents with `noraw/1`; without it the request is what it is today.
+- **Every app, task and database container is created with `CapDrop: ["NET_RAW"]`**, in 43-S, with or without the forwarder. Both policy checks accept exactly that list. It is sent only to agents with `noraw/1`; without it the request is what it is today. The restore-test containers drop it too (the agent builds and checks those itself).
+- **The two ServerDock containers that are no app's stay as they are.** The tunnel already drops `ALL`. The builder runs as uid 1000 on the builds' own network, not the app network; a process of uid 1000 got no raw socket in a busybox container. That was not tested on BuildKit itself.
 - **`databases.open_access` is refused while a container on the app network, in any state, was made without the drop**, and names the apps to redeploy. A stopped one counts, because a failed stop-first deploy or the resync can start it again. While access is open, the agent never starts one made without the drop.
 - When a program can't start because of the drop, the deploy error says so.
 - `ping` usually keeps working, because Docker sets `ping_group_range` [4]. **But an image whose `ping` carries the file capability can fail:** the kernel refuses to start a program that can't get a capability its file asks for [5]. S3 tests Alpine, Debian and Ubuntu. The drop stays either way; the release notes name what stops working.
@@ -489,6 +490,22 @@ WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
 BEGIN
 	SELECT RAISE(ABORT, 'close the public ports of the service first');
 END;
+CREATE TRIGGER databases_ports_update BEFORE UPDATE OF service_id ON databases
+WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
+BEGIN
+	SELECT RAISE(ABORT, 'close the public ports of the service first');
+END;
+-- The same for a connection pooler: it is never reached from outside.
+CREATE TRIGGER db_poolers_ports_insert BEFORE INSERT ON db_poolers
+WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
+BEGIN
+	SELECT RAISE(ABORT, 'close the public ports of the service first');
+END;
+CREATE TRIGGER db_poolers_ports_update BEFORE UPDATE OF service_id ON db_poolers
+WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
+BEGIN
+	SELECT RAISE(ABORT, 'close the public ports of the service first');
+END;
 ```
 
 - A retry before the release command gets new addresses: its rows are deleted and written again in the transaction that sets `deploys.ip`.
@@ -584,7 +601,7 @@ States are text, never colour alone. A change is announced once, not once per co
 - **Static files come from an untrusted image:** limits on every entry, links skipped, `os.Root` on both sides, nothing executed, dotfiles never served.
 - **An enrolled server** can't be sent a port or a site. A hostile one can lie about how many containers run, as today about one.
 - **IPv6:** a container can reach the server's `[::]` listeners, IPv6 addresses of the local network and IPv6 metadata addresses, as it can over IPv4. Risk B10 gets that sentence. ServerDock can't see every way to turn Docker's firewall off; the guide names the command to check.
-- **`docs/security.md`** also gets the forwarder under A1, `NET_RAW` under A4, and the removal of old site folders under unattended destructive actions.
+- **`docs/security.md`** also gets the forwarder under A1 and `NET_RAW` under A4; `docs/security-unattended.md` gets the removal of old site folders.
 
 ## The seam with plan 0044
 

@@ -55,6 +55,9 @@ type Deps struct {
 	Data string
 	// AppIPv6 is --app-ipv6=on (plan 0043, E).
 	AppIPv6 bool
+	// DatabaseAccess says whether a database of this server may be reached from outside
+	// (plan 0043, D); the server's own agent only.
+	DatabaseAccess func(context.Context) (bool, error)
 	// AppSubnet returns the recorded app subnet (meta.app_subnet), or "" while
 	// none is recorded. proxy_apply calls it on every request that carries an
 	// upstream and checks the upstreams against it, with no Docker call. It must

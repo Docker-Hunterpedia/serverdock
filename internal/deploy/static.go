@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
@@ -11,6 +12,14 @@ import (
 
 // staticUnavailable is why a static site can be neither created nor deployed yet.
 const staticUnavailable = "static sites are not available yet"
+
+// unservedStatic refuses a deploy of a static site while nothing publishes one.
+func unservedStatic(s *StaticSpec) error {
+	if s != nil {
+		return errors.New(staticUnavailable)
+	}
+	return nil
+}
 
 // StaticCreate is the part of services.create that makes a static site. Track 43-C gives
 // it the field `Static *StaticSpec` (json "static"), which staticSpec then returns.

@@ -126,3 +126,19 @@ WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
 BEGIN
 	SELECT RAISE(ABORT, 'close the public ports of the service first');
 END;
+CREATE TRIGGER databases_ports_update BEFORE UPDATE OF service_id ON databases
+WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
+BEGIN
+	SELECT RAISE(ABORT, 'close the public ports of the service first');
+END;
+-- The same for a connection pooler: it is never reached from outside.
+CREATE TRIGGER db_poolers_ports_insert BEFORE INSERT ON db_poolers
+WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
+BEGIN
+	SELECT RAISE(ABORT, 'close the public ports of the service first');
+END;
+CREATE TRIGGER db_poolers_ports_update BEFORE UPDATE OF service_id ON db_poolers
+WHEN EXISTS (SELECT 1 FROM port_forwards WHERE service_id = NEW.service_id)
+BEGIN
+	SELECT RAISE(ABORT, 'close the public ports of the service first');
+END;

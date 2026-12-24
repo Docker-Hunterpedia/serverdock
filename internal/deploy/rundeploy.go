@@ -462,6 +462,10 @@ func (rn *run) execute(ctx context.Context) *failure {
 			return &failure{code: CodePolicy, msg: BindsOffMessage}
 		}
 	}
+	// A shape that nothing serves yet fails here, with the old version untouched.
+	if err := unservedShape(rn.snap.Replicas, rn.snap.Processes, rn.snap.Static); err != nil {
+		return &failure{code: CodePolicy, msg: err.Error()}
+	}
 	pausePoint("pull:before")
 	if f := rn.pull(sctx); f != nil {
 		return f

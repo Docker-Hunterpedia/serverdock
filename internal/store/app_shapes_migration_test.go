@@ -165,4 +165,13 @@ func TestMigration0027Rules(t *testing.T) {
 	ok(fmt.Sprintf(domain, "c.example.com", 4))
 	no("has a port forward", `UPDATE services SET container_port = 4000 WHERE id = 4`)
 	no("close the public ports", `INSERT INTO databases(service_id, engine, db_name, db_user, schedule_cron, schedule_tz, keep, created_at) VALUES (4, 'redis', '', '', '', 'UTC', 5, 'x')`)
+
+	// A pooler and a database are never reached by a forward that was already there, neither
+	// by a new row nor by moving one.
+	ok(fmt.Sprintf(shapeService, 9, "other", "NULL", "9000"))
+	ok(fwd(9, "tcp", 5009, 1234, "plain", one, 0))
+	pooler := `INSERT INTO db_poolers(service_id, database_id, mode, max_clients, pool_size, created_at) VALUES (%d, 6, 'session', 100, 5, 'x')`
+	no("close the public ports", fmt.Sprintf(pooler, 9))
+	no("close the public ports", `UPDATE db_poolers SET service_id = 9 WHERE service_id = 6`)
+	no("close the public ports", `UPDATE databases SET service_id = 9 WHERE service_id = 6`)
 }
