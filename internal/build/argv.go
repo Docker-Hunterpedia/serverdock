@@ -3,6 +3,7 @@ package build
 import (
 	"encoding/base64"
 	"errors"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -39,19 +40,30 @@ type Request struct {
 	// Username and Token are the git credential (both or neither). Token is a secret:
 	// it reaches buildctl only through the exec environment, never argv.
 	Username, Token string
+	// Source, when set, is the build context instead of a repository (plan 0044, an upload):
+	// Repo, Ref, Commit and the credential are then empty.
+	Source Source
+	// Config, when set, has the app's serverdock.toml read before the build (plan 0044, A).
+	Config *ConfigStep
 }
 
 // Validate checks the request again right before it becomes an argv.
 func (r Request) Validate() error {
-	if _, err := ParseRepoURL(r.Repo.URL); err != nil {
-		return err
-	}
-	if err := ValidBranch(r.Ref); err != nil {
-		return err
-	}
-	if r.Commit != "" {
-		if err := ValidCommit(r.Commit); err != nil {
+	if r.Source != nil {
+		if err := r.checkUpload(); err != nil {
 			return err
+		}
+	} else {
+		if _, err := ParseRepoURL(r.Repo.URL); err != nil {
+			return err
+		}
+		if err := ValidBranch(r.Ref); err != nil {
+			return err
+		}
+		if r.Commit != "" {
+			if err := ValidCommit(r.Commit); err != nil {
+				return err
+			}
 		}
 	}
 	if err := ValidPath(r.Dockerfile, false); err != nil {
@@ -95,10 +107,14 @@ func (r Request) Argv() ([]string, error) {
 		"buildctl", "--addr", buildkitSocket, "build",
 		"--progress", "plain",
 		"--frontend", "dockerfile.v0",
-		"--opt", "context=" + r.gitContext(),
-		"--opt", "filename=" + r.Dockerfile,
-		"--output", "type=docker,name=" + r.Tag,
 	}
+	if r.Source != nil {
+		dir := path.Join(uploadDir, r.ContextDir)
+		argv = append(argv, "--local", "context="+dir, "--local", "dockerfile="+dir)
+	} else {
+		argv = append(argv, "--opt", "context="+r.gitContext())
+	}
+	argv = append(argv, "--opt", "filename="+r.Dockerfile, "--output", "type=docker,name="+r.Tag)
 	if r.Token != "" {
 		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.authority()+",env="+authEnv)
 	}

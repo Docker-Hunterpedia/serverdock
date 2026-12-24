@@ -63,6 +63,8 @@ type BuildEngine struct {
 	Jobs    BuildQueue
 	Builder BuildRunner
 	GitHub  GitHubApp // nil: no GitHub App support
+	// Uploads gives a build of an uploaded folder its files (plan 0044; nil: no uploads).
+	Uploads UploadSources
 	// Statuses sends commit statuses to GitLab, Gitea and Bitbucket (nil: none), with a
 	// link to PanelDomain's panel when one is set.
 	Statuses    CommitStatuses
@@ -80,6 +82,11 @@ type BuildEngine struct {
 
 	statusMu   sync.Mutex
 	statusTail map[int64]chan struct{} // build id -> closed when its last queued status is sent
+}
+
+// UploadSources opens the files of an upload that a queued build names.
+type UploadSources interface {
+	Source(ctx context.Context, service int64, id, sha256 string) (build.Source, error)
 }
 
 // KeepBuildLogs is how many build logs are kept per service; KeepBuilds is how many
@@ -364,15 +371,16 @@ type gitRow struct {
 	autoDeploy                                    bool
 	statusProvider, statusName, statusHost        sql.NullString
 	statusLost                                    bool
+	configPath                                    sql.NullString // where serverdock.toml is read; NULL: not read
 }
 
 func loadGit(ctx context.Context, q rowQuerier, service int64) (gitRow, bool, error) {
 	var g gitRow
 	err := q.QueryRowContext(ctx, `SELECT g.kind, g.repo_url, g.branch, g.dockerfile, g.context_dir, g.credential_id, c.name, c.id IS NOT NULL AND c.token IS NULL,
-		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL
+		g.github_installation, g.github_repo, g.auto_deploy, g.status_provider, sc.name, sc.host, sc.id IS NOT NULL AND sc.token IS NULL, g.config_path
 		FROM git_sources g LEFT JOIN git_credentials c ON c.id = g.credential_id LEFT JOIN git_credentials sc ON sc.id = g.status_credential_id WHERE g.service_id = ?`, service).
 		Scan(&g.kind, &g.repoURL, &g.branch, &g.dockerfile, &g.contextDir, &g.credentialID, &g.credentialName, &g.tokenLost, &g.installation, &g.githubRepo, &g.autoDeploy,
-			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost)
+			&g.statusProvider, &g.statusName, &g.statusHost, &g.statusLost, &g.configPath)
 	if errors.Is(err, sql.ErrNoRows) {
 		return gitRow{}, false, nil
 	}
@@ -464,9 +472,10 @@ func (e *BuildEngine) saveGit(ctx context.Context, tx *sql.Tx, service int64, g 
 	if err := separateTokens(ctx, tx, cred, statusCred); err != nil {
 		return err
 	}
+	// A new Git source reads serverdock.toml (config_path ''); a change keeps the switch.
 	auto := g.AutoDeploy == nil || *g.AutoDeploy
-	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, status_provider, status_credential_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, status_provider, status_credential_id, created_at, updated_at, config_path)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
 		ON CONFLICT(service_id) DO UPDATE SET kind = excluded.kind, repo_url = excluded.repo_url, branch = excluded.branch, dockerfile = excluded.dockerfile,
 			context_dir = excluded.context_dir, credential_id = excluded.credential_id, github_installation = excluded.github_installation,
 			github_repo = excluded.github_repo, auto_deploy = excluded.auto_deploy, status_provider = excluded.status_provider,

@@ -43,6 +43,12 @@ type frozen struct {
 	processes []Process
 	static    *StaticSpec
 	run       *RunOptions // services.run_json (plan 0044); nil = none
+	// The source's serverdock.toml switch (plan 0044): git says the service has a Git
+	// source; configPath is nil when that source does not read the file. They are not
+	// recorded in a snapshot, but a change between read and enqueue refuses it.
+	git          bool
+	configPath   *string
+	staticFolder bool // a static site built from a folder of the repository
 }
 
 type queryer interface {
@@ -55,17 +61,22 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	var f frozen
 	var env, mem, cpus, number, file, fileNumber sql.NullInt64
 	var lost, nnp, filesLost int
-	var cmd, before, after, processes, static, run sql.NullString
+	var cmd, before, after, processes, static, run, config sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT s.env_version_id, v.version, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.before_deploy_json, s.after_deploy_json,
-		s.file_version_id, fv.version, s.files_lost, s.replicas, s.processes_json, s.static_json, s.run_json
+		s.file_version_id, fv.version, s.files_lost, s.replicas, s.processes_json, s.static_json, s.run_json,
+		g.service_id IS NOT NULL, g.config_path, ifnull(g.static_folder, 0)
 		FROM services s LEFT JOIN service_env_versions v ON v.id = s.env_version_id AND v.service_id = s.id
-		LEFT JOIN service_file_versions fv ON fv.id = s.file_version_id AND fv.service_id = s.id WHERE s.id = ?`, service).
-		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost, &f.replicas, &processes, &static, &run)
+		LEFT JOIN service_file_versions fv ON fv.id = s.file_version_id AND fv.service_id = s.id
+		LEFT JOIN git_sources g ON g.service_id = s.id WHERE s.id = ?`, service).
+		Scan(&env, &number, &lost, &mem, &cpus, &nnp, &cmd, &before, &after, &file, &fileNumber, &filesLost, &f.replicas, &processes, &static, &run, &f.git, &config, &f.staticFolder)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f, actions.NotFound("the service no longer exists")
 	}
 	if err != nil {
 		return f, err
+	}
+	if config.Valid {
+		f.configPath = &config.String
 	}
 	f.envID, f.envNumber, f.lost = env.Int64, int(number.Int64), lost == 1
 	f.memoryMB, f.cpusMilli, f.nnp = int(mem.Int64), int(cpus.Int64), nnp == 1
@@ -176,6 +187,7 @@ func (f frozen) refuseLost() error {
 // takes its variables and files from its target and runs no command).
 func (f frozen) equal(g frozen, withEnv bool) bool {
 	if f.lost != g.lost || f.filesLost != g.filesLost || f.memoryMB != g.memoryMB || f.cpusMilli != g.cpusMilli || f.nnp != g.nnp || len(f.mounts) != len(g.mounts) || !slices.Equal(f.command, g.command) ||
+		f.git != g.git || f.staticFolder != g.staticFolder || (f.configPath == nil) != (g.configPath == nil) || f.configPath != nil && *f.configPath != *g.configPath ||
 		f.replicas != g.replicas || !f.run.equal(g.run) || !f.static.equal(g.static) || !slices.EqualFunc(f.processes, g.processes, Process.equal) {
 		return false
 	}

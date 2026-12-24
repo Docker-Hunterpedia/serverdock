@@ -64,7 +64,9 @@ const (
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
-	CodeInternal      = "internal"
+	// CodeConfigUnreadable: the serverdock.toml of the version is gone or cannot be opened (plan 0044).
+	CodeConfigUnreadable = "config_unreadable"
+	CodeInternal         = "internal"
 	// The reasons a deploy on an enrolled server ends for (plan 0031 D10).
 	CodeServerOffline      = "server_offline"
 	CodeServerRevoked      = "server_revoked"
@@ -1304,13 +1306,43 @@ func (rn *run) stopBatches(ctx context.Context) int {
 	return (n + parallelContainers - 1) / parallelContainers
 }
 
-// loadEnv decrypts the env version the snapshot froze. It fails closed: a service
+// loadEnv is what the containers of this version get: the panel's variables and, for names
+// the panel does not set, the [env] of the version's serverdock.toml.
+func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
+	env, f := rn.panelEnv(ctx)
+	if f != nil || rn.snap.ConfigFileID == 0 {
+		return env, f
+	}
+	file, err := readStored(ctx, rn.r.cfg.DB.R, rn.r.cfg.Box, rn.svc.id, rn.snap.ConfigFileID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, rn.ctxFailure(ctx)
+		}
+		var ue *actions.UserError
+		if !errors.As(err, &ue) {
+			return nil, rn.dbFailure(ctx, err)
+		}
+		return nil, &failure{code: CodeConfigUnreadable, msg: agent.CleanText(ue.Msg, 240)}
+	}
+	set := map[string]bool{}
+	for _, v := range env {
+		set[v.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(file.Env)) {
+		if !set[name] {
+			env = append(env, policy.EnvVar{Name: name, Value: file.Env[name]})
+		}
+	}
+	return env, nil
+}
+
+// panelEnv decrypts the env version the snapshot froze. It fails closed: a service
 // whose variables were lost (checked again now, so a deploy queued before an
 // `admin reset --forget-app-secrets` does not start with none), a version that is
 // gone or belongs to another service (the row is read WHERE id = ? AND service_id =
 // ?, and its AAD names both), or one that cannot be opened. No error carries a value
 // or a cause.
-func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
+func (rn *run) panelEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	// One query: the service's env_lost flag and, joined, the version the snapshot names
 	// (only when it is this service's: id = ? AND service_id = ?).
 	var lost int

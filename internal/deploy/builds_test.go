@@ -32,9 +32,17 @@ type fakeBuilder struct {
 	clearErr error
 	// during runs while the build runs, after it has read its source.
 	during func()
+	// file is the serverdock.toml of the repository (nil: none).
+	file []byte
 }
 
 func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
+	if req.Config != nil {
+		onStage(build.StageConfig)
+		if err := req.Config.Use(f.file, f.file != nil, &req); err != nil {
+			return build.Result{}, &build.Failure{Code: build.CodeConfig, Msg: err.Error()}
+		}
+	}
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()

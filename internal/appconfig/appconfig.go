@@ -121,6 +121,10 @@ type Static struct {
 type Options struct {
 	// SecretNames are the names of the service's secret variables in the panel.
 	SecretNames []string
+	// MinHealthTimeoutS is the shortest health timeout that can pass when the service waits
+	// for Docker's own check (health kind container): its first result comes after an
+	// interval. 0: the service does not. A file with [health] path asks over HTTP instead.
+	MinHealthTimeoutS int
 }
 
 // Error says what is wrong and where. It never holds a value of the file.
@@ -211,7 +215,7 @@ func Read(data []byte, opts Options) (File, error) {
 	if err != nil {
 		return none, parseError(err)
 	}
-	c := &checker{text: text, keys: md.Keys(), secrets: opts.SecretNames}
+	c := &checker{text: text, keys: md.Keys(), secrets: opts.SecretNames, minHealth: opts.MinHealthTimeoutS}
 	// The decoder matches keys without their case; we do not.
 	for _, key := range md.Keys() {
 		if !knownKey(key) {
@@ -356,6 +360,8 @@ type checker struct {
 	keys    []toml.Key // in the order of the file
 	secrets []string
 	err     error
+
+	minHealth int
 }
 
 // lineAt makes the decoder say on which line a key stands: its errors carry the position, and
@@ -495,6 +501,9 @@ func (c *checker) file(r *raw) File {
 		}
 		f.Health = Health{Path: h.Path, Passes: h.Passes,
 			TimeoutS: c.seconds(h.Timeout, policy.ValidateHealthTimeoutS, "health", "timeout")}
+		if t := f.Health.TimeoutS; t != nil && h.Path == nil && *t < c.minHealth {
+			c.fail([]string{"health", "timeout"}, fmt.Sprintf("this app waits for Docker's own health check, which cannot pass in less than %d seconds (its interval and timeout)", c.minHealth))
+		}
 	}
 	if len(r.Processes) > maxProcesses {
 		c.fail([]string{"processes"}, fmt.Sprintf("at most %d processes beside the main one", maxProcesses))

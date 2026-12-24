@@ -80,8 +80,12 @@ func (b *LogBuffer) watchLocked(line string) {
 		return
 	}
 	if b.gitStep == "" {
-		if i := strings.Index(line, " [internal] load git source "); i > 1 && line[0] == '#' {
-			b.gitStep = line[:i+1]
+		// The second is the step of a named context, which the read of serverdock.toml uses.
+		for _, name := range []string{" [internal] load git source ", " [context src] "} {
+			if i := strings.Index(line, name); i > 1 && line[0] == '#' {
+				b.gitStep = line[:i+1]
+				break
+			}
 		}
 		return
 	}
