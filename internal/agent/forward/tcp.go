@@ -1,0 +1,263 @@
+package forward
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"sync"
+	"time"
+)
+
+// A direction of a connection waits with a small buffer and takes a large one only while
+// data flows, so an idle connection holds little.
+const (
+	smallBuffer = 2 << 10
+	largeBuffer = 32 << 10
+)
+
+var largeBuffers = sync.Pool{New: func() any { return new([largeBuffer]byte) }}
+
+// conn is one accepted connection. peer, raw, cancel and ticket are set before it is
+// shared; up and dead are under Manager.mu.
+type conn struct {
+	peer   netip.Addr
+	raw    net.Conn
+	cancel context.CancelFunc
+	ticket ticket
+	up     net.Conn
+	dead   bool
+}
+
+// cut closes both sides at once. Manager.mu is held.
+func (c *conn) cut() {
+	c.dead = true
+	c.cancel()
+	closeQuietly(c.raw)
+	if c.up != nil {
+		closeQuietly(c.up)
+	}
+}
+
+func (m *Manager) accept(p *port, ln net.Listener) {
+	defer m.wg.Done()
+	for {
+		nc, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// Out of file descriptors, for one: wait, do not spin.
+			m.opt.Log.Warn("a connection could not be accepted", "port", ln.Addr().String(), "err", err.Error())
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		m.admit(p, ln, nc)
+	}
+}
+
+// admit decides about a new connection from its address alone: nothing is read or dialled
+// for one that is refused.
+func (m *Manager) admit(p *port, ln net.Listener, nc net.Conn) {
+	handed := false
+	defer func() {
+		if !handed {
+			closeQuietly(nc)
+		}
+	}()
+	defer m.recovered(p)
+	var peer netip.Addr
+	if a, ok := nc.RemoteAddr().(*net.TCPAddr); ok {
+		peer = a.AddrPort().Addr().Unmap().WithZone("")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &conn{peer: peer, raw: nc, cancel: cancel}
+	f, ok, burst := m.register(p, ln, c)
+	m.tellBurst(p, burst)
+	if !ok {
+		cancel()
+		return
+	}
+	handed = true
+	go m.serve(ctx, p, c, f)
+}
+
+// register holds c against the limits, or says no. Like every function that holds Manager.mu
+// inside a recovered goroutine, it unlocks by defer: recovered takes the lock.
+func (m *Manager) register(p *port, ln net.Listener, c *conn) (f Forward, ok, burst bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.gone || p.ln != ln {
+		return f, false, false
+	}
+	why := refusedAddress
+	if m.allowed(p, c.peer) {
+		c.ticket, why = m.take(p, c.peer)
+	}
+	burst = p.trace.add(c.peer, why, m.opt.Now())
+	if why != accepted {
+		return f, false, burst
+	}
+	p.conns[c] = struct{}{}
+	m.wg.Add(1)
+	return p.f, true, burst
+}
+
+func (m *Manager) tellBurst(p *port, burst bool) {
+	if burst && m.opt.OnBurst != nil {
+		m.opt.OnBurst(p.key.proto, p.key.port)
+	}
+}
+
+func (m *Manager) refuseLater(p *port, c *conn, why result) {
+	m.tellBurst(p, m.note(p, c, why))
+}
+
+func (m *Manager) note(p *port, c *conn, why result) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !c.dead && p.trace.add(c.peer, why, m.opt.Now()) // a cut is not the visitor's failure
+}
+
+// finish gives back what c holds.
+func (m *Manager) finish(p *port, c *conn) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(p.conns, c)
+	m.give(&c.ticket)
+	c.cut()
+}
+
+func (m *Manager) shook(c *conn) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.handshaken(&c.ticket)
+}
+
+// dialled keeps up with c, unless c was cut while it was dialled.
+func (m *Manager) dialled(c *conn, up net.Conn) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !c.dead {
+		c.up = up
+	}
+	return !c.dead
+}
+
+// serve carries one connection. f is the forward as it was when the connection was
+// accepted: a change of its target cuts the connection instead.
+func (m *Manager) serve(ctx context.Context, p *port, c *conn, f Forward) {
+	defer m.wg.Done()
+	defer m.finish(p, c)
+	defer m.recovered(p)
+
+	client := c.raw
+	if f.Database {
+		if err := client.SetDeadline(time.Now().Add(m.t.handshake)); err != nil {
+			return
+		}
+		hctx, done := context.WithTimeout(ctx, m.t.handshake)
+		secured, err := f.Handshake(hctx, client)
+		done()
+		m.shook(c)
+		if err != nil {
+			m.refuseLater(p, c, failedHandshake)
+			return
+		}
+		client = secured
+		if err := client.SetDeadline(time.Time{}); err != nil {
+			return
+		}
+	}
+
+	dctx, done := context.WithTimeout(ctx, m.t.dial)
+	var d net.Dialer
+	up, err := d.DialContext(dctx, "tcp", f.Target.String())
+	done()
+	if err != nil {
+		m.refuseLater(p, c, failedDial)
+		return
+	}
+	if !m.dialled(c, up) { // not one byte goes to the old target
+		closeQuietly(up)
+		return
+	}
+
+	var first time.Duration
+	if f.Database {
+		first = m.t.firstByte
+	}
+	m.relay(p, client, up, first)
+}
+
+// relay copies both ways until both have ended. One side's end of data is passed on as an
+// end of writing, and the other direction goes on; an error ends both.
+func (m *Manager) relay(p *port, client, up net.Conn, first time.Duration) {
+	var wg sync.WaitGroup
+	one := func(dst, src net.Conn, first time.Duration) {
+		defer m.recovered(p)
+		ok := false
+		defer func() {
+			if !ok {
+				closeQuietly(client)
+				closeQuietly(up)
+			}
+		}()
+		if err := m.copy(dst, src, first); !errors.Is(err, io.EOF) {
+			return
+		}
+		if w, can := dst.(interface{ CloseWrite() error }); can {
+			ok = dst.SetWriteDeadline(time.Now().Add(m.t.write)) == nil && w.CloseWrite() == nil
+		}
+	}
+	wg.Go(func() { one(client, up, 0) })
+	one(up, client, first)
+	wg.Wait()
+}
+
+// copy moves bytes from src to dst until a read or a write fails. first, when set, is how
+// long src may take for its first byte.
+func (m *Manager) copy(dst, src net.Conn, first time.Duration) error {
+	if first > 0 {
+		if err := src.SetReadDeadline(time.Now().Add(first)); err != nil {
+			return err
+		}
+	}
+	small := make([]byte, smallBuffer)
+	var large *[largeBuffer]byte
+	defer func() {
+		if large != nil {
+			largeBuffers.Put(large)
+		}
+	}()
+	buf := small
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if first > 0 {
+				first = 0
+				if err := src.SetReadDeadline(time.Time{}); err != nil {
+					return err
+				}
+			}
+			if err := dst.SetWriteDeadline(time.Now().Add(m.t.write)); err != nil {
+				return err
+			}
+			if _, err := dst.Write(buf[:n]); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case large == nil && n == len(small):
+			large = largeBuffers.Get().(*[largeBuffer]byte)
+			buf = large[:]
+		case large != nil && n < len(small):
+			largeBuffers.Put(large)
+			large, buf = nil, small
+		}
+	}
+}

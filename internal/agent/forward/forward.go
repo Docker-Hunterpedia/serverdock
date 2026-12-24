@@ -1,0 +1,424 @@
+// Package forward is the agent's TCP and UDP forwarder (plan 0043, D): ports of this server
+// that carry visitors' connections to a container, with a list of who may connect and limits
+// that hold before anything is read or dialled. It parses no visitor bytes itself: a
+// database port's TLS is the Handshake its Forward brings.
+//
+// One goroutine per open port, per direction of a connection and per UDP client; no timer.
+package forward
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/netip"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// Proto is "tcp" or "udp".
+type Proto string
+
+// The two protocols.
+const (
+	TCP Proto = "tcp"
+	UDP Proto = "udp"
+)
+
+// What a configuration may hold.
+const (
+	MinPort           = 1024
+	MaxForwards       = 50
+	MaxRanges         = 200 // in all forwards together
+	MaxDatabaseRanges = 50
+)
+
+// Forward is one public port.
+type Forward struct {
+	Proto Proto
+	Port  uint16
+	// Target is the one address the port's traffic goes to; the zero value closes the port
+	// (a deploy's gap). Only addresses, never names: nothing is looked up.
+	Target netip.AddrPort
+	// Allow lists who may connect; Public opens the port to everyone instead.
+	Allow  []netip.Prefix
+	Public bool
+	// Database gives the port the database limits and needs Handshake, which ends TLS on an
+	// accepted connection before the target is dialled. The forwarder sets the connection's
+	// deadline; ctx ends with it and when the connection is cut.
+	Database  bool
+	Handshake func(ctx context.Context, c net.Conn) (net.Conn, error)
+}
+
+// Config is the complete list: what it does not name is closed.
+type Config struct {
+	Forwards []Forward
+	// Refuse are addresses that are never accepted on any port: the containers' subnets.
+	Refuse []netip.Prefix
+}
+
+// State of a port after Apply.
+const (
+	StateOpen    = "open"
+	StateWaiting = "waiting" // no target
+	StateFailed  = "failed"  // the port could not be bound; closed until Retry
+)
+
+// Status is what became of one forward.
+type Status struct {
+	Proto Proto
+	Port  uint16
+	State string
+	Error string
+}
+
+// Options configure a Manager. The zero value is the product's.
+type Options struct {
+	Host string // the address to listen on; "" is every address
+	Log  *slog.Logger
+	Now  func() time.Time // for the limits
+	// OwnAddrs are this server's addresses, refused as senders of UDP so that no forward
+	// can feed another.
+	OwnAddrs func() ([]netip.Addr, error)
+	// OnBurst is told about a burst of refusals on a port, at most once an hour per port.
+	OnBurst func(Proto, uint16)
+}
+
+// The time limits.
+type timeouts struct {
+	handshake  time.Duration // until TLS is done
+	firstByte  time.Duration // a database client's first byte after TLS
+	dial       time.Duration
+	write      time.Duration // every write: a peer that stops reading is cut
+	udpNew     time.Duration // a UDP client that never answered back
+	udpSilence time.Duration // one that did
+}
+
+var defaultTimeouts = timeouts{
+	handshake: 10 * time.Second, firstByte: 10 * time.Second, dial: 10 * time.Second,
+	write: time.Minute, udpNew: 5 * time.Second, udpSilence: time.Minute,
+}
+
+// Manager holds the open ports.
+type Manager struct {
+	opt Options
+	t   timeouts
+
+	applyMu sync.Mutex // one Apply, Retry or Close at a time
+	wg      sync.WaitGroup
+
+	mu     sync.Mutex // everything below, and the fields of ports and their connections
+	ports  map[portKey]*port
+	refuse []netip.Prefix
+	own    []netip.Addr
+	table  addrTable
+	// Counted over all ports.
+	appConns, dbConns, udpClients int
+	closed                        bool
+}
+
+type portKey struct {
+	proto Proto
+	port  uint16
+}
+
+type port struct {
+	key    portKey // never changes: read without the lock
+	f      Forward
+	ln     net.Listener
+	pc     *net.UDPConn
+	failed string
+	gone   bool // its listener is closed for good
+
+	conns    map[*conn]struct{}
+	clients  map[netip.AddrPort]*udpClient
+	overflow entry // shared by addresses the full table has no room for
+	shaking  int   // unfinished handshakes
+	trace    trace
+}
+
+// New makes a Manager with no open port.
+func New(opt Options) *Manager {
+	if opt.Log == nil {
+		opt.Log = slog.New(slog.DiscardHandler)
+	}
+	if opt.Now == nil {
+		opt.Now = time.Now
+	}
+	if opt.OwnAddrs == nil {
+		opt.OwnAddrs = interfaceAddrs
+	}
+	return &Manager{opt: opt, t: defaultTimeouts, ports: map[portKey]*port{}}
+}
+
+func interfaceAddrs() ([]netip.Addr, error) {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok {
+				out = append(out, ip.Unmap())
+			}
+		}
+	}
+	return out, nil
+}
+
+// Validate reports why cfg cannot be applied.
+func (cfg Config) Validate() error {
+	if len(cfg.Forwards) > MaxForwards {
+		return fmt.Errorf("at most %d forwarded ports", MaxForwards)
+	}
+	seen, ranges := map[portKey]bool{}, 0
+	for _, f := range cfg.Forwards {
+		k := portKey{f.Proto, f.Port}
+		what := string(f.Proto) + " port " + strconv.Itoa(int(f.Port))
+		switch {
+		case f.Proto != TCP && f.Proto != UDP:
+			return fmt.Errorf("%s: the protocol is tcp or udp", what)
+		case f.Port < MinPort:
+			return fmt.Errorf("%s: forwarded ports start at %d", what, MinPort)
+		case seen[k]:
+			return fmt.Errorf("%s is listed twice", what)
+		case f.Public && len(f.Allow) > 0:
+			return fmt.Errorf("%s: open to everyone or a list, not both", what)
+		case !f.Public && len(f.Allow) == 0:
+			return fmt.Errorf("%s: nobody may connect; list addresses or say that it is public", what)
+		case f.Target != (netip.AddrPort{}) && !validTarget(f.Target):
+			return fmt.Errorf("%s: the target is not an address and a port", what)
+		case f.Database && (f.Proto != TCP || f.Public || f.Handshake == nil):
+			return fmt.Errorf("%s: a database port is TCP, has a list and ends TLS", what)
+		case f.Database && len(f.Allow) > MaxDatabaseRanges:
+			return fmt.Errorf("%s: at most %d ranges", what, MaxDatabaseRanges)
+		}
+		seen[k] = true
+		if ranges += len(f.Allow); ranges > MaxRanges {
+			return fmt.Errorf("at most %d address ranges in all", MaxRanges)
+		}
+		for _, p := range f.Allow {
+			switch {
+			case !p.IsValid() || p.Addr().Is4In6() || p.Addr().Zone() != "":
+				return fmt.Errorf("%s: %s is not an address range", what, p)
+			case p.Bits() == 0:
+				return fmt.Errorf("%s: %s is everyone; say that the port is public instead", what, p)
+			case f.Database && (p.Addr().Is4() && p.Bits() < 16 || !p.Addr().Is4() && p.Bits() < 32):
+				return fmt.Errorf("%s: %s is too wide for a database", what, p)
+			}
+		}
+	}
+	for _, p := range cfg.Refuse {
+		if !p.IsValid() {
+			return errors.New("a refused range is not valid")
+		}
+	}
+	return nil
+}
+
+func validTarget(t netip.AddrPort) bool {
+	a := t.Addr()
+	return a.IsValid() && t.Port() != 0 && !a.IsUnspecified() && !a.IsMulticast() && a.Zone() == ""
+}
+
+// Apply makes the open ports what cfg says. Ports that are gone or have no target are closed
+// first, then new ones are bound. Every connection and UDP client whose port is gone, whose
+// address is no longer allowed or whose target changed is cut before Apply returns; the
+// others go on. An error means that nothing was changed; a port that cannot be bound is its
+// own Status.
+func (m *Manager) Apply(cfg Config) ([]Status, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	var own []netip.Addr
+	if slices.ContainsFunc(cfg.Forwards, func(f Forward) bool { return f.Proto == UDP }) {
+		var err error
+		if own, err = m.opt.OwnAddrs(); err != nil {
+			return nil, fmt.Errorf("this server's addresses cannot be read: %w", err)
+		}
+	}
+	next := map[portKey]Forward{}
+	for _, f := range cfg.Forwards {
+		f.Allow = slices.Clone(f.Allow)
+		if f.Target.IsValid() {
+			f.Target = netip.AddrPortFrom(f.Target.Addr().Unmap(), f.Target.Port())
+		}
+		next[portKey{f.Proto, f.Port}] = f
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, errors.New("the forwarder is closed")
+	}
+	m.own = own
+	m.refuse = m.refuse[:0]
+	for _, p := range cfg.Refuse {
+		if a := p.Addr(); a.Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+		}
+		m.refuse = append(m.refuse, p)
+	}
+	for k, p := range m.ports {
+		f, keep := next[k]
+		if !keep {
+			m.closePort(p)
+			delete(m.ports, k)
+			continue
+		}
+		moved := f.Target != p.f.Target || f.Database != p.f.Database
+		p.f = f
+		if !f.Target.IsValid() {
+			m.closePort(p)
+			continue
+		}
+		for c := range p.conns {
+			if moved || !m.allowed(p, c.peer) {
+				c.cut()
+			}
+		}
+		for a, c := range p.clients {
+			if moved || !m.allowed(p, a.Addr().Unmap()) {
+				m.dropClient(p, c)
+			}
+		}
+	}
+	var out []Status
+	for _, f := range cfg.Forwards {
+		k := portKey{f.Proto, f.Port}
+		p := m.ports[k]
+		if p == nil {
+			p = &port{key: k, f: next[k], conns: map[*conn]struct{}{}, clients: map[netip.AddrPort]*udpClient{}}
+			m.ports[k] = p
+		}
+		m.open(p)
+		out = append(out, p.status(k))
+	}
+	return out, nil
+}
+
+// Retry binds a port again that could not be bound.
+func (m *Manager) Retry(proto Proto, number uint16) (Status, bool) {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := portKey{proto, number}
+	p := m.ports[k]
+	if p == nil || m.closed {
+		return Status{}, false
+	}
+	p.failed = ""
+	m.open(p)
+	return p.status(k), true
+}
+
+// open binds p when it has a target and is not bound. m.mu is held.
+func (m *Manager) open(p *port) {
+	if !p.f.Target.IsValid() || p.failed != "" || p.ln != nil || p.pc != nil {
+		return
+	}
+	addr := net.JoinHostPort(m.opt.Host, strconv.Itoa(int(p.f.Port)))
+	var err error
+	if p.f.Proto == TCP {
+		var ln net.Listener
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			p.ln, p.gone = ln, false
+			m.wg.Add(1)
+			go m.accept(p, ln)
+		}
+	} else {
+		var ua *net.UDPAddr
+		var pc *net.UDPConn
+		if ua, err = net.ResolveUDPAddr("udp", addr); err == nil {
+			pc, err = net.ListenUDP("udp", ua)
+		}
+		if err == nil {
+			p.pc, p.gone = pc, false
+			m.wg.Add(1)
+			go m.receive(p, pc)
+		}
+	}
+	if err != nil {
+		p.failed = err.Error()
+	}
+}
+
+func (p *port) status(k portKey) Status {
+	s := Status{Proto: k.proto, Port: k.port, State: StateOpen}
+	switch {
+	case !p.f.Target.IsValid():
+		s.State = StateWaiting
+	case p.failed != "":
+		s.State, s.Error = StateFailed, p.failed
+	}
+	return s
+}
+
+// closePort closes the listener and cuts everything on it. m.mu is held.
+func (m *Manager) closePort(p *port) {
+	p.gone = true
+	for c := range p.conns {
+		c.cut()
+	}
+	for _, c := range p.clients {
+		m.dropClient(p, c)
+	}
+	if p.ln != nil {
+		_ = p.ln.Close()
+		p.ln = nil
+	}
+	if p.pc != nil {
+		_ = p.pc.Close()
+		p.pc = nil
+	}
+}
+
+// Close closes every port and connection and returns when no goroutine is left.
+func (m *Manager) Close() {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	m.mu.Lock()
+	m.closed = true
+	for _, p := range m.ports {
+		m.closePort(p)
+	}
+	clear(m.ports)
+	m.mu.Unlock()
+	m.wg.Wait()
+}
+
+// allowed reports whether peer (unmapped) may use p. m.mu is held.
+func (m *Manager) allowed(p *port, peer netip.Addr) bool {
+	peer = peer.WithZone("")
+	has := func(x netip.Prefix) bool { return x.Contains(peer) }
+	if !peer.IsValid() || slices.ContainsFunc(m.refuse, has) {
+		return false
+	}
+	// A UDP sender's address can be forged: this server's own are refused, and with a loopback
+	// address among them (the product's list always has one) all of loopback.
+	if p.f.Proto == UDP && (slices.Contains(m.own, peer) || peer.IsLoopback() && slices.ContainsFunc(m.own, netip.Addr.IsLoopback)) {
+		return false
+	}
+	return p.f.Public || slices.ContainsFunc(p.f.Allow, has)
+}
+
+// recovered ends a goroutine's panic: a bug here must not stop the sites in this process.
+func (m *Manager) recovered(p *port) {
+	if v := recover(); v != nil {
+		m.mu.Lock()
+		p.trace.panics++
+		m.mu.Unlock()
+		m.opt.Log.Error("a forwarded connection failed", "port", p.key.port, "panic", v, "stack", string(debug.Stack()))
+	}
+}
+
+func closeQuietly(c io.Closer) { _ = c.Close() }

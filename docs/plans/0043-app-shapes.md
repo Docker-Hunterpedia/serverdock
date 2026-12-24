@@ -571,6 +571,17 @@ States are text, never colour alone. A change is announced once, not once per co
 | Static sites | **0**, and no web server container per site | one open file per request, no cache |
 | Forwarder | **0 without a port**; about 15 KB per open port | 10 KB per plain connection, 100 KB with TLS, 12 KB per UDP client with its 4 KiB buffer, 0.5 MB for addresses: **about 28 MB with every limit reached at once** |
 
+**Measured in D1** (Go 1.27, amd64, 4 cores under a load of 20 to 40 from other builds, loopback; `internal/agent/forward/measure_test.go`):
+
+| What | Measured |
+|---|---|
+| Idle plain TCP connection (heap and stacks, without kernel socket buffers) | 17 to 21 KB; the estimate above said 10 KB |
+| Idle TLS connection | 36 to 39 KB |
+| UDP client | 9 to 10 KB |
+| Every limit at once, worked out from these: 500 plain, 100 TLS, 1,024 UDP, the address table | about 25 MB |
+| One connection, one way: direct / forwarded / TLS ended here | 1,560 / 790 / 430 MB/s |
+| `forward` linked into a release binary, gzip: full / slim | +40 KB / +50 KB. The slim agent is not wired to it, so it gains nothing |
+
 - **Reason for the forwarder's memory:** a listener is the feature, and only an admin opens one. "Background work" gets one row: a goroutine per open port, connection and UDP client, no timer. The single-node ceiling (200 MB) and both worker limits stay.
 - **Release binary: about +155 KB gzip** (A 35, B 5, C 30, D 65, E 8, actions 12), no new module. The slim agent gets only the name check, `pools`, the `NET_RAW` rule and E: about +6 KB.
 - **Panel JS: about +16 KB gzip**, all in lazy route chunks.
