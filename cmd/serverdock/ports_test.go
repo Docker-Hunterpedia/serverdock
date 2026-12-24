@@ -13,8 +13,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
+	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 )
 
 // The refusal alert is quiet, and Needs attention names a port that could not be opened.
@@ -22,8 +24,8 @@ func TestPortAlertsAndAttention(t *testing.T) {
 	if a := refusalAlert("udp", 5000); !a.Quiet {
 		t.Error("the refusal alert is loud")
 	}
-	got := portAttention([]deploy.PortProblem{{Proto: "tcp", Port: 5000, Reason: "address already in use"}, {Reason: "x"}})
-	if len(got) != 2 || got[0].Severity != "warning" || !strings.Contains(got[0].Text, "tcp port 5000") || got[1].Code != "port_unconfirmed" || got[0].DismissKey != "" {
+	got := portAttention([]deploy.PortProblem{{Proto: "tcp", Port: 5000, App: "p/web", Reason: "address already in use"}, {Reason: "x"}})
+	if len(got) != 2 || got[0].Severity != "warning" || !strings.Contains(got[0].Text, "tcp port 5000 of p/web") || got[1].Code != "port_unconfirmed" || got[0].DismissKey != "" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -71,3 +73,24 @@ func TestAnOpenPortRaisesTheSoftMemoryLimit(t *testing.T) {
 	list = nil
 	apply(serverMemLimit)
 }
+
+// The alert of an unconfirmed port does not stay open across a restart.
+func TestAStartResolvesTheUnconfirmedPortAlert(t *testing.T) {
+	g := newOffRig(t)
+	e := &alerts.Engine{DB: g.m.st, Sender: noSender{}}
+	t.Cleanup(e.Close)
+	e.Raise(alerts.Alert{Key: deploy.PortUnconfirmedKey, Kind: alerts.KindPortUnconfirmed, Title: "A public port may still be open"})
+	e.Wait()
+	portAlerts(deploy.NewRoutes(g.m.st, nil, nil), e)
+	e.Wait()
+	var open int
+	if err := g.m.st.R.QueryRow(`SELECT count(*) FROM alerts WHERE key = ? AND resolved_at IS NULL`, deploy.PortUnconfirmedKey).Scan(&open); err != nil || open != 0 {
+		t.Fatal(open, err)
+	}
+}
+
+type noSender struct{}
+
+func (noSender) Enabled(context.Context) ([]notify.Channel, error) { return nil, nil }
+
+func (noSender) SendTo(context.Context, notify.Channel, notify.Message) error { return nil }

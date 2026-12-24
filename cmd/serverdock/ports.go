@@ -45,9 +45,20 @@ func portAttention(problems []deploy.PortProblem) []housekeeping.AttentionOut {
 	for _, p := range problems {
 		a := housekeeping.AttentionOut{Code: "port_unconfirmed", Severity: "warning", Link: "/", Text: "A change of the public ports is not confirmed by the server. It is tried again."}
 		if p.Port != 0 {
-			a.Code, a.Text = "port_closed", fmt.Sprintf("Public %s port %d could not be opened: %s. Set it again to retry.", p.Proto, p.Port, p.Reason)
+			of := ""
+			if p.App != "" {
+				of = " of " + p.App
+			}
+			a.Code, a.Text = "port_closed", fmt.Sprintf("Public %s port %d%s could not be opened: %s. Set it again to retry.", p.Proto, p.Port, of, p.Reason)
 		}
 		out = append(out, a)
 	}
 	return out
+}
+
+// portAlerts gives the routes their alerts. At a start no port is open, so an unconfirmed
+// change of before the restart, which is only an open row now, is resolved.
+func portAlerts(routes *deploy.Routes, engine *alerts.Engine) {
+	routes.PortAlerts = engine
+	engine.Resolve(deploy.PortUnconfirmedKey)
 }

@@ -134,6 +134,10 @@ func (h *handlers) portsApply(ctx context.Context, raw json.RawMessage, _ *agent
 	list, bad := h.checkForwards(a.Forwards)
 	h.forwarded.mu.Lock()
 	defer h.forwarded.mu.Unlock()
+	// A call the caller gave up while it waited must not apply what may be old by now.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// What closes or narrows comes first and asks nobody: a port under attack is closed
 	// while Docker does not answer.
 	if interim, changed := closures(h.forwarded.last, list); changed {

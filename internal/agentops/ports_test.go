@@ -171,3 +171,14 @@ func TestPortsRefuseTheProjectPool(t *testing.T) {
 		}
 	}
 }
+
+// A list whose caller gave up while it waited is not applied.
+func TestPortsApplyStopsForACallerThatGaveUp(t *testing.T) {
+	fw := &fakeForwards{}
+	h := &handlers{Deps: Deps{Forwarder: fw}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := h.portsApply(ctx, []byte(`{"forwards":[]}`), nil); !errors.Is(err, context.Canceled) || fw.got != nil {
+		t.Fatal(err, fw.got)
+	}
+}

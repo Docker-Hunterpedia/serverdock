@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -91,6 +92,7 @@ type portsState struct {
 	timer        *time.Timer
 	stopped      bool
 	alerted      bool
+	again        atomic.Bool // a resend was asked for; set without the route lock
 
 	mu       sync.Mutex // guards problems: Needs attention must not wait for an apply
 	problems []PortProblem
@@ -101,6 +103,7 @@ type PortProblem struct {
 	Proto   string
 	Port    int
 	Service int64
+	App     string // "<project>/<service>"
 	Reason  string
 }
 
@@ -211,6 +214,9 @@ func (r *Routes) sendForwards(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if r.ports.again.Swap(false) {
+		r.ports.resend = true // cleared by the send that is confirmed
+	}
 	again := r.ports.unknown || r.ports.resend || r.ports.retry && len(r.PortProblems()) > 0
 	if !again && slices.EqualFunc(want, r.ports.sent, sameForward) {
 		return nil
@@ -239,14 +245,19 @@ func (r *Routes) narrows(list []agentops.PortForward) bool {
 	})
 }
 
-const portUnconfirmedKey = alerts.KindPortUnconfirmed + ":this-server"
+// PortUnconfirmedKey is the alert of a close or narrowing without an answer. A start of
+// ServerDock resolves it: no port is open then.
+const PortUnconfirmedKey = alerts.KindPortUnconfirmed + ":this-server"
 
 func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward, retry bool) error {
 	got, err := r.ports.agent.PortsApply(ctx, list, retry)
 	if err != nil {
-		if r.narrows(list) && !r.ports.alerted && r.PortAlerts != nil {
+		// A send that was called off says nothing about the agent: the server is stopping,
+		// or whoever asked gave up. The retry asks again.
+		calledOff := errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
+		if !calledOff && r.narrows(list) && !r.ports.alerted && r.PortAlerts != nil {
 			r.ports.alerted = true
-			r.PortAlerts.Raise(alerts.Alert{Key: portUnconfirmedKey, Kind: alerts.KindPortUnconfirmed,
+			r.PortAlerts.Raise(alerts.Alert{Key: PortUnconfirmedKey, Kind: alerts.KindPortUnconfirmed,
 				Title:  "A public port may still be open",
 				Detail: "A public port was to be closed or limited to fewer addresses, and the server has not confirmed it. It is tried again; see the ports of your apps."})
 		}
@@ -267,7 +278,7 @@ func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward,
 	}
 	if r.ports.alerted {
 		r.ports.alerted = false
-		r.PortAlerts.Resolve(portUnconfirmedKey)
+		r.PortAlerts.Resolve(PortUnconfirmedKey)
 	}
 	var problems []PortProblem
 	for i, s := range got {
@@ -275,7 +286,10 @@ func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward,
 			r.ports.resend = true // tried again at the next apply
 		}
 		if (s.State == agentops.PortFailed || s.State == agentops.PortRefused) && i < len(list) {
-			problems = append(problems, PortProblem{Proto: s.Proto, Port: s.Port, Service: list[i].Service, Reason: s.Error})
+			p := PortProblem{Proto: s.Proto, Port: s.Port, Service: list[i].Service, Reason: s.Error}
+			// Without the name the line still tells the port.
+			_ = r.db.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, p.Service).Scan(&p.App)
+			problems = append(problems, p)
 		}
 	}
 	r.setPortProblems(problems)
@@ -292,8 +306,8 @@ func (r *Routes) armPortRetry() {
 }
 
 func (r *Routes) retryPorts() {
-	ctx, cancel := context.WithTimeout(context.Background(), portRetryMost)
-	defer cancel()
+	// Without a bound: giving up would leave the timer set, and no retry would follow.
+	ctx := context.Background()
 	if err := r.acquire(ctx); err != nil {
 		return
 	}
@@ -328,6 +342,8 @@ func (r *Routes) StopPorts() {
 func (r *Routes) ResendPorts(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, portSendBound)
 	defer cancel()
+	// Noted first: with the lock busy, the next send makes it.
+	r.ports.again.Store(true)
 	if r.ports.agent == nil || r.acquire(ctx) != nil {
 		return
 	}
@@ -335,7 +351,6 @@ func (r *Routes) ResendPorts(ctx context.Context) {
 	if len(r.ports.sent) == 0 && !r.ports.unknown {
 		return
 	}
-	r.ports.resend = true
 	if err := r.syncForwards(ctx, false); err != nil {
 		r.log.Warn("the public ports could not be sent again", "err", err.Error())
 	}
@@ -371,6 +386,10 @@ func (r *Routes) SyncPorts(ctx context.Context, retry bool) error {
 		return err
 	}
 	defer r.release()
+	// The lock is not held for longer than inside an apply: a send without an answer is
+	// tried again by itself.
+	ctx, cancel := context.WithTimeout(ctx, r.ports.bound)
+	defer cancel()
 	return r.syncForwards(ctx, retry)
 }
 

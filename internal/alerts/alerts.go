@@ -145,6 +145,9 @@ type Alert struct {
 	// failed backup), not one ongoing condition: every occurrence with a new detail is
 	// sent, behind the flap guard only.
 	Event bool
+	// Every marks a notice that is sent each time, the flap guard aside: what it reports
+	// was done again, on purpose. It never takes the slots kept for failures.
+	Every bool
 }
 
 // DNS01Refused says why ServerDock stopped making DNS records that a server asks for (plan
@@ -496,7 +499,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendDigest, nil, nil, 0) // never sent on its own: the daily digest carries it
 		return
 	}
-	if lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
+	if !a.Every && lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
 		e.suppress(ctx, a.Key)
 		return
 	}
@@ -508,7 +511,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if wasOpen && lastSent.Valid && sendState.String == SendSent {
 		age := now.Sub(time.Unix(lastSent.Int64, 0))
 		switch {
-		case a.Event && a.Detail != oldDetail:
+		case a.Every || a.Event && a.Detail != oldDetail:
 		case !a.Quiet && age >= RemindAfter-DedupeWindow:
 			repeat = true
 		case a.Quiet && !a.Event && a.Detail != oldDetail:
@@ -527,7 +530,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
 		return
 	}
-	if !e.takeSlot(now, !a.Quiet) {
+	if !e.takeSlot(now, !a.Quiet && !a.Every) {
 		e.suppress(ctx, a.Key)
 		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)

@@ -176,15 +176,7 @@ func registerPortActions(r *actions.Registry, d *svcDeps) {
 			return fmt.Sprintf("%s to=%d ranges=%d public=%t", in.ref().target(), in.ContainerPort, len(in.Allow), in.Public)
 		},
 		Execute: func(ctx context.Context, c actions.Call, in PortSetIn) (PortChangeOut, error) {
-			out, err := d.setPort(ctx, in)
-			// An opened port outlives the token that opened it: say so.
-			if err == nil && in.Public && c.Actor.Kind() != actions.KindUser && d.Routes.PortAlerts != nil {
-				d.Routes.PortAlerts.Raise(alerts.Alert{Key: fmt.Sprintf("%s:%s:%d", alerts.KindPortOpenedByToken, in.Proto, in.PublicPort),
-					Kind: alerts.KindPortOpenedByToken, Event: true, ServiceRef: in.Service,
-					Title:  fmt.Sprintf("An API token opened %s port %d to everyone", in.Proto, in.PublicPort),
-					Detail: fmt.Sprintf("The port of %s stays open until it is closed, also when the token is revoked.", in.Service)})
-			}
-			return out, err
+			return d.setPort(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[PortRefIn, PortChangeOut]{
@@ -381,7 +373,7 @@ func (d *svcDeps) portService(ctx context.Context, ref string) (svcRow, error) {
 	return cur, nil
 }
 
-func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, error) {
+func (d *svcDeps) setPort(ctx context.Context, c actions.Call, in PortSetIn) (PortChangeOut, error) {
 	cur, err := d.portService(ctx, in.Service)
 	if err != nil {
 		return PortChangeOut{}, err
@@ -400,6 +392,7 @@ func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, err
 	if err != nil {
 		return PortChangeOut{}, err
 	}
+	widened := false
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var owner int64
 		var id sql.NullInt64
@@ -442,6 +435,9 @@ func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, err
 		if forwards+1 > agentops.MaxPortForwards || ranges+len(allow) > agentops.MaxPortRanges {
 			return actions.Conflict("a server has at most %d public ports and %d address ranges in all", agentops.MaxPortForwards, agentops.MaxPortRanges)
 		}
+		if widened, err = widens(ctx, tx, id, in.ContainerPort, allow, in.Public); err != nil {
+			return err
+		}
 		now := d.Now().Unix()
 		if id.Valid {
 			_, err = tx.ExecContext(ctx, `UPDATE port_forwards SET container_port = ?, allow_json = ?, public = ?, updated_at = ? WHERE id = ?`,
@@ -455,18 +451,65 @@ func (d *svcDeps) setPort(ctx context.Context, in PortSetIn) (PortChangeOut, err
 	if err != nil {
 		return PortChangeOut{}, err
 	}
+	// Told as soon as it is saved: from here on the port opens, whether or not the caller
+	// waits for the answer. An opened port outlives the token that opened it.
+	if widened && c.Actor.Kind() != actions.KindUser && d.Routes.PortAlerts != nil {
+		d.Routes.PortAlerts.Raise(alerts.Alert{Key: openedByTokenKey(in.Proto, in.PublicPort), Kind: alerts.KindPortOpenedByToken,
+			Event: true, Every: true, ServiceRef: in.Service,
+			Title:  fmt.Sprintf("An API token opened %s port %d", in.Proto, in.PublicPort),
+			Detail: fmt.Sprintf("Container port %d of %s is open to %s until the port is closed, also when the token is revoked.", in.ContainerPort, in.Service, whoMay(in.Public, allow))})
+	}
 	return d.applyPort(ctx, in.ref())
+}
+
+func openedByTokenKey(proto string, port int) string {
+	return fmt.Sprintf("%s:%s:%d", alerts.KindPortOpenedByToken, proto, port)
+}
+
+// widens reports whether the saved forward id lets in more than it did: it is new, goes to
+// another port of the app, or names addresses that no range it had holds.
+func widens(ctx context.Context, q queryer, id sql.NullInt64, containerPort int, allow []string, public bool) (bool, error) {
+	if !id.Valid {
+		return true, nil
+	}
+	var port int
+	var saved string
+	var everyone bool
+	if err := q.QueryRowContext(ctx, `SELECT container_port, allow_json, public FROM port_forwards WHERE id = ?`, id).Scan(&port, &saved, &everyone); err != nil {
+		return false, err
+	}
+	var had []string
+	if err := json.Unmarshal([]byte(saved), &had); err != nil {
+		return false, err
+	}
+	if port != containerPort || public && !everyone {
+		return true, nil
+	}
+	if everyone {
+		return false, nil
+	}
+	return slices.ContainsFunc(allow, func(a string) bool {
+		p := netip.MustParsePrefix(a) // portRanges made it
+		return !slices.ContainsFunc(had, func(h string) bool {
+			x, err := netip.ParsePrefix(h)
+			return err == nil && x.Bits() <= p.Bits() && x.Contains(p.Addr())
+		})
+	}), nil
 }
 
 // applyPort sends the change and says what became of the port.
 func (d *svcDeps) applyPort(ctx context.Context, ref PortRefIn) (PortChangeOut, error) {
-	d.ensureRoutes(ctx)
-	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), portApplyBound)
+	// The change is saved: a caller that hangs up neither stops it nor turns it into a
+	// failure in the audit log.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*portApplyBound)
 	defer cancel()
+	d.ensureRoutes(ctx)
+	actx, stop := context.WithTimeout(ctx, portApplyBound)
+	defer stop()
 	serr := d.Routes.SyncPorts(actx, true)
 	out := PortChangeOut{Applied: serr == nil, Port: PortOut{Service: ref.Service, Proto: ref.Proto, PublicPort: ref.PublicPort, State: "closed", Allow: []string{}}}
 	if serr != nil {
-		out.Notice = "saved, but the server has not confirmed it; it is sent again with the next change"
+		out.Notice = "saved, but the server has not confirmed it; it is tried again by itself"
 		d.Log.Warn("the public ports could not be applied", "err", serr.Error())
 	}
 	list, err := d.ports(ctx, ref.Service)
@@ -500,9 +543,12 @@ func (d *svcDeps) closePort(ctx context.Context, in PortRefIn) (PortChangeOut, e
 	if err != nil {
 		return PortChangeOut{}, err
 	}
+	if d.Routes.PortAlerts != nil {
+		d.Routes.PortAlerts.Resolve(openedByTokenKey(in.Proto, in.PublicPort))
+	}
 	out, err := d.applyPort(ctx, in)
 	if err == nil && !out.Applied && out.Port.State != "open" {
-		out.Port.State, out.Notice = "unknown", "removed, but the server has not confirmed that the port is closed; it is sent again with the next change, and a restart of ServerDock closes it"
+		out.Port.State, out.Notice = "unknown", "removed, but the server has not confirmed that the port is closed; it is tried again by itself, and a restart of ServerDock closes it"
 	}
 	return out, err
 }

@@ -25,11 +25,13 @@ type fakeForwarder struct {
 	each  func([]agentops.PortForward)
 
 	sendFails, hang, refuse bool
+	calls                   int
 }
 
 func (f *fakeForwarder) PortsApply(ctx context.Context, list []agentops.PortForward, _ bool) ([]agentops.PortStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.hang {
 		<-ctx.Done()
 		return nil, ctx.Err()

@@ -611,8 +611,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	// Plan 0043: forwards that are gone close before a route may take their port.
 	// Neither call fails the apply: a service without a forward cannot fail by one. Whoever
 	// is about to move or stop a container asks portsConfirm for its own service.
-	if err := r.portsBefore(ctx); err != nil {
-		r.log.Warn("public ports could not be closed", "err", err.Error())
+	closeErr := r.portsBefore(ctx)
+	if closeErr != nil {
+		r.log.Warn("public ports could not be closed", "err", closeErr.Error())
 	}
 	// Plan 0040: the policies, then the routes, then what the routes no longer need.
 	after, err := r.pushGuards(ctx)
@@ -626,6 +627,9 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	}
 	if err == nil {
 		after(ctx)
+	}
+	// After a send that failed, a second would only cost its bound again: the retry has it.
+	if err == nil && closeErr == nil {
 		// A retry of the routes also tries the ports that could not be opened.
 		r.ports.retry = retry
 		perr := r.portsAfter(ctx)
