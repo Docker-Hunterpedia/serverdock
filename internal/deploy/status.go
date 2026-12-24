@@ -3,6 +3,7 @@ package deploy
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,15 @@ func parseInstances(column string) []wantedInstance {
 	}
 	slices.SortFunc(out, func(a, b wantedInstance) int { return cmp.Compare(a.k, b.k) })
 	return out
+}
+
+// versionInstances is the containers a version should have, in the order of k; none for a
+// version made before there were rows.
+func versionInstances(ctx context.Context, q rowQuerier, deploy int64) ([]wantedInstance, error) {
+	var column sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT group_concat(i.k || ' ' || i.replica || ' ' || i.ip || ' ' || i.process, ';')
+		FROM deploy_instances i WHERE i.deploy_id = ?`, deploy).Scan(&column)
+	return parseInstances(column.String), err
 }
 
 // InstanceStatus is one container of the live version of a service that has several.

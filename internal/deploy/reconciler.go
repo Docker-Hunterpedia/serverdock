@@ -2,7 +2,6 @@ package deploy
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -619,13 +618,11 @@ func (rc *Reconciler) tellContainer(ctx context.Context, c Container) {
 	if rc.cfg.OnContainer == nil {
 		return
 	}
-	var column sql.NullString
-	if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT group_concat(i.k || ' ' || i.replica || ' ' || i.ip || ' ' || i.process, ';')
-		FROM deploy_instances i WHERE i.deploy_id = ?`, c.Deploy).Scan(&column); err != nil {
+	wanted, err := versionInstances(ctx, rc.cfg.DB.R, c.Deploy)
+	if err != nil {
 		rc.cfg.Log.Warn("the containers of a version could not be read; no alert is decided for this event", "deploy", c.Deploy, "err", err.Error())
 		return
 	}
-	wanted := parseInstances(column.String)
 	if len(wanted) < 2 {
 		rc.cfg.OnContainer(c.Service, c.Deploy, c.State)
 		return

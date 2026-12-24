@@ -70,7 +70,7 @@ func TestARestartWithAMissingContainerSaysSo(t *testing.T) {
 	g.ops.mu.Unlock()
 	mustExec(t, g.st, `UPDATE services SET needs_attention = ? WHERE id = ?`, AttentionPreviousDown, g.svc)
 	job := g.restartJob()
-	if s := g.wait(job); s != jobs.StateFailed || !strings.Contains(g.jobError(job), "others are missing") {
+	if s := g.wait(job); s != jobs.StateFailed || !strings.Contains(g.jobError(job), "missing, use Redeploy") {
 		t.Fatal(s, g.jobError(job))
 	}
 	if g.attentionOf().String != AttentionPreviousDown {
@@ -133,4 +133,49 @@ func (r *recRig) activeOf(svc int64) (d int64) {
 		r.t.Fatal(err)
 	}
 	return d
+}
+
+// A restart says which containers it could not restart; with no web copy it fails untouched.
+func TestARestartNamesTheMissingCopies(t *testing.T) {
+	g := newRRig(t)
+	ids := g.deployedFour()
+	webs := map[string]string{}
+	for _, c := range g.containersOfLive(g.svc) {
+		webs[c.name] = c.id
+	}
+	restarted := 0
+	g.ops.restartFn = func(*fcont, int) error { restarted++; return nil }
+	g.ops.mu.Lock()
+	for name, id := range webs {
+		if strings.HasSuffix(name, "-i2") {
+			delete(g.ops.cs, id)
+		}
+	}
+	g.ops.mu.Unlock()
+	job := g.restartJob()
+	if s := g.wait(job); s != jobs.StateFailed || !strings.Contains(g.jobError(job), "restarted 3 of 4 containers; web.2 is missing, use Redeploy") {
+		t.Fatal(s, g.jobError(job))
+	}
+	// Only the worker is left.
+	g.ops.mu.Lock()
+	for name, id := range webs {
+		if !strings.HasSuffix(name, "-i4") {
+			delete(g.ops.cs, id)
+		}
+	}
+	g.ops.mu.Unlock()
+	restarted = 0
+	job = g.restartJob()
+	if s := g.wait(job); s != jobs.StateFailed || restarted != 0 || !strings.Contains(g.jobError(job), "container is missing") {
+		t.Fatal(s, restarted, g.jobError(job), len(ids))
+	}
+}
+
+func (g *rrig) containersOfLive(svc int64) map[string]*fcont {
+	g.t.Helper()
+	var d int64
+	if err := g.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, svc).Scan(&d); err != nil {
+		g.t.Fatal(err)
+	}
+	return g.containersOf(d)
 }

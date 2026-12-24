@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -174,7 +175,19 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		o.ids = append(o.ids, c.ID)
 		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""
 	}
-	if len(o.ids) == 0 {
+	wanted, err := versionInstances(ctx, r.cfg.DB.R, active)
+	if err != nil {
+		return out, errors.New("the service could not be read, so nothing was restarted")
+	}
+	// What a restart cannot make: the recorded containers Docker no longer has.
+	var missing []string
+	web := slices.ContainsFunc(live, func(c liveContainer) bool { return c.Process == "" })
+	for _, w := range wanted {
+		if !slices.ContainsFunc(live, func(c liveContainer) bool { return c.IP == w.ip }) {
+			missing = append(missing, w.label())
+		}
+	}
+	if len(o.ids) == 0 || !web {
 		return out, errors.New("the live version's container is missing; use Redeploy to create it again")
 	}
 	rn.old = o
@@ -268,9 +281,12 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 			return out, context.Cause(ctx)
 		}
 	}
-	if wanted, err := wantedContainers(ctx, r.cfg.DB.R, active); err != nil || len(o.ids) < wanted {
-		// The ones that are there were restarted; a restart does not make a missing one.
-		return out, fmt.Errorf("the app's %d containers that are there were restarted, but others are missing; use Redeploy to create them again", len(o.ids))
+	if len(missing) > 0 {
+		verb := " is"
+		if len(missing) > 1 {
+			verb = " are"
+		}
+		return out, fmt.Errorf("restarted %d of %d containers; %s%s missing, use Redeploy", len(o.ids), len(wanted), strings.Join(missing, ", "), verb)
 	}
 	rn.soft("the service's attention flag", func(ctx context.Context, tx *sql.Tx) error {
 		// The previous version is serving again: a flag that said it was down is stale.
