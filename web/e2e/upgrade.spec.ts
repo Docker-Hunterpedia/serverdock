@@ -67,6 +67,15 @@ test('the check comes first: problems say why not, and offer nothing to start', 
 	await sound(page, 'a refused check');
 });
 
+test('a failed try stays visible when a later check says an upgrade is not possible', async ({ page, server, admin }) => {
+	await open(page, server, admin, { ...db, try_failed: { version: '18', state: 'failed', detail: 'a table did not load', finished_at: '2026-12-02T10:00:00Z' } });
+	await mockAction(page, 'databases.upgrade_check', { ...checked, problems: ['the database is not running'], losses: [] });
+	await page.getByRole('button', { name: 'Check what an upgrade would do' }).click();
+	await expect(card(page).getByRole('heading', { name: 'An upgrade is not possible yet' })).toBeVisible();
+	await expect(card(page)).toContainText('The last try of version 18');
+	await expect(card(page)).toContainText('a table did not load');
+});
+
 test('nothing is ticked, the try comes first, and the confirmation says what happens', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	await mockAction(page, 'databases.upgrade_check', checked);

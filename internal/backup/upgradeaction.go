@@ -172,7 +172,8 @@ func (d *Deps) queueUpgrade(ctx context.Context, c actions.Call, in UpgradeIn) (
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, nil)
-	out.Note = strings.Join(deploy.UpgradeFacts(info.Engine, from.Version), " ")
+	pooler, _ := deploy.PoolerNotes(ctx, d.DB.R, info.ServiceID)
+	out.Note = strings.Join(append(deploy.UpgradeFacts(info.Engine, from.Version), pooler...), " ")
 	return out, err
 }
 
@@ -246,6 +247,11 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 		return UpgradeOut{}, err
 	}
 	out, err := d.queueSwitched(ctx, c, in.Service, info.ServiceID, live, raw, sw, func(ctx context.Context, tx *sql.Tx) error { return kept(ctx, tx) })
-	out.Note = strings.Join(deploy.SwitchNotes(info.Engine, at, version.String, otherVersion), " ")
+	if err != nil {
+		return out, err
+	}
+	// It is queued by now: a note that cannot be read must not turn that into an error.
+	pooler, _ := deploy.PoolerNotes(ctx, d.DB.R, info.ServiceID)
+	out.Note = strings.Join(append(deploy.SwitchNotes(info.Engine, at, version.String, otherVersion), pooler...), " ")
 	return out, err
 }

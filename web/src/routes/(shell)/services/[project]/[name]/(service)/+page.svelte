@@ -282,7 +282,10 @@
 	}
 	.row.two :global(.panel-body) {
 		display: grid;
+		/* long names wrap instead of widening the column */
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.75rem;
+		overflow-wrap: anywhere;
 	}
 	.facts {
 		display: grid;
@@ -384,11 +387,13 @@
 		margin: 0;
 		padding: 0;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.625rem;
 	}
 	.top,
 	.cmd {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: center;
 		justify-content: space-between;

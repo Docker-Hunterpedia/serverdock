@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
-import { deployFixture, mockAction, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
+import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
 // Plan 0043 track F: the screens for copies and workers. The containers are faked (no Docker here); what is saved
@@ -106,8 +106,21 @@ test('A restart of several containers: the estimate, the progress on Refresh, an
 	await expect(page.getByTestId('restart-progress')).toContainText('container 2 of 3');
 	await mockAction(page, 'services.get', several([all[0], all[1], at('worker.1', 'exited')]));
 	await page.getByRole('button', { name: 'Refresh' }).click();
-	await expect(status).toHaveText('Updated. The restart is over: 2 of 3 containers run. Not running: worker.1.');
+	// Nothing is recorded about how it ended: running containers must not read as success.
+	await expect(status).toHaveText('Updated. The restart is no longer running. 2 of 3 containers run. Not running: worker.1. This page does not know whether every one was restarted; see Recent activity.');
 	await expect(page.getByTestId('restart-progress')).toHaveCount(0);
+
+	for (const [last, said] of [
+		[{ state: 'failed', reason: 'the app was restarted but is not healthy: HTTP 500 (container 2 of 3; the ones after it were not restarted)' }, 'Updated. The restart failed: the app was restarted but is not healthy: HTTP 500 (container 2 of 3; the ones after it were not restarted). 3 of 3 containers run.'],
+		[{ state: 'succeeded' }, 'Updated. The restart is over and succeeded. 3 of 3 containers run.']
+	] as const) {
+		await mockAction(page, 'services.get', several(all, { restart: { container: 2, of: 3 } }));
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(status).toHaveText('Updated. Restart: container 2 of 3.');
+		await mockAction(page, 'services.get', several(all, { last_restart: last }));
+		await page.getByRole('button', { name: 'Refresh' }).click();
+		await expect(status).toHaveText(said);
+	}
 });
 
 test('A previous version that came back in part is a warning that names what is down', async ({ page, server, admin }) => {
@@ -127,12 +140,16 @@ test('Logs: a picker when there are several containers, for the live output and 
 	await open(page, server, '/logs');
 	const picker = page.getByLabel('Container to read');
 	await expect(picker.getByRole('option')).toHaveText(['ServerDock picks one (web.1, or one that runs)', 'web.1', 'web.2', 'worker.1 (exited)']);
-	await picker.selectOption('worker.1');
 	let asked = '';
 	await page.routeWebSocket(/logs\/live/, (ws) => {
 		asked = ws.url();
 		ws.send('a line of worker.1\n');
 	});
+	// Left to ServerDock, the page does not claim to know which container it reads.
+	await page.getByTestId('live-toggle').click();
+	await expect(page.getByTestId('live-status')).toContainText('from web.1 or another container that runs; which one is not reported');
+	await page.getByTestId('live-toggle').click();
+	await picker.selectOption('worker.1');
 	await page.getByTestId('live-toggle').click();
 	await expect(page.getByTestId('live-status')).toContainText('container worker.1');
 	expect(asked).toContain('instance=worker.1');
@@ -180,6 +197,8 @@ test('Settings: copies and a worker are saved for the next deploy, with the erro
 	await expect(card.getByRole('status')).toContainText('Saved. Redeploy to use it. Saved for the next deploy: web × 3, worker × 1.');
 	await expect(card.getByTestId('processes-now')).toContainText('The running version does not use this yet.');
 	await expect(card.getByRole('button', { name: 'Redeploy now' })).toBeVisible();
+	// The result is at the top of the section and Save at its foot: the keyboard goes to the result.
+	await expect(card.getByRole('status')).toBeFocused();
 	expect(server.query('SELECT replicas, processes_json FROM services')).toEqual([{ replicas: 3, processes_json: expect.stringContaining('"run jobs"') }]);
 	await expect(page.getByTestId('pending-changes')).toContainText('copies and workers');
 	await sound(page, 'the saved form');
@@ -203,7 +222,7 @@ test("Rollback says today's set runs the old image, and Promote says the differe
 	await callAction(page, server, 'services.set_processes', { service: 'shop/api', processes: [worker] });
 	await open(page, server, '/deploys');
 	await page.getByRole('button', { name: /Roll back.*#1/ }).click();
-	await expect(page.getByRole('dialog')).toContainText("today's copies and workers, not the ones that version had: web × 1, worker × 1.");
+	await expect(page.getByRole('dialog')).toContainText("the copies and workers saved now, not the ones that version had: web × 1, worker × 1.");
 	await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
 
 	const card = page.getByRole('region', { name: 'Promote this version' });
@@ -262,4 +281,42 @@ test('A member sees the containers and the saved set, and is offered no change',
 	await expect(page.getByTestId('shape-saved')).toHaveText('Set up: web × 2, worker × 1. Saved, runs from the next deploy.');
 	await expect(page.getByRole('link', { name: 'Settings', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Change copies and workers' })).toHaveCount(0);
+});
+
+test("A refusal that names a worker is at that worker's field, in the form's words", async ({ page, server, admin }) => {
+	seeded(server, 'shop');
+	await signIn(page, server, admin);
+	await open(page, server, '/settings');
+	const card = page.getByRole('region', { name: 'Copies and workers' });
+	await card.getByRole('button', { name: 'Add a worker' }).click();
+	await card.getByLabel('Name', { exact: true }).fill('worker');
+	await card.getByLabel('Command', { exact: true }).fill('run jobs');
+	await mockActionError(page, 'services.set_processes', 400, 'invalid_input', 'process worker: memory_mb is too large');
+	await card.getByRole('button', { name: 'Save copies and workers' }).click();
+	const field = card.getByLabel('Memory limit (MB)');
+	await expect(field).toHaveAttribute('aria-invalid', 'true');
+	await expect(field).toHaveAccessibleDescription(/the memory limit is too large/);
+	await expect(card.getByRole('link', { name: 'Worker worker, memory limit: the memory limit is too large' })).toBeVisible();
+	await expect(card).not.toContainText('memory_mb');
+});
+
+test('Long names: the phone bar keeps the app name readable, and nothing overflows at 200% text', async ({ page, server, admin }) => {
+	const long = 'storefront-checkout-api';
+	const workers = ['scheduler-of-mail', 'queue-of-invoices', 'thumbnail-builder'];
+	await signIn(page, server, admin);
+	const list = [at('web.1', 'exited', 'no'), ...workers.map((w) => at(`${w}.1`, 'running'))];
+	await mockServiceDetail(page, several(list, { service: `shop/${long}`, name: long, replicas: undefined, processes: workers.map((name) => ({ ...worker, name })) }), live);
+	await runtime(page, list.map((i) => ({ instance: i.name, state: i.state })));
+	await page.goto(`${server.baseURL}/services/shop/${long}`);
+	await expect(page.locator('h1')).toContainText('Web is down');
+	const bar = page.locator('header.bar');
+	if (await bar.isVisible()) {
+		await expect(bar).toContainText('Web down');
+		await expect(bar).not.toContainText('Web is down');
+		const title = (await bar.locator('.bar-title').boundingBox())!;
+		expect(title.width, 'room for the name in the bar').toBeGreaterThanOrEqual(100);
+	}
+	await sound(page, 'the overview with long names');
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await sound(page, 'the overview with long names at 200% text');
 });

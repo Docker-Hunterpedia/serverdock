@@ -483,7 +483,7 @@
 				>
 					{#snippet cell(x, key)}
 						{#if key === 'service'}<a href={servicePath(x)}>{x.service}</a>
-						{:else}<StateBadge state={x.state} />{/if}
+						{:else}<StateBadge state={x.state} instances={x.instances} />{/if}
 					{/snippet}
 				</ResponsiveTable>
 			{/if}

@@ -39,7 +39,7 @@ export async function rollbackSpec(ref: string, target: { number: number; image_
 	if (ahead) warnings.push(`${ahead} ${ahead === 1 ? 'release' : 'releases'} after #${n} ran a command that may have changed the database. A rollback doesn't undo that. Version #${n} must work with the database as it is now.`);
 	// A rollback takes the old image, not the old set of containers (plan 0043): say which set runs it.
 	if (!today) warnings.push('ServerDock could not check the copies and workers. A rollback runs the ones the service has now, not the ones that version had.');
-	else if (hasShape(today)) lines.push(`It runs with today's copies and workers, not the ones that version had: ${shapeWords(today)}. If that image does not have a worker's command, the deploy fails and says so.`);
+	else if (hasShape(today)) lines.push(`It runs with the copies and workers saved now, not the ones that version had: ${shapeWords(today)}. If that image does not have a worker's command, the deploy fails and says so.`);
 	// A deleted image that has a digest is pulled again: say so, with where from (a rollback that cannot pull it is not offered).
 	if (target.rollback === 'pull_again') lines.push(`Its image was deleted from this server. It will be pulled again from ${registryHost(target.image_ref ?? '')} by digest; this fails if the registry no longer has it, and the live version keeps serving.`);
 	if (!t.ok || !c.ok) {
