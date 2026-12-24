@@ -226,7 +226,7 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if err != nil {
 		return fail("the data key could not be sealed")
 	}
-	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.Args, Key: key,
+	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.Args, Key: key, Estimate: d.lastSize(ctx, service),
 		DataKey: base64.StdEncoding.EncodeToString(dataKey[:]), Wrapped: base64.StdEncoding.EncodeToString(wrapped), Dump: spec}
 	out, err := d.Ops.BackupRun(ctx, args)
 	if err != nil {

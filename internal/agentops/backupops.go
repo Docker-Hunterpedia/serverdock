@@ -80,6 +80,8 @@ type BackupArgs struct {
 	DumpBytes  int64  `json:"dump_bytes,omitempty"`
 	DumpSHA256 string `json:"dump_sha256,omitempty"`
 	RawBytes   int64  `json:"raw_bytes,omitempty"`
+	// Run: the size the copy is expected to have, from the last one; 0: not known.
+	Estimate int64 `json:"estimate_bytes,omitempty"`
 }
 
 // String, GoString and Format keep the secret key, the data key and the exec
@@ -227,6 +229,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	if err != nil {
 		return nil, h.fail(ctx, "exec_create", err)
 	}
+	stream.Expect(s3, a.Estimate)
 	up, err := s3.NewUpload(ctx, a.Key)
 	if err != nil {
 		return nil, opErr(agent.CodeDocker, "%s", agent.CleanText(err.Error(), 240))

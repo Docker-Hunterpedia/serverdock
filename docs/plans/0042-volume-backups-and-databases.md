@@ -116,6 +116,8 @@ The SDBK format, encryption, read-back and retention sit above it and do not cha
 | Unfinished upload | multipart, aborted | `.partial`, fsync, rename | `.partial`, fsync, rename |
 | Size limit | 80 GB; above a 70 GB estimate 16 MiB parts, so 160 GB | free space | free space |
 
+As built (track A): the estimate of a database is its newest verified copy, so a first copy above 80 GB fails, saying so. The form says "up to 80 GB per copy; 160 GB once a copy above 70 GB exists". The part size is chosen before the upload, because some services need equal parts. A volume op passes its own estimate to `stream.Expect`. S3 is tested against the in-process fake only: no MinIO image could be fetched here.
+
 ### Several targets
 
 - Up to 8 named targets; one is the default. Each database and volume schedule names one or follows the default. **State archives have their own choice**, so making a local target the default does not silently stop them.

@@ -26,6 +26,8 @@ type S3 struct {
 	cfg S3Config
 	hc  *http.Client
 	now func() time.Time
+	// partSize is set by Expect; 0: PartSize.
+	partSize int
 }
 
 // S3Config is one target.
@@ -423,6 +425,23 @@ func (s *S3) AbortIncomplete(ctx context.Context, prefix string) (int, error) {
 // the 8 MiB buffer bound).
 const PartSize = 8 << 20
 
+// A copy expected above LargeFrom is sent in LargePartSize parts, so that the 10,000 parts
+// an upload may have reach 160 GB instead of 80 (plan 0042). All parts of one upload have
+// the same size: some services require that.
+const (
+	LargeFrom     = 70 << 30
+	LargePartSize = 16 << 20
+	maxParts      = 10000
+)
+
+// Expect sets the part size of the uploads that follow from the size one is expected to
+// have. A target that is not S3 has no parts and is left alone.
+func Expect(t Target, estimate int64) {
+	if s, ok := t.(*S3); ok && estimate > LargeFrom {
+		s.partSize = LargePartSize
+	}
+}
+
 // Upload is a multipart upload as an io.WriteCloser: it buffers one part, sends it
 // when full, and completes on Close. Abort cancels it.
 type Upload struct {
@@ -442,7 +461,7 @@ func (s *S3) NewUpload(ctx context.Context, key string) (ObjectWriter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Upload{s: s, ctx: ctx, key: key, id: id, buf: make([]byte, 0, PartSize)}, nil
+	return &Upload{s: s, ctx: ctx, key: key, id: id, buf: make([]byte, 0, max(s.partSize, PartSize))}, nil
 }
 
 // Write implements io.Writer.
@@ -452,10 +471,10 @@ func (u *Upload) Write(p []byte) (int, error) {
 	}
 	total := len(p)
 	for len(p) > 0 {
-		take := min(PartSize-len(u.buf), len(p))
+		take := min(cap(u.buf)-len(u.buf), len(p))
 		u.buf = append(u.buf, p[:take]...)
 		p = p[take:]
-		if len(u.buf) == PartSize {
+		if len(u.buf) == cap(u.buf) {
 			if err := u.send(); err != nil {
 				return total - len(p), err
 			}
@@ -466,8 +485,8 @@ func (u *Upload) Write(p []byte) (int, error) {
 
 func (u *Upload) send() error {
 	n := len(u.parts) + 1
-	if n > 10000 {
-		u.err = errors.New("s3: the backup is larger than 10,000 parts (80 GB)")
+	if n > maxParts {
+		u.err = fmt.Errorf("s3: the backup is larger than 10,000 parts (%d GB)", int64(cap(u.buf))*maxParts/1_000_000_000)
 		return u.err
 	}
 	etag, err := u.s.uploadPart(u.ctx, u.key, u.id, n, u.buf)

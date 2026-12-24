@@ -356,3 +356,17 @@ func TestFirstStartMovesTheOldTarget(t *testing.T) {
 		t.Fatal("the old row is still there")
 	}
 }
+
+// The next copy is expected to be as large as the last verified one (the S3 part size
+// depends on it).
+func TestBackupRunCarriesTheEstimate(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	g.manualBackup()
+	g.exec(`UPDATE backups SET stored_bytes = ? WHERE state = 'verified'`, int64(stream.LargeFrom)+1)
+	g.manualBackup()
+	if n := len(g.ops.runs); n != 2 || g.ops.runs[0].Estimate != 0 || g.ops.runs[1].Estimate != stream.LargeFrom+1 {
+		t.Fatalf("%d runs", n)
+	}
+}

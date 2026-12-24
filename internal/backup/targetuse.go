@@ -106,15 +106,21 @@ func (d *Deps) openTarget(t target) (stream.Target, error) {
 	return targets.Open(t.Args, targets.Env{Dial: d.S3Dial, CheckDir: d.Dirs.Check})
 }
 
+// lastSize is the stored size of a database's newest verified copy, the estimate for the
+// next one; 0 without one.
+func (d *Deps) lastSize(ctx context.Context, service int64) int64 {
+	var n int64
+	_ = d.DB.R.QueryRowContext(ctx, `SELECT stored_bytes FROM backups WHERE service_id = ? AND state = 'verified' ORDER BY id DESC LIMIT 1`, service).Scan(&n)
+	return max(n, 0)
+}
+
 // checkRoom refuses a backup to a folder that has no room for one the size of the last.
 func (d *Deps) checkRoom(ctx context.Context, t target, service int64) error {
 	if t.Args.Local == nil {
 		return nil
 	}
-	var last int64
-	_ = d.DB.R.QueryRowContext(ctx, `SELECT stored_bytes FROM backups WHERE service_id = ? AND state = 'verified' ORDER BY id DESC LIMIT 1`, service).Scan(&last)
 	free, err := targets.FreeBytes(t.Args.Local.Dir)
-	if err == nil && free < uint64(max(last, 0))+policy.MinFreeBytes {
+	if err == nil && free < uint64(d.lastSize(ctx, service))+policy.MinFreeBytes {
 		return fmt.Errorf("the disk of %q has too little free space for one more copy", t.Name)
 	}
 	return nil
