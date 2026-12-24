@@ -116,8 +116,12 @@ func (h *Sites) Handlers() map[string]agent.Handler {
 }
 
 // Sweep removes what a site_put that was stopped left behind. The server calls it once at its
-// start; it does nothing while a site is being written, which cleans up first itself.
+// start; it does nothing while a site is being written, which cleans up first itself. A server
+// that never published a site has nothing to look for, and Docker is not asked.
 func (h *Sites) Sweep(ctx context.Context) {
+	if _, err := os.Stat(filepath.Join(h.Data, "sites")); errors.Is(err, fs.ErrNotExist) {
+		return // the folder is made before the first helper is
+	}
 	ctx, cancel := context.WithTimeout(ctx, sweepTimeout)
 	defer cancel()
 	select {

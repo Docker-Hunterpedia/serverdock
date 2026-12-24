@@ -746,3 +746,9 @@ func FuzzExtractSite(f *testing.F) {
 		})
 	})
 }
+
+// A server without a site asks Docker nothing at its start.
+func TestSweepWithoutSitesAsksNothing(t *testing.T) {
+	// A nil Docker: any call panics.
+	New(Deps{Data: t.TempDir(), Instance: testInstance}).Sweep(context.Background())
+}
