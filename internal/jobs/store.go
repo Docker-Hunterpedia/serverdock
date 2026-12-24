@@ -650,7 +650,7 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 		case n != 1:
 			return nil
 		}
-		if _, err := endAdoptionJobTx(ctx, tx, id, state, now); err != nil {
+		if _, err := endAdoptionJobTx(ctx, tx, id, now); err != nil {
 			return err
 		}
 		switch {
@@ -869,7 +869,7 @@ func cancelQueuedTx(ctx context.Context, tx *sql.Tx, id int64, reason string, no
 	if err != nil {
 		return err
 	}
-	if _, err := endAdoptionJobTx(ctx, tx, id, StateCancelled, now); err != nil {
+	if _, err := endAdoptionJobTx(ctx, tx, id, now); err != nil {
 		return err
 	}
 	return EndFollowersTx(ctx, tx, id, now)
