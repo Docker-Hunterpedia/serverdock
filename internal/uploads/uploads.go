@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/uparchive"
 )
@@ -314,6 +315,20 @@ func (w *spaced) Write(p []byte) (int, error) {
 		err = ErrDir
 	}
 	return n, err
+}
+
+// Source opens the files of an upload that a queued build names (deploy.UploadSources).
+// What was checked is what arrived; the file was written once, readable by ServerDock
+// alone, and the id is the build row's own.
+func (s *Store) Source(_ context.Context, _ int64, id, _ string) (build.Source, error) {
+	name, err := s.Path(id)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := os.Lstat(name); err != nil || !st.Mode().IsRegular() {
+		return nil, ErrNotFound
+	}
+	return build.TarFile(name), nil
 }
 
 // Claim takes a received upload for the build that is about to be queued: it must be

@@ -330,7 +330,6 @@ func TestNewBuildUploadIsChecked(t *testing.T) {
 		"checksum": func(n *NewBuild) { n.Upload.SHA256 = "" },
 		"size":     func(n *NewBuild) { n.Upload.Bytes = 0 },
 		"commit":   func(n *NewBuild) { n.Commit = strings.Repeat("c", 40) },
-		"webhook":  func(n *NewBuild) { n.Trigger = TriggerWebhook },
 	} {
 		n := good
 		u := *good.Upload

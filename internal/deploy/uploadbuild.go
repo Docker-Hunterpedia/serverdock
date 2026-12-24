@@ -65,14 +65,6 @@ func lowerHex(s string, n int) bool {
 	return err == nil && len(b) == n && strings.ToLower(s) == s
 }
 
-// UploadDeps is what the upload actions need.
-type UploadDeps struct {
-	Store *uploads.Store
-	// CanBuild says that the build job can build an upload. Without it nothing is queued,
-	// so that no upload is ever answered with a build of the git source.
-	CanBuild bool
-}
-
 // UploadsInUse are the uploads that a queued or running build names: the sweep keeps them.
 func UploadsInUse(db *store.Store) func(context.Context) (map[string]bool, error) {
 	return func(ctx context.Context) (map[string]bool, error) {
@@ -111,6 +103,13 @@ func (e *BuildEngine) uploadTarget(ctx context.Context, c actions.Call, ref stri
 	if db {
 		return r, actions.Conflict("this service is a database: it takes no upload")
 	}
+	var static bool
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE service_id = ? AND ifnull(static_folder, 0) <> 0)`, r.id).Scan(&static); err != nil {
+		return r, err
+	}
+	if static {
+		return r, actions.Conflict("this service is a static site built from a folder of its repository: it takes no upload yet")
+	}
 	return r, d.bindGate(ctx, d.DB.R, c, r.id)
 }
 
@@ -127,23 +126,23 @@ func uploadError(err error) error {
 	return err
 }
 
-func (e *BuildEngine) uploadBegin(ctx context.Context, c actions.Call, u UploadDeps, in UploadBeginIn) (UploadBeginOut, error) {
-	if e.Jobs == nil || e.Builder == nil || u.Store == nil {
+func (e *BuildEngine) uploadBegin(ctx context.Context, c actions.Call, store *uploads.Store, in UploadBeginIn) (UploadBeginOut, error) {
+	if e.Jobs == nil || e.Builder == nil || e.Uploads == nil || store == nil {
 		return UploadBeginOut{}, actions.Unavailable("builds are not available on this server")
 	}
 	r, err := e.uploadTarget(ctx, c, in.Service)
 	if err != nil {
 		return UploadBeginOut{}, err
 	}
-	id, until, err := u.Store.Begin(ctx, uploads.OwnerOf(c.Actor), r.id, in.Bytes, in.UnpackedBytes)
+	id, until, err := store.Begin(ctx, uploads.OwnerOf(c.Actor), r.id, in.Bytes, in.UnpackedBytes)
 	if err != nil {
 		return UploadBeginOut{}, uploadError(err)
 	}
 	return UploadBeginOut{Upload: id, ExpiresAt: jobs.FormatTime(until)}, nil
 }
 
-func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, u UploadDeps, in StartUploadIn) (BuildStartOut, error) {
-	if e.Jobs == nil || e.Builder == nil || u.Store == nil || !u.CanBuild {
+func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *uploads.Store, in StartUploadIn) (BuildStartOut, error) {
+	if e.Jobs == nil || e.Builder == nil || e.Uploads == nil || store == nil {
 		return BuildStartOut{}, actions.Unavailable("this server cannot build an upload")
 	}
 	// Judged again: a bind mount may have been added since the upload began.
@@ -155,7 +154,7 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, u UploadD
 	if err != nil {
 		return BuildStartOut{}, err
 	}
-	size, done, err := u.Store.Claim(uploads.OwnerOf(c.Actor), in.Upload, r.id, in.SHA256)
+	size, done, err := store.Claim(uploads.OwnerOf(c.Actor), in.Upload, r.id, in.SHA256)
 	if err != nil {
 		return BuildStartOut{}, uploadError(err)
 	}
@@ -178,7 +177,7 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, u UploadD
 
 // RegisterUploads adds builds.upload_begin and builds.start_upload. Call it after
 // RegisterServiceActions, which gives the build engine its services.
-func (e *BuildEngine) RegisterUploads(r *actions.Registry, u UploadDeps) {
+func (e *BuildEngine) RegisterUploads(r *actions.Registry, store *uploads.Store) {
 	if e.svc == nil {
 		panic("deploy: RegisterUploads comes after RegisterServiceActions")
 	}
@@ -186,14 +185,14 @@ func (e *BuildEngine) RegisterUploads(r *actions.Registry, u UploadDeps) {
 		Name: "builds.upload_begin", Summary: "Ask to send a folder to a service (serverdock up). Gives an id for ten minutes. An administrator, an admin token, or a token that may only upload to that app.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in UploadBeginIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in UploadBeginIn) (UploadBeginOut, error) {
-			return e.uploadBegin(ctx, c, u, in)
+			return e.uploadBegin(ctx, c, store, in)
 		},
 	})
 	actions.Register(r, actions.Def[StartUploadIn, BuildStartOut]{
 		Name: "builds.start_upload", Summary: "Build what was uploaded and, when the build succeeds, deploy it. An administrator, an admin token, or a token that may only upload to that app.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in StartUploadIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in StartUploadIn) (BuildStartOut, error) {
-			return e.startUpload(ctx, c, u, in)
+			return e.startUpload(ctx, c, store, in)
 		},
 	})
 }

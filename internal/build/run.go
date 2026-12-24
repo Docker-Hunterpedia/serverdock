@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -85,6 +86,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 
 	onStage(StageBuild)
 	if req.Source != nil {
+		if err := refuseLinks(bctx, req.Source, req.ContextDir, path.Join(req.ContextDir, req.Dockerfile)); err != nil {
+			return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: err.Error()})
+		}
 		defer b.removeUpload(context.WithoutCancel(ctx), id)
 		log.Line("== unpacking the uploaded folder")
 		if err := b.unpack(bctx, id, req.Source, log); err != nil {

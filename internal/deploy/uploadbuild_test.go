@@ -23,12 +23,13 @@ type uploadRig struct {
 	dir string
 }
 
-func newUploadRig(t *testing.T, canBuild bool) *uploadRig {
+func newUploadRig(t *testing.T) *uploadRig {
 	t.Helper()
 	g := newBuildRig(t)
 	dir := filepath.Join(t.TempDir(), "uploads")
 	ups := uploads.New(uploads.Config{Dir: dir, Free: func(string) (uint64, error) { return 1 << 40, nil }, InUse: UploadsInUse(g.st), Now: func() time.Time { return g.clk.t }})
-	g.e.RegisterUploads(g.reg, UploadDeps{Store: ups, CanBuild: canBuild})
+	g.e.Uploads = ups
+	g.e.RegisterUploads(g.reg, ups)
 	g.createGit("web", nil)
 	return &uploadRig{g, ups, dir}
 }
@@ -71,7 +72,7 @@ func (u *uploadRig) builds() (n int) {
 }
 
 func TestStartUploadQueuesABuildOfTheUploadAndTheSweepKeepsItsFile(t *testing.T) {
-	u := newUploadRig(t, true)
+	u := newUploadRig(t)
 	sess := seedSession(t, u.svcRig, "sess-up")
 	id, sum := u.send(sess, "p/web")
 	// Another checksum queues nothing, and the upload can still be used.
@@ -116,16 +117,57 @@ func TestStartUploadQueuesABuildOfTheUploadAndTheSweepKeepsItsFile(t *testing.T)
 	}
 }
 
-func TestNothingIsQueuedWhenTheJobCannotBuildAnUpload(t *testing.T) {
-	u := newUploadRig(t, false)
+// The build job builds what was uploaded, not the service's repository, and queues the
+// deploy; an upload is never "the same program" as another build.
+func TestAnUploadBuildsTheUploadedFolderAndDeploys(t *testing.T) {
+	u := newUploadRig(t)
 	id, sum := u.send(adminTok, "p/web")
-	if _, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum}); err == nil || u.builds() != 0 {
-		t.Fatalf("queued: %v", err)
+	q, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := u.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	r := u.fb.reqs[len(u.fb.reqs)-1]
+	if r.Source == nil || r.Repo.URL != "" || r.Ref != "" {
+		t.Fatalf("request %+v", r)
+	}
+	rc, err := r.Source.Open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if h, err := tar.NewReader(rc).Next(); err != nil || h.Name != "Dockerfile" {
+		t.Fatalf("source: %v", err)
+	}
+	var status, repo string
+	if err := u.st.R.QueryRow(`SELECT status, ifnull(source_repo, '') FROM builds WHERE job_id = ?`, q.Job).Scan(&status, &repo); err != nil {
+		t.Fatal(err)
+	}
+	if status != "succeeded" || repo != "" {
+		t.Fatalf("%s %q", status, repo)
+	}
+}
+
+// Without its file the build fails, and nothing is built from the repository instead.
+func TestAnUploadWhoseFileIsGoneFails(t *testing.T) {
+	u := newUploadRig(t)
+	id, sum := u.send(adminTok, "p/web")
+	q, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/web", "upload": id, "sha256": sum})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(u.dir, id+".tar")); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.runJob(q.Job); err == nil || len(u.fb.reqs) != 0 {
+		t.Fatalf("%v, %d builds", err, len(u.fb.reqs))
 	}
 }
 
 func TestWhoAndWhatAnUploadIsRefused(t *testing.T) {
-	u := newUploadRig(t, true)
+	u := newUploadRig(t)
 	begin := func(a actions.Actor, service string) error {
 		_, err := callAs[UploadBeginOut](u.svcRig, a, "builds.upload_begin", m{"service": service, "bytes": 100, "unpacked_bytes": 4})
 		return err
@@ -147,6 +189,13 @@ func TestWhoAndWhatAnUploadIsRefused(t *testing.T) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
+
+	// A static site built from a folder of its repository has no way to build an upload.
+	mustExec(t, u.st, `UPDATE git_sources SET static_folder = 1`)
+	if err := begin(adminTok, "p/web"); err == nil {
+		t.Error("an upload to a static site")
+	}
+	mustExec(t, u.st, `UPDATE git_sources SET static_folder = 0`)
 
 	// A database takes no upload.
 	mustExec(t, u.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) SELECT id, 'redis', '', '', 'x' FROM services WHERE name = 'web'`)

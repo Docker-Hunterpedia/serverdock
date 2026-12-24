@@ -988,7 +988,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: agentupgrade.FreeBytes, InUse: deploy.UploadsInUse(st), Log: log})
-	builds.engine.RegisterUploads(reg, deploy.UploadDeps{Store: ups})
+	builds.engine.Uploads = ups
+	builds.engine.RegisterUploads(reg, ups)
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
 	// Templates and adoption (plan 0044): their actions.
