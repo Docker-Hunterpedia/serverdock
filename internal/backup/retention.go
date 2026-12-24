@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 )
 
@@ -48,24 +49,30 @@ func (r *Runner) prune(ctx context.Context, service int64) {
 		}
 	}
 	rows.Close()
-	if len(list) == 0 || d.S3Dial == nil {
-		return
-	}
-	t, ok, err := d.loadTarget(ctx)
-	if err != nil || !ok {
-		return
-	}
-	s, err := d.openTarget(t)
-	if err != nil {
-		return
-	}
-	defer s.Close()
+	open := map[int64]stream.Target{}
+	defer func() {
+		for _, s := range open {
+			s.Close()
+		}
+	}()
 	for _, o := range list {
+		// Each copy is deleted where it was put; a removed target's stay.
+		t, err := d.targetOf(ctx, o.id)
+		if err != nil {
+			continue
+		}
+		s := open[t.ID]
+		if s == nil {
+			if s, err = d.openTarget(t); err != nil {
+				continue
+			}
+			open[t.ID] = s
+		}
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := s.DeleteObject(dctx, o.key)
+		err = s.DeleteObject(dctx, o.key)
 		cancel()
 		if err != nil {
-			d.Log.Warn("an old backup could not be deleted; retention tries again after the next backup", "backup", o.id, "err", d.clean(err, t.SecretKey))
+			d.Log.Warn("an old backup could not be deleted; retention tries again after the next backup", "backup", o.id, "err", d.clean(err, t.secret()))
 			continue
 		}
 		_, _ = d.DB.W.ExecContext(ctx, `UPDATE backups SET state = 'deleted' WHERE id = ?`, o.id)

@@ -73,12 +73,12 @@ func (r *Runner) prepare(ctx context.Context, service int64) (prepared, error) {
 		return p, errors.New("the database no longer exists")
 	}
 	p.info = info
-	t, ok, err := d.loadTarget(ctx)
+	t, err := d.targetFor(ctx, service)
 	if err != nil {
 		return p, err
 	}
-	if !ok {
-		return p, errors.New("no S3 target is saved")
+	if err := d.checkRoom(ctx, t, service); err != nil {
+		return p, err
 	}
 	p.target = t
 	live, err := deploy.Live(ctx, d.DB, d.Box, service)
@@ -89,7 +89,7 @@ func (r *Runner) prepare(ctx context.Context, service int64) (prepared, error) {
 		return p, errors.New("the database's variables cannot be read")
 	}
 	p.env = live.Env
-	secrets := []string{t.SecretKey}
+	secrets := []string{t.secret()}
 	for _, v := range live.Env {
 		if len(v) >= 8 {
 			secrets = append(secrets, v)
@@ -194,8 +194,12 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if job > 0 {
 		jobID = job
 	}
-	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
-		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout))
+	var tid any // where the copy goes: restore, delete and the "gone" check use that one
+	if p.target.ID > 0 {
+		tid = p.target.ID
+	}
+	res, err := d.DB.W.ExecContext(ctx, `INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, job_id, started_at, target_id) VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
+		service, ref, engine, kind, key, jobID, now.UTC().Format(timeLayout), tid)
 	if err != nil {
 		return 0, err
 	}
@@ -222,7 +226,7 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 	if err != nil {
 		return fail("the data key could not be sealed")
 	}
-	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.S3Target, Key: key,
+	args := agentops.BackupArgs{Container: p.container, Service: service, Target: p.target.Args, Key: key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey[:]), Wrapped: base64.StdEncoding.EncodeToString(wrapped), Dump: spec}
 	out, err := d.Ops.BackupRun(ctx, args)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -68,13 +69,13 @@ func (d DumpSpec) LogValue() slog.Value       { return slog.StringValue(d.String
 
 // BackupArgs are the args of backup_run, backup_verify and backup_restore.
 type BackupArgs struct {
-	Container string   `json:"container"` // the live container's full id (run, restore)
-	Service   int64    `json:"service"`   // its serverdock.service label must say this
-	Target    S3Target `json:"target"`
-	Key       string   `json:"key"`         // the object key
-	DataKey   string   `json:"data_key"`    // base64 of the raw 32-byte data key (secret)
-	Wrapped   string   `json:"wrapped_key"` // base64 of the data key sealed by the master key (run only)
-	Dump      DumpSpec `json:"dump"`
+	Container string     `json:"container"` // the live container's full id (run, restore)
+	Service   int64      `json:"service"`   // its serverdock.service label must say this
+	Target    TargetArgs `json:"target"`
+	Key       string     `json:"key"`         // the object key
+	DataKey   string     `json:"data_key"`    // base64 of the raw 32-byte data key (secret)
+	Wrapped   string     `json:"wrapped_key"` // base64 of the data key sealed by the master key (run only)
+	Dump      DumpSpec   `json:"dump"`
 	// Verify and restore: what the upload recorded.
 	DumpBytes  int64  `json:"dump_bytes,omitempty"`
 	DumpSHA256 string `json:"dump_sha256,omitempty"`
@@ -84,11 +85,20 @@ type BackupArgs struct {
 // String, GoString and Format keep the secret key, the data key and the exec
 // environment out of any log line or error that prints the args.
 func (a BackupArgs) String() string {
-	return fmt.Sprintf("backup{service %d, %s, %s}", a.Service, a.Dump.Engine, a.Target.config())
+	return fmt.Sprintf("backup{service %d, %s, %s}", a.Service, a.Dump.Engine, a.Target)
 }
 func (a BackupArgs) GoString() string           { return a.String() }
 func (a BackupArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
 func (a BackupArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
+
+// wire writes the target's secret, which is Hidden from everything else.
+func (a BackupArgs) wire() any {
+	type plain BackupArgs
+	return struct {
+		plain
+		Target any `json:"target"`
+	}{plain(a), a.Target.wire()}
+}
 
 // BackupResult is what backup_run and backup_verify return.
 type BackupResult struct {
@@ -106,6 +116,9 @@ var (
 func (a BackupArgs) check(needContainer bool) ([]byte, error) {
 	if needContainer && !dockerapi.ValidFullID(a.Container) {
 		return nil, opErr(agent.CodeInvalid, "container must be a full id")
+	}
+	if err := a.Target.Check(); err != nil {
+		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
 	if a.Service < 1 {
 		return nil, opErr(agent.CodeInvalid, "service must be a positive id")
@@ -140,11 +153,24 @@ func (h *handlers) ownContainer(ctx context.Context, id string, service int64) (
 	return info, nil
 }
 
-func (h *handlers) s3(t S3Target) (stream.Target, error) {
+// target opens the op's backup target: S3 here, the others through the function the server
+// gives (the slim agent does not have it).
+func (h *handlers) target(t TargetArgs) (stream.Target, error) {
+	if h.OpenTarget != nil {
+		s, err := h.OpenTarget(t)
+		if err != nil {
+			return nil, opErr(agent.CodeInvalid, "%s", agent.CleanText(err.Error(), 240))
+		}
+		return s, nil
+	}
+	if t.Kind != TargetS3 {
+		return nil, opErr(agent.CodePolicy, "this kind of backup target is not available on this agent")
+	}
 	if h.S3Dial == nil {
 		return nil, opErr(agent.CodePolicy, "backups to S3 are not available on this agent")
 	}
-	s, err := stream.NewS3(t.config(), h.S3Dial(t.AllowPrivate))
+	c := t.S3.Get()
+	s, err := stream.NewS3(c.config(), h.S3Dial(c.AllowPrivate))
 	if err != nil {
 		return nil, opErr(agent.CodeInvalid, "%v", err)
 	}
@@ -192,7 +218,7 @@ func (h *handlers) backupRun(ctx context.Context, raw json.RawMessage, _ *agent.
 	if _, err := h.ownContainer(ctx, a.Container, a.Service); err != nil {
 		return nil, err
 	}
-	s3, err := h.s3(a.Target)
+	s3, err := h.target(a.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +283,7 @@ func uploadErr(what string, err error) error {
 // open downloads and authenticates a backup, returning the decompressed dump reader
 // and the counters to check once it is read to the end.
 func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reader, *counter, *counter, func(), error) {
-	s3, err := h.s3(a.Target)
+	s3, err := h.target(a.Target)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -266,7 +292,7 @@ func (h *handlers) open(ctx context.Context, a BackupArgs, key []byte) (io.Reade
 		s3.Close()
 		code := agent.CodeUnavailable
 		var se *stream.StatusError
-		if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		if errors.Is(err, fs.ErrNotExist) || errors.As(err, &se) && se.Status == http.StatusNotFound {
 			code = agent.CodeNotFound
 		}
 		return nil, nil, nil, nil, opErr(code, "%s", agent.CleanText(err.Error(), 240))

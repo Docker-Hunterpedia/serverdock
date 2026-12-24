@@ -21,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -65,7 +66,9 @@ type Deps struct {
 	Locks       *deploy.ServiceLocks // the deploy runner's per-service lock
 	// S3Dial is the netpolicy-checked dialer (the same one the agent's ops use),
 	// for backups.target_test and deleting pruned objects. Nil: S3 is unavailable.
-	S3Dial  func(allowPrivate bool) stream.DialFunc
+	S3Dial func(allowPrivate bool) stream.DialFunc // also SFTP's
+	// Dirs says which folders a local target may be.
+	Dirs    targets.Dirs
 	Refresh deploy.ActorRefresher
 	Log     *slog.Logger
 	Now     func() time.Time
@@ -81,7 +84,8 @@ type Deps struct {
 	// MemTotal is the server's memory: a test that can never fit is refused when it is turned on.
 	MemTotal func() (uint64, bool)
 
-	inv *actions.SystemInvoker
+	inv    *actions.SystemInvoker
+	probes probeGate
 }
 
 // Register registers the backup actions and returns the job runner. The runner
@@ -97,26 +101,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	actions.Register(r, actions.Def[actions.None, TargetOut]{
-		Name: "backups.target_get", Summary: "The S3 target backups go to: endpoint, region, bucket, folder, access key and whether a secret key is stored (never the key).",
-		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (TargetOut, error) { return d.targetGet(ctx) },
-	})
-	actions.Register(r, actions.Def[TargetSetIn, TargetOut]{
-		Name: "backups.target_set", Summary: "Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(TargetSetIn) string { return "backup_target" },
-		AuditExtra: func(in TargetSetIn) map[string]any {
-			return map[string]any{"allow_private": in.AllowPrivate, "allow_http": in.AllowHTTP}
-		},
-		Execute: func(ctx context.Context, _ actions.Call, in TargetSetIn) (TargetOut, error) {
-			return d.targetSet(ctx, in)
-		},
-	})
-	actions.Register(r, actions.Def[actions.None, TestOut]{
-		Name: "backups.target_test", Summary: "Test the saved S3 target: write a small object, read it back and delete it.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(actions.None) string { return "backup_target" },
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (TestOut, error) { return d.targetTest(ctx) },
-	})
+	registerTargets(r, d)
 	actions.Register(r, actions.Def[ScheduleIn, ScheduleOut]{
 		Name: "backups.schedule_set", Summary: "Set or clear a database's backup schedule (5-field cron in an explicit timezone) and how many backups to keep, and how often a scheduled backup is restored as a test. The next run is queued on the job scheduler; no timer of its own.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ScheduleIn) string { return in.Service },
@@ -161,7 +146,7 @@ func Register(r *actions.Registry, d *Deps) *Runner {
 	actions.Register(r, actions.Def[jobIn, runOut]{
 		Name: "backups.run_scheduled", Summary: "Run a scheduled backup (only the job scheduler runs this, as the system).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
-		System: "a database's backup schedule runs it unattended; it only reads the database and writes to the S3 target",
+		System: "a database's backup schedule runs it unattended; it only reads the database and writes to a saved backup target",
 		Target: func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, _ actions.Call, in jobIn) (runOut, error) {
 			return run.runBackup(ctx, in.Job, "scheduled")
@@ -233,7 +218,7 @@ func (in ListIn) Validate() error {
 type BackupOut struct {
 	ID          int64  `json:"id"`
 	Kind        string `json:"kind" doc:"scheduled, manual, pre_restore or pre_update (taken before an automatic app update)"`
-	State       string `json:"state" doc:"running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed)"`
+	State       string `json:"state" doc:"running, verified, failed, deleted (by retention) or missing (no longer in the backup target: removed outside ServerDock, or the target changed)"`
 	DumpBytes   int64  `json:"dump_bytes,omitempty"`
 	StoredBytes int64  `json:"stored_bytes,omitempty"`
 	SHA256      string `json:"sha256,omitempty" doc:"of the compressed dump inside the encrypted object"`
@@ -255,15 +240,19 @@ type RestoreOut struct {
 
 // ListOut is the output of backups.list.
 type ListOut struct {
-	Service  string       `json:"service"`
-	Engine   string       `json:"engine"`
-	Schedule string       `json:"schedule,omitempty"`
-	Timezone string       `json:"timezone"`
-	Keep     int          `json:"keep"`
-	NextRun  string       `json:"next_run,omitempty"`
-	Target   bool         `json:"target" doc:"whether an S3 target is saved"`
-	Backups  []BackupOut  `json:"backups"`
-	Restores []RestoreOut `json:"restores"`
+	Service       string       `json:"service"`
+	Engine        string       `json:"engine"`
+	Schedule      string       `json:"schedule,omitempty"`
+	Timezone      string       `json:"timezone"`
+	Keep          int          `json:"keep"`
+	NextRun       string       `json:"next_run,omitempty"`
+	Target        bool         `json:"target" doc:"whether this database's backups have a target"`
+	TargetID      int64        `json:"target_id,omitempty" doc:"where its new backups go"`
+	TargetName    string       `json:"target_name,omitempty"`
+	TargetChosen  bool         `json:"target_chosen,omitempty" doc:"the database names it; false: it follows the default"`
+	TargetWarning string       `json:"target_warning,omitempty" doc:"why a copy there does not protect against losing this server"`
+	Backups       []BackupOut  `json:"backups"`
+	Restores      []RestoreOut `json:"restores"`
 	// RestoreTestDays and RestoreTest are plan 0038 G.
 	RestoreTestDays int             `json:"restore_test_days" doc:"days between restore tests of the scheduled backups; 0: off"`
 	RestoreTest     *RestoreTestOut `json:"restore_test,omitempty" doc:"the newest restore test; absent: never tested"`
@@ -355,9 +344,10 @@ func (d *Deps) list(ctx context.Context, in ListIn) (ListOut, error) {
 		return ListOut{}, err
 	}
 	out := ListOut{Service: in.Service, Engine: info.Engine, Schedule: info.Cron, Timezone: info.TZ, Keep: info.Keep, RestoreTestDays: info.RestoreTestDays, Backups: []BackupOut{}, Restores: []RestoreOut{}}
-	var n int
-	_ = d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM backup_target`).Scan(&n)
-	out.Target = n == 1
+	if t, ok, err := d.row(ctx, `removed_at IS NULL AND id = COALESCE((SELECT target_id FROM databases WHERE service_id = ?), (SELECT id FROM backup_targets WHERE is_default = 1))`, info.ServiceID); err == nil && ok {
+		out.Target, out.TargetID, out.TargetName, out.TargetWarning = true, t.ID, t.Name, d.view(ctx, t).Warning
+		_ = d.DB.R.QueryRowContext(ctx, `SELECT target_id IS NOT NULL FROM databases WHERE service_id = ?`, info.ServiceID).Scan(&out.TargetChosen)
+	}
 	var att sql.NullString
 	_ = d.DB.R.QueryRowContext(ctx, `SELECT needs_attention FROM services WHERE id = ?`, info.ServiceID).Scan(&att)
 	if att.String == deploy.AttentionRestoreInterrupted {
@@ -406,7 +396,7 @@ func (d *Deps) queueBackup(ctx context.Context, c actions.Call, in RunIn) (Queue
 	if err != nil {
 		return QueuedOut{}, err
 	}
-	if err := d.needTarget(ctx); err != nil {
+	if err := d.needTarget(ctx, info.ServiceID); err != nil {
 		return QueuedOut{}, err
 	}
 	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID})

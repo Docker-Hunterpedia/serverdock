@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"slices"
 	"strings"
@@ -95,7 +96,7 @@ func registerRestoreTests(r *actions.Registry, d *Deps, run *Runner) {
 	actions.Register(r, actions.Def[jobIn, testOut]{
 		Name: "backups.run_scheduled_test", Summary: "Run the restore test a scheduled backup queued (only the job scheduler runs this, as the system).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
-		System:  "a database's restore_test_days runs it unattended after a scheduled backup; it only reads the S3 target and works in a throwaway container that it removes",
+		System:  "a database's restore_test_days runs it unattended after a scheduled backup; it only reads the backup target and works in a throwaway container that it removes",
 		Target:  func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, _ actions.Call, in jobIn) (testOut, error) { return run.runTest(ctx, in.Job) },
 	})
@@ -115,7 +116,7 @@ func (d *Deps) queueTest(ctx context.Context, c actions.Call, in TestRestoreIn) 
 	if err != nil {
 		return QueuedOut{}, err
 	}
-	if err := d.needTarget(ctx); err != nil {
+	if err := d.needTarget(ctx, info.ServiceID); err != nil {
 		return QueuedOut{}, err
 	}
 	id := in.Backup
@@ -307,12 +308,9 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	} else if need := uint64(mem) + restoreTestMemReserveMB; free>>20 < need {
 		return "", notRunf("not enough free memory: the test needs %d MB (%d MB of them stay free for everything else) and %d MB are free", need, restoreTestMemReserveMB, free>>20)
 	}
-	t, ok, err := d.loadTarget(ctx)
+	t, err := d.targetOf(ctx, p.Backup)
 	if err != nil {
-		return "", notRunf("the S3 target cannot be read")
-	}
-	if !ok {
-		return "", notRunf("no S3 target is saved")
+		return "", notRunf("the backup's target cannot be used: %s", agent.CleanText(err.Error(), 200))
 	}
 	var rnd [24]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
@@ -320,14 +318,14 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	}
 	pw := base64.RawURLEncoding.EncodeToString(rnd[:])
 	tpl, _ := databases.TemplateFor(info.Engine)
-	pp := prepared{info: info, target: t, env: map[string]string{tpl.PassVar: pw, tpl.RootVar: pw}, rd: redact.New(t.SecretKey, pw)}
+	pp := prepared{info: info, target: t, env: map[string]string{tpl.PassVar: pw, tpl.RootVar: pw}, rd: redact.New(t.secret(), pw)}
 	open := r.openKey
 	if r.openKeyFn != nil {
 		open = r.openKeyFn
 	}
 	dataKey, err := open(ctx, t, b.key)
 	var se *stream.StatusError
-	if errors.As(err, &se) && se.Status == http.StatusNotFound {
+	if errors.Is(err, fs.ErrNotExist) || errors.As(err, &se) && se.Status == http.StatusNotFound {
 		if r.sinceTarget(ctx, p.Backup) {
 			r.markMissing(ctx, p.Backup)
 		}
@@ -364,7 +362,7 @@ func (r *Runner) testRestore(ctx context.Context, id int64, p jobs.RestoreTestPa
 	if err != nil {
 		return "", notRunf("%s", r.clean(pp, err))
 	}
-	if err := d.Ops.RestoreTestLoad(ctx, agentops.RestoreTestLoadArgs{DB: db, Backup: agentops.BackupArgs{Container: cid, Service: p.Service, Target: t.S3Target, Key: b.key,
+	if err := d.Ops.RestoreTestLoad(ctx, agentops.RestoreTestLoadArgs{DB: db, Backup: agentops.BackupArgs{Container: cid, Service: p.Service, Target: t.Args, Key: b.key,
 		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw}}); err != nil {
 		// The test met a limit, or the storage did not answer; the backup may be whole.
 		if agentops.IsCode(err, agent.CodeUnavailable) {

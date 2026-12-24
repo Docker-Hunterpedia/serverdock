@@ -480,6 +480,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/backups.target_default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose the default backup target, or where ServerDock's own state archives go. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["backups.target_default"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/backups.target_get": {
         parameters: {
             query?: never;
@@ -497,6 +514,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/backups.target_probe_host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["backups.target_probe_host"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/backups.target_remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs fresh two-factor confirmation and the target's name as Confirm; API tokens and MCP are always denied. */
+        post: operations["backups.target_remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/backups.target_set": {
         parameters: {
             query?: never;
@@ -506,7 +557,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save the S3 target for backups. The secret key is sealed with the master key and never returned. The endpoint must use https and a public address unless allow_http or allow_private says otherwise (audited); allow_private allows LAN and Docker bridge addresses, never loopback (127.0.0.1, localhost) or link-local, which are refused here. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["backups.target_set"];
         delete?: never;
         options?: never;
@@ -523,8 +574,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Test the saved S3 target: write a small object, read it back and delete it. */
+        /** Test a saved backup target: write a small object, read it back and delete it. */
         post: operations["backups.target_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/backups.target_use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["backups.target_use"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/backups.targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The backup targets (S3, a folder on this server, SFTP): place, which is the default, which takes the state archives, how many copies each holds and why one cannot be used. Never a secret. */
+        post: operations["backups.targets"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4520,7 +4605,7 @@ export interface components {
                 /** @description of the compressed dump inside the encrypted object */
                 sha256?: string;
                 started_at: string;
-                /** @description running, verified, failed, deleted (by retention) or missing (no longer in the S3 target: removed outside ServerDock, or the target changed) */
+                /** @description running, verified, failed, deleted (by retention) or missing (no longer in the backup target: removed outside ServerDock, or the target changed) */
                 state: string;
                 stored_bytes?: number;
             }[];
@@ -4554,8 +4639,15 @@ export interface components {
             }[];
             schedule?: string;
             service: string;
-            /** @description whether an S3 target is saved */
+            /** @description whether this database's backups have a target */
             target: boolean;
+            /** @description the database names it; false: it follows the default */
+            target_chosen?: boolean;
+            /** @description where its new backups go */
+            target_id?: number;
+            target_name?: string;
+            /** @description why a copy there does not protect against losing this server */
+            target_warning?: string;
             timezone: string;
         };
         BackupsRestoreInput: {
@@ -4602,61 +4694,284 @@ export interface components {
             service: string;
             timezone: string;
         };
+        BackupsTargetDefaultInput: {
+            /** @description the target; 0 with state_archives: copy them nowhere */
+            id: number;
+            /** @description choose where ServerDock's own state archives go, instead of the default for backups */
+            state_archives?: boolean;
+        };
+        BackupsTargetDefaultOutput: {
+            /** @description the directories given with --backup-root: other local folders must be below one */
+            backup_roots?: string[];
+            /** @description the local folder that needs no setup */
+            default_dir?: string;
+            targets: {
+                access_key?: string;
+                allow_http: boolean;
+                allow_private: boolean;
+                /** @description sftp: key or password */
+                auth?: string;
+                bucket?: string;
+                configured: boolean;
+                /** @description copies kept there; while there are any, the place cannot be changed */
+                copies?: number;
+                /** @description where backups go unless a database names another target */
+                default?: boolean;
+                /** @description local: the folder */
+                dir?: string;
+                endpoint?: string;
+                /** @description sftp: SHA-256 fingerprint of the pinned host key */
+                fingerprint?: string;
+                /** @description sftp: the folder on the server */
+                folder?: string;
+                /** @description whether a secret key, password or SSH key is stored (it is never returned) */
+                has_secret: boolean;
+                host?: string;
+                id?: number;
+                /** @description s3, local or sftp */
+                kind?: string;
+                name?: string;
+                path_style: boolean;
+                port?: number;
+                prefix?: string;
+                /** @description why the target cannot be used now */
+                problem?: string;
+                /** @description sftp with a key: the line to add to the storage's authorized_keys (file transfer only) */
+                public_key?: string;
+                region?: string;
+                /** @description whether ServerDock's own state archives are copied here */
+                state_archives?: boolean;
+                updated_at?: string;
+                user?: string;
+                /** @description why a copy here does not protect against losing this server; it cannot be dismissed */
+                warning?: string;
+            }[];
+            /** @description why the target of an earlier version is not usable yet */
+            waiting?: string;
+        };
         BackupsTargetGetInput: Record<string, never>;
         BackupsTargetGetOutput: {
             access_key?: string;
             allow_http: boolean;
             allow_private: boolean;
+            /** @description sftp: key or password */
+            auth?: string;
             bucket?: string;
             configured: boolean;
+            /** @description copies kept there; while there are any, the place cannot be changed */
+            copies?: number;
+            /** @description where backups go unless a database names another target */
+            default?: boolean;
+            /** @description local: the folder */
+            dir?: string;
             endpoint?: string;
-            /** @description whether a secret key is stored (it is never returned) */
+            /** @description sftp: SHA-256 fingerprint of the pinned host key */
+            fingerprint?: string;
+            /** @description sftp: the folder on the server */
+            folder?: string;
+            /** @description whether a secret key, password or SSH key is stored (it is never returned) */
             has_secret: boolean;
+            host?: string;
+            id?: number;
+            /** @description s3, local or sftp */
+            kind?: string;
+            name?: string;
             path_style: boolean;
+            port?: number;
             prefix?: string;
+            /** @description why the target cannot be used now */
+            problem?: string;
+            /** @description sftp with a key: the line to add to the storage's authorized_keys (file transfer only) */
+            public_key?: string;
             region?: string;
+            /** @description whether ServerDock's own state archives are copied here */
+            state_archives?: boolean;
             updated_at?: string;
+            user?: string;
+            /** @description why a copy here does not protect against losing this server; it cannot be dismissed */
+            warning?: string;
+        };
+        BackupsTargetProbeHostInput: {
+            allow_private?: boolean;
+            host: string;
+            /** @description default 22 */
+            port?: number;
+        };
+        BackupsTargetProbeHostOutput: {
+            /** @description SHA-256, as ssh-keygen -l shows it */
+            fingerprint: string;
+            /** @description give this to backups.target_set to pin it */
+            host_key: string;
+            key_type: string;
+        };
+        BackupsTargetRemoveInput: {
+            id: number;
+            /** @description the target's name (also what Confirm must say) */
+            name: string;
+        };
+        BackupsTargetRemoveOutput: {
+            id: number;
+            /** @description copies ServerDock can no longer read; none of them was deleted */
+            unreachable: number;
         };
         BackupsTargetSetInput: {
-            access_key: string;
+            access_key?: string;
             /** @description allow a plain-http endpoint (only for a local or LAN test service: the keys and backups would cross the network unencrypted at the transport level) */
             allow_http?: boolean;
-            /** @description allow the endpoint to resolve to a private address (a MinIO on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited */
+            /** @description allow the server to resolve to a private address (a MinIO or storage on your LAN, or on this host through its Docker bridge or LAN address); loopback (127.0.0.1, localhost, ::1) and link-local addresses are refused even then; audited */
             allow_private?: boolean;
-            bucket: string;
-            /** @description https://host[:port] of the S3 service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address) */
-            endpoint: string;
+            /** @description sftp: key (default; ServerDock makes one and shows the public half) or password */
+            auth?: string;
+            bucket?: string;
+            /** @description local: empty for the default folder, else a folder inside a --backup-root */
+            dir?: string;
+            /** @description s3: https://host[:port] of the service (for example https://s3.eu-central-1.amazonaws.com or a MinIO address) */
+            endpoint?: string;
+            /** @description sftp: an existing folder on the server (empty: where the user lands) */
+            folder?: string;
+            /** @description sftp: the server's name or address */
+            host?: string;
+            /** @description sftp: the host key backups.target_probe_host showed, to pin */
+            host_key?: string;
+            /** @description the target to change; left out with a name: a new one; left out with neither: the S3 target */
+            id?: number;
+            /** @description keep the stored key or password; only while the server and the user stay the same */
             keep_secret?: boolean;
-            /** @description https://host/bucket/key addressing (MinIO and most non-AWS services need it) */
-            path_style?: boolean;
-            /** @description a folder in the bucket, ending in / (for example servers/web1/) */
-            prefix?: string;
-            /** @description the bucket's region (MinIO: us-east-1) */
-            region: string;
+            /** @description s3 (default), local or sftp; it cannot be changed */
+            kind?: string;
+            /** @description up to 64 characters, one target each */
+            name?: string;
             /**
              * Format: password
-             * @description sealed with the master key and never returned; omit with keep_secret to keep the stored one
+             * @description sftp with auth=password
+             */
+            password?: string;
+            /** @description https://host/bucket/key addressing (MinIO and most non-AWS services need it) */
+            path_style?: boolean;
+            /** @description sftp: default 22 */
+            port?: number;
+            /** @description s3: a folder in the bucket, ending in / (for example servers/web1/) */
+            prefix?: string;
+            /** @description s3: the bucket's region (MinIO: us-east-1) */
+            region?: string;
+            /**
+             * Format: password
+             * @description s3: sealed with the master key and never returned; omit with keep_secret to keep the stored one
              */
             secret_key?: string;
+            /** @description sftp: the user to sign in as */
+            user?: string;
         };
         BackupsTargetSetOutput: {
             access_key?: string;
             allow_http: boolean;
             allow_private: boolean;
+            /** @description sftp: key or password */
+            auth?: string;
             bucket?: string;
             configured: boolean;
+            /** @description copies kept there; while there are any, the place cannot be changed */
+            copies?: number;
+            /** @description where backups go unless a database names another target */
+            default?: boolean;
+            /** @description local: the folder */
+            dir?: string;
             endpoint?: string;
-            /** @description whether a secret key is stored (it is never returned) */
+            /** @description sftp: SHA-256 fingerprint of the pinned host key */
+            fingerprint?: string;
+            /** @description sftp: the folder on the server */
+            folder?: string;
+            /** @description whether a secret key, password or SSH key is stored (it is never returned) */
             has_secret: boolean;
+            host?: string;
+            id?: number;
+            /** @description s3, local or sftp */
+            kind?: string;
+            name?: string;
             path_style: boolean;
+            port?: number;
             prefix?: string;
+            /** @description why the target cannot be used now */
+            problem?: string;
+            /** @description sftp with a key: the line to add to the storage's authorized_keys (file transfer only) */
+            public_key?: string;
             region?: string;
+            /** @description whether ServerDock's own state archives are copied here */
+            state_archives?: boolean;
             updated_at?: string;
+            user?: string;
+            /** @description why a copy here does not protect against losing this server; it cannot be dismissed */
+            warning?: string;
         };
-        BackupsTargetTestInput: Record<string, never>;
+        BackupsTargetTestInput: {
+            /** @description a saved target; left out: the S3 target */
+            id?: number;
+        };
         BackupsTargetTestOutput: {
             message: string;
             ok: boolean;
+        };
+        BackupsTargetUseInput: {
+            /** @description the target its new backups go to; 0: follow the default */
+            id: number;
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        BackupsTargetUseOutput: {
+            /** @description the target its new backups go to; 0: follow the default */
+            id: number;
+            /** @description <project>/<service> of a database */
+            service: string;
+        };
+        BackupsTargetsInput: Record<string, never>;
+        BackupsTargetsOutput: {
+            /** @description the directories given with --backup-root: other local folders must be below one */
+            backup_roots?: string[];
+            /** @description the local folder that needs no setup */
+            default_dir?: string;
+            targets: {
+                access_key?: string;
+                allow_http: boolean;
+                allow_private: boolean;
+                /** @description sftp: key or password */
+                auth?: string;
+                bucket?: string;
+                configured: boolean;
+                /** @description copies kept there; while there are any, the place cannot be changed */
+                copies?: number;
+                /** @description where backups go unless a database names another target */
+                default?: boolean;
+                /** @description local: the folder */
+                dir?: string;
+                endpoint?: string;
+                /** @description sftp: SHA-256 fingerprint of the pinned host key */
+                fingerprint?: string;
+                /** @description sftp: the folder on the server */
+                folder?: string;
+                /** @description whether a secret key, password or SSH key is stored (it is never returned) */
+                has_secret: boolean;
+                host?: string;
+                id?: number;
+                /** @description s3, local or sftp */
+                kind?: string;
+                name?: string;
+                path_style: boolean;
+                port?: number;
+                prefix?: string;
+                /** @description why the target cannot be used now */
+                problem?: string;
+                /** @description sftp with a key: the line to add to the storage's authorized_keys (file transfer only) */
+                public_key?: string;
+                region?: string;
+                /** @description whether ServerDock's own state archives are copied here */
+                state_archives?: boolean;
+                updated_at?: string;
+                user?: string;
+                /** @description why a copy here does not protect against losing this server; it cannot be dismissed */
+                warning?: string;
+            }[];
+            /** @description why the target of an earlier version is not usable yet */
+            waiting?: string;
         };
         BackupsTestRestoreInput: {
             /** @description the id of a verified backup of this database; left out: the newest one */
@@ -14264,14 +14579,14 @@ export interface components {
                     /** @description ok, failed or skipped */
                     outcome: string;
                 } | null;
-                /** @description no verified copy in the S3 target: archives are stored only on this server */
+                /** @description no verified copy off this server: the archives are stored only here */
                 local_only: boolean;
                 /** Format: date-time */
                 newest?: string | null;
                 /** Format: date-time */
                 next_run?: string | null;
                 passphrase_set: boolean;
-                /** @description the copies of state archives in the S3 target */
+                /** @description the copies of state archives in the backup target chosen for them */
                 remote?: {
                     /** @description verified copies in the current target */
                     copies: number;
@@ -14293,7 +14608,7 @@ export interface components {
                     kept_by_bucket_count: number;
                     /** @description why the newest copy failed; admin-scope tokens and signed-in sessions only */
                     last_error?: string;
-                    /** @description s3://bucket/prefix of the copies; admin-scope tokens and signed-in sessions only */
+                    /** @description where the copies are (s3://bucket/prefix, or sftp://user@host:port/folder); admin-scope tokens and signed-in sessions only */
                     location?: string;
                     /** Format: date-time */
                     newest?: string | null;
@@ -17929,6 +18244,123 @@ export interface operations {
             };
         };
     };
+    "backups.target_default": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupsTargetDefaultInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BackupsTargetDefaultOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "backups.target_get": {
         parameters: {
             query?: never;
@@ -17955,6 +18387,242 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["BackupsTargetGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "backups.target_probe_host": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupsTargetProbeHostInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BackupsTargetProbeHostOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "backups.target_remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupsTargetRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BackupsTargetRemoveOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -18189,6 +18857,240 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["BackupsTargetTestOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "backups.target_use": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupsTargetUseInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BackupsTargetUseOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "backups.targets": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupsTargetsInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BackupsTargetsOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

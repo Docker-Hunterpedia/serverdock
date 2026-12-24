@@ -254,9 +254,9 @@ func TestTargetIsSealedAndNeverReturned(t *testing.T) {
 		"access_key": "AKIDEXAMPLE", "keep_secret": true}); err != nil {
 		t.Fatal(err)
 	}
-	tg, _, err := g.deps.loadTarget(context.Background())
-	if err != nil || tg.SecretKey != secretSentinel || tg.Bucket != "other" {
-		t.Fatalf("%v %v", err, tg.Bucket)
+	tg, err := g.deps.targetByID(context.Background(), 1)
+	if s := tg.Args.S3.Get(); err != nil || s.SecretKey != secretSentinel || s.Bucket != "other" {
+		t.Fatalf("%v %v", err, s.Bucket)
 	}
 	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "backups.target_set", map[string]any{"endpoint": "https://x.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
@@ -287,7 +287,7 @@ func TestTargetIsSealedAndNeverReturned(t *testing.T) {
 	var args string
 	g.st.R.QueryRow(`SELECT group_concat(args_json, '|') FROM audit_log`).Scan(&args)
 	var plain int
-	g.st.R.QueryRow(`SELECT count(*) FROM backup_target WHERE instr(secret, ?) > 0`, secretSentinel).Scan(&plain)
+	g.st.R.QueryRow(`SELECT count(*) FROM backup_targets WHERE instr(secret, ?) > 0`, secretSentinel).Scan(&plain)
 	if strings.Contains(args, secretSentinel) || plain != 0 {
 		t.Fatal("the secret key leaked")
 	}
@@ -364,7 +364,7 @@ func TestManualBackupRecordsAVerifiedBackup(t *testing.T) {
 		len(a.Dump.Env) != 1 || !strings.HasPrefix(a.Dump.Env[0], "MYSQL_PWD=") || len(a.Dump.Env[0]) < 20 {
 		t.Fatalf("%v %d", a.Dump.Cmd, len(a.Dump.Env))
 	}
-	if !strings.HasPrefix(a.Key, "web1/serverdock/shop-db/20261210T120000Z-manual-") || a.Target.SecretKey != secretSentinel {
+	if !strings.HasPrefix(a.Key, "web1/serverdock/shop-db/20261210T120000Z-manual-") || a.Target.S3.Get().SecretKey != secretSentinel {
 		t.Fatalf("key %s", a.Key)
 	}
 	// The wrapped key in the header opens with the master key to the data key sent.
