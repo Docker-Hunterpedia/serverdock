@@ -1062,7 +1062,8 @@ func (rn *run) check(ctx context.Context) *failure {
 		leave := false // a template's update of its app may move on; a database never does
 		if rn.snap.MajorOK {
 			engine, err := databaseEngine(ctx, rn.r.cfg.DB.R, rn.svc.id)
-			leave = err == nil && engine == ""
+			// Nor does a database image that nobody registered.
+			leave = err == nil && engine == "" && len(info.Engines) == 0
 		}
 		if !leave && autoupdate.MajorDiffers(old, info.Version) {
 			return &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}

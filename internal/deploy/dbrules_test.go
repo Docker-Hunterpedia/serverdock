@@ -331,3 +331,23 @@ func TestCheckDatabaseEnvRefusesPGData(t *testing.T) {
 		}
 	}
 }
+
+// An entrypoint can ignore the command and the variables, so a database with one is not
+// deployed, whichever way it got it.
+func TestADatabaseWithAnEntrypointIsNotDeployed(t *testing.T) {
+	c := dbCfgRig(t)
+	mustExec(t, c.st, `UPDATE services SET run_json = '{"entrypoint":["sh","-c","exec mongod"]}' WHERE id = ?`, c.svc)
+	_, err := c.invoke(adminActor(), "services.deploy", m{"service": "p/web"})
+	refused(t, "deploy", err, "entrypoint")
+	snap := c.snapMongo("mongo:8.0.40", c.envVersion(2, withPW))
+	snap.Run = &RunOptions{Entrypoint: []string{"sh"}}
+	rn := &run{r: c.runner, jobCtx: context.Background(), svc: svcInfo{id: c.svc}, snap: snap}
+	if f := rn.checkData(context.Background(), RunImage{}); f == nil || f.code != CodePolicy || !strings.Contains(f.msg, "entrypoint") {
+		t.Fatalf("%+v", f)
+	}
+	// A user alone does not take the password away.
+	rn.snap.Run = &RunOptions{User: "999"}
+	if f := rn.checkData(context.Background(), RunImage{}); f != nil {
+		t.Fatalf("%+v", f)
+	}
+}

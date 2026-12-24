@@ -536,3 +536,24 @@ func TestRefreshJobActorWebhook(t *testing.T) {
 		t.Fatal("a deleted webhook still owns its job")
 	}
 }
+
+// A token that may only upload to one app has no other power: until the upload check of
+// plan 0044 is built it is refused, at a request and when its job runs.
+func TestAnUploadOnlyTokenIsRefused(t *testing.T) {
+	r := newJobRig(t)
+	tok := r.a.createToken("write", 30)
+	id := r.queue(tokenActor(tok, actions.ScopeWrite), "t.job_run", "")
+	if _, err := r.a.s.VerifyToken(context.Background(), tok.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.st.W.Exec(`UPDATE api_tokens SET upload_only = 1 WHERE id = ?`, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.s.VerifyToken(context.Background(), tok.Token); !errors.Is(err, ErrBadAPIToken) {
+		t.Error("a request:", err)
+	}
+	deniedWith(t, r.finish(id), "no longer exists")
+	if r.runs.Load() != 0 {
+		t.Error("the job ran")
+	}
+}

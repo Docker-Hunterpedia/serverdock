@@ -2,21 +2,99 @@ package deploy
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
+// How an action that changes something, and has no "service" in its input, names what it
+// changes. A service in "service", "to" or "from" is always looked at; this is what else is.
+type heldRef int
+
+const (
+	heldNone    heldRef = iota + 1 // no app of its own, or covered by "from" and "to"
+	heldProject                    // "project": every service of it
+	heldFrom                       // "from": a project that is copied
+	heldDomain                     // "name": the app a domain sends to
+)
+
+// heldRules holds every registered action that is not a read and takes no "service". A test
+// goes over the registry, so a new one fails until someone decides here.
+var heldRules = map[string]heldRef{
+	"compose.deploy":      heldProject,
+	"databases.create":    heldProject,
+	"services.create":     heldProject,
+	"environments.create": heldProject, // and the environment it copies
+	"environments.delete": heldProject,
+	"environments.set":    heldProject,
+	"projects.clone":      heldFrom,
+
+	"domains.dns_fix":         heldDomain,
+	"domains.dns_set":         heldDomain,
+	"domains.finish_moves":    heldDomain,
+	"domains.move":            heldDomain, // it has a service too: the one it moves to
+	"domains.remove":          heldDomain,
+	"domains.retry":           heldDomain,
+	"domains.set_redirect":    heldDomain,
+	"domains.set_test_certs":  heldDomain,
+	"domains.set_via":         heldDomain,
+	"domains.use_automatic":   heldDomain,
+	"domains.use_certificate": heldDomain,
+
+	"services.promote": heldNone, // "from" and "to" are services
+
+	// The server, the panel, accounts and settings: no app.
+	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
+	"acme.set": heldNone, "attention.dismiss": heldNone,
+	"auth.passkey_register": heldNone, "auth.passkey_register_begin": heldNone, "auth.passkey_remove": heldNone,
+	"auth.password_change": heldNone, "auth.recovery_regenerate": heldNone, "auth.sessions_revoke": heldNone,
+	"auth.totp_reenrol_dismiss": heldNone, "auth.totp_reenroll_begin": heldNone, "auth.totp_reenroll_confirm": heldNone,
+	"backups.target_default": heldNone, "backups.target_probe_host": heldNone, "backups.target_remove": heldNone,
+	"backups.target_set": heldNone, "backups.target_test": heldNone,
+	"builds.clear_cache": heldNone, "builds.settings_set": heldNone,
+	"certificates.add": heldNone, "certificates.delete": heldNone, "certificates.replace": heldNone,
+	"cf_analytics.zone_remove": heldNone, "cf_analytics.zone_set": heldNone,
+	"changes.approve": heldNone, "changes.reject": heldNone, // what is approved is asked here again
+	"cleanup.run": heldNone, "docker.prune": heldNone, "requests.prune": heldNone,
+	"dns.address_set": heldNone, "dns.confirm_machine": heldNone, "dns.sweep_records": heldNone,
+	"dns.zone_remove": heldNone, "dns.zone_set": heldNone,
+	"domains.pause_acme": heldNone, "domains.record_cert_event": heldNone, "domains.resume_acme": heldNone,
+	"git_tokens.delete": heldNone, "git_tokens.set": heldNone,
+	"github.complete": heldNone, "github.disconnect": heldNone, "github.manifest": heldNone,
+	"guard.settings_set": heldNone, "shield.console_apply": heldNone, "state.set_passphrase": heldNone,
+	"host.reboot": heldNone, "host.update_recorded": heldNone, "host.updates_check": heldNone, "host.updates_upgrade": heldNone,
+	"housekeeping.run_now": heldNone, "housekeeping.set": heldNone, "housekeeping.set_task": heldNone,
+	"members.invite": heldNone, "members.invite_cancel": heldNone, "members.remove": heldNone,
+	"members.set_role": heldNone, "members.sign_out": heldNone,
+	"netdata.refresh": heldNone, "netdata.remove": heldNone, "netdata.run_refresh": heldNone, "netdata.set": heldNone, "netdata.tor_accept": heldNone,
+	"notify.delete": heldNone, "notify.set": heldNone, "notify.test": heldNone,
+	"panel.dns_set": heldNone, "panel.record_keep_ip_flag": heldNone, "panel.set_domain": heldNone, "panel.set_keep_ip": heldNone,
+	"registries.delete": heldNone, "registries.set": heldNone, "registries.set_servers": heldNone,
+	"servers.add": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
+	"system.docker_ack": heldNone, "system.lifecycle_recorded": heldNone, "system.record_update_rollback": heldNone,
+	"system.restart_check": heldNone, "system.restart_recorded": heldNone, "system.update": heldNone, "system.update_check": heldNone,
+	"tokens.create": heldNone, "tokens.revoke": heldNone,
+	"tunnel.create": heldNone, "tunnel.remove": heldNone, "tunnel.retry": heldNone,
+	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
+	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,
+	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_restore_test": heldNone,
+	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone,
+	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
+}
+
+// HeldDecided reports whether the guard knows how a changing action without a "service" in
+// its input names what it changes.
+func HeldDecided(action string) bool { return heldRules[action] != 0 }
+
 // heldGuard refuses every change of a service that an adoption holds (plan 0044, jobs.Held):
-// its settings, cron jobs, one-off commands, addresses and ports, and whatever queues work
-// for it. One place for all of them, so that a new action is held too: an action names its
-// service in "service", in "to" (a promotion) or "from", and compose.deploy names a project.
-// A service is held from the transaction that makes it, so nothing can slip in before.
-// Deleting a returned app and stopping a command stay possible.
+// its settings, cron jobs, one-off commands, addresses and ports, a copy of its project, and
+// whatever queues work for it. One place for all of them, so that a new action is held too
+// (heldRules). A service is held from the transaction that makes it, so nothing can slip in
+// before. Deleting a returned app and stopping a command stay possible.
 func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 	if name == "services.command_stop" {
 		return nil
@@ -30,25 +108,8 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 		return nil // not an object: it names nothing
 	}
 	var services []int64
-	for _, key := range []string{"service", "to", "from"} {
-		ref, _ := refs[key].(string)
-		project, service, ok := strings.Cut(ref, "/")
-		if !ok {
-			continue
-		}
-		var id int64
-		err := d.DB.R.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, service).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // the action says so itself
-		}
-		if err != nil {
-			return err
-		}
-		services = append(services, id)
-	}
-	if name == "compose.deploy" {
-		project, _ := refs["project"].(string)
-		rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	add := func(query string, args ...any) error {
+		rows, err := d.DB.R.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -60,17 +121,58 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 			}
 			services = append(services, id)
 		}
-		if err := rows.Err(); err != nil {
+		return rows.Err()
+	}
+	ofProject := func(project string) error {
+		return add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?`, project)
+	}
+	// A ref that finds nothing is refused by the action itself.
+	for _, key := range []string{"service", "to", "from"} {
+		ref, _ := refs[key].(string)
+		if project, service, ok := strings.Cut(ref, "/"); ok {
+			if err := add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, service); err != nil {
+				return err
+			}
+		}
+	}
+	switch heldRules[name] {
+	case heldProject:
+		project, _ := refs["project"].(string)
+		if err := ofProject(project); err != nil {
 			return err
 		}
-		rows.Close()
+		if name == "environments.create" {
+			from, _ := refs["from"].(string)
+			source, err := environmentProject(ctx, d.DB.R, project, from)
+			switch {
+			case errors.Is(err, actions.ErrNotFound):
+			case err != nil:
+				return err
+			default:
+				if err := ofProject(source); err != nil {
+					return err
+				}
+			}
+		}
+	case heldFrom:
+		from, _ := refs["from"].(string)
+		if err := ofProject(from); err != nil {
+			return err
+		}
+	case heldDomain:
+		raw, _ := refs["name"].(string)
+		if n, err := domains.ParseDomainName(raw); err == nil {
+			if err := add(`SELECT service_id FROM domains WHERE name = ? AND service_id IS NOT NULL`, n.ASCII); err != nil {
+				return err
+			}
+		}
 	}
 	for _, id := range services {
 		err := jobs.Held(ctx, d.DB.R, id, 0)
 		var h *jobs.HeldError
 		switch {
 		case errors.As(err, &h):
-			if h.State == jobs.AdoptionReturned && name == "services.delete" {
+			if h.State == jobs.AdoptionReturned && deletesReturned(name) {
 				continue
 			}
 			return actions.Conflict("%s", h.Error())
@@ -79,4 +181,10 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 		}
 	}
 	return nil
+}
+
+// deletesReturned: what stays possible for an app that was given back, the only way out of
+// that adoption. The job of a delete runs through the registry too.
+func deletesReturned(action string) bool {
+	return action == "services.delete" || action == "jobs.run_service_delete" || action == "environments.delete"
 }

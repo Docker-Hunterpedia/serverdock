@@ -52,6 +52,7 @@ type fcont struct {
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
 	version    string                 // the image's version label
+	noEngines  bool                   // the image is no database's
 	dbAsked    []agentops.DBReadyArgs // plan 0042
 	dbRefused  bool
 	dbNotReady int // how many times db_ready says no first
@@ -191,7 +192,11 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: map[string]string{"mysql": "9.7.4"}, Version: f.version}, nil
+	engines := map[string]string{"mysql": "9.7.4"}
+	if f.noEngines {
+		engines = nil
+	}
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Version: f.version}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {
