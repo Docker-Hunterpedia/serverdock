@@ -131,6 +131,12 @@ func (in DomainAddIn) Validate() error {
 	if _, err := domains.ParseDomainName(in.Name); err != nil {
 		return errors.New("the domain name isn't valid")
 	}
+	if err := in.validateVia(); err != nil {
+		return err
+	}
+	if in.Via == "tunnel" && (in.dns().Create || in.dns().Proxied) {
+		return errors.New("a tunnel domain gets its own record: leave dns out")
+	}
 	return in.validateDNS()
 }
 
@@ -631,6 +637,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 	nameTarget := func(in DomainRefIn) string { return in.Name }
 	registerZoneActions(r, d)
 	registerDNSRecordActions(r, d)
+	registerViaActions(r, d)
 	registerTunnelActions(r, d)
 	actions.Register(r, actions.Def[DomainListIn, DomainsOut]{
 		Name: "domains.list", Summary: "List the domains with their certificate states. It never looks anything up on the network and never probes.",
@@ -1172,6 +1179,15 @@ func (d *svcDeps) recordEvent(ctx context.Context, in CertEventIn) (CertEventOut
 	d.Routes.dom.invalidatePanel() // a certificate event can change the panel domain's verdict
 	if err != nil {
 		return CertEventOut{}, err
+	}
+	if out.Known && ev.Obtained && d.DNS != nil {
+		// A move back to direct may have waited for this certificate. Apart: this runs on the
+		// certificate library's goroutine, which must not wait for the route lock.
+		go func() {
+			lctx, cancel := context.WithTimeout(d.DNS.life(), moveTimeout)
+			defer cancel()
+			d.lookAtMove(lctx, ev.Identifier)
+		}()
 	}
 	if !out.Known {
 		// An event for a name with no row (an issuance that finished after the load that

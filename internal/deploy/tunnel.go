@@ -406,9 +406,6 @@ type TunnelRemoveOut struct {
 	Problem string   `json:"problem,omitempty"`
 }
 
-// viaAddIn is the way-in part of domains.add (step 41-E4).
-type viaAddIn struct{}
-
 func registerTunnelActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[TunnelStatusIn, TunnelOut]{
 		Name: "tunnel.status", Summary: "The Cloudflare tunnel of a server: whether there is one and, asked now, whether it is connected.",

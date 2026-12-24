@@ -115,6 +115,10 @@ func registerDomainCheck(r *actions.Registry, d *svcDeps) {
 			if err != nil {
 				return DomainCheckOut{}, err
 			}
+			// Opening the page is one of the times a move of this name is looked at.
+			mctx, stop := context.WithTimeout(context.WithoutCancel(ctx), moveTimeout)
+			defer stop()
+			d.lookAtMove(mctx, out.Result.Name)
 			return *out, nil
 		},
 	})

@@ -140,24 +140,44 @@ func LiveDomain(ctx context.Context, q querier, name string) (id int64, server s
 type DomainWay struct {
 	Proxied   bool
 	Via       string
+	ViaTo     string // where a moving name is going: "direct" or "tunnel"
 	Challenge string
 }
 
 // Way reads it; ok is false for a name that is not stored.
 func Way(ctx context.Context, q querier, name string) (w DomainWay, ok bool, err error) {
-	rows, err := q.QueryContext(ctx, `SELECT proxied, via, challenge FROM domains WHERE name = ?`, name)
+	rows, err := q.QueryContext(ctx, `SELECT proxied, via, coalesce(via_to, ''), challenge FROM domains WHERE name = ?`, name)
 	if err != nil {
 		return w, false, err
 	}
 	defer rows.Close()
 	if rows.Next() {
 		ok = true
-		err = rows.Scan(&w.Proxied, &w.Via, &w.Challenge)
+		err = rows.Scan(&w.Proxied, &w.Via, &w.ViaTo, &w.Challenge)
 	}
 	if err == nil {
 		err = rows.Err()
 	}
 	return w, ok, err
+}
+
+// Ways are the names that do not come in directly.
+func Ways(ctx context.Context, q querier) (map[string]DomainWay, error) {
+	rows, err := q.QueryContext(ctx, `SELECT name, via, coalesce(via_to, '') FROM domains WHERE via <> 'direct'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]DomainWay{}
+	for rows.Next() {
+		var name string
+		var w DomainWay
+		if err := rows.Scan(&name, &w.Via, &w.ViaTo); err != nil {
+			return nil, err
+		}
+		out[name] = w
+	}
+	return out, rows.Err()
 }
 
 // ProxiedNames are the names marked as behind Cloudflare's proxy.

@@ -2634,6 +2634,14 @@
                       "description": "the Unicode form, when it differs from the ASCII one",
                       "type": "string"
                     },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
                     "zone": {
                       "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
@@ -6465,6 +6473,10 @@
           "test_certs": {
             "description": "use Let's Encrypt's test service (automatic only)",
             "type": "boolean"
+          },
+          "via": {
+            "description": "direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session with fresh two-factor confirmation)",
+            "type": "string"
           }
         },
         "required": [
@@ -6681,6 +6693,14 @@
               },
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
                 "type": "string"
               },
               "zone": {
@@ -7591,6 +7611,14 @@
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
               },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
               "zone": {
                 "description": "the stored Cloudflare zone this name is in",
                 "type": "string"
@@ -7973,6 +8001,14 @@
                   "description": "the Unicode form, when it differs from the ASCII one",
                   "type": "string"
                 },
+                "via": {
+                  "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                  "type": "string"
+                },
+                "via_to": {
+                  "description": "where a moving name is going: tunnel or direct",
+                  "type": "string"
+                },
                 "zone": {
                   "description": "the stored Cloudflare zone this name is in",
                   "type": "string"
@@ -8226,6 +8262,14 @@
               },
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
                 "type": "string"
               },
               "zone": {
@@ -8606,6 +8650,14 @@
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
               },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
               "zone": {
                 "description": "the stored Cloudflare zone this name is in",
                 "type": "string"
@@ -8978,6 +9030,14 @@
               },
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
                 "type": "string"
               },
               "zone": {
@@ -9364,6 +9424,14 @@
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
               },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
               "zone": {
                 "description": "the stored Cloudflare zone this name is in",
                 "type": "string"
@@ -9742,6 +9810,413 @@
                 "description": "the Unicode form, when it differs from the ASCII one",
                 "type": "string"
               },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
+              "zone": {
+                "description": "the stored Cloudflare zone this name is in",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "service",
+              "source",
+              "state"
+            ],
+            "type": "object"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "what happened to the DNS records",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "domain",
+          "applied"
+        ],
+        "type": "object"
+      },
+      "DomainsSetViaInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_deep_name": {
+            "description": "tunnel: accept that Cloudflare's free certificate does not cover a name this deep",
+            "type": "boolean"
+          },
+          "finish": {
+            "description": "close the old way now, without waiting for DNS to answer the new one",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "switch_now": {
+            "description": "direct: change the record without waiting for a certificate; visitors see a certificate error until there is one",
+            "type": "boolean"
+          },
+          "via": {
+            "description": "tunnel or direct: where the name is to go. The same target again continues a move that waits",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "via"
+        ],
+        "type": "object"
+      },
+      "DomainsSetViaOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "description": "the proxy serves this change now",
+            "type": "boolean"
+          },
+          "domain": {
+            "additionalProperties": false,
+            "properties": {
+              "certificate_id": {
+                "description": "upload: the stored certificate the domain uses",
+                "type": "integer"
+              },
+              "certificate_name": {
+                "type": "string"
+              },
+              "cloudflare_origin": {
+                "type": "boolean"
+              },
+              "code": {
+                "description": "the row of the diagnostics table that explains the state",
+                "type": "string"
+              },
+              "days_left": {
+                "type": "integer"
+              },
+              "detail": {
+                "description": "the CA's cleaned problem text for the last failure",
+                "type": "string"
+              },
+              "dns": {
+                "additionalProperties": false,
+                "properties": {
+                  "checked_at": {
+                    "description": "when the check ran (UTC)",
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "happened": {
+                        "type": "string"
+                      },
+                      "heading": {
+                        "description": "the state symbol and word",
+                        "type": "string"
+                      },
+                      "todo": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code",
+                      "heading",
+                      "happened",
+                      "todo"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "checked_at",
+                  "code",
+                  "message"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "issuer": {
+                "type": "string"
+              },
+              "message": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "happened": {
+                    "type": "string"
+                  },
+                  "heading": {
+                    "description": "the state symbol and word",
+                    "type": "string"
+                  },
+                  "todo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "heading",
+                  "happened",
+                  "todo"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "the ASCII name",
+                "type": "string"
+              },
+              "not_after": {
+                "type": "string"
+              },
+              "not_before": {
+                "type": "string"
+              },
+              "obtained_at": {
+                "type": "string"
+              },
+              "paused_until": {
+                "description": "when ServerDock tries again (UTC); empty for a name Let's Encrypt paused",
+                "type": "string"
+              },
+              "primary": {
+                "description": "the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is",
+                "type": "boolean"
+              },
+              "proxied": {
+                "description": "marked as behind Cloudflare's proxy",
+                "type": "boolean"
+              },
+              "records": {
+                "description": "ServerDock's DNS records of this name, as last seen",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "redirect_permanent": {
+                "type": "boolean"
+              },
+              "redirect_to": {
+                "description": "the domain of the same service this one sends its visitors to; absent: it serves the app",
+                "type": "string"
+              },
+              "retry_available_at": {
+                "description": "when Try again now becomes available, if it is not available now",
+                "type": "string"
+              },
+              "route_error": {
+                "description": "why the proxy leaves this name out",
+                "type": "string"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e the domain belongs to",
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "source": {
+                "description": "automatic or upload",
+                "type": "string"
+              },
+              "state": {
+                "description": "secure, setting_up, test, not_public, paused, needs_action, expired or unknown",
+                "type": "string"
+              },
+              "test_certs": {
+                "description": "uses Let's Encrypt's test service",
+                "type": "boolean"
+              },
+              "unicode": {
+                "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
+                "type": "string"
+              },
               "zone": {
                 "description": "the stored Cloudflare zone this name is in",
                 "type": "string"
@@ -10114,6 +10589,14 @@
               },
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
                 "type": "string"
               },
               "zone": {
@@ -10493,6 +10976,14 @@
               },
               "unicode": {
                 "description": "the Unicode form, when it differs from the ASCII one",
+                "type": "string"
+              },
+              "via": {
+                "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                "type": "string"
+              },
+              "via_to": {
+                "description": "where a moving name is going: tunnel or direct",
                 "type": "string"
               },
               "zone": {
@@ -16612,6 +17103,14 @@
                       "description": "the Unicode form, when it differs from the ASCII one",
                       "type": "string"
                     },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
                     "zone": {
                       "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
@@ -17996,6 +18495,14 @@
                   "description": "the Unicode form, when it differs from the ASCII one",
                   "type": "string"
                 },
+                "via": {
+                  "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                  "type": "string"
+                },
+                "via_to": {
+                  "description": "where a moving name is going: tunnel or direct",
+                  "type": "string"
+                },
                 "zone": {
                   "description": "the stored Cloudflare zone this name is in",
                   "type": "string"
@@ -18842,6 +19349,14 @@
                       },
                       "unicode": {
                         "description": "the Unicode form, when it differs from the ASCII one",
+                        "type": "string"
+                      },
+                      "via": {
+                        "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                        "type": "string"
+                      },
+                      "via_to": {
+                        "description": "where a moving name is going: tunnel or direct",
                         "type": "string"
                       },
                       "zone": {
@@ -20103,6 +20618,14 @@
                       "description": "the Unicode form, when it differs from the ASCII one",
                       "type": "string"
                     },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
                     "zone": {
                       "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
@@ -21290,6 +21813,14 @@
                       "description": "the Unicode form, when it differs from the ASCII one",
                       "type": "string"
                     },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
                     "zone": {
                       "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
@@ -22269,6 +22800,14 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
                       "type": "string"
                     },
                     "zone": {
@@ -23255,6 +23794,14 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
                       "type": "string"
                     },
                     "zone": {
@@ -24430,6 +24977,14 @@
                       "description": "the Unicode form, when it differs from the ASCII one",
                       "type": "string"
                     },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
                     "zone": {
                       "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
@@ -25514,6 +26069,14 @@
                       "description": "the Unicode form, when it differs from the ASCII one",
                       "type": "string"
                     },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
+                      "type": "string"
+                    },
                     "zone": {
                       "description": "the stored Cloudflare zone this name is in",
                       "type": "string"
@@ -26450,6 +27013,14 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
                       "type": "string"
                     },
                     "zone": {
@@ -27417,6 +27988,14 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
                       "type": "string"
                     },
                     "zone": {
@@ -28508,6 +29087,14 @@
                     },
                     "unicode": {
                       "description": "the Unicode form, when it differs from the ASCII one",
+                      "type": "string"
+                    },
+                    "via": {
+                      "description": "tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly",
+                      "type": "string"
+                    },
+                    "via_to": {
+                      "description": "where a moving name is going: tunnel or direct",
                       "type": "string"
                     },
                     "zone": {
@@ -46250,6 +46837,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/domains.set_via": {
+      "post": {
+        "operationId": "domains.set_via",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainsSetViaInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DomainsSetViaOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call and never missing. Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "tags": [
+          "domains"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/domains.use_automatic": {
